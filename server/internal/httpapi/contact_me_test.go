@@ -43,8 +43,8 @@ func TestAdminMeReturnsFullCapabilityCatalog(t *testing.T) {
 		if entry["sourceLabel"] != "管理员直通" {
 			t.Errorf("%s sourceLabel = %v, want 管理员直通", slug, entry["sourceLabel"])
 		}
-		if entry["inherited"] != false || entry["inheritedFromParent"] != false {
-			t.Errorf("%s inheritance flags = %v/%v, want false", slug, entry["inherited"], entry["inheritedFromParent"])
+		if entry["inherited"] != false || entry["inheritedFromOrg"] != false {
+			t.Errorf("%s inheritance flags = %v/%v, want false", slug, entry["inherited"], entry["inheritedFromOrg"])
 		}
 		if _, hasExpiry := entry["expiresAt"]; hasExpiry {
 			t.Errorf("%s.expiresAt should be omitted for admin bypass", slug)

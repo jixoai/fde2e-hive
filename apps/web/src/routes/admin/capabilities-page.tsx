@@ -67,7 +67,8 @@ const SOURCE_LABEL: Record<string, string> = {
   invite: "邀请注册",
   plan: "套餐",
   manual: "手动分配",
-  parent: "父账号继承",
+  parent: "组织继承",
+  org: "组织继承",
 };
 
 function sourceLabel(source: string): string {
@@ -122,7 +123,7 @@ export function AdminCapabilitiesPage() {
     <>
       <PageHeader
         title="能力分配"
-        description="为账户授予、回收功能能力；继承项由父账号决定。整套保存以勾选集为准，破坏性变更需二次确认。"
+        
       />
 
       <Card>
@@ -443,7 +444,7 @@ function CapabilityEditor({
         savedCount={model.baseline.length}
         groupNames={PICKER_GROUP_NAMES}
         title="能力目录"
-        description="勾选＝该账户的直接能力全集：未勾选的直接能力会被回收。继承项由父账号决定，不可在此调整。"
+        
         header={
           <SubjectPanel
             account={account}
@@ -548,7 +549,7 @@ function SubjectPanel({
 
       <div className="flex flex-wrap items-center gap-1">
         <Badge variant="outline" className="font-normal">
-          {isSub ? "子账号" : "个人账号"}
+          {account?.actorKind === "agent" ? "AI 员工" : isSub ? "组织成员" : "员工"}
         </Badge>
         {account?.role ? (
           <Badge variant="outline" className="max-w-full truncate font-normal">
@@ -583,7 +584,7 @@ function SubjectPanel({
         ) : null}
         {model.parentAccountId ? (
           <div className="flex items-baseline justify-between gap-2">
-            <dt className="shrink-0 text-muted-foreground">父账号</dt>
+            <dt className="shrink-0 text-muted-foreground">所属组织</dt>
             <dd
               className="min-w-0 truncate font-mono text-foreground"
               title={model.parentAccountId}
@@ -595,7 +596,7 @@ function SubjectPanel({
       </dl>
 
       <p className="text-xs leading-snug text-muted-foreground">
-        继承项由父账号决定，不可在此移除；释放、吊销类能力保存后立即生效且不可撤销。
+        继承项由所属组织决定，不可在此移除；释放、吊销类能力保存后立即生效且不可撤销。
       </p>
     </Card>
   );
@@ -619,8 +620,8 @@ function DirectCapabilityCard({
       <CardHeader>
         <CardTitle>直接能力明细</CardTitle>
         <CardDescription>
-          直接授予该账户的能力（含已过期项）；来源与有效期随行展示，回收后立即生效、可重新授予。
-          {inheritedCount > 0 ? `另有 ${inheritedCount} 项继承能力，由父账号决定。` : null}
+          直接授予该员工的能力（含已过期项）。
+          {inheritedCount > 0 ? `另有 ${inheritedCount} 项继承能力，由所属组织决定。` : null}
         </CardDescription>
       </CardHeader>
       <CardContent>

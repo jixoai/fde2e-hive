@@ -1,0 +1,3 @@
+schema: spec-driven
+created: 2026-12-28
+goal: 账户域拆分（accounts 用户端 / hive 管理端）、员工与客户管理、应用发布状态与权限模板

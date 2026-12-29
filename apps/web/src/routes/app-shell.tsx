@@ -1,14 +1,7 @@
-// FDE2E Hive web —— 全站壳层（spec console-ux「统一全局壳层」；design §2.1）
+// FDE2E Hive web —— 全站壳层（按入口分流：hive 管理端 / accounts 用户端）
 //
-// **一套**壳服务所有登录后页面（登录/注册/强改密仍走各自独立品牌壳）。取代此前的
-// 双壳结构（顶栏 AuthedShell + 管理台 AdminLayout）——双壳双入口是 IA 病灶。
-//
-// 结构：侧栏（官方 sidebar-07 分组的可折叠导航）+ 顶栏（抽屉触发 / 作用域切换器 /
-// ⌘K 命令面板 / 通知 / 主题 / 账户菜单）+ 面包屑 + 内容区。窄屏（<768px）侧栏由
-// 官方 Sidebar 内建的 Sheet 呈现，顶栏保留抽屉触发与作用域切换器。
-//
-// 材质：侧栏／顶栏＝solid-glass 最薄的板（`.glass-panel`）；内容卡片＝`bg-card`
-// 自动上材质。内容区标 `data-glass="flat"`＝性能收窄（长列表/卡片不叠加 blur）。
+// 一套壳服务同一入口下所有登录后页面。hive：侧栏分组导航 + 顶栏（抽屉/作用域/⌘K/通知/主题/账户）；
+// accounts：侧栏扁平一级导航，顶栏无作用域切换器，品牌为 FDE2E。
 import type * as React from "react";
 import { useCallback, useState } from "react";
 import { Outlet, useLocation } from "react-router";
@@ -17,7 +10,7 @@ import { AccountMenu } from "@/components/blocks/account-menu";
 import { AppSidebar } from "@/components/blocks/app-sidebar";
 import { CommandPalette } from "@/components/blocks/command-palette";
 import { NotificationMenu } from "@/components/blocks/notification-menu";
-import { ROUTE_META, matchNavItem } from "@/components/blocks/nav-items";
+import { routeMetaFor } from "@/components/blocks/nav-items";
 import { ScopeSwitcher } from "@/components/blocks/scope-switcher";
 import { ShortcutHelp, useShortcutHelpHotkey } from "@/components/blocks/shortcut-help";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -31,20 +24,20 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { useMe } from "@/lib/hooks";
+import { useEntry } from "@/lib/entry-context";
 import { ScopeProvider, isAdminAccount } from "@/lib/scope";
 
 export function AppShell() {
   const me = useMe();
   const { pathname } = useLocation();
+  const entry = useEntry();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
   useShortcutHelpHotkey(openShortcuts);
   const account = me.data?.account;
   const isAdmin = isAdminAccount(account?.role);
-  const navItem = matchNavItem(pathname);
-  const meta = ROUTE_META[pathname] ?? (navItem ? ROUTE_META[navItem.url] : undefined);
-  /* Webmail 是阅读型三栏：内容区不加页面 padding / 面包屑，自己铺满剩余视口高度。
-     `/mail/settings` 是普通设置页，仍走标准内容区。 */
+  const meta = routeMetaFor(pathname, entry);
+  /* Webmail 是阅读型三栏：内容区不加页面 padding / 面包屑，自己铺满剩余视口高度。 */
   const isWebmail = pathname === "/mail" || pathname === "/mail/";
 
   /* 壳层只在已登录时渲染（RequireAuth 已保证 me.data 存在）；保守兜底不落白屏。 */
@@ -53,7 +46,7 @@ export function AppShell() {
   }
 
   return (
-    <ScopeProvider isAdmin={isAdmin}>
+    <ScopeProvider isAdmin={entry === "hive" && isAdmin}>
       {/* 跳到主要内容：必须是 DOM 里**第一个**可聚焦元素（首 Tab 直达 `<main>`）。 */}
       <a
         href="#main"
@@ -69,16 +62,14 @@ export function AppShell() {
           } as React.CSSProperties
         }
       >
-        <AppSidebar account={account} isAdmin={isAdmin} />
-        {/* 跳到主要内容的落点＝`<main>` 本体（tabIndex=-1 使其可被聚焦，读屏从内容区起读）。
-            `min-w-0`：flex 子项默认 min-width:auto，会被宽内容（宽表/长串）撑破容器；
-            归零后宽度约束生效，横向滚动收敛到表格自身的 overflow-x-auto 内。 */}
+        <AppSidebar account={account} isAdmin={entry === "hive" && isAdmin} />
+        {/* 跳到主要内容的落点＝`<main>` 本体（tabIndex=-1 使其可被聚焦，读屏从内容区起读）。 */}
         <SidebarInset id="main" tabIndex={-1} className="min-w-0">
           <header className="glass-panel sticky top-0 z-10 flex h-(--header-height) shrink-0 items-center gap-2">
             <div className="flex w-full items-center gap-1 px-4 lg:gap-2 lg:px-6">
-              <SidebarTrigger className="-ml-1" aria-label="展开或收起侧栏" />
+              <SidebarTrigger className="-ml-1 max-md:size-11 pointer-coarse:size-11" aria-label="展开或收起侧栏" />
               <Separator orientation="vertical" className="mx-2 h-4 data-vertical:self-auto" />
-              <ScopeSwitcher />
+              {entry === "hive" ? <ScopeSwitcher /> : null}
               <div className="ml-auto flex items-center gap-1.5">
                 <CommandPalette account={account} onShowShortcuts={openShortcuts} />
                 <NotificationMenu />
@@ -98,12 +89,14 @@ export function AppShell() {
             >
               <Breadcrumb>
                 <BreadcrumbList>
-                  <BreadcrumbItem className="hidden md:block">
-                    {meta?.group ?? "总览"}
-                  </BreadcrumbItem>
-                  <BreadcrumbSeparator className="hidden md:block" />
+                  {entry === "hive" && meta?.group ? (
+                    <>
+                      <BreadcrumbItem className="hidden md:block">{meta.group}</BreadcrumbItem>
+                      <BreadcrumbSeparator className="hidden md:block" />
+                    </>
+                  ) : null}
                   <BreadcrumbItem>
-                    <BreadcrumbPage>{meta?.title ?? "总览"}</BreadcrumbPage>
+                    <BreadcrumbPage>{meta?.title ?? (entry === "accounts" ? "首页" : "员工列表")}</BreadcrumbPage>
                   </BreadcrumbItem>
                 </BreadcrumbList>
               </Breadcrumb>

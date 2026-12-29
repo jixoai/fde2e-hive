@@ -93,6 +93,10 @@ const (
 	// (AliDNS) failures with fixed user-facing text (never the upstream
 	// Message).
 	CodeAliyunProvider Code = "E_ALIYUN_PROVIDER"
+	// Organization self-service creation is disabled: external customers must
+	// submit an org_creation_request reviewed by an internal admin
+	// (change hive-account-domains delta; reason org_creation_requires_review).
+	CodeOrgCreationRequiresReview Code = "E_ORG_CREATION_REQUIRES_REVIEW"
 )
 
 // AllCodes is the published catalog (order is the order shown in OpenAPI).
@@ -147,6 +151,7 @@ var AllCodes = []Code{
 	CodeSubscriptionExists,
 	CodeTopicForbidden,
 	CodeAliyunProvider,
+	CodeOrgCreationRequiresReview,
 }
 
 // Detail is one machine-readable validation/structure detail.

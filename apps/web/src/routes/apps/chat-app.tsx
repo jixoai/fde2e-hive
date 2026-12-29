@@ -741,7 +741,7 @@ export function ChatApp() {
                   </FieldLabel>
                 </Field>
                 <FieldDescription>
-                  关闭时 public-config 返回 {"{enabled:false}"}，聊天页提示先登录 Hive 账号或在设置中填写本地 Key。
+                  关闭时 public-config 返回 {"{enabled:false}"}，聊天页提示先登录 FDE2E 账号或在设置中填写本地 Key。
                 </FieldDescription>
               </div>
 

@@ -58,7 +58,7 @@ export function useTokenApiMemberDetail(id: string | null) {
   });
 }
 
-/** 名下子账号候选（启用成员对话框快捷填入；仅对话框打开时读取，失败由调用方静默降级）。 */
+/** 名下组织成员候选（启用成员对话框快捷填入；仅对话框打开时读取，失败由调用方静默降级）。 */
 export function useSubAccountsQuery(enabled: boolean) {
   return useQuery({
     queryKey: ["accounts", "sub", "token-api-member-picker"],

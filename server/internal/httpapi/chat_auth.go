@@ -38,10 +38,6 @@ const (
 
 // chatSessionAccount mirrors session.Account from a chat_sessions row.
 func chatSessionAccount(row sqlcgen.GetChatSessionByTokenHashRow) session.Account {
-	parent := ""
-	if value, ok := row.ParentAccountID.(string); ok {
-		parent = value
-	}
 	var expires *time.Time
 	if row.InitialPasswordExpiresAt.Valid {
 		t := row.InitialPasswordExpiresAt.Time
@@ -51,8 +47,8 @@ func chatSessionAccount(row sqlcgen.GetChatSessionByTokenHashRow) session.Accoun
 		ID:                       row.AccountID,
 		Username:                 row.Username,
 		DisplayName:              row.DisplayName,
-		Kind:                     row.Kind,
-		ParentAccountID:          parent,
+		Realm:                    row.Realm,
+		ActorKind:                row.ActorKind,
 		Role:                     row.Role,
 		Status:                   row.Status,
 		MustChangePassword:       row.MustChangePassword,
@@ -125,7 +121,7 @@ func (a *api) chatRequireSession(ctx context.Context) (session.Snapshot, *apierr
 	snap, ok := SessionFromContext(ctx)
 	if !ok {
 		return session.Snapshot{}, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated,
-			"请先登录 Hive 账号").WithAction("请使用 Hive 用户名和密码登录")
+			"请先登录 FDE2E 账号").WithAction("请通过 accounts.fde2e.com 登录授权 Chat")
 	}
 	if snap.Account.Status == "banned" {
 		return session.Snapshot{}, apierr.New(http.StatusUnauthorized, apierr.CodeAccountBanned,
@@ -133,8 +129,13 @@ func (a *api) chatRequireSession(ctx context.Context) (session.Snapshot, *apierr
 	}
 	if snap.Account.MustChangePassword {
 		return session.Snapshot{}, apierr.New(http.StatusForbidden, apierr.CodePasswordChangeRequired,
-			"首次登录须先在 Hive 控制台修改初始密码，之后才能在 chat 使用").
-			WithAction("请先登录 hive.fde2e.com 修改初始密码")
+			"首次登录须先在 FDE2E 账号中心修改初始密码，之后才能在 chat 使用").
+			WithAction("请先登录 accounts.fde2e.com 修改初始密码")
+	}
+	if snap.Account.Realm != "internal" {
+		if gateErr := a.chatExternalAppGate(ctx, snap.AccountID, snap.Account.Username, snap.Account.Realm); gateErr != nil {
+			return session.Snapshot{}, gateErr
+		}
 	}
 	return snap, nil
 }

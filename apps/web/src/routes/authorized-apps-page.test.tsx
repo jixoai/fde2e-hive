@@ -53,7 +53,6 @@ describe("AuthorizedAppsPage", () => {
 
     expect((await screen.findAllByText("Echo Web")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("echo-web").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("身份").length).toBeGreaterThan(0);
   });
 
   it("撤销授权：二次确认 → DELETE /api/oauth/consents/:clientId", async () => {
@@ -64,12 +63,12 @@ describe("AuthorizedAppsPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    const revokeButtons = await screen.findAllByRole("button", { name: "撤销授权" });
+    const revokeButtons = await screen.findAllByRole("button", { name: "移除关联" });
     fireEvent.click(revokeButtons[0]);
 
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText(/Echo Web/)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "撤销授权" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "移除关联" }));
 
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([input]) =>
@@ -80,13 +79,19 @@ describe("AuthorizedAppsPage", () => {
     });
   });
 
-  it("空态：没有授权记录时解释授权来源", async () => {
+  it("空态：没有授权记录时解释授权来源，并给返回首页/刷新操作", async () => {
     fetchMock.mockResolvedValue(json({ items: [] }));
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    expect(await screen.findByText("还没有授权过应用")).toBeInTheDocument();
-    expect(screen.getByText(/使用 Hive 登录/)).toBeInTheDocument();
+    expect(await screen.findByText("还没有关联的应用")).toBeInTheDocument();
+    expect(screen.getByText(/使用 FDE2E 账号登录过的应用会出现在这里/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "返回首页" })).toBeInTheDocument();
+    const refresh = screen.getByRole("button", { name: "刷新" });
+    expect(refresh.className).toContain("max-md:h-11");
+    const before = fetchMock.mock.calls.length;
+    fireEvent.click(refresh);
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
   });
 
   it("错误态：加载失败可重试", async () => {
@@ -94,7 +99,7 @@ describe("AuthorizedAppsPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    expect(await screen.findByText("授权列表暂时不可用")).toBeInTheDocument();
+    expect(await screen.findByText("应用列表暂时不可用")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
   });
 });

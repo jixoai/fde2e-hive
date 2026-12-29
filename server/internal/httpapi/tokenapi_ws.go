@@ -705,11 +705,11 @@ func writeWSFatal(conn *websocket.Conn, code, message string, closeCode websocke
 // guest rows match: member rows keep an internal random code hash that is
 // never revealed and must connect through memberToken.
 func (a *api) tokenAPILookupCodeForWS(ctx context.Context, code string) (id, accountID, name string, wsErr *tokenAPIWSError) {
-	var status, accountStatus string
+	var status, accountStatus, accountRealm, accountUsername string
 	err := a.pool.QueryRow(ctx, `
-SELECT c.id::text, c.account_id::text, c.name, c.status, a.status
+SELECT c.id::text, c.account_id::text, c.name, c.status, a.status, a.realm, a.username
 FROM token_api_codes c JOIN accounts a ON a.id = c.account_id
-WHERE c.code_hash = $1::text AND c.kind = 'guest'`, tokenAPICodeHash(code)).Scan(&id, &accountID, &name, &status, &accountStatus)
+WHERE c.code_hash = $1::text AND c.kind = 'guest'`, tokenAPICodeHash(code)).Scan(&id, &accountID, &name, &status, &accountStatus, &accountRealm, &accountUsername)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", "", &tokenAPIWSError{Code: "invalid_code", Message: "授权码无效：请检查是否输入完整或联系管理员"}
 	}
@@ -722,6 +722,12 @@ WHERE c.code_hash = $1::text AND c.kind = 'guest'`, tokenAPICodeHash(code)).Scan
 	}
 	if status == "revoked" {
 		return "", "", "", &tokenAPIWSError{Code: "code_revoked", Message: "授权码已注销：请联系管理员恢复或更换授权码"}
+	}
+	if denial, gateErr := a.tokenAPIAppGateForExternal(ctx, accountID, accountRealm, accountUsername, "guest-ws"); gateErr != nil {
+		a.logger.Error("token-api: ws app gate failed", "error", gateErr)
+		return "", "", "", &tokenAPIWSError{Code: "internal", Message: "服务端校验应用状态失败"}
+	} else if denial != nil {
+		return "", "", "", denial.wsError()
 	}
 	return id, accountID, name, nil
 }
@@ -736,13 +742,13 @@ func (a *api) tokenAPIBindDevice(ctx context.Context, codeID, deviceID, deviceSe
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var status, accountStatus string
+	var status, accountStatus, accountRealm, accountUsername, accountID string
 	var maxDevices int
 	if err := tx.QueryRow(ctx, `
-SELECT c.status, c.max_devices, a.status
+SELECT c.status, c.max_devices, a.status, a.id::text, a.realm, a.username
 FROM token_api_codes c JOIN accounts a ON a.id = c.account_id
 WHERE c.id = $1::text::uuid FOR UPDATE OF c`,
-		codeID).Scan(&status, &maxDevices, &accountStatus); err != nil {
+		codeID).Scan(&status, &maxDevices, &accountStatus, &accountID, &accountRealm, &accountUsername); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return &tokenAPIWSError{Code: "invalid_code", Message: "授权码无效"}
 		}
@@ -754,6 +760,12 @@ WHERE c.id = $1::text::uuid FOR UPDATE OF c`,
 	}
 	if status == "revoked" {
 		return &tokenAPIWSError{Code: "code_revoked", Message: "授权码已注销：请联系管理员恢复或更换授权码"}
+	}
+	if denial, gateErr := a.tokenAPIAppGateForExternal(ctx, accountID, accountRealm, accountUsername, "guest-ws-bind"); gateErr != nil {
+		a.logger.Error("token-api: ws bind app gate failed", "error", gateErr)
+		return &tokenAPIWSError{Code: "internal", Message: "服务端校验应用状态失败"}
+	} else if denial != nil {
+		return denial.wsError()
 	}
 	digest := hashSecret(deviceSecret)
 	var stored string
@@ -818,12 +830,34 @@ func (a *api) tokenAPIWSBindMemberSession(ctx context.Context, memberToken, devi
 
 	var tokenID, tokenDeviceID string
 	var expiresAt, tokenCreatedAt time.Time
-	var kind, codeStatus, ownerStatus, memberStatus string
+	var kind, codeStatus, ownerStatus, memberStatus, memberRealm, memberActorKind, memberUsername string
+	var memberInOwnerOrg bool
 	var mustChangePassword bool
 	var credentialExpiresAt, credentialUpdatedAt pgtype.Timestamptz
 	err = tx.QueryRow(ctx, `
 SELECT t.id::text, t.device_id, t.expires_at, t.created_at, c.id::text, c.kind, c.status, c.account_id::text,
        c.member_account_id::text, a.status, m.status, m.must_change_password,
+       m.realm, m.actor_kind, m.username,
+       EXISTS (
+         SELECT 1 FROM org_members om
+         JOIN orgs o ON o.id = om.org_id
+         WHERE om.account_id = c.member_account_id
+           AND om.status = 'active'
+           AND o.status = 'active'
+           AND (om.expires_at IS NULL OR om.expires_at > now())
+           AND (
+             o.owner_account_id = c.account_id
+             OR EXISTS (
+               SELECT 1 FROM org_members actor
+               WHERE actor.org_id = o.id
+                 AND actor.account_id = c.account_id
+                 AND actor.status = 'active'
+                 AND (actor.expires_at IS NULL OR actor.expires_at > now())
+                 AND actor.role IN ('owner', 'admin')
+             )
+             OR EXISTS (SELECT 1 FROM accounts ea WHERE ea.id = c.account_id AND ea.realm = 'internal' AND ea.role = 'admin')
+           )
+       ) AS member_in_owner_org,
        cred.expires_at, cred.updated_at
 FROM token_api_member_tokens t
 JOIN token_api_codes c ON c.id = t.access_id
@@ -833,8 +867,15 @@ LEFT JOIN credentials cred ON cred.account_id = m.id AND cred.provider = 'passwo
 WHERE t.token_hash = $1::text FOR UPDATE OF t`, tokenAPIMemberTokenHash(memberToken)).Scan(
 		&tokenID, &tokenDeviceID, &expiresAt, &tokenCreatedAt, &codeID, &kind, &codeStatus, &accountID,
 		&memberAccountID, &ownerStatus, &memberStatus, &mustChangePassword,
+		&memberRealm, &memberActorKind, &memberUsername, &memberInOwnerOrg,
 		&credentialExpiresAt, &credentialUpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
+		// Stop-service deletes external member device tokens in the same
+		// transaction; prefer the readable stop error over invalid_member_token
+		// so a stopped TokenAPI always reports app_stopped on reconnect.
+		if app, appErr := a.queries.GetApplicationByKey(ctx, "tokenapi"); appErr == nil && app.Status == "public_off" {
+			return "", "", "", &tokenAPIWSError{Code: "app_stopped", Message: "TokenAPI 已停止服务"}
+		}
 		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "成员令牌无效：请重新使用账号密码登录"}
 	}
 	if err != nil {
@@ -850,6 +891,16 @@ WHERE t.token_hash = $1::text FOR UPDATE OF t`, tokenAPIMemberTokenHash(memberTo
 	if codeStatus != "active" {
 		return "", "", "", &tokenAPIWSError{Code: "member_revoked", Message: "成员 Token API 访问不可用：请联系管理员"}
 	}
+	if denial, gateErr := a.tokenAPIAppGateForExternal(ctx, memberAccountID, memberRealm, memberUsername, "member-ws"); gateErr != nil {
+		a.logger.Error("token-api: member ws app gate failed", "error", gateErr)
+		return "", "", "", &tokenAPIWSError{Code: "internal", Message: "服务端校验应用状态失败"}
+	} else if denial != nil {
+		return "", "", "", denial.wsError()
+	}
+	if memberRealm != "external" || memberActorKind != "human" || !memberInOwnerOrg {
+		a.auditTokenAPIMemberGate(ctx, memberAccountID, memberUsername, codeID, "org_membership_invalid")
+		return "", "", "", &tokenAPIWSError{Code: "org_membership_invalid", Message: "成员账号已不再属于该组织或组织已停用：请联系管理员"}
+	}
 	if !expiresAt.After(time.Now()) {
 		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "成员令牌已过期：请重新使用账号密码登录"}
 	}
@@ -857,7 +908,7 @@ WHERE t.token_hash = $1::text FOR UPDATE OF t`, tokenAPIMemberTokenHash(memberTo
 		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "初始密码已过期：请重新使用账号密码登录"}
 	}
 	if mustChangePassword {
-		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "首次登录须先在 Hive 网页修改初始密码"}
+		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "首次登录须先在 accounts.fde2e.com 修改初始密码"}
 	}
 	if credentialUpdatedAt.Valid && tokenCreatedAt.Before(credentialUpdatedAt.Time) {
 		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "成员登录已失效（密码已变更）：请重新登录"}

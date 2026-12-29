@@ -54,7 +54,7 @@ func TestLoginLoopbackFlow(t *testing.T) {
 			hiveError(w, http.StatusUnauthorized, "E_UNAUTHENTICATED", "请先登录", "", "")
 			return
 		}
-		writeJSON(w, http.StatusOK, meJSON("alice", "admin", "personal"))
+		writeJSON(w, http.StatusOK, meJSON("alice", "admin", "internal"))
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
@@ -142,7 +142,7 @@ func TestLoginStateMismatch(t *testing.T) {
 		writeJSON(w, http.StatusOK, `{"token":"unexpected","tokenId":"x"}`)
 	})
 	mux.HandleFunc("/api/auth/me", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, meJSON("alice", "admin", "personal"))
+		writeJSON(w, http.StatusOK, meJSON("alice", "admin", "internal"))
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
@@ -231,7 +231,7 @@ func TestLoginBrowserOpenFailureStillWaits(t *testing.T) {
 		writeJSON(w, http.StatusOK, `{"token":"`+testIssuedCredential+`","tokenId":"tok-1","name":"cli","scopes":["account:read"],"expiresAt":"2030-01-01T00:00:00Z"}`)
 	})
 	mux.HandleFunc("/api/auth/me", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, meJSON("alice", "admin", "personal"))
+		writeJSON(w, http.StatusOK, meJSON("alice", "admin", "internal"))
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
@@ -270,7 +270,7 @@ func TestLoginTokenStdin(t *testing.T) {
 			if got := r.Header.Get("Authorization"); got != "Bearer "+manualCredential {
 				t.Errorf("Authorization = %q", got)
 			}
-			writeJSON(w, http.StatusOK, meJSON("alice", "admin", "personal"))
+			writeJSON(w, http.StatusOK, meJSON("alice", "admin", "internal"))
 			return
 		}
 		t.Errorf("unexpected path %s", r.URL.Path)
@@ -318,7 +318,7 @@ func TestWhoamiJSON(t *testing.T) {
 		if got := r.Header.Get("Authorization"); got != "Bearer "+stored {
 			t.Errorf("Authorization = %q", got)
 		}
-		writeJSON(w, http.StatusOK, meJSON("alice", "admin", "personal"))
+		writeJSON(w, http.StatusOK, meJSON("alice", "admin", "internal"))
 	}))
 	defer server.Close()
 
@@ -359,7 +359,7 @@ func TestWhoamiJSON(t *testing.T) {
 
 func TestWhoamiTable(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, meJSON("alice", "admin", "personal"))
+		writeJSON(w, http.StatusOK, meJSON("alice", "admin", "internal"))
 	}))
 	defer server.Close()
 	app := testApp(t, server)

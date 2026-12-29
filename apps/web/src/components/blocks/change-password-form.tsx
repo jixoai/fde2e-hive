@@ -13,10 +13,9 @@ import { z } from "zod";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Field,
-  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -87,7 +86,7 @@ export function ChangePasswordForm({
         <Card>
           <CardHeader className="text-center">
             <CardTitle className="text-xl">密码已更新</CardTitle>
-            <CardDescription>其他设备上的会话已全部退出登录</CardDescription>
+
           </CardHeader>
           <CardContent>
             <FieldGroup>
@@ -99,7 +98,7 @@ export function ChangePasswordForm({
                   }}
                 >
                   <CircleCheckIcon data-icon="inline-start" />
-                  进入账户中心
+                  进入我的账号
                 </Button>
               </Field>
             </FieldGroup>
@@ -116,23 +115,10 @@ export function ChangePasswordForm({
           <CardTitle className="text-xl">
             {forced ? "首次登录：请修改初始密码" : "修改密码"}
           </CardTitle>
-          <CardDescription>
-            {forced
-              ? "修改初始密码后才能使用其他功能"
-              : "修改后其他设备上的会话将全部失效"}
-          </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={onSubmit} noValidate>
             <FieldGroup>
-              {forced && (
-                <Alert>
-                  <AlertTitle>需要先完成此步骤</AlertTitle>
-                  <AlertDescription>
-                    当前为管理员发放的初始密码，请在有效期内设置你的新密码。
-                  </AlertDescription>
-                </Alert>
-              )}
               {serverError && (
                 <Alert variant="destructive">
                   <AlertTitle>修改失败</AlertTitle>
@@ -165,7 +151,6 @@ export function ChangePasswordForm({
                   aria-invalid={form.formState.errors.newPassword ? true : undefined}
                   {...form.register("newPassword")}
                 />
-                <FieldDescription>10-128 位，无需特殊符号</FieldDescription>
                 <FieldError
                   errors={
                     form.formState.errors.newPassword ? [form.formState.errors.newPassword] : undefined
@@ -191,7 +176,11 @@ export function ChangePasswordForm({
                 />
               </Field>
               <Field>
-                <Button type="submit" disabled={changePassword.isPending}>
+                <Button
+                  type="submit"
+                  className="max-md:h-11 pointer-coarse:h-11"
+                  disabled={changePassword.isPending}
+                >
                   {changePassword.isPending && <Spinner data-icon="inline-start" />}
                   {forced ? "设置新密码并继续" : "确认修改"}
                 </Button>

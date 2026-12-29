@@ -1116,19 +1116,30 @@ func seedWebmailMailbox(t *testing.T, pool *pgxpool.Pool, accountID, address, st
 	return id
 }
 
-// seedAgentMailbox inserts an owner_type=agent mailbox (no Hive account).
+// seedAgentMailbox inserts an account mailbox owned by a standard AI employee
+// account (replaces the removed owner_type=agent mailbox shape).
 func seedAgentMailbox(t *testing.T, pool *pgxpool.Pool, address, ownerRef, status string) string {
 	t.Helper()
 	local, domain, ok := strings.Cut(address, "@")
 	if !ok {
 		t.Fatalf("seed mailbox address %q is not local@domain", address)
 	}
+	var accountID string
+	if err := pool.QueryRow(t.Context(), `
+		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, must_change_password, created_via)
+		VALUES ($1, $1, 'internal', 'agent', 'user', 'active', false, 'internal')
+		RETURNING id::text`, "agent"+randomSuffix(t)).Scan(&accountID); err != nil {
+		t.Fatalf("insert agent account: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(t.Context(), `DELETE FROM accounts WHERE id = $1::uuid`, accountID)
+	})
 	var id string
 	err := pool.QueryRow(t.Context(), `
 		INSERT INTO mailboxes
-		  (address, local_part, domain, owner_type, owner_ref, display_name, status, quota_bytes, provider_account_id)
-		VALUES ($1,$2,$3,'agent',$4,$5,$6,536870912,'engine-2')
-		RETURNING id::text`, address, local, domain, ownerRef, "Agent "+local, status).Scan(&id)
+		  (address, local_part, domain, owner_type, owner_account_id, display_name, status, quota_bytes, provider_account_id)
+		VALUES ($1,$2,$3,'account',$4::uuid,$5,$6,536870912,'engine-2')
+		RETURNING id::text`, address, local, domain, accountID, "Agent "+local, status).Scan(&id)
 	if err != nil {
 		t.Fatalf("insert agent mailbox: %v", err)
 	}

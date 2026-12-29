@@ -70,12 +70,58 @@ func wsReadCloseStatus(t *testing.T, conn *websocket.Conn) websocket.StatusCode 
 	}
 }
 
-// seedMemberAccount creates a sub account under parentID.
+// seedOrgForMember creates an active organization owned by ownerID with
+// memberID as an active external human member (replaces the legacy
+// parent_id sub-account fixture).
+func seedOrgForMember(t *testing.T, pool *pgxpool.Pool, ownerID, memberID string) string {
+	t.Helper()
+	var orgID string
+	tx, err := pool.Begin(context.Background())
+	if err != nil {
+		t.Fatalf("begin org tx: %v", err)
+	}
+	if err := tx.QueryRow(context.Background(),
+		`INSERT INTO orgs (name, owner_account_id) VALUES ($1, $2::uuid) RETURNING id::text`,
+		"Org "+randomSuffix(t), ownerID).Scan(&orgID); err != nil {
+		_ = tx.Rollback(context.Background())
+		t.Fatalf("insert org: %v", err)
+	}
+	if _, err := tx.Exec(context.Background(),
+		`INSERT INTO org_members (org_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'owner'), ($1::uuid, $3::uuid, 'member')`,
+		orgID, ownerID, memberID); err != nil {
+		_ = tx.Rollback(context.Background())
+		t.Fatalf("insert org members: %v", err)
+	}
+	if err := tx.Commit(context.Background()); err != nil {
+		t.Fatalf("commit org: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE id = $1::text::uuid`, orgID)
+	})
+	return orgID
+}
+
+// seedMemberAccount creates an external organization member account owned by
+// parentID's organization (replaces the legacy kind=sub fixture).
 func seedMemberAccount(t *testing.T, pool *pgxpool.Pool, username, password, parentID string) string {
 	t.Helper()
-	return seedAccountWithDefaults(t, pool, accountSeed{
-		Username: username, Password: password, Kind: "sub", ParentID: parentID,
+	id := seedAccountWithDefaults(t, pool, accountSeed{
+		Username: username, Password: password, Realm: "external",
 	})
+	// The owner must be an external account to own an organization; convert the
+	// seeded owner lazily when the first member is added.
+	var realm string
+	if err := pool.QueryRow(context.Background(), `SELECT realm FROM accounts WHERE id = $1::uuid`, parentID).Scan(&realm); err != nil {
+		t.Fatalf("load owner realm: %v", err)
+	}
+	if realm != "external" {
+		if _, err := pool.Exec(context.Background(),
+			`UPDATE accounts SET realm = 'external' WHERE id = $1::uuid AND role <> 'admin' AND NOT EXISTS (SELECT 1 FROM mailboxes WHERE owner_account_id = $1::uuid AND status <> 'deleted')`, parentID); err != nil {
+			t.Fatalf("convert owner to external: %v", err)
+		}
+	}
+	seedOrgForMember(t, pool, parentID, id)
+	return id
 }
 
 // ---------------------------------------------------------------------------
@@ -235,7 +281,7 @@ func TestTokenAPIMembersAdminListAndIsolation(t *testing.T) {
 	loginOK(t, env, ownerUser, ownerPass)
 	subUser := "mb" + suffix
 	subPass := "token api member sub pass 123"
-	subID := seedAccountWithDefaults(t, pool, accountSeed{Username: subUser, Password: subPass, Kind: "sub", ParentID: ownerID})
+	subID := seedMemberAccount(t, pool, subUser, subPass, ownerID)
 	created := tokenAPIMemberCreate(t, env, `{"username":"`+subUser+`","name":"Member B","maxDevices":2}`)
 	if created.status != http.StatusCreated {
 		t.Fatalf("create member status = %d body %s", created.status, created.body)
@@ -435,7 +481,10 @@ SELECT token_hash FROM token_api_member_tokens WHERE access_id = $1::uuid AND de
 	// mustChangePassword rejects with E_PASSWORD_CHANGE_REQUIRED.
 	firstUser := "mp" + suffix
 	firstPass := "token api first login 123"
-	seedAccountWithDefaults(t, pool, accountSeed{Username: firstUser, Password: firstPass, Kind: "sub", ParentID: ownerID, MustChangePassword: true})
+	seedMemberAccount(t, pool, firstUser, firstPass, ownerID)
+	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET must_change_password = true WHERE id = (SELECT id FROM accounts WHERE username = $1)`, firstUser); err != nil {
+		t.Fatalf("flag must change: %v", err)
+	}
 	if res := tokenAPIMemberCreate(t, env, `{"username":"`+firstUser+`"}`); res.status != http.StatusCreated {
 		t.Fatalf("create must-change member status = %d body %s", res.status, res.body)
 	}
@@ -443,15 +492,18 @@ SELECT token_hash FROM token_api_member_tokens WHERE access_id = $1::uuid AND de
 	if must.status != http.StatusForbidden || decode(t, must.body)["code"] != "E_PASSWORD_CHANGE_REQUIRED" {
 		t.Fatalf("mustChangePassword status = %d body %s, want 403 E_PASSWORD_CHANGE_REQUIRED", must.status, must.body)
 	}
-	if !strings.Contains(string(must.body), "首次登录须先在 Hive 网页修改初始密码") {
-		t.Fatalf("mustChangePassword message = %s", must.body)
+	if !strings.Contains(string(must.body), "accounts.fde2e.com") || strings.Contains(string(must.body), "Hive 网页") {
+		t.Fatalf("mustChangePassword message = %s, want accounts.fde2e.com without hardcoded Hive wording", must.body)
 	}
 
 	// Expired initial password is rejected with E_INITIAL_PASSWORD_EXPIRED.
 	expiredUser := "mq" + suffix
 	expiredPass := "token api expired login 123"
 	past := time.Now().Add(-time.Hour)
-	seedAccountWithDefaults(t, pool, accountSeed{Username: expiredUser, Password: expiredPass, Kind: "sub", ParentID: ownerID, CredentialExpiresAt: &past})
+	seedMemberAccount(t, pool, expiredUser, expiredPass, ownerID)
+	if _, err := pool.Exec(context.Background(), `UPDATE credentials SET expires_at = $2 WHERE account_id = (SELECT id FROM accounts WHERE username = $1)`, expiredUser, past); err != nil {
+		t.Fatalf("expire credential: %v", err)
+	}
 	if res := tokenAPIMemberCreate(t, env, `{"username":"`+expiredUser+`"}`); res.status != http.StatusCreated {
 		t.Fatalf("create expired member status = %d body %s", res.status, res.body)
 	}
@@ -518,8 +570,8 @@ func TestTokenAPIMembersScopes(t *testing.T) {
 	otherUser := "mx" + suffix
 	otherID := seedAccountWithDefaults(t, pool, accountSeed{Username: otherUser, Password: "token api member scope other 123"})
 	_ = otherID
-	if res := doBearer(t, env, http.MethodPost, "/api/token-api/members", `{"username":"`+ownerUser+`"}`, writeToken); res.status != http.StatusForbidden {
-		t.Fatalf("PAT create self (personal, non-sub) status = %d body %s, want 403", res.status, res.body)
+	if res := doBearer(t, env, http.MethodPost, "/api/token-api/members", `{"username":"`+ownerUser+`"}`, writeToken); res.status != http.StatusCreated {
+		t.Fatalf("PAT create self (org owner) status = %d body %s, want 201", res.status, res.body)
 	}
 	// Member login is public and does not need any scope.
 	sub := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "member-scope-dev-0001", "member-scope-sec-0001"))
@@ -839,14 +891,18 @@ func TestTokenAPIMemberCredentialRotationInvalidatesTokens(t *testing.T) {
 
 	// Member logs into Hive web on the same server instance (one hub per API
 	// process in production) and changes its password.
-	loginOK(t, env, subUser, subOld)
+	if res := env.loginAs(t, subUser, subOld, "user"); res.status != http.StatusOK {
+		t.Fatalf("member login status = %d body %s", res.status, res.body)
+	}
 	chg := env.do(t, http.MethodPost, "/api/auth/password",
 		`{"oldPassword":"`+subOld+`","newPassword":"`+subNew+`"}`, nil)
 	if chg.status != http.StatusOK {
 		t.Fatalf("member change password status = %d body %s", chg.status, chg.body)
 	}
 	// Restore the owner session for the remaining admin operations below.
-	loginOK(t, env, ownerUser, ownerPass)
+	if res := env.loginAs(t, ownerUser, ownerPass, "user"); res.status != http.StatusOK {
+		t.Fatalf("owner login status = %d body %s", res.status, res.body)
+	}
 	// Live WebSocket receives invalid_member_token and closes.
 	rotMsg := wsReadType(t, conn, "error")
 	if rotMsg["error"].(map[string]any)["code"] != "invalid_member_token" {
@@ -918,58 +974,36 @@ func TestTokenAPIMemberCredentialRotationInvalidatesTokens(t *testing.T) {
 		t.Fatalf("stale token after admin reset error = %v", stale2)
 	}
 
-	// --- path 3: email password reset ---
+	// --- path 3: external member has no email identity (external realm is
+	// barred from account_emails/mailboxes), so email reset is unreachable. ---
 	mailer := &fakeSystemMailer{}
 	mailEnv := newTestEnv(t, pool, func(c *httpapi.Config) {
 		c.AuthSecret = testAuthSecret
 		c.SystemMailer = mailer
 	})
-	loginOK(t, mailEnv, ownerUser, ownerPass)
+	if res := mailEnv.loginAs(t, ownerUser, ownerPass, "user"); res.status != http.StatusOK {
+		t.Fatalf("owner login status = %d body %s", res.status, res.body)
+	}
 	sub3User := "mre" + suffix
 	sub3Old := "member rotate email 123"
-	sub3New := "member rotate email new 456"
 	sub3ID := seedMemberAccount(t, pool, sub3User, sub3Old, ownerID)
-	email := sub3User + "@fde2e.com"
-	seedAccountEmail(t, pool, sub3ID, email, "mailbox", true)
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO account_emails (account_id, address, source, is_primary)
+		VALUES ($1::uuid, $2, 'mailbox', true)`, sub3ID, sub3User+"@fde2e.com"); err == nil {
+		t.Fatalf("seeding an active account_emails row on an external member succeeded, want constraint rejection")
+	}
 	if res := tokenAPIMemberCreate(t, mailEnv, `{"username":"`+sub3User+`"}`); res.status != http.StatusCreated {
-		t.Fatalf("create email-reset member status = %d body %s", res.status, res.body)
+		t.Fatalf("create member status = %d body %s", res.status, res.body)
 	}
-	login3 := tokenAPIMemberLogin(t, mailEnv, tokenAPIMemberLoginBody(t, sub3User, sub3Old, "rot-dev-email-0001", "rot-sec-email-0001"))
-	if login3.status != http.StatusOK {
-		t.Fatalf("member3 login status = %d body %s", login3.status, login3.body)
-	}
-	token3 := stringField(t, decode(t, login3.body), "token")
-	conn3 := wsDial(t, mailEnv)
-	wsMemberHello(t, conn3, token3, "rot-dev-email-0001", "rot-sec-email-0001", "Rot Email", "macOS")
-	_ = wsReadType(t, conn3, "welcome")
-	start := mailEnv.do(t, http.MethodPost, "/api/auth/password/email/start", `{"email":"`+email+`"}`, nil)
+	start := mailEnv.do(t, http.MethodPost, "/api/auth/password/email/start",
+		`{"email":"`+sub3User+`@fde2e.com"}`, nil)
 	if start.status != http.StatusAccepted {
-		t.Fatalf("email reset start status = %d body %s", start.status, start.body)
+		t.Fatalf("email reset start for external member status = %d body %s, want 202 (anti-enumeration)", start.status, start.body)
 	}
-	code := mailer.lastCode(t)
-	verify := mailEnv.do(t, http.MethodPost, "/api/auth/password/email/verify",
-		`{"email":"`+email+`","code":"`+code+`","newPassword":"`+sub3New+`"}`, nil)
-	if verify.status != http.StatusOK {
-		t.Fatalf("email reset verify status = %d body %s", verify.status, verify.body)
+	if mailer.count() != 0 {
+		t.Fatalf("email reset delivered %d messages for external member, want 0", mailer.count())
 	}
-	rotMsg3 := wsReadType(t, conn3, "error")
-	if rotMsg3["error"].(map[string]any)["code"] != "invalid_member_token" {
-		t.Fatalf("email reset ws error = %v, want invalid_member_token", rotMsg3)
-	}
-	_ = wsReadCloseStatus(t, conn3)
-	if n := countRows(t, pool, `SELECT count(*) FROM token_api_member_tokens WHERE member_account_id = $1::uuid`, sub3ID); n != 0 {
-		t.Fatalf("member3 token rows after email reset = %d, want 0", n)
-	}
-	conn3Stale := wsDial(t, mailEnv)
-	wsMemberHello(t, conn3Stale, token3, "rot-dev-email-0001", "rot-sec-email-0001", "Rot Email", "macOS")
-	stale3 := wsReadType(t, conn3Stale, "error")
-	if stale3["error"].(map[string]any)["code"] != "invalid_member_token" {
-		t.Fatalf("stale token after email reset error = %v", stale3)
-	}
-	login3New := tokenAPIMemberLogin(t, mailEnv, tokenAPIMemberLoginBody(t, sub3User, sub3New, "rot-dev-email-0001", "rot-sec-email-0001"))
-	if login3New.status != http.StatusOK {
-		t.Fatalf("member3 re-login after email reset status = %d body %s", login3New.status, login3New.body)
-	}
+
 }
 
 // The WS bind re-checks account-level gates even when the hm_ token row itself
@@ -1044,4 +1078,291 @@ func TestTokenAPIMemberWSBindRechecksCredentialGates(t *testing.T) {
 	connOK := wsDial(t, env)
 	wsMemberHello(t, connOK, token, "gate-dev-0001", "gate-sec-0001", "Gate", "macOS")
 	_ = wsReadType(t, connOK, "welcome")
+}
+
+// ---------------------------------------------------------------------------
+// A-axis P0-1/P1-7 regressions: TokenAPI status gate matrix and org membership
+// ---------------------------------------------------------------------------
+
+func appStatusForTest(t *testing.T, pool *pgxpool.Pool, key string) string {
+	t.Helper()
+	var status string
+	if err := pool.QueryRow(context.Background(), `SELECT status FROM applications WHERE key = $1`, key).Scan(&status); err != nil {
+		t.Fatalf("load app status %s: %v", key, err)
+	}
+	return status
+}
+
+func restoreAppStatusForTest(t *testing.T, pool *pgxpool.Pool, key, status string) {
+	t.Helper()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `UPDATE applications SET status = $2, updated_at = now() WHERE key = $1`, key, status)
+	})
+}
+
+func TestTokenAPIAppStateGateMatrix(t *testing.T) {
+	pool := requireDatabase(t)
+	env := tokenAPIEnv(t, pool, nil)
+	adminEnv, adminID := adminLoginEnv(t, pool, randomSuffix(t))
+	_ = adminID
+	suffix := randomSuffix(t)
+	origStatus := appStatusForTest(t, pool, "tokenapi")
+	restoreAppStatusForTest(t, pool, "tokenapi", origStatus)
+
+	ownerUser := "sg" + suffix
+	ownerPass := "token api state gate owner 123"
+	ownerID := seedAccountWithDefaults(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	loginOK(t, env, ownerUser, ownerPass)
+	subUser := "sgm" + suffix
+	subPass := "token api state gate member 123"
+	subID := seedMemberAccount(t, pool, subUser, subPass, ownerID)
+	if res := tokenAPIMemberCreate(t, env, `{"username":"`+subUser+`"}`); res.status != http.StatusCreated {
+		t.Fatalf("create member status = %d body %s", res.status, res.body)
+	}
+	// Guest authorization code created while public_on: the public_off stop must
+	// also reject the guest WS handshake (not only member login).
+	_, guestPlain := tokenAPICreateCode(t, env, "state gate guest", 3)
+	// Member login before stop yields a device token used for the stopped member WS.
+	preLogin := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "sg-dev-0001", "sg-sec-0001"))
+	if preLogin.status != http.StatusOK {
+		t.Fatalf("pre-stop member login status = %d body %s", preLogin.status, preLogin.body)
+	}
+	memberToken := stringField(t, decode(t, preLogin.body), "token")
+
+	// public_off: external member login and both WS handshakes are refused with
+	// readable stop errors and failed audit facts.
+	assertStatus(t, adminEnv.do(t, http.MethodPatch, "/api/admin/apps/tokenapi", mustJSON(t, map[string]any{"state": "public_off"}), nil), http.StatusOK)
+	stopped := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "sg-dev-0001", "sg-sec-0001"))
+	if stopped.status != http.StatusForbidden || !strings.Contains(string(stopped.body), "已停止服务") {
+		t.Fatalf("public_off member login status = %d body %s, want 403 stop-service", stopped.status, stopped.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE account_id = $1::uuid AND event_type = 'app.access.denied' AND result = 'failed' AND meta->>'reason' = 'app_status_public_off' AND meta->>'scene' = 'member-login'`, subID); n == 0 {
+		t.Error("public_off member login wrote no app.access.denied failed audit")
+	}
+	connGuestStopped := wsDial(t, env)
+	wsHello(t, connGuestStopped, guestPlain, "sg-guest-dev-0001", "sg-guest-sec-0001", "Guest", "macOS")
+	guestErr := wsReadType(t, connGuestStopped, "error")
+	if guestErr["error"].(map[string]any)["code"] != "app_stopped" {
+		t.Fatalf("public_off guest ws error = %v, want app_stopped", guestErr)
+	}
+	connMemberStopped := wsDial(t, env)
+	wsMemberHello(t, connMemberStopped, memberToken, "sg-dev-0001", "sg-sec-0001", "Member", "macOS")
+	memberErr := wsReadType(t, connMemberStopped, "error")
+	if memberErr["error"].(map[string]any)["code"] != "app_stopped" {
+		t.Fatalf("public_off member ws error = %v, want app_stopped", memberErr)
+	}
+
+	// internal_only: external member login is refused (matrix: internal only).
+	assertStatus(t, adminEnv.do(t, http.MethodPatch, "/api/admin/apps/tokenapi", mustJSON(t, map[string]any{"state": "internal_only"}), nil), http.StatusOK)
+	internalOnly := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "sg-dev-0002", "sg-sec-0002"))
+	if internalOnly.status != http.StatusForbidden || !strings.Contains(string(internalOnly.body), "未对当前账号开放") {
+		t.Fatalf("internal_only member login status = %d body %s, want 403", internalOnly.status, internalOnly.body)
+	}
+
+	// beta: an external account outside the beta list is refused; adding the
+	// account to the list restores member login.
+	assertStatus(t, adminEnv.do(t, http.MethodPatch, "/api/admin/apps/tokenapi", mustJSON(t, map[string]any{"state": "beta"}), nil), http.StatusOK)
+	notListed := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "sg-dev-0003", "sg-sec-0003"))
+	if notListed.status != http.StatusForbidden || !strings.Contains(string(notListed.body), "名单内") {
+		t.Fatalf("beta-not-listed member login status = %d body %s, want 403 beta denial", notListed.status, notListed.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE account_id = $1::uuid AND event_type = 'app.access.denied' AND result = 'failed' AND meta->>'reason' = 'not_in_beta_list'`, subID); n == 0 {
+		t.Error("beta-not-listed member login wrote no app.access.denied failed audit")
+	}
+	assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/admin/apps/tokenapi/beta-subjects", mustJSON(t, map[string]any{
+		"subjectType": "account", "subjectId": subID,
+	}), nil), http.StatusOK)
+	listed := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "sg-dev-0004", "sg-sec-0004"))
+	if listed.status != http.StatusOK {
+		t.Fatalf("beta-listed member login status = %d body %s, want 200", listed.status, listed.body)
+	}
+	assertStatus(t, adminEnv.do(t, http.MethodDelete, "/api/admin/apps/tokenapi/beta-subjects/account/"+subID, "", nil), http.StatusOK)
+	// public_on requires an active app authorization or an allowed capability
+	// grant: a bare external member without either is refused.
+	assertStatus(t, adminEnv.do(t, http.MethodPatch, "/api/admin/apps/tokenapi", mustJSON(t, map[string]any{"state": "public_on"}), nil), http.StatusOK)
+	if _, err := pool.Exec(context.Background(), `DELETE FROM capability_grants WHERE account_id = $1::uuid AND capability_slug IN ('tokenapi:read','tokenapi:write','tokenapi:reveal')`, subID); err != nil {
+		t.Fatalf("remove tokenapi capabilities from member: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE capability_grants SET expires_at = now() WHERE account_id = $1::uuid AND capability_slug IN ('tokenapi:read','tokenapi:write','tokenapi:reveal')`, subID); err != nil {
+		t.Fatalf("expire tokenapi capabilities from member: %v", err)
+	}
+	unauthorized := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "sg-dev-0005", "sg-sec-0005"))
+	if unauthorized.status != http.StatusForbidden || !strings.Contains(string(unauthorized.body), "授权") {
+		t.Fatalf("public_on unauthorized member login status = %d body %s, want 403", unauthorized.status, unauthorized.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE account_id = $1::uuid AND event_type = 'app.access.denied' AND result = 'failed' AND meta->>'reason' = 'app_not_authorized'`, subID); n == 0 {
+		t.Error("public_on unauthorized member login wrote no app.access.denied failed audit")
+	}
+	// Grant the allowed capability back: member login is restored.
+	if _, err := pool.Exec(context.Background(), `INSERT INTO capability_grants (account_id, capability_slug, source) VALUES ($1::uuid, 'tokenapi:read', 'manual') ON CONFLICT (account_id, capability_slug) DO UPDATE SET expires_at = NULL`, subID); err != nil {
+		t.Fatalf("grant tokenapi:read: %v", err)
+	}
+	restored := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "sg-dev-0006", "sg-sec-0006"))
+	if restored.status != http.StatusOK {
+		t.Fatalf("public_on capability-authorized member login status = %d body %s, want 200", restored.status, restored.body)
+	}
+}
+
+func TestTokenAPIMemberOrgMembershipGate(t *testing.T) {
+	pool := requireDatabase(t)
+	env := tokenAPIEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	ownerUser := "og" + suffix
+	ownerPass := "token api org gate owner 123"
+	ownerID := seedAccountWithDefaults(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	loginOK(t, env, ownerUser, ownerPass)
+	subUser := "ogm" + suffix
+	subPass := "token api org gate member 123"
+	subID := seedMemberAccount(t, pool, subUser, subPass, ownerID)
+	if res := tokenAPIMemberCreate(t, env, `{"username":"`+subUser+`"}`); res.status != http.StatusCreated {
+		t.Fatalf("create member status = %d body %s", res.status, res.body)
+	}
+	var orgID string
+	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM orgs WHERE owner_account_id = $1::uuid`, ownerID).Scan(&orgID); err != nil {
+		t.Fatalf("load owner org: %v", err)
+	}
+	login := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "og-dev-0001", "og-sec-0001"))
+	if login.status != http.StatusOK {
+		t.Fatalf("member login status = %d body %s", login.status, login.body)
+	}
+	memberToken := stringField(t, decode(t, login.body), "token")
+
+	// Expired org membership rejects login.
+	if _, err := pool.Exec(context.Background(), `UPDATE org_members SET expires_at = now() - interval '1 minute' WHERE org_id = $1::uuid AND account_id = $2::uuid`, orgID, subID); err != nil {
+		t.Fatalf("expire member: %v", err)
+	}
+	expired := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "og-dev-0001", "og-sec-0001"))
+	if expired.status != http.StatusForbidden || !strings.Contains(string(expired.body), "已不再属于该组织") {
+		t.Fatalf("expired org member login status = %d body %s, want 403", expired.status, expired.body)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE org_members SET expires_at = NULL WHERE org_id = $1::uuid AND account_id = $2::uuid`, orgID, subID); err != nil {
+		t.Fatalf("restore member expiry: %v", err)
+	}
+
+	// Removing the member from the owner's org invalidates login and the
+	// existing member WS token (which has not yet expired in the database).
+	if _, err := pool.Exec(context.Background(), `DELETE FROM org_members WHERE org_id = $1::uuid AND account_id = $2::uuid`, orgID, subID); err != nil {
+		t.Fatalf("remove org member: %v", err)
+	}
+	removed := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "og-dev-0001", "og-sec-0001"))
+	if removed.status != http.StatusForbidden || !strings.Contains(string(removed.body), "已不再属于该组织") {
+		t.Fatalf("removed org member login status = %d body %s, want 403", removed.status, removed.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE account_id = $1::uuid AND event_type = 'token-api.member.gate.denied' AND result = 'failed' AND meta->>'reason' = 'org_membership_invalid'`, subID); n == 0 {
+		t.Error("removed org member login wrote no failed gate audit")
+	}
+	conn := wsDial(t, env)
+	wsMemberHello(t, conn, memberToken, "og-dev-0001", "og-sec-0001", "Member", "macOS")
+	removedMsg := wsReadType(t, conn, "error")
+	if removedMsg["error"].(map[string]any)["code"] != "org_membership_invalid" {
+		t.Fatalf("removed org member ws error = %v, want org_membership_invalid", removedMsg)
+	}
+}
+
+// R-1 regression: member accesses created by an internal admin or by an
+// organization admin (not the org owner) must still be able to log in and
+// bind a member WebSocket while the member remains an active, unexpired
+// member of an active organization.
+func TestTokenAPIMemberAccessByAdminAndOrgAdmin(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+
+	// --- org admin (non-owner) enables an organization member ---
+	ownerUser := "oa" + suffix
+	ownerPass := "token api r1 owner pass 123"
+	ownerID := seedAccountWithDefaults(t, pool, accountSeed{Username: ownerUser, Password: ownerPass, Realm: "external"})
+	// The owner must be external to own an organization.
+	orgAdminUser := "oaa" + suffix
+	orgAdminPass := "token api r1 org admin 123"
+	orgAdminID := seedAccountWithDefaults(t, pool, accountSeed{Username: orgAdminUser, Password: orgAdminPass, Realm: "external"})
+	memberUser := "oam" + suffix
+	memberPass := "token api r1 member pass 123"
+	memberID := seedAccountWithDefaults(t, pool, accountSeed{Username: memberUser, Password: memberPass, Realm: "external"})
+	// Second member in the same org for the admin-created path.
+	adminMemberUser := "oam2" + suffix
+	adminMemberPass := "token api r1 member2 pass 123"
+	adminMemberID := seedAccountWithDefaults(t, pool, accountSeed{Username: adminMemberUser, Password: adminMemberPass, Realm: "external"})
+	// Single org containing owner + org admin + member (seedOrgForMember
+	// would create one org per call, so insert members into one org).
+	var orgID string
+	{
+		tx, err := pool.Begin(context.Background())
+		if err != nil {
+			t.Fatalf("begin org tx: %v", err)
+		}
+		if err := tx.QueryRow(context.Background(),
+			`INSERT INTO orgs (name, owner_account_id) VALUES ($1, $2::uuid) RETURNING id::text`,
+			"Org "+suffix, ownerID).Scan(&orgID); err != nil {
+			_ = tx.Rollback(context.Background())
+			t.Fatalf("insert org: %v", err)
+		}
+		if _, err := tx.Exec(context.Background(),
+			`INSERT INTO org_members (org_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'owner'), ($1::uuid, $3::uuid, 'admin'), ($1::uuid, $4::uuid, 'member'), ($1::uuid, $5::uuid, 'member')`,
+			orgID, ownerID, orgAdminID, memberID, adminMemberID); err != nil {
+			_ = tx.Rollback(context.Background())
+			t.Fatalf("insert org members: %v", err)
+		}
+		if err := tx.Commit(context.Background()); err != nil {
+			t.Fatalf("commit org: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE id = $1::text::uuid`, orgID)
+	})
+	orgAdminEnv := tokenAPIEnv(t, pool, nil)
+	loginOK(t, orgAdminEnv, orgAdminUser, orgAdminPass)
+	created := tokenAPIMemberCreate(t, orgAdminEnv, `{"username":"`+memberUser+`"}`)
+	if created.status != http.StatusCreated {
+		t.Fatalf("org-admin create member status = %d body %s", created.status, created.body)
+	}
+	login := tokenAPIMemberLogin(t, orgAdminEnv, tokenAPIMemberLoginBody(t, memberUser, memberPass, "r1-dev-0001", "r1-sec-0001"))
+	if login.status != http.StatusOK {
+		t.Fatalf("org-admin-created member login status = %d body %s", login.status, login.body)
+	}
+	memberToken := stringField(t, decode(t, login.body), "token")
+	conn := wsDial(t, orgAdminEnv)
+	wsMemberHello(t, conn, memberToken, "r1-dev-0001", "r1-sec-0001", "Member", "macOS")
+	if msg := wsReadType(t, conn, "welcome"); msg["type"] != "welcome" {
+		t.Fatalf("org-admin-created member ws welcome = %v", msg)
+	}
+
+	// --- internal admin enables an external account belonging to an org ---
+	adminUser := "ra" + suffix
+	adminPass := "token api r1 admin pass 123"
+	seedAdminAccount(t, pool, adminUser, adminPass)
+	adminEnv := tokenAPIEnv(t, pool, nil)
+	loginOK(t, adminEnv, adminUser, adminPass)
+	adminCreated := tokenAPIMemberCreate(t, adminEnv, `{"username":"`+adminMemberUser+`"}`)
+	if adminCreated.status != http.StatusCreated {
+		t.Fatalf("admin create member status = %d body %s", adminCreated.status, adminCreated.body)
+	}
+	adminLogin := tokenAPIMemberLogin(t, adminEnv, tokenAPIMemberLoginBody(t, adminMemberUser, adminMemberPass, "r1-dev-0002", "r1-sec-0002"))
+	if adminLogin.status != http.StatusOK {
+		t.Fatalf("admin-created member login status = %d body %s", adminLogin.status, adminLogin.body)
+	}
+	adminMemberToken := stringField(t, decode(t, adminLogin.body), "token")
+	adminConn := wsDial(t, adminEnv)
+	wsMemberHello(t, adminConn, adminMemberToken, "r1-dev-0002", "r1-sec-0002", "Member", "macOS")
+	if msg := wsReadType(t, adminConn, "welcome"); msg["type"] != "welcome" {
+		t.Fatalf("admin-created member ws welcome = %v", msg)
+	}
+
+	// Removing the admin-created member from the org invalidates its access.
+	if _, err := pool.Exec(context.Background(),
+		`DELETE FROM org_members WHERE account_id = $1::uuid AND role = 'member'`, adminMemberID); err != nil {
+		t.Fatalf("remove org member: %v", err)
+	}
+	adminRemoved := tokenAPIMemberLogin(t, adminEnv, tokenAPIMemberLoginBody(t, adminMemberUser, adminMemberPass, "r1-dev-0002", "r1-sec-0002"))
+	if adminRemoved.status != http.StatusForbidden {
+		t.Fatalf("removed admin-created member login status = %d body %s, want 403", adminRemoved.status, adminRemoved.body)
+	}
+	// Removing the org-admin-created member invalidates its access.
+	if _, err := pool.Exec(context.Background(),
+		`DELETE FROM org_members WHERE account_id = $1::uuid AND role = 'member'`, memberID); err != nil {
+		t.Fatalf("remove org member: %v", err)
+	}
+	removed := tokenAPIMemberLogin(t, orgAdminEnv, tokenAPIMemberLoginBody(t, memberUser, memberPass, "r1-dev-0001", "r1-sec-0001"))
+	if removed.status != http.StatusForbidden {
+		t.Fatalf("removed member login status = %d body %s, want 403", removed.status, removed.body)
+	}
 }

@@ -65,8 +65,8 @@ func seedTurnCredential(t *testing.T, pool *pgxpool.Pool) turnCredentialFixture 
 	}
 	ctx := context.Background()
 	if err := pool.QueryRow(ctx,
-		`INSERT INTO accounts (username, display_name, kind, role, status, created_via, bandwidth_kbps, turn_bandwidth_kbps)
-		 VALUES ($1, $1, 'personal', 'user', 'active', 'internal', 20000, 2000)
+		`INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via, bandwidth_kbps, turn_bandwidth_kbps)
+		 VALUES ($1, $1, 'internal', 'human', 'user', 'active', 'internal', 20000, 2000)
 		 RETURNING id::text`,
 		"ta"+suffix,
 	).Scan(&fixture.AccountID); err != nil {

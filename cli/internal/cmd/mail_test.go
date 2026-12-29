@@ -368,6 +368,75 @@ func TestMailAdminMailboxesListIsAdminAudience(t *testing.T) {
 	}
 }
 
+func TestMailAdminCreateRejectsAgentOwnerType(t *testing.T) {
+	recorder := &mailRecorder{}
+	app, _ := apiTestApp(t, recorder.handler(t,
+		`{"mailbox":{"id":"m1","address":"a@fde2e.com","status":"pending","ownerType":"account","ownerAccountId":"acct-1"}}`))
+	app.IsTerminal = func() bool { return false }
+
+	// The removed agent owner type is refused locally with a usage error and
+	// never reaches the API (server also answers 400 for ownerType=agent).
+	code, _, stderr := runCLI(t, app, "", "mail", "admin", "mailboxes", "create",
+		"--owner-type", "agent", "--owner-account-id", "acct-1", "--yes")
+	if code != 2 {
+		t.Fatalf("owner-type agent exit = %d, want 2\nstderr=%s", code, stderr)
+	}
+	if len(recorder.requests) != 0 {
+		t.Fatalf("owner-type agent reached the API: %+v", recorder.requests)
+	}
+	// --owner-ref flag was removed entirely.
+	code, _, stderr = runCLI(t, app, "", "mail", "admin", "mailboxes", "create",
+		"--owner-type", "account", "--owner-ref", "agent-1", "--yes")
+	if code != 2 {
+		t.Fatalf("owner-ref flag exit = %d, want 2\nstderr=%s", code, stderr)
+	}
+	if len(recorder.requests) != 0 {
+		t.Fatalf("removed --owner-ref still reached the API: %+v", recorder.requests)
+	}
+	// Positive: account owner posts ownerType=account + ownerAccountId and no ownerRef.
+	code, _, stderr = runCLI(t, app, "", "mail", "admin", "mailboxes", "create",
+		"--owner-type", "account", "--owner-account-id", "acct-1", "--yes")
+	if code != 0 {
+		t.Fatalf("create account mailbox exit = %d\nstderr=%s", code, stderr)
+	}
+	last := recorder.last(t)
+	if last.Method != http.MethodPost || last.Path != "/api/admin/mailboxes" {
+		t.Fatalf("create request = %s %s", last.Method, last.Path)
+	}
+	if !strings.Contains(last.Body, `"ownerType":"account"`) || !strings.Contains(last.Body, `"ownerAccountId":"acct-1"`) {
+		t.Fatalf("create body = %s", last.Body)
+	}
+	if strings.Contains(last.Body, "ownerRef") || strings.Contains(last.Body, `"agent"`) {
+		t.Fatalf("create body leaked removed agent fields: %s", last.Body)
+	}
+}
+
+func TestMailAdminListRejectsAgentOwnerType(t *testing.T) {
+	recorder := &mailRecorder{}
+	app, _ := apiTestApp(t, recorder.handler(t, `{"total":0,"items":[]}`))
+	code, _, stderr := runCLI(t, app, "", "mail", "admin", "mailboxes", "list", "--owner-type", "agent")
+	if code != 2 {
+		t.Fatalf("list --owner-type agent exit = %d, want 2\nstderr=%s", code, stderr)
+	}
+	if len(recorder.requests) != 0 {
+		t.Fatalf("list --owner-type agent reached API: %+v", recorder.requests)
+	}
+}
+
+func TestMailAdminListOutputOmitsLegacyFields(t *testing.T) {
+	recorder := &mailRecorder{}
+	app, _ := apiTestApp(t, recorder.handler(t,
+		`{"id":"m1","address":"alice@fde2e.com","status":"active","ownerType":"account","ownerAccountId":"acct-1","ownerUsername":"alice"}`))
+	code, stdout, stderr := runCLI(t, app, "", "mail", "admin", "mailboxes", "get", "m1")
+	if code != 0 {
+		t.Fatalf("admin mailbox get exit = %d\nstderr=%s", code, stderr)
+	}
+	if strings.Contains(stdout, "agent") || strings.Contains(stdout, "ownerRef") || strings.Contains(stdout, "passwordFollowsHive") {
+		t.Fatalf("mailbox output leaked removed fields:\n%s", stdout)
+	}
+	mustContain(t, stdout, "alice", "owner username")
+}
+
 func TestMailGenerationMetadata(t *testing.T) {
 	// The generated table must expose the mail commands with their audiences;
 	// this guards against a metadata regression without re-running the

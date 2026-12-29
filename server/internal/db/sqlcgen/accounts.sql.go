@@ -16,8 +16,11 @@ SELECT
   a.id::text AS id,
   a.username,
   a.display_name,
-  a.kind,
-  (COALESCE(a.parent_id::text, ''))::text AS parent_account_id,
+  a.realm,
+  a.actor_kind,
+  a.contact_name,
+  a.contact_email,
+  a.contact_phone,
   a.role,
   a.status,
   a.must_change_password,
@@ -33,8 +36,11 @@ type GetAccountByIDRow struct {
 	ID                       string             `json:"id"`
 	Username                 string             `json:"username"`
 	DisplayName              string             `json:"display_name"`
-	Kind                     string             `json:"kind"`
-	ParentAccountID          string             `json:"parent_account_id"`
+	Realm                    string             `json:"realm"`
+	ActorKind                string             `json:"actor_kind"`
+	ContactName              *string            `json:"contact_name"`
+	ContactEmail             *string            `json:"contact_email"`
+	ContactPhone             *string            `json:"contact_phone"`
 	Role                     string             `json:"role"`
 	Status                   string             `json:"status"`
 	MustChangePassword       bool               `json:"must_change_password"`
@@ -51,8 +57,11 @@ func (q *Queries) GetAccountByID(ctx context.Context, accountID string) (GetAcco
 		&i.ID,
 		&i.Username,
 		&i.DisplayName,
-		&i.Kind,
-		&i.ParentAccountID,
+		&i.Realm,
+		&i.ActorKind,
+		&i.ContactName,
+		&i.ContactEmail,
+		&i.ContactPhone,
 		&i.Role,
 		&i.Status,
 		&i.MustChangePassword,
@@ -70,8 +79,11 @@ SELECT
   a.id::text AS id,
   a.username,
   a.display_name,
-  a.kind,
-  (COALESCE(a.parent_id::text, ''))::text AS parent_account_id,
+  a.realm,
+  a.actor_kind,
+  a.contact_name,
+  a.contact_email,
+  a.contact_phone,
   a.role,
   a.status,
   a.must_change_password,
@@ -90,8 +102,11 @@ type GetAccountByUsernameRow struct {
 	ID                       string             `json:"id"`
 	Username                 string             `json:"username"`
 	DisplayName              string             `json:"display_name"`
-	Kind                     string             `json:"kind"`
-	ParentAccountID          string             `json:"parent_account_id"`
+	Realm                    string             `json:"realm"`
+	ActorKind                string             `json:"actor_kind"`
+	ContactName              *string            `json:"contact_name"`
+	ContactEmail             *string            `json:"contact_email"`
+	ContactPhone             *string            `json:"contact_phone"`
 	Role                     string             `json:"role"`
 	Status                   string             `json:"status"`
 	MustChangePassword       bool               `json:"must_change_password"`
@@ -113,8 +128,11 @@ func (q *Queries) GetAccountByUsername(ctx context.Context, username string) (Ge
 		&i.ID,
 		&i.Username,
 		&i.DisplayName,
-		&i.Kind,
-		&i.ParentAccountID,
+		&i.Realm,
+		&i.ActorKind,
+		&i.ContactName,
+		&i.ContactEmail,
+		&i.ContactPhone,
 		&i.Role,
 		&i.Status,
 		&i.MustChangePassword,

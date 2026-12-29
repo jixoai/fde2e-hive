@@ -49,7 +49,7 @@ describe("apiFetch", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     try {
-      await api.login({ identifier: "a", password: "b", loginType: "user" });
+      await api.login({ identifier: "a", password: "b" });
       expect.unreachable("应抛出");
     } catch (error) {
       expect(error).toBeInstanceOf(ApiError);

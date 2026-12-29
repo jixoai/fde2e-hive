@@ -18,7 +18,7 @@ export function ThemeToggle() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={<Button variant="outline" size="icon" aria-label="切换主题" />}
+        render={<Button variant="outline" size="icon" aria-label="切换主题" className="max-md:size-11 pointer-coarse:size-11" />}
       >
         <SunIcon className="dark:hidden" />
         <MoonIcon className="hidden dark:block" />

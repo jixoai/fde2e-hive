@@ -60,7 +60,7 @@ describe("PasskeyLoginButton", () => {
       reason: "当前浏览器不支持通行密钥（WebAuthn）",
     });
     renderButton();
-    const button = screen.getByRole("button", { name: /使用通行密钥登录/ });
+    const button = screen.getByRole("button", { name: /使用通行密钥（Passkey）登录/ });
     expect(button).toBeDisabled();
     expect(screen.getByText("当前浏览器不支持通行密钥（WebAuthn）")).toBeInTheDocument();
   });
@@ -71,7 +71,7 @@ describe("PasskeyLoginButton", () => {
     mocks.finishMutate.mockResolvedValue({ account: { id: "u-1" }, mustChangePassword: false });
     const { onSuccess, onError } = renderButton();
 
-    fireEvent.click(screen.getByRole("button", { name: /使用通行密钥登录/ }));
+    fireEvent.click(screen.getByRole("button", { name: /使用通行密钥（Passkey）登录/ }));
 
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(false));
     expect(mocks.beginMutate).toHaveBeenCalledWith(undefined);
@@ -89,7 +89,7 @@ describe("PasskeyLoginButton", () => {
     mocks.finishMutate.mockResolvedValue({ account: { id: "u-1" }, mustChangePassword: true });
     const { onSuccess } = renderButton({ identifier: "alice@fde2e.com" });
 
-    fireEvent.click(screen.getByRole("button", { name: /使用通行密钥登录/ }));
+    fireEvent.click(screen.getByRole("button", { name: /使用通行密钥（Passkey）登录/ }));
 
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(true));
     expect(mocks.beginMutate).toHaveBeenCalledWith("alice@fde2e.com");
@@ -105,7 +105,7 @@ describe("PasskeyLoginButton", () => {
     mocks.getAssertion.mockRejectedValue(new PasskeyUserCancelledError());
     const { onSuccess, onError } = renderButton();
 
-    fireEvent.click(screen.getByRole("button", { name: /使用通行密钥登录/ }));
+    fireEvent.click(screen.getByRole("button", { name: /使用通行密钥（Passkey）登录/ }));
 
     await waitFor(() =>
       expect(onError).toHaveBeenCalledWith("已取消通行密钥登录，可重试或改用密码登录"),
@@ -120,7 +120,7 @@ describe("PasskeyLoginButton", () => {
     mocks.finishMutate.mockRejectedValue(new ApiError(401, "E_INVALID_CREDENTIALS", "通行密钥验证失败"));
     const { onSuccess, onError } = renderButton();
 
-    fireEvent.click(screen.getByRole("button", { name: /使用通行密钥登录/ }));
+    fireEvent.click(screen.getByRole("button", { name: /使用通行密钥（Passkey）登录/ }));
 
     await waitFor(() => expect(onError).toHaveBeenCalledWith("通行密钥验证失败"));
     expect(onSuccess).not.toHaveBeenCalled();
@@ -131,7 +131,7 @@ describe("PasskeyLoginButton", () => {
     mocks.beginMutate.mockRejectedValue(new ApiError(503, "E_UNAVAILABLE", "Passkey 登录未启用"));
     const { onError } = renderButton();
 
-    fireEvent.click(screen.getByRole("button", { name: /使用通行密钥登录/ }));
+    fireEvent.click(screen.getByRole("button", { name: /使用通行密钥（Passkey）登录/ }));
 
     await waitFor(() => expect(onError).toHaveBeenCalledWith("Passkey 登录未启用"));
     expect(mocks.getAssertion).not.toHaveBeenCalled();

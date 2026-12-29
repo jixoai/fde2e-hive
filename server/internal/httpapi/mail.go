@@ -189,25 +189,23 @@ type mailAliasDTO struct {
 }
 
 type mailboxDTO struct {
-	ID                  string              `json:"id"`
-	Address             string              `json:"address"`
-	LocalPart           string              `json:"localPart"`
-	Domain              string              `json:"domain"`
-	OwnerType           string              `json:"ownerType"`
-	OwnerAccountID      *string             `json:"ownerAccountId"`
-	OwnerRef            *string             `json:"ownerRef"`
-	OwnerUsername       *string             `json:"ownerUsername"`
-	OwnerDisplayName    *string             `json:"ownerDisplayName"`
-	DisplayName         string              `json:"displayName"`
-	Status              string              `json:"status"`
-	QuotaBytes          int64               `json:"quotaBytes"`
-	UsedBytes           int64               `json:"usedBytes"`
-	PasswordSetAt       *time.Time          `json:"passwordSetAt"`
-	PasswordFollowsHive bool                `json:"passwordFollowsHive"`
-	CreatedAt           time.Time           `json:"createdAt"`
-	WebmailURL          string              `json:"webmailUrl,omitempty"`
-	Aliases             []mailAliasDTO      `json:"aliases,omitempty"`
-	Client              *mailClientSettings `json:"client,omitempty"`
+	ID               string              `json:"id"`
+	Address          string              `json:"address"`
+	LocalPart        string              `json:"localPart"`
+	Domain           string              `json:"domain"`
+	OwnerType        string              `json:"ownerType"`
+	OwnerAccountID   *string             `json:"ownerAccountId"`
+	OwnerUsername    *string             `json:"ownerUsername"`
+	OwnerDisplayName *string             `json:"ownerDisplayName"`
+	DisplayName      string              `json:"displayName"`
+	Status           string              `json:"status"`
+	QuotaBytes       int64               `json:"quotaBytes"`
+	UsedBytes        int64               `json:"usedBytes"`
+	PasswordSetAt    *time.Time          `json:"passwordSetAt"`
+	CreatedAt        time.Time           `json:"createdAt"`
+	WebmailURL       string              `json:"webmailUrl,omitempty"`
+	Aliases          []mailAliasDTO      `json:"aliases,omitempty"`
+	Client           *mailClientSettings `json:"client,omitempty"`
 }
 
 // ---------------------------------------------------------------------------
@@ -220,19 +218,18 @@ type mailMeOutput struct {
 
 type mailResetPasswordInput struct {
 	Body struct {
-		CurrentPassword string `json:"currentPassword" minLength:"10" maxLength:"128" doc:"当前 Hive 登录密码"`
-		Mode            string `json:"mode,omitempty" doc:"follow_hive | random | manual（缺省 random）"`
+		CurrentPassword string `json:"currentPassword" minLength:"10" maxLength:"128" doc:"当前 FDE2E 登录密码"`
+		Mode            string `json:"mode,omitempty" doc:"random | manual（缺省 random）"`
 		NewPassword     string `json:"newPassword,omitempty" doc:"manual 模式的新邮箱密码（10-128 位）"`
 		ConfirmPassword string `json:"confirmPassword,omitempty" doc:"manual 模式再次输入新邮箱密码"`
 	}
 }
 
 type mailResetPasswordResponse struct {
-	OK                  bool       `json:"ok"`
-	Mode                string     `json:"mode" enum:"follow_hive,random,manual"`
-	Password            string     `json:"password,omitempty" doc:"random 模式的一次性明文；其它模式不返回"`
-	PasswordSetAt       *time.Time `json:"passwordSetAt,omitempty"`
-	PasswordFollowsHive bool       `json:"passwordFollowsHive" doc:"true＝邮箱密码与 Hive 登录密码保持同步"`
+	OK            bool       `json:"ok"`
+	Mode          string     `json:"mode" enum:"random,manual"`
+	Password      string     `json:"password,omitempty" doc:"random 模式的一次性明文；其它模式不返回"`
+	PasswordSetAt *time.Time `json:"passwordSetAt,omitempty"`
 }
 
 type mailResetPasswordOutput struct {
@@ -244,6 +241,7 @@ type adminMailboxesInput struct {
 	PageSize  int    `query:"pageSize" default:"20"`
 	Status    string `query:"status"`
 	OwnerType string `query:"ownerType"`
+	Realm     string `query:"realm"`
 	Q         string `query:"q"`
 }
 
@@ -258,10 +256,9 @@ type adminMailboxesOutput struct {
 
 type adminMailboxCreateInput struct {
 	Body struct {
-		OwnerType      string  `json:"ownerType" enum:"account,agent" doc:"account 或 agent"`
-		OwnerAccountID *string `json:"ownerAccountId,omitempty" doc:"账号型邮箱的账号 id"`
-		OwnerRef       *string `json:"ownerRef,omitempty" doc:"agent 型邮箱的稳定标识，如 echo"`
-		LocalPart      string  `json:"localPart,omitempty" doc:"地址 local part；账号型默认用户名，agent 型默认 ownerRef"`
+		OwnerType      string  `json:"ownerType" enum:"account" doc:"邮箱归属类型（收敛为 account）"`
+		OwnerAccountID *string `json:"ownerAccountId,omitempty" doc:"账号 id（含 AI 员工账号）"`
+		LocalPart      string  `json:"localPart,omitempty" doc:"地址 local part；默认用户名"`
 		DisplayName    string  `json:"displayName,omitempty"`
 		QuotaBytes     int64   `json:"quotaBytes,omitempty" doc:"配额字节；缺省用服务默认值"`
 	}
@@ -301,7 +298,7 @@ type adminMailboxDeleteInput struct {
 type adminMailboxPasswordResetInput struct {
 	ID   string `path:"id"`
 	Body *struct {
-		Mode            string `json:"mode,omitempty" doc:"random | manual（缺省 random；管理员不可用 follow_hive）"`
+		Mode            string `json:"mode,omitempty" doc:"random | manual（缺省 random）"`
 		NewPassword     string `json:"newPassword,omitempty" doc:"manual 模式的新邮箱密码（10-128 位）"`
 		ConfirmPassword string `json:"confirmPassword,omitempty"`
 	}
@@ -309,17 +306,15 @@ type adminMailboxPasswordResetInput struct {
 
 type adminMailboxPasswordResetOutput struct {
 	Body struct {
-		OK                  bool   `json:"ok"`
-		Mode                string `json:"mode" enum:"random,manual"`
-		Password            string `json:"password,omitempty" doc:"random 模式的一次性明文；manual 不返回"`
-		PasswordFollowsHive bool   `json:"passwordFollowsHive"`
+		OK       bool   `json:"ok"`
+		Mode     string `json:"mode" enum:"random,manual"`
+		Password string `json:"password,omitempty" doc:"random 模式的一次性明文；manual 不返回"`
 	}
 }
 
 const (
-	mailPasswordModeFollowHive = "follow_hive"
-	mailPasswordModeRandom     = "random"
-	mailPasswordModeManual     = "manual"
+	mailPasswordModeRandom = "random"
+	mailPasswordModeManual = "manual"
 )
 
 type adminAliasesInput struct {
@@ -386,6 +381,9 @@ func (a *api) mailMe(ctx context.Context, _ *struct{}) (*mailMeOutput, error) {
 	if snap.Machine() && !snap.HasScope(mailScopeRead) {
 		return nil, webmailTokenScopeDenied(mailScopeRead)
 	}
+	if apiErr := a.requireInternalOnlyCapability(ctx, snap, "mail.basic"); apiErr != nil {
+		return nil, apiErr
+	}
 	if a.mail == nil || !a.mail.Enabled() {
 		return nil, mailUnavailable()
 	}
@@ -423,14 +421,11 @@ func (a *api) mailResetOwnPassword(ctx context.Context, in *mailResetPasswordInp
 	if snap.Machine() {
 		return nil, webmailBrowserOnly("修改邮箱密码需要校验当前 Hive 密码，只能在浏览器会话中完成，机器凭据不得代持")
 	}
+	if apiErr := a.requireInternalOnlyCapability(ctx, snap, "mail.basic"); apiErr != nil {
+		return nil, apiErr
+	}
 	if a.mail == nil || !a.mail.Enabled() {
 		return nil, mailUnavailable()
-	}
-	if ok, err := a.mail.HasMailCapability(ctx, a.pool, snap.AccountID); err != nil {
-		return nil, internalError(a.logger, "check mail capability", err)
-	} else if !ok {
-		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "工作邮箱能力未开通").
-			WithHint("账号缺少 mail.basic 能力").WithAction("请联系管理员")
 	}
 	// The shared argon2 slot (capacity 1, bounded wait) covers only the hash
 	// check. The account read happens before the slot, and the slot is released
@@ -479,16 +474,6 @@ func (a *api) mailResetOwnPassword(ctx context.Context, in *mailResetPasswordInp
 	var out mailResetPasswordOutput
 	out.Body.Mode = mode
 	switch mode {
-	case mailPasswordModeFollowHive:
-		// The verified Hive password becomes the mailbox password; nothing is
-		// returned and the stored state returns to "follows Hive".
-		if err := a.mail.SetMailboxPassword(ctx, mailbox.ID, in.Body.CurrentPassword, true, actor); err != nil {
-			return nil, mailAPIError(err)
-		}
-		now := time.Now().UTC()
-		out.Body.OK = true
-		out.Body.PasswordSetAt = &now
-		out.Body.PasswordFollowsHive = true
 	case mailPasswordModeRandom:
 		password, err := a.mail.ResetPassword(ctx, mailbox.ID, actor)
 		if err != nil {
@@ -498,19 +483,17 @@ func (a *api) mailResetOwnPassword(ctx context.Context, in *mailResetPasswordInp
 		out.Body.OK = true
 		out.Body.Password = password
 		out.Body.PasswordSetAt = &now
-		out.Body.PasswordFollowsHive = false
 	case mailPasswordModeManual:
 		newPassword, apiErr := validateManualMailPassword(in.Body.NewPassword, in.Body.ConfirmPassword)
 		if apiErr != nil {
 			return nil, apiErr
 		}
-		if err := a.mail.SetMailboxPassword(ctx, mailbox.ID, newPassword, false, actor); err != nil {
+		if err := a.mail.SetMailboxPassword(ctx, mailbox.ID, newPassword, actor); err != nil {
 			return nil, mailAPIError(err)
 		}
 		now := time.Now().UTC()
 		out.Body.OK = true
 		out.Body.PasswordSetAt = &now
-		out.Body.PasswordFollowsHive = false
 	}
 	return &out, nil
 }
@@ -520,7 +503,7 @@ func (a *api) mailResetOwnPassword(ctx context.Context, in *mailResetPasswordInp
 // ---------------------------------------------------------------------------
 
 func (a *api) adminListMailboxes(ctx context.Context, in *adminMailboxesInput) (*adminMailboxesOutput, error) {
-	if _, apiErr := requireAdmin(ctx); apiErr != nil {
+	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
 		return nil, apiErr
 	}
 	if apiErr := requireScope(ctx, mailScopeRead); apiErr != nil {
@@ -532,13 +515,30 @@ func (a *api) adminListMailboxes(ctx context.Context, in *adminMailboxesInput) (
 	if err := validateMailboxFilter(in.Status, in.OwnerType); err != nil {
 		return nil, err
 	}
+	realm := strings.TrimSpace(in.Realm)
+	if realm != "" && realm != "internal" && realm != "external" {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "realm 只能是 internal 或 external")
+	}
 	page, pageSize, _ := normalizeMailPage(in.Page, in.PageSize)
 	items, total, err := mail.ListMailboxes(ctx, a.pool, mail.ListFilter{
-		Status: in.Status, OwnerType: in.OwnerType, Q: in.Q, Page: page, PageSize: pageSize,
+		Status: in.Status, OwnerType: in.OwnerType, Realm: realm, Q: in.Q, Page: page, PageSize: pageSize,
 	})
 	if err != nil {
 		return nil, internalError(a.logger, "list mailboxes", err)
 	}
+	// Work mailboxes only belong to internal accounts (human + AI employees);
+	// external customer mailboxes are never listed.
+	internalOnly := items[:0]
+	for i := range items {
+		if items[i].OwnerAccountID != nil {
+			var ownerRealm string
+			if qErr := a.pool.QueryRow(ctx, `SELECT realm FROM accounts WHERE id = $1::uuid`, *items[i].OwnerAccountID).Scan(&ownerRealm); qErr == nil && ownerRealm != "internal" {
+				continue
+			}
+		}
+		internalOnly = append(internalOnly, items[i])
+	}
+	items = internalOnly
 	dtos := make([]mailboxDTO, 0, len(items))
 	for i := range items {
 		// includeClient: the reset dialog shows IMAP/SMTP parameters, especially
@@ -554,7 +554,7 @@ func (a *api) adminListMailboxes(ctx context.Context, in *adminMailboxesInput) (
 }
 
 func (a *api) adminGetMailbox(ctx context.Context, in *adminMailboxInput) (*adminMailboxOutput, error) {
-	if _, apiErr := requireAdmin(ctx); apiErr != nil {
+	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
 		return nil, apiErr
 	}
 	if apiErr := requireScope(ctx, mailScopeRead); apiErr != nil {
@@ -578,7 +578,7 @@ func (a *api) adminGetMailbox(ctx context.Context, in *adminMailboxInput) (*admi
 }
 
 func (a *api) adminCreateMailbox(ctx context.Context, in *adminMailboxCreateInput) (*adminMailboxCreateOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -599,10 +599,17 @@ func (a *api) adminCreateMailbox(ctx context.Context, in *adminMailboxCreateInpu
 			return nil, err
 		}
 	}
+	ownerType := strings.ToLower(strings.TrimSpace(in.Body.OwnerType))
+	if ownerType == "agent" {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "ownerType=agent 已移除；AI 员工邮箱请使用 ownerType=account 并指定 AI 员工账号").
+			WithHint("邮箱归属已收敛为 account（关联标准账号，含 AI 员工账号）")
+	}
+	if ownerType == "" {
+		ownerType = "account"
+	}
 	mailbox, err := a.mail.CreateMailbox(ctx, mail.CreateMailboxParams{
-		OwnerType:      in.Body.OwnerType,
+		OwnerType:      ownerType,
 		OwnerAccountID: in.Body.OwnerAccountID,
-		OwnerRef:       in.Body.OwnerRef,
 		LocalPart:      in.Body.LocalPart,
 		DisplayName:    in.Body.DisplayName,
 		QuotaBytes:     in.Body.QuotaBytes,
@@ -619,7 +626,7 @@ func (a *api) adminCreateMailbox(ctx context.Context, in *adminMailboxCreateInpu
 }
 
 func (a *api) adminUpdateMailbox(ctx context.Context, in *adminMailboxUpdateInput) (*adminMailboxOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -646,7 +653,7 @@ func (a *api) adminUpdateMailbox(ctx context.Context, in *adminMailboxUpdateInpu
 }
 
 func (a *api) adminDeleteMailbox(ctx context.Context, in *adminMailboxDeleteInput) (*adminMailOKOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -676,7 +683,7 @@ func (a *api) adminDeleteMailbox(ctx context.Context, in *adminMailboxDeleteInpu
 }
 
 func (a *api) adminResetMailboxPassword(ctx context.Context, in *adminMailboxPasswordResetInput) (*adminMailboxPasswordResetOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -714,42 +721,38 @@ func (a *api) adminResetMailboxPassword(ctx context.Context, in *adminMailboxPas
 		}
 		out.Body.OK = true
 		out.Body.Password = password
-		out.Body.PasswordFollowsHive = false
 	case mailPasswordModeManual:
 		password, apiErr := validateManualMailPassword(newPassword, confirmPassword)
 		if apiErr != nil {
 			return nil, apiErr
 		}
-		if err := a.mail.SetMailboxPassword(ctx, in.ID, password, false, actor); err != nil {
+		if err := a.mail.SetMailboxPassword(ctx, in.ID, password, actor); err != nil {
 			return nil, mailAPIError(err)
 		}
 		out.Body.OK = true
-		out.Body.PasswordFollowsHive = false
 	}
 	return &out, nil
 }
 
-// normalizeMailPasswordMode applies the compatibility default (random) and
-// rejects follow_hive for administrators, who must not learn a user's Hive
-// password or silently re-couple the two credentials.
+// normalizeMailPasswordMode applies the default (random) and accepts only
+// random|manual. follow_hive is removed: mailbox passwords are independent app
+// passwords and never sync with the FDE2E login password.
 func normalizeMailPasswordMode(raw string, admin bool) (string, *apierr.Error) {
+	_ = admin
 	mode := strings.ToLower(strings.TrimSpace(raw))
 	if mode == "" {
 		return mailPasswordModeRandom, nil
 	}
 	switch mode {
-	case mailPasswordModeFollowHive:
-		if admin {
-			return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation, "管理员不能使用 follow_hive 模式").
-				WithHint("管理员只能生成随机密码或手动设置独立邮箱密码").
-				WithAction("请选择 random 或 manual")
-		}
-		return mailPasswordModeFollowHive, nil
 	case mailPasswordModeRandom, mailPasswordModeManual:
 		return mode, nil
+	case "follow_hive":
+		return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation, "mode=follow_hive 已移除").
+			WithHint("邮箱密码为独立 app password，不再跟随 FDE2E 登录密码").
+			WithAction("请选择 random 或 manual")
 	default:
 		return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation, "mode 不合法").
-			WithDetails(apierr.Detail{Message: "必须是 follow_hive/random/manual", Location: "body.mode"})
+			WithDetails(apierr.Detail{Message: "必须是 random 或 manual", Location: "body.mode"})
 	}
 }
 
@@ -770,7 +773,7 @@ func validateManualMailPassword(newPassword, confirmPassword string) (string, *a
 // ---------------------------------------------------------------------------
 
 func (a *api) adminListAliases(ctx context.Context, in *adminAliasesInput) (*adminAliasesOutput, error) {
-	if _, apiErr := requireAdmin(ctx); apiErr != nil {
+	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
 		return nil, apiErr
 	}
 	if apiErr := requireScope(ctx, mailScopeRead); apiErr != nil {
@@ -801,7 +804,7 @@ func (a *api) adminListAliases(ctx context.Context, in *adminAliasesInput) (*adm
 }
 
 func (a *api) adminCreateAlias(ctx context.Context, in *adminAliasCreateInput) (*adminAliasCreateOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -832,7 +835,7 @@ func (a *api) adminCreateAlias(ctx context.Context, in *adminAliasCreateInput) (
 }
 
 func (a *api) adminDeleteAlias(ctx context.Context, in *adminAliasInput) (*adminMailOKOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -858,7 +861,7 @@ func (a *api) adminDeleteAlias(ctx context.Context, in *adminAliasInput) (*admin
 // ---------------------------------------------------------------------------
 
 func (a *api) adminReconcileMail(ctx context.Context, _ *struct{}) (*adminMailOKOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -879,7 +882,7 @@ func (a *api) adminReconcileMail(ctx context.Context, _ *struct{}) (*adminMailOK
 }
 
 func (a *api) adminRetryMailJobs(ctx context.Context, in *adminMailJobsRetryInput) (*adminMailJobsRetryOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -904,7 +907,7 @@ func (a *api) adminRetryMailJobs(ctx context.Context, in *adminMailJobsRetryInpu
 }
 
 func (a *api) adminMailHealth(ctx context.Context, _ *struct{}) (*adminMailHealthOutput, error) {
-	if _, apiErr := requireAdmin(ctx); apiErr != nil {
+	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
 		return nil, apiErr
 	}
 	if apiErr := requireScope(ctx, mailScopeRead); apiErr != nil {
@@ -969,12 +972,12 @@ func actorFrom(ctx context.Context, snap session.Snapshot) mail.Actor {
 func toMailboxDTO(m *mail.Mailbox, aliases []mail.Alias, svc *mail.Service, includeClient bool) mailboxDTO {
 	dto := mailboxDTO{
 		ID: m.ID, Address: m.Address, LocalPart: m.LocalPart, Domain: m.Domain,
-		OwnerType: m.OwnerType, OwnerAccountID: m.OwnerAccountID, OwnerRef: m.OwnerRef,
+		OwnerType: m.OwnerType, OwnerAccountID: m.OwnerAccountID,
 		OwnerUsername: m.OwnerUsername, OwnerDisplayName: m.OwnerDisplayName,
 		DisplayName: m.DisplayName, Status: m.Status,
 		QuotaBytes: m.QuotaBytes, UsedBytes: m.UsedBytes,
-		PasswordSetAt: m.PasswordSetAt, PasswordFollowsHive: m.PasswordFollowsHive,
-		CreatedAt: m.CreatedAt,
+		PasswordSetAt: m.PasswordSetAt,
+		CreatedAt:     m.CreatedAt,
 	}
 	if svc != nil {
 		cfg := svc.PublicConfig()
@@ -1017,9 +1020,9 @@ func validateMailboxFilter(status, ownerType string) *apierr.Error {
 		return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "status 不合法")
 	}
 	switch ownerType {
-	case "", "account", "agent":
+	case "", "account":
 	default:
-		return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "ownerType 不合法")
+		return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "ownerType 不合法（已收敛为 account）")
 	}
 	return nil
 }

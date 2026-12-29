@@ -7,6 +7,7 @@ SELECT
   c.client_id,
   c.name,
   c.kind,
+  c.realm_scope,
   c.redirect_uris,
   c.post_logout_redirect_uris,
   c.backchannel_logout_uri,
@@ -28,6 +29,7 @@ SELECT
   c.client_id,
   c.name,
   c.kind,
+  c.realm_scope,
   c.redirect_uris,
   c.post_logout_redirect_uris,
   c.backchannel_logout_uri,
@@ -44,13 +46,14 @@ WHERE c.client_id = sqlc.arg('client_id')::text;
 
 -- name: InsertOIDCClient :one
 INSERT INTO oidc_clients (
-  client_id, name, kind, redirect_uris, post_logout_redirect_uris,
+  client_id, name, kind, realm_scope, redirect_uris, post_logout_redirect_uris,
   backchannel_logout_uri, scopes, require_pkce, secret_hash, created_by
 )
 VALUES (
   sqlc.arg('client_id')::text,
   sqlc.arg('name')::text,
   sqlc.arg('kind')::text,
+  sqlc.arg('realm_scope')::text,
   sqlc.arg('redirect_uris')::text[],
   sqlc.arg('post_logout_redirect_uris')::text[],
   sqlc.narg('backchannel_logout_uri')::text,
@@ -70,6 +73,7 @@ SET name                      = sqlc.arg('name')::text,
     scopes                    = sqlc.arg('scopes')::text[],
     require_pkce              = sqlc.arg('require_pkce')::bool,
     disabled                  = sqlc.arg('disabled')::bool,
+    realm_scope               = sqlc.arg('realm_scope')::text,
     updated_at                = now()
 WHERE client_id = sqlc.arg('client_id')::text;
 
@@ -94,7 +98,7 @@ DELETE FROM oidc_clients WHERE client_id = sqlc.arg('client_id')::text;
 -- 授权请求落库（绑定当前会话账号）；返回内部 id 供 consent 页使用。
 INSERT INTO oidc_authorization_codes (
   client_id, redirect_uri, scopes, state, nonce, response_type, prompt, acr,
-  code_challenge, code_challenge_method, session_id, expires_at
+  code_challenge, code_challenge_method, session_id, expires_at, issuer
 )
 VALUES (
   sqlc.arg('client_id')::text,
@@ -108,7 +112,8 @@ VALUES (
   sqlc.narg('code_challenge')::text,
   sqlc.narg('code_challenge_method')::text,
   sqlc.narg('session_id')::text,
-  sqlc.arg('expires_at')::timestamptz
+  sqlc.arg('expires_at')::timestamptz,
+  sqlc.arg('issuer')::text
 )
 RETURNING id::text AS id;
 
@@ -132,6 +137,7 @@ SELECT
   r.auth_time,
   (COALESCE(r.code_hash, ''))::text AS code_hash,
   (COALESCE(r.session_id, ''))::text AS session_id,
+  (COALESCE(r.issuer, ''))::text AS issuer,
   r.code_expires_at,
   r.consumed_at
 FROM oidc_authorization_codes r
@@ -183,6 +189,7 @@ SELECT
   r.auth_time,
   (COALESCE(r.code_hash, ''))::text AS code_hash,
   (COALESCE(r.session_id, ''))::text AS session_id,
+  (COALESCE(r.issuer, ''))::text AS issuer,
   r.code_expires_at,
   r.consumed_at
 FROM oidc_authorization_codes r
@@ -215,6 +222,7 @@ RETURNING
   r.auth_time,
   (COALESCE(r.code_hash, ''))::text AS code_hash,
   (COALESCE(r.session_id, ''))::text AS session_id,
+  (COALESCE(r.issuer, ''))::text AS issuer,
   r.code_expires_at,
   r.consumed_at;
 
@@ -239,12 +247,13 @@ WHERE (expires_at < now() - interval '1 hour')
    OR (consumed_at IS NOT NULL AND consumed_at < now() - interval '1 hour');
 
 -- name: InsertOIDCAccessToken :one
-INSERT INTO oidc_access_tokens (client_id, account_id, scopes, expires_at)
+INSERT INTO oidc_access_tokens (client_id, account_id, scopes, expires_at, issuer)
 VALUES (
   sqlc.arg('client_id')::text,
   sqlc.arg('account_id')::text::uuid,
   sqlc.arg('scopes')::text[],
-  sqlc.arg('expires_at')::timestamptz
+  sqlc.arg('expires_at')::timestamptz,
+  sqlc.arg('issuer')::text
 )
 RETURNING id::text AS id, expires_at;
 
@@ -254,6 +263,7 @@ SELECT
   t.client_id,
   t.account_id::text AS account_id,
   t.scopes,
+  (COALESCE(t.issuer, ''))::text AS issuer,
   t.issued_at,
   t.expires_at,
   t.revoked_at
@@ -305,7 +315,7 @@ WHERE id = sqlc.arg('id')::text::uuid;
 
 -- name: InsertOIDCRefreshToken :one
 INSERT INTO oidc_refresh_tokens (
-  client_id, account_id, token_hash, scopes, email_at_issue, auth_time, session_id, expires_at
+  client_id, account_id, token_hash, scopes, email_at_issue, auth_time, session_id, expires_at, issuer
 )
 VALUES (
   sqlc.arg('client_id')::text,
@@ -315,7 +325,8 @@ VALUES (
   sqlc.narg('email_at_issue')::text,
   sqlc.arg('auth_time')::timestamptz,
   sqlc.narg('session_id')::text,
-  sqlc.arg('expires_at')::timestamptz
+  sqlc.arg('expires_at')::timestamptz,
+  sqlc.arg('issuer')::text
 )
 RETURNING id::text AS id;
 
@@ -329,6 +340,7 @@ SELECT
   (COALESCE(t.email_at_issue, ''))::text AS email_at_issue,
   t.auth_time,
   (COALESCE(t.session_id, ''))::text AS session_id,
+  (COALESCE(t.issuer, ''))::text AS issuer,
   t.issued_at,
   t.expires_at,
   t.revoked_at

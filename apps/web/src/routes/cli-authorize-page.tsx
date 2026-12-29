@@ -141,7 +141,7 @@ function BrandHeader() {
   return (
     <Link to="/" className="flex items-center gap-2 self-center font-medium">
       <BrandMark />
-      FDE2E Hive
+      FDE2E
     </Link>
   );
 }
@@ -163,7 +163,7 @@ function InvalidRequest({ message }: { message: string }) {
               <AlertDescription>{message}</AlertDescription>
             </Alert>
             <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
-              返回账户中心
+              返回我的账号
             </Button>
           </CardContent>
         </Card>
@@ -219,7 +219,7 @@ export function CliAuthorizePage() {
         <Card>
           <CardHeader>
             <CardTitle>授权命令行登录</CardTitle>
-            <CardDescription>一台设备请求以你的账号登录 FDE2E Hive CLI。</CardDescription>
+            <CardDescription>一台设备请求登录 FDE2E 命令行。</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <ItemGroup>
@@ -241,7 +241,7 @@ export function CliAuthorizePage() {
                 <ItemContent>
                   <ItemTitle>{account?.displayName ?? account?.username ?? "当前账号"}</ItemTitle>
                   <ItemDescription>
-                    {account?.username ? `@${account.username}` : "已登录的 Hive 账号"}
+                    {account?.username ? `@${account.username}` : "已登录的 FDE2E 账号"}
                   </ItemDescription>
                 </ItemContent>
               </Item>
@@ -307,7 +307,7 @@ export function CliAuthorizePage() {
           </CardContent>
         </Card>
         <p className="px-6 text-center text-sm text-muted-foreground">
-          不是你发起的登录？直接关闭本页，并在账户中心撤销可疑令牌。
+          不是你发起的登录？直接关闭本页，并在「登录与安全」中吊销可疑令牌。
         </p>
       </div>
     </div>

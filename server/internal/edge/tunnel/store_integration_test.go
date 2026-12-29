@@ -95,8 +95,8 @@ func seedTunnelFixture(t *testing.T, pool *pgxpool.Pool) *tunnelFixture {
 
 	ctx := context.Background()
 	if err := pool.QueryRow(ctx,
-		`INSERT INTO accounts (username, display_name, kind, role, status, created_via)
-		 VALUES ($1, $1, 'personal', 'user', 'active', 'internal')
+		`INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
+		 VALUES ($1, $1, 'internal', 'human', 'user', 'active', 'internal')
 		 RETURNING id::text`,
 		fixture.Username,
 	).Scan(&fixture.AccountID); err != nil {

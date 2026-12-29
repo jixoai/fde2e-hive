@@ -412,23 +412,23 @@ func TestLoadWebAuthNConfig(t *testing.T) {
 	if !cfg.WebAuthN.Enabled || !cfg.WebAuthN.RPConfigured() {
 		t.Fatalf("default WebAuthN = %+v, want enabled with derived RP", cfg.WebAuthN)
 	}
-	if cfg.WebAuthN.RPID != "hive.fde2e.com" {
-		t.Errorf("default RPID = %q, want hive.fde2e.com", cfg.WebAuthN.RPID)
+	if cfg.WebAuthN.RPID != "accounts.fde2e.com" {
+		t.Errorf("default RPID = %q, want accounts.fde2e.com", cfg.WebAuthN.RPID)
 	}
-	if len(cfg.WebAuthN.RPOrigins) != 1 || cfg.WebAuthN.RPOrigins[0] != "https://hive.fde2e.com" {
-		t.Errorf("default RPOrigins = %v, want [https://hive.fde2e.com]", cfg.WebAuthN.RPOrigins)
+	if len(cfg.WebAuthN.RPOrigins) != 1 || cfg.WebAuthN.RPOrigins[0] != "https://accounts.fde2e.com" {
+		t.Errorf("default RPOrigins = %v, want [https://accounts.fde2e.com]", cfg.WebAuthN.RPOrigins)
 	}
-	if cfg.WebAuthN.DisplayName != "FDE2E Hive" {
+	if cfg.WebAuthN.DisplayName != "FDE2E" {
 		t.Errorf("default DisplayName = %q", cfg.WebAuthN.DisplayName)
 	}
 
 	// Explicit override with a second origin scoped to the RPID host.
 	env := minimalEnv()
-	env["WEBAUTHN_RP_ID"] = "hive.fde2e.com"
-	env["WEBAUTHN_RP_ORIGINS"] = "https://hive.fde2e.com, https://alpha-hive.fde2e.com"
-	env["WEBAUTHN_DISPLAY_NAME"] = "Hive Alpha"
+	env["WEBAUTHN_RP_ID"] = "accounts.fde2e.com"
+	env["WEBAUTHN_RP_ORIGINS"] = "https://accounts.fde2e.com, https://alpha-accounts.fde2e.com"
+	env["WEBAUTHN_DISPLAY_NAME"] = "FDE2E Alpha"
 	override := mustLoad(t, env)
-	if override.WebAuthN.RPID != "hive.fde2e.com" || len(override.WebAuthN.RPOrigins) != 2 || override.WebAuthN.DisplayName != "Hive Alpha" {
+	if override.WebAuthN.RPID != "accounts.fde2e.com" || len(override.WebAuthN.RPOrigins) != 2 || override.WebAuthN.DisplayName != "FDE2E Alpha" {
 		t.Errorf("override WebAuthN = %+v", override.WebAuthN)
 	}
 
@@ -487,5 +487,46 @@ func TestValidateForServeWebAuthNOrigins(t *testing.T) {
 	dev.WebAuthN.RPOrigins = []string{"http://localhost:8090"}
 	if err := dev.ValidateForServe(); err != nil {
 		t.Fatalf("development localhost origins error = %v", err)
+	}
+}
+
+// A-axis P2-2: HIVE_ORIGIN is parsed with the documented production default and
+// override, and ValidateForServe rejects malformed or plain-http production values.
+func TestLoadHiveOrigin(t *testing.T) {
+	cfg := mustLoad(t, minimalEnv())
+	if cfg.HiveOrigin != "https://hive.fde2e.com" {
+		t.Errorf("HiveOrigin default = %q, want https://hive.fde2e.com", cfg.HiveOrigin)
+	}
+
+	env := minimalEnv()
+	env["HIVE_ORIGIN"] = "https://alpha-hive.fde2e.com"
+	if got := mustLoad(t, env).HiveOrigin; got != "https://alpha-hive.fde2e.com" {
+		t.Errorf("HiveOrigin override = %q, want alpha-hive origin", got)
+	}
+
+	env["HIVE_ORIGIN"] = "https://alpha-hive.fde2e.com/"
+	if got := mustLoad(t, env).HiveOrigin; got != "https://alpha-hive.fde2e.com" {
+		t.Errorf("HiveOrigin trailing slash normalized = %q, want no trailing slash", got)
+	}
+	env["HIVE_ORIGIN"] = "https://alpha-hive.fde2e.com/path"
+	cfg = mustLoad(t, env)
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "HIVE_ORIGIN") {
+		t.Errorf("HIVE_ORIGIN with path error = %v, want HIVE_ORIGIN error", err)
+	}
+
+	env["HIVE_ENV"] = "production"
+	env["HIVE_ORIGIN"] = "http://hive.fde2e.com"
+	env["OIDC_SIGNING_KEY"] = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"
+	cfg = mustLoad(t, env)
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "HIVE_ORIGIN must use https") {
+		t.Errorf("plain-http production HIVE_ORIGIN error = %v", err)
+	}
+
+	// Development may use a plain-http loopback origin (alpha local testing).
+	devEnv := minimalEnv()
+	devEnv["HIVE_ORIGIN"] = "http://127.0.0.1:13650"
+	dev := mustLoad(t, devEnv)
+	if err := dev.ValidateForServe(); err != nil {
+		t.Errorf("development loopback HIVE_ORIGIN error = %v", err)
 	}
 }

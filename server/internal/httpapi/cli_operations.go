@@ -65,6 +65,12 @@ const (
 	reasonChatRuntimeConfig   = "chat.fde2e.com 登录会话的运行时模型/提示词与本人专属 Key 状态面，只能由 chat 浏览器站点会话读取；CLI 管理员使用 hive chat config"
 	reasonChatTradeBrowser    = "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
 	reasonChatEventsBrowser   = "chat.fde2e.com 浏览器站点的事件订阅与 SSE 实时通道，需要浏览器会话维持长连接并按订阅注入会话；CLI 无等价长连接消费面"
+	reasonSSOIssue            = "SSO 一次性 code 由 accounts 浏览器会话（Hive 管理员登录态）签发并跳转 hive 管理端，必须绑定浏览器会话与跳转白名单，CLI 不得代持网页登录态"
+	reasonSSOExchange         = "SSO code 兑换 hive 管理会话必须由 hive 浏览器站点匿名调用并写 host-only cookie，CLI 无浏览器 cookie 等价面（CLI 用 hive auth login）"
+	reasonOrgSelfService      = "组织自助面只接受 accounts 浏览器会话，requireAccountsHuman 拒 API 令牌/PAT，CLI 无等价面"
+	reasonAppCatalogConsole   = "应用目录的 beta 名单与应用授权是控制台应用目录页维护面，CLI 仅提供应用列表/show/set-status 与 beta 单主体维护，不暴露名单与授权全量面"
+	reasonMyAppsBrowser       = "用户端我的应用页数据面按应用状态×realm 动态裁剪，CLI 走各自产品应用命令（dive/chat/token-api）"
+	reasonOrgGrantSet         = "PUT 整套替换组织能力是控制台企业管理页的批量治理动作，CLI 提供 grants grant/revoke/apply-template 等价命令"
 )
 
 func browser(reason string) cliOperation {
@@ -228,19 +234,84 @@ var cliOperations = map[string]cliOperation{
 	"admin-account-ban":                    {Name: "hive accounts set-status", Audience: cliAudienceAdmin, Destructive: true},
 	"admin-account-unban":                  {Name: "hive accounts set-status", Audience: cliAudienceAdmin, Destructive: true},
 	"admin-account-reset-initial-password": {Name: "hive accounts reset-password", Audience: cliAudienceAdmin, Destructive: true},
-	"admin-account-capabilities-get":       {Name: "hive accounts capabilities", Audience: cliAudienceAdmin},
-	"admin-account-capability-grant":       {Name: "hive accounts grant", Audience: cliAudienceAdmin},
-	"admin-account-capabilities-put":       {Name: "hive accounts set-capabilities", Audience: cliAudienceAdmin, Destructive: true},
-	"admin-account-capability-revoke":      {Name: "hive accounts revoke-capability", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-account-capabilities-get":       {Name: "hive accounts grants get", Audience: cliAudienceAdmin},
+	"admin-account-capability-grant":       {Name: "hive accounts grants grant", Audience: cliAudienceAdmin},
+	"admin-account-capabilities-put":       {Name: "hive accounts grants set", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-account-capability-revoke":      {Name: "hive accounts grants revoke", Audience: cliAudienceAdmin, Destructive: true},
 
 	// account email identities (admin console; CLI parity deferred with mail)
 	"admin-account-emails-list":  browser(reasonAccountEmailBrowser),
 	"admin-account-email-add":    browser(reasonAccountEmailBrowser),
 	"admin-account-email-update": browser(reasonAccountEmailBrowser),
 
-	// sub accounts
-	"sub-accounts-list":  {Name: "hive subaccounts list", Audience: cliAudienceUser},
-	"sub-account-create": {Name: "hive subaccounts create", Audience: cliAudienceUser, Destructive: true},
+	// account domains: accounts host sees user self-service (me-*); hive host
+	// sees admin console; loginType/realm split removed, sessions are scoped by
+	// audience.
+	"auth-sso-issue":                        browser(reasonSSOIssue),
+	"auth-sso-exchange":                     browser(reasonSSOExchange),
+	"me-apps-list":                          browser(reasonMyAppsBrowser),
+	"me-orgs-list":                          browser(reasonOrgSelfService),
+	"me-org-get":                            browser(reasonOrgSelfService),
+	"me-org-rename":                         browser(reasonOrgSelfService),
+	"me-org-dissolve":                       browser(reasonOrgSelfService),
+	"me-org-owner-transfer":                 browser(reasonOrgSelfService),
+	"me-org-leave":                          browser(reasonOrgSelfService),
+	"me-org-members-list":                   browser(reasonOrgSelfService),
+	"me-org-member-set-role":                browser(reasonOrgSelfService),
+	"me-org-member-set-role-patch":          browser(reasonOrgSelfService),
+	"me-org-member-remove":                  browser(reasonOrgSelfService),
+	"me-org-invitations-list":               browser(reasonOrgSelfService),
+	"me-org-invitation-create":              browser(reasonOrgSelfService),
+	"me-org-invitation-revoke":              browser(reasonOrgSelfService),
+	"me-org-invitation-accept":              browser(reasonOrgSelfService),
+	"me-org-apps-list":                      browser(reasonOrgSelfService),
+	"me-org-app-grant":                      browser(reasonOrgSelfService),
+	"me-org-app-revoke":                     browser(reasonOrgSelfService),
+	"me-org-creation-requests-list":         browser(reasonOrgSelfService),
+	"me-org-creation-request-create":        browser(reasonOrgSelfService),
+	"me-org-creation-request-withdraw":      browser(reasonOrgSelfService),
+	"admin-org-creation-requests-list":      {Name: "hive accounts org-requests list", Audience: cliAudienceAdmin},
+	"admin-org-creation-request-approve":    {Name: "hive accounts org-requests approve", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-org-creation-request-reject":     {Name: "hive accounts org-requests reject", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-org-create":                      {Name: "hive accounts orgs create", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-orgs-list":                       {Name: "hive accounts orgs list", Audience: cliAudienceAdmin},
+	"admin-org-get":                         {Name: "hive accounts orgs show", Audience: cliAudienceAdmin},
+	"admin-org-update":                      {Name: "hive accounts orgs set-status", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-org-member-add":                  {Name: "hive accounts orgs members create", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-org-member-role":                 {Name: "hive accounts orgs members role", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-org-member-role-patch":           {Name: "hive accounts orgs members role", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-org-member-remove":               {Name: "hive accounts orgs members remove", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-org-grants-get":                  {Name: "hive accounts orgs grants list", Audience: cliAudienceAdmin},
+	"admin-org-grant-set":                   browser(reasonOrgGrantSet),
+	"admin-org-grant-add":                   {Name: "hive accounts orgs grants grant", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-org-grant-remove":                {Name: "hive accounts orgs grants revoke", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-org-grant-apply-template":        {Name: "hive accounts orgs grants apply-template", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-org-invitations-list":            {Name: "hive accounts orgs invitations list", Audience: cliAudienceAdmin},
+	"admin-org-invitation-create":           {Name: "hive accounts orgs invitations create", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-org-invitation-revoke":           {Name: "hive accounts orgs invitations revoke", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-customers-list":                  {Name: "hive accounts customers list", Audience: cliAudienceAdmin},
+	"admin-customer-get":                    {Name: "hive accounts customers show", Audience: cliAudienceAdmin},
+	"admin-customer-template-apply":         {Name: "hive accounts customers apply-template", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-customer-lead-convert":           {Name: "hive accounts customers convert-lead", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-apps-list":                       {Name: "hive accounts apps list", Audience: cliAudienceAdmin},
+	"admin-app-get":                         {Name: "hive accounts apps show", Audience: cliAudienceAdmin},
+	"admin-app-state-set":                   {Name: "hive accounts apps set-status", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-app-beta-subjects-list":          browser(reasonAppCatalogConsole),
+	"admin-app-beta-subject-add":            {Name: "hive accounts apps beta-add", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-app-beta-subject-remove":         {Name: "hive accounts apps beta-remove", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-app-authorizations-list":         browser(reasonAppCatalogConsole),
+	"admin-app-authorization-grant":         browser(reasonAppCatalogConsole),
+	"admin-app-authorization-revoke":        browser(reasonAppCatalogConsole),
+	"admin-permission-templates-list":       {Name: "hive accounts templates list", Audience: cliAudienceAdmin},
+	"admin-permission-template-get":         {Name: "hive accounts templates show", Audience: cliAudienceAdmin},
+	"admin-permission-template-create":      {Name: "hive accounts templates create", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-permission-template-update":      {Name: "hive accounts templates update", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-permission-template-delete":      {Name: "hive accounts templates delete", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-permission-template-apply":       {Name: "hive accounts templates apply", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-permission-template-batch-apply": {Name: "hive accounts templates batch-apply", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-account-get":                     {Name: "hive accounts show", Audience: cliAudienceAdmin},
+	"admin-account-role-set":                {Name: "hive accounts set-role", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-account-role-put":                {Name: "hive accounts set-role", Audience: cliAudienceAdmin, Destructive: true},
 
 	// invite registrations / settings (admin console)
 	"security-admin-invite-registrations-list":   {Name: "hive invite-registrations list", Audience: cliAudienceAdmin},

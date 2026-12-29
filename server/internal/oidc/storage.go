@@ -26,9 +26,12 @@ import (
 
 // Errors surfaced to the library; it maps them to OAuth error codes.
 var (
-	errClientNotFound   = errors.New("oidc: client not found")
-	errClientDisabled   = errors.New("oidc: client disabled")
-	errAccountNotActive = errors.New("oidc: account not active")
+	errClientNotFound        = errors.New("oidc: client not found")
+	errClientDisabled        = errors.New("oidc: client disabled")
+	errAccountNotActive      = errors.New("oidc: account not active")
+	errAccountNotActiveRealm = errors.New("oidc: account realm not allowed for client")
+	errTokenIssuerMismatch   = errors.New("oidc: token issuer mismatch")
+	errClientRealmMismatch   = errors.New("oidc: client realm mismatch")
 )
 
 // AuthRequest is the persisted authorization request/consent ticket.
@@ -56,6 +59,7 @@ type AuthRequest struct {
 	CodeHash      string
 	CodeExpiresAt time.Time
 	ConsumedAt    time.Time
+	Issuer        string
 	done          bool
 }
 
@@ -140,12 +144,21 @@ type Store struct {
 	queries *sqlcgen.Queries
 	pool    TxRunner
 	keys    *KeySet
+	issuer  string
 	audit   AuditSink
 	logger  Logger
 
 	cleanupMu   sync.Mutex
 	lastCleanup time.Time
 }
+
+// SetIssuer records the configured issuer URL; every OIDC token row written
+// from now on carries it. Protocol enforcement (rejecting rows signed under
+// another issuer) consumes the persisted column.
+func (s *Store) SetIssuer(issuer string) { s.issuer = issuer }
+
+// Issuer returns the configured issuer URL.
+func (s *Store) Issuer() string { return s.issuer }
 
 // SetAuditSink wires operational audit facts (token issuance/refresh/revoke).
 // It is deliberately not fail-closed: protocol correctness never depends on a
@@ -187,6 +200,31 @@ func (s *Store) GetClientByClientID(ctx context.Context, clientID string) (op.Cl
 	}
 	client := ClientFromRow(row)
 	return &client, nil
+}
+
+// clientRealmAllows reports whether a client's realm_scope matches an account realm.
+func clientRealmAllows(scope, accountRealm string) bool {
+	if scope == "both" {
+		return accountRealm == "internal" || accountRealm == "external"
+	}
+	return scope == accountRealm
+}
+
+// CheckAccountRealmForClient enforces account realm vs client realm_scope and
+// returns the client fetch error semantics used by authorize/consent.
+func (s *Store) CheckAccountRealmForClient(ctx context.Context, clientID, accountID string) error {
+	clientRow, err := s.queries.GetOIDCClientByClientID(ctx, clientID)
+	if err != nil {
+		return errClientNotFound
+	}
+	account, err := s.queries.GetAccountByID(ctx, accountID)
+	if err != nil {
+		return fmt.Errorf("oidc: load account: %w", err)
+	}
+	if !clientRealmAllows(clientRow.RealmScope, account.Realm) {
+		return errAccountNotActiveRealm
+	}
+	return nil
 }
 
 // AuthorizeClientIDSecret implements op.OPStorage. Public clients have no
@@ -253,6 +291,7 @@ func (s *Store) CreateAuthRequest(ctx context.Context, req *oidc.AuthRequest, us
 		CodeChallengeMethod: method,
 		SessionID:           sessionPtr,
 		ExpiresAt:           pgtype.Timestamptz{Time: expiresAt, Valid: true},
+		Issuer:              s.issuer,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("oidc: store authorization request: %w", err)
@@ -301,7 +340,11 @@ func (s *Store) AuthRequestByCode(ctx context.Context, code string) (op.AuthRequ
 		}
 		return nil, errors.New("oidc: authorization code invalid or expired")
 	}
-	return authRequestFromCodeRow(row), nil
+	req := authRequestFromCodeRow(row)
+	if req.Issuer != s.issuer {
+		return nil, errors.New("oidc: authorization code issuer mismatch")
+	}
+	return req, nil
 }
 
 // SaveAuthCode implements op.AuthStorage: it binds the freshly minted code to
@@ -406,8 +449,15 @@ func (s *Store) CreateAccessAndRefreshTokens(ctx context.Context, request op.Tok
 	if old.RevokedAt.Valid || !old.ExpiresAt.Valid || old.ExpiresAt.Time.Before(time.Now()) {
 		return "", "", time.Time{}, op.ErrInvalidRefreshToken
 	}
+	if old.Issuer != s.issuer {
+		return "", "", time.Time{}, op.ErrInvalidRefreshToken
+	}
 	if err := s.ensureAccountActive(ctx, old.AccountID); err != nil {
 		return "", "", time.Time{}, err
+	}
+	if err := s.ensureRealmForClient(ctx, old.ClientID, old.AccountID); err != nil {
+		_, _ = s.queries.RevokeOIDCRefreshToken(ctx, sqlcgen.RevokeOIDCRefreshTokenParams{ID: old.ID, Reason: "realm_mismatch"})
+		return "", "", time.Time{}, op.ErrInvalidRefreshToken
 	}
 	if old.EmailAtIssue != "" {
 		ok, err := s.primaryEmailMatches(ctx, old.AccountID, old.EmailAtIssue)
@@ -457,12 +507,16 @@ func (s *Store) createAccessToken(ctx context.Context, request op.TokenRequest, 
 		// The authorization is no longer valid for this account: a client error.
 		return "", time.Time{}, oidc.ErrInvalidGrant().WithDescription("the account is not active")
 	}
+	if err := s.ensureRealmForClient(ctx, clientIDOf(request), subject); err != nil {
+		return "", time.Time{}, oidc.ErrInvalidGrant().WithDescription("the account realm is not allowed for this client")
+	}
 	expires := time.Now().Add(clientAccessTTL)
 	row, err := s.queries.InsertOIDCAccessToken(ctx, sqlcgen.InsertOIDCAccessTokenParams{
 		ClientID:  clientIDOf(request),
 		AccountID: subject,
 		Scopes:    append([]string(nil), request.GetScopes()...),
 		ExpiresAt: pgtype.Timestamptz{Time: expires, Valid: true},
+		Issuer:    s.issuer,
 	})
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("oidc: insert access token: %w", err)
@@ -525,6 +579,7 @@ func (s *Store) mintRefreshToken(ctx context.Context, request op.TokenRequest) (
 		AuthTime:     pgtype.Timestamptz{Time: authTime, Valid: true},
 		SessionID:    sessionPtr,
 		ExpiresAt:    pgtype.Timestamptz{Time: time.Now().Add(refreshTokenTTL), Valid: true},
+		Issuer:       s.issuer,
 	}); err != nil {
 		return "", fmt.Errorf("oidc: insert refresh token: %w", err)
 	}
@@ -563,6 +618,7 @@ func (s *Store) mintRefreshTokenWith(ctx context.Context, request op.TokenReques
 		AuthTime:     consumed.AuthTime,
 		SessionID:    sessionPtr,
 		ExpiresAt:    pgtype.Timestamptz{Time: time.Now().Add(refreshTokenTTL), Valid: true},
+		Issuer:       s.issuer,
 	})
 	if err != nil {
 		return mintedRefresh{}, fmt.Errorf("oidc: insert rotated refresh token: %w", err)
@@ -582,8 +638,14 @@ func (s *Store) TokenRequestByRefreshToken(ctx context.Context, refreshToken str
 	if row.RevokedAt.Valid || !row.ExpiresAt.Valid || row.ExpiresAt.Time.Before(time.Now()) {
 		return nil, op.ErrInvalidRefreshToken
 	}
+	if row.Issuer != s.issuer {
+		return nil, op.ErrInvalidRefreshToken
+	}
 	if err := s.ensureAccountActive(ctx, row.AccountID); err != nil {
 		return nil, oidc.ErrInvalidGrant().WithDescription("the account is not active")
+	}
+	if err := s.ensureRealmForClient(ctx, row.ClientID, row.AccountID); err != nil {
+		return nil, oidc.ErrInvalidGrant().WithDescription("the account realm is not allowed for this client")
 	}
 	if row.EmailAtIssue != "" {
 		ok, err := s.primaryEmailMatches(ctx, row.AccountID, row.EmailAtIssue)
@@ -709,8 +771,14 @@ func (s *Store) SetUserinfoFromToken(ctx context.Context, userinfo *oidc.UserInf
 	if row.RevokedAt.Valid || !row.ExpiresAt.Valid || row.ExpiresAt.Time.Before(time.Now()) {
 		return oidc.ErrInvalidRequest().WithDescription("token is expired or revoked")
 	}
+	if row.Issuer != s.issuer {
+		return oidc.ErrInvalidRequest().WithDescription("token issuer mismatch")
+	}
 	if err := s.ensureAccountActive(ctx, row.AccountID); err != nil {
 		return oidc.ErrInvalidRequest().WithDescription("token is invalid")
+	}
+	if err := s.ensureRealmForClient(ctx, row.ClientID, row.AccountID); err != nil {
+		return oidc.ErrInvalidRequest().WithDescription("token realm mismatch")
 	}
 	return s.fillUserinfo(ctx, userinfo, row.AccountID, row.Scopes)
 }
@@ -731,8 +799,14 @@ func (s *Store) SetIntrospectionFromToken(ctx context.Context, introspection *oi
 	if row.RevokedAt.Valid || !row.ExpiresAt.Valid || row.ExpiresAt.Time.Before(time.Now()) {
 		return oidc.ErrInvalidRequest().WithDescription("token is expired or revoked")
 	}
+	if row.Issuer != s.issuer {
+		return oidc.ErrInvalidRequest().WithDescription("token issuer mismatch")
+	}
 	if err := s.ensureAccountActive(ctx, row.AccountID); err != nil {
 		return oidc.ErrInvalidRequest().WithDescription("token is invalid")
+	}
+	if err := s.ensureRealmForClient(ctx, row.ClientID, row.AccountID); err != nil {
+		return oidc.ErrInvalidRequest().WithDescription("token realm mismatch")
 	}
 	introspection.Expiration = oidc.FromTime(row.ExpiresAt.Time)
 	introspection.IssuedAt = oidc.FromTime(row.IssuedAt.Time)
@@ -783,6 +857,21 @@ func (s *Store) SignatureAlgorithms(ctx context.Context) ([]jose.SignatureAlgori
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+func (s *Store) ensureRealmForClient(ctx context.Context, clientID, accountID string) error {
+	clientRow, err := s.queries.GetOIDCClientByClientID(ctx, clientID)
+	if err != nil {
+		return errClientNotFound
+	}
+	account, err := s.queries.GetAccountByID(ctx, accountID)
+	if err != nil {
+		return fmt.Errorf("oidc: load account: %w", err)
+	}
+	if !clientRealmAllows(clientRow.RealmScope, account.Realm) {
+		return errAccountNotActiveRealm
+	}
+	return nil
+}
 
 func (s *Store) ensureAccountActive(ctx context.Context, accountID string) error {
 	row, err := s.queries.GetAccountByID(ctx, accountID)
@@ -888,6 +977,7 @@ func authRequestFromRow(row sqlcgen.GetOIDCAuthorizationRequestRow) *AuthRequest
 		CodeHash:      row.CodeHash,
 		CodeExpiresAt: row.CodeExpiresAt.Time,
 		ConsumedAt:    row.ConsumedAt.Time,
+		Issuer:        row.Issuer,
 		done:          row.ApprovedAt.Valid,
 	}
 }
@@ -912,6 +1002,8 @@ func authRequestFromCodeRow(row sqlcgen.GetOIDCAuthorizationByCodeHashRow) *Auth
 		AuthTime:      row.AuthTime.Time,
 		CodeHash:      row.CodeHash,
 		CodeExpiresAt: row.CodeExpiresAt.Time,
+		ConsumedAt:    row.ConsumedAt.Time,
+		Issuer:        row.Issuer,
 		done:          true,
 	}
 }

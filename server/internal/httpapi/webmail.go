@@ -512,10 +512,7 @@ func (a *api) webmailSession(ctx context.Context, _ *struct{}) (*webmailSessionO
 	// calls session once on entry.
 	if meta := requestMetaFrom(ctx); meta.WebmailMailboxID != "" {
 		snap, _ := requireSession(ctx)
-		ownerRef := ""
-		if mb.OwnerRef != nil {
-			ownerRef = *mb.OwnerRef
-		}
+
 		if auditErr := audit.Insert(ctx, a.queries, audit.Event{
 			AccountID:  &snap.AccountID,
 			ActorName:  snap.Account.Username,
@@ -530,7 +527,6 @@ func (a *api) webmailSession(ctx context.Context, _ *struct{}) (*webmailSessionO
 				"mailboxId": mb.ID,
 				"address":   mb.Address,
 				"ownerType": mb.OwnerType,
-				"ownerRef":  ownerRef,
 			},
 		}); auditErr != nil {
 			a.logger.Warn("audit write failed for admin mailbox read", "error", auditErr, "mailbox_id", mb.ID)

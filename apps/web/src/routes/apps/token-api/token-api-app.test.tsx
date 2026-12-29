@@ -1203,7 +1203,7 @@ describe("Token API /apps/token-api", () => {
     expect(screen.queryByText(/TK-/)).not.toBeInTheDocument();
   });
 
-  it("启用成员：可点击名下子账号填入，提交 POST /members 并提示 Hive 账号密码登录且无明文", async () => {
+  it("启用成员：可点击名下成员填入，提交 POST /members 并提示 FDE2E 账号密码登录且无明文", async () => {
     const { requests } = mountTokenApi({
       templates: [],
       codes: [],
@@ -1235,8 +1235,8 @@ describe("Token API /apps/token-api", () => {
     });
 
     const createdDialog = await screen.findByRole("dialog", { name: "成员账号已启用" });
-    expect(within(createdDialog).getByText("使用 Hive 账号密码直接登录")).toBeInTheDocument();
-    expect(within(createdDialog).getByText(/Token API 客户端使用 Hive 账号密码直接登录/)).toBeInTheDocument();
+    expect(within(createdDialog).getByText("使用 FDE2E 账号密码直接登录")).toBeInTheDocument();
+    expect(within(createdDialog).getByText(/Token API 客户端使用 FDE2E 账号密码直接登录/)).toBeInTheDocument();
     expect(within(createdDialog).queryByRole("button", { name: /复制/ })).not.toBeInTheDocument();
     expect(within(createdDialog).queryByDisplayValue(/TK-/)).not.toBeInTheDocument();
     expect(createdDialog.querySelector("input")).toBeNull();

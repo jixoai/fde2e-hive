@@ -25,13 +25,11 @@ import {
   Card,
   CardAction,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
 import {
   Empty,
-  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
@@ -57,6 +55,7 @@ import {
 } from "@/lib/webauthn-browser";
 
 const MAX_NAME_LENGTH = 64;
+const TOUCH_BUTTON = "max-md:h-11 pointer-coarse:h-11";
 
 // 认证器传输方式 → 人话（服务端返回 usb/nfc/ble/hybrid/internal；未知值原样展示）。
 const TRANSPORT_LABELS: Record<string, string> = {
@@ -106,7 +105,7 @@ export function PasskeyManager() {
       });
       setAddingName("");
       setNotice(null);
-      toast.success("已添加通行密钥，下次登录可直接使用");
+      toast.success("已添加通行密钥");
     } catch (error) {
       if (error instanceof PasskeyUserCancelledError) {
         setNotice({ kind: "error", message: "已取消添加通行密钥" });
@@ -164,15 +163,13 @@ export function PasskeyManager() {
     <Card>
       <CardHeader>
         <CardTitle className="text-base">通行密钥</CardTitle>
-        <CardDescription>
-          使用指纹、面容或安全密钥登录，无需输入密码；凭据仅绑定当前账号。
-        </CardDescription>
         {support.supported && (
           <CardAction>
             <Button
               type="button"
               variant="outline"
               size="sm"
+              className={TOUCH_BUTTON}
               onClick={() => void addPasskey()}
               disabled={registerBegin.isPending || registerFinish.isPending}
             >
@@ -223,7 +220,12 @@ export function PasskeyManager() {
             <AlertTitle>通行密钥列表加载失败</AlertTitle>
             <AlertDescription className="flex flex-col gap-2">
               <span>{errorMessage(credentials.error)}</span>
-              <Button variant="outline" size="sm" onClick={() => void credentials.refetch()}>
+              <Button
+                variant="outline"
+                size="sm"
+                className={TOUCH_BUTTON}
+                onClick={() => void credentials.refetch()}
+              >
                 重试
               </Button>
             </AlertDescription>
@@ -235,9 +237,6 @@ export function PasskeyManager() {
                 <KeyRoundIcon />
               </EmptyMedia>
               <EmptyTitle>还没有通行密钥</EmptyTitle>
-              <EmptyDescription>
-                点击右上角「添加通行密钥」，用本设备或安全密钥快速登录。
-              </EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
@@ -272,6 +271,7 @@ export function PasskeyManager() {
                         <Button
                           type="button"
                           size="sm"
+                          className={TOUCH_BUTTON}
                           onClick={() => void saveRename(credential)}
                           disabled={rename.isPending}
                         >
@@ -282,6 +282,7 @@ export function PasskeyManager() {
                           type="button"
                           size="sm"
                           variant="ghost"
+                          className={TOUCH_BUTTON}
                           onClick={() => setEditingId(null)}
                           disabled={rename.isPending}
                         >
@@ -292,13 +293,15 @@ export function PasskeyManager() {
                       <ItemTitle className="flex w-full flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="min-w-0 break-words">{credential.name || "未命名通行密钥"}</span>
                         {credential.backupEligible ? (
-                          <Badge variant={credential.backupState ? "default" : "outline"} className="shrink-0">
-                            {credential.backupState ? "已备份同步" : "可备份"}
-                          </Badge>
+                          credential.backupState ? (
+                            <span className="text-xs text-muted-foreground">已备份</span>
+                          ) : (
+                            <Badge variant="destructive" className="shrink-0">
+                              未备份
+                            </Badge>
+                          )
                         ) : (
-                          <Badge variant="outline" className="shrink-0">
-                            仅本设备
-                          </Badge>
+                          <span className="text-xs text-muted-foreground">仅本设备</span>
                         )}
                       </ItemTitle>
                     )}
@@ -323,6 +326,7 @@ export function PasskeyManager() {
                         type="button"
                         size="sm"
                         variant="outline"
+                        className={TOUCH_BUTTON}
                         aria-label={`重命名 ${credential.name || "通行密钥"}`}
                         onClick={() => startEditing(credential)}
                       >
@@ -333,6 +337,7 @@ export function PasskeyManager() {
                         type="button"
                         size="sm"
                         variant="destructive"
+                        className={TOUCH_BUTTON}
                         aria-label={`删除 ${credential.name || "通行密钥"}`}
                         onClick={() => setDeleteTarget(credential)}
                       >

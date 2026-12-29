@@ -613,7 +613,7 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 	}
 
 	userName := "chatuser" + suffix
-	userID := seedAccount(t, pool, accountSeed{Username: userName, Password: "chat user password 123", Kind: "user"})
+	userID := seedExternalChatAccount(t, pool, accountSeed{Username: userName, Password: "chat user password 123"})
 
 	// The old password login endpoint is gone: chat authenticates through OIDC
 	// (chat-web public client) and exchanges the access token.
@@ -726,7 +726,7 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 
 	// A second user logging in gets their own distinct key.
 	otherName := "chatuser2" + suffix
-	otherID := seedAccount(t, pool, accountSeed{Username: otherName, Password: "chat user password 123", Kind: "user"})
+	otherID := seedExternalChatAccount(t, pool, accountSeed{Username: otherName, Password: "chat user password 123"})
 	otherToken := chatLoginForAccount(t, env, otherID)
 	otherEnsure := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + otherToken})
 	if otherEnsure.status != http.StatusOK {
@@ -757,7 +757,7 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 	// Without any enabled service, a still-unbound user gets the readable 503
 	// E_APP_NOT_CONFIGURED and no Magpie key is created on either side.
 	thirdName := "chatuser3" + suffix
-	thirdID := seedAccount(t, pool, accountSeed{Username: thirdName, Password: "chat user password 123", Kind: "user"})
+	thirdID := seedExternalChatAccount(t, pool, accountSeed{Username: thirdName, Password: "chat user password 123"})
 	thirdToken := chatLoginForAccount(t, env, thirdID)
 	if _, err := pool.Exec(context.Background(), `UPDATE magpie_services SET enabled = false`); err != nil {
 		t.Fatalf("disable all magpie services: %v", err)
@@ -780,7 +780,7 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 	// A failure applying initial limits must remove the just-created Magpie key
 	// so retries do not leave orphan gateway keys behind.
 	brokenName := "chatbroken" + suffix
-	brokenID := seedAccount(t, pool, accountSeed{Username: brokenName, Password: "chat user password 123", Kind: "user"})
+	brokenID := seedExternalChatAccount(t, pool, accountSeed{Username: brokenName, Password: "chat user password 123"})
 	brokenToken := chatLoginForAccount(t, env, brokenID)
 	beforeKeys := len(fake.snapshot())
 	fake.mu.Lock()
@@ -833,10 +833,9 @@ func TestChatEnsureWithoutUsableServiceIs503(t *testing.T) {
 	resetChatConfig(t, pool)
 	suffix := randomSuffix(t)
 	env := magpieEnv(t, pool)
-	userID := seedAccount(t, pool, accountSeed{
+	userID := seedExternalChatAccount(t, pool, accountSeed{
 		Username: "chatuser" + suffix,
 		Password: "chat user password 123",
-		Kind:     "user",
 	})
 	token := chatLoginForAccount(t, env, userID)
 	headers := map[string]string{"Authorization": "Bearer " + token}
@@ -882,7 +881,7 @@ func TestChatEnsurePropagatesCorruptConfigError(t *testing.T) {
 	}), nil); res.status != http.StatusOK {
 		t.Fatalf("seed chat config status=%d body=%s", res.status, res.body)
 	}
-	userID := seedAccount(t, pool, accountSeed{Username: "cfgcorrupt" + suffix, Password: "chat user password 123", Kind: "user"})
+	userID := seedExternalChatAccount(t, pool, accountSeed{Username: "cfgcorrupt" + suffix, Password: "chat user password 123"})
 	token := chatLoginForAccount(t, env, userID)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers); res.status != http.StatusOK {
@@ -928,7 +927,7 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, value); err != nil {
 		"models":         []map[string]any{{"id": "m1", "displayName": "M1"}},
 		"groupOverrides": map[string]any{"vip": map[string]any{"mode": "bogus", "model": "m1", "models": []map[string]any{{"id": "v2", "displayName": "V2"}}}},
 	})))
-	userID := seedAccount(t, pool, accountSeed{Username: "grpcorrupt" + suffix, Password: "chat user password 123", Kind: "user"})
+	userID := seedExternalChatAccount(t, pool, accountSeed{Username: "grpcorrupt" + suffix, Password: "chat user password 123"})
 	token := chatLoginForAccount(t, env, userID)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers); res.status != http.StatusOK {
@@ -968,7 +967,7 @@ func TestChatEnsureUsesConfiguredService(t *testing.T) {
 	}
 
 	userName := "cfguser" + suffix
-	userID := seedAccount(t, pool, accountSeed{Username: userName, Password: "chat user password 123", Kind: "user"})
+	userID := seedExternalChatAccount(t, pool, accountSeed{Username: userName, Password: "chat user password 123"})
 	token := chatLoginForAccount(t, env, userID)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 
@@ -997,7 +996,7 @@ func TestChatEnsureUsesConfiguredService(t *testing.T) {
 			`UPDATE magpie_groups SET default_balance_cents = 0 WHERE key = 'normal'`)
 	})
 	secondName := "cfgfunder" + suffix
-	secondID := seedAccount(t, pool, accountSeed{Username: secondName, Password: "chat user password 123", Kind: "user"})
+	secondID := seedExternalChatAccount(t, pool, accountSeed{Username: secondName, Password: "chat user password 123"})
 	secondToken := chatLoginForAccount(t, env, secondID)
 	secondEnsure := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + secondToken})
 	if secondEnsure.status != http.StatusOK {
@@ -1047,7 +1046,7 @@ func TestChatEnsureRebindsKeyAfterServiceChange(t *testing.T) {
 	putConfig(oldID)
 
 	userName := "rebind" + suffix
-	userID := seedAccount(t, pool, accountSeed{Username: userName, Password: "chat user password 123", Kind: "user"})
+	userID := seedExternalChatAccount(t, pool, accountSeed{Username: userName, Password: "chat user password 123"})
 	token := chatLoginForAccount(t, env, userID)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 
@@ -1184,7 +1183,7 @@ func TestChatLoginCORSAndOriginGuard(t *testing.T) {
 	suffix := randomSuffix(t)
 	env := magpieEnv(t, pool)
 	userName := "corsuser" + suffix
-	userID := seedAccount(t, pool, accountSeed{Username: userName, Password: "cors user password 123", Kind: "user"})
+	userID := seedExternalChatAccount(t, pool, accountSeed{Username: userName, Password: "cors user password 123"})
 	oidcAccess := mintChatOIDCAccessToken(t, pool, env.oidc, userID, nil)
 
 	// Preflight from allowlisted origin returns 204 with ACAO and headers.
@@ -1377,7 +1376,7 @@ func TestChatEnsureResolvesServiceUnderLock(t *testing.T) {
 	}
 	putConfig(oldID)
 
-	userID := seedAccount(t, pool, accountSeed{Username: "racerebind" + suffix, Password: "chat user password 123", Kind: "user"})
+	userID := seedExternalChatAccount(t, pool, accountSeed{Username: "racerebind" + suffix, Password: "chat user password 123"})
 	token := chatLoginForAccount(t, env, userID)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers); res.status != http.StatusOK {
@@ -1460,7 +1459,7 @@ func TestMagpieAdminWritesShareBindingLock(t *testing.T) {
 	}), nil); res.status != http.StatusOK {
 		t.Fatalf("seed chat config status=%d body=%s", res.status, res.body)
 	}
-	userID := seedAccount(t, pool, accountSeed{Username: "lockadmin" + suffix, Password: "chat user password 123", Kind: "user"})
+	userID := seedExternalChatAccount(t, pool, accountSeed{Username: "lockadmin" + suffix, Password: "chat user password 123"})
 	token := chatLoginForAccount(t, env, userID)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers); res.status != http.StatusOK {
@@ -1588,7 +1587,7 @@ func TestChatEnsureDoesNotSelfDeadlockPoolWithSmallMaxConns(t *testing.T) {
 
 	// One shared contributor account plus 5 concurrent first-use ensures on the
 	// same user: all hit the same binding lock and the tx-bound queries.
-	userID := seedAccount(t, smallPool, accountSeed{Username: "pooluser" + suffix, Password: "chat user password 123", Kind: "user"})
+	userID := seedExternalChatAccount(t, smallPool, accountSeed{Username: "pooluser" + suffix, Password: "chat user password 123"})
 	token := chatLoginForAccount(t, env, userID)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 
@@ -1651,7 +1650,7 @@ func TestMagpieGroupConcurrencyPushUsesBindingLock(t *testing.T) {
 	}), nil); res.status != http.StatusOK {
 		t.Fatalf("seed chat config status=%d body=%s", res.status, res.body)
 	}
-	userID := seedAccount(t, pool, accountSeed{Username: "grpmember" + suffix, Password: "chat user password 123", Kind: "user"})
+	userID := seedExternalChatAccount(t, pool, accountSeed{Username: "grpmember" + suffix, Password: "chat user password 123"})
 	token := chatLoginForAccount(t, env, userID)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers); res.status != http.StatusOK {
@@ -1730,7 +1729,7 @@ func TestMagpieGroupConcurrencyPushSkipsStaleAndMovedBinding(t *testing.T) {
 	}), nil); res.status != http.StatusOK {
 		t.Fatalf("seed chat config status=%d body=%s", res.status, res.body)
 	}
-	userID := seedAccount(t, pool, accountSeed{Username: "staleuser" + suffix, Password: "chat user password 123", Kind: "user"})
+	userID := seedExternalChatAccount(t, pool, accountSeed{Username: "staleuser" + suffix, Password: "chat user password 123"})
 	token := chatLoginForAccount(t, env, userID)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers); res.status != http.StatusOK {
@@ -1823,7 +1822,7 @@ func TestMagpieBindingUpdateNormalizesUppercaseAccountID(t *testing.T) {
 	}), nil); res.status != http.StatusOK {
 		t.Fatalf("seed chat config status=%d body=%s", res.status, res.body)
 	}
-	userID := seedAccount(t, pool, accountSeed{Username: "upperuser" + suffix, Password: "chat user password 123", Kind: "user"})
+	userID := seedExternalChatAccount(t, pool, accountSeed{Username: "upperuser" + suffix, Password: "chat user password 123"})
 	token := chatLoginForAccount(t, env, userID)
 	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + token}); res.status != http.StatusOK {
 		t.Fatalf("initial ensure status=%d body=%s", res.status, res.body)

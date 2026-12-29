@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/command";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { useCapabilities } from "@/lib/capability-gate";
+import { useEntry } from "@/lib/entry-context";
 import { useAdminAccounts, useDebouncedValue } from "@/lib/hooks";
 import { useScope } from "@/lib/scope";
 import type { Account } from "@/lib/api";
@@ -47,7 +48,7 @@ function CommandTrigger({ onOpen }: { onOpen: () => void }) {
       size="sm"
       aria-label="打开命令面板"
       aria-keyshortcuts="Meta+K Control+K"
-      className="text-muted-foreground"
+      className="text-muted-foreground max-md:h-11 max-md:min-w-11 pointer-coarse:h-11 pointer-coarse:min-w-11"
       onClick={onOpen}
     >
       <SearchIcon className="sm:hidden" />
@@ -86,9 +87,12 @@ export function CommandPalette({
   const navigate = useNavigate();
   const { isAdmin } = useScope();
   const { can } = useCapabilities();
-  const isSub = account.kind === "sub";
-  const groups = visibleNavGroups({ isAdmin, isSub, can });
-  const search = useAccountSearch({ isAdmin, open });
+  const entry = useEntry();
+  /* 组织成员或有待审核/被拒创建申请时都显示「我的组织」。 */
+  const hasOrgMembership = (account.orgCount ?? 0) > 0 || (account.orgRequestCount ?? 0) > 0;
+  const effectiveAdmin = entry === "hive" && isAdmin;
+  const groups = visibleNavGroups({ isAdmin: effectiveAdmin, entry, hasOrgMembership, can });
+  const search = useAccountSearch({ isAdmin: effectiveAdmin, open });
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -113,13 +117,13 @@ export function CommandPalette({
         open={open}
         onOpenChange={setOpen}
         title="命令面板"
-        description="跳转页面、执行动作或搜索账户"
+        description={entry === "accounts" ? "跳转页面或执行动作" : "跳转页面、执行动作或搜索账户"}
         className="sm:max-w-lg"
       >
         <Command>
           <CommandInput
-            placeholder="搜索页面、动作或账户…"
-            aria-label="搜索页面、动作或账户"
+            placeholder={entry === "accounts" ? "搜索页面或动作…" : "搜索页面、动作或账户…"}
+            aria-label={entry === "accounts" ? "搜索页面或动作" : "搜索页面、动作或账户"}
             value={search.term}
             onValueChange={search.setTerm}
           />
@@ -141,24 +145,29 @@ export function CommandPalette({
             ))}
             <CommandSeparator aria-hidden="true" />
             <CommandGroup heading="动作">
-              <CommandItem
-                value="创建隧道 隧道 域名 通道"
-                onSelect={() => run(() => navigate("/tunnels"))}
-              >
-                <GlobeIcon />
-                创建隧道
-              </CommandItem>
-              <CommandItem
-                value="领取 TURN 凭证 WebRTC"
-                onSelect={() => run(() => navigate("/webrtc"))}
-              >
-                <RadioTowerIcon />
-                领取 TURN 凭证
-              </CommandItem>
-              <CommandItem value="我的账户 账户" onSelect={() => run(() => navigate("/account"))}>
-                <CircleUserRoundIcon />
-                我的账户
-              </CommandItem>
+              {entry === "accounts" ? (
+                <CommandItem value="账号信息 我的账号" onSelect={() => run(() => navigate("/account"))}>
+                  <CircleUserRoundIcon />
+                  账号信息
+                </CommandItem>
+              ) : (
+                <>
+                  <CommandItem
+                    value="创建隧道 隧道 域名 通道"
+                    onSelect={() => run(() => navigate("/tunnels"))}
+                  >
+                    <GlobeIcon />
+                    创建隧道
+                  </CommandItem>
+                  <CommandItem
+                    value="领取 TURN 凭证 WebRTC"
+                    onSelect={() => run(() => navigate("/webrtc"))}
+                  >
+                    <RadioTowerIcon />
+                    领取 TURN 凭证
+                  </CommandItem>
+                </>
+              )}
               <CommandItem
                 value="键盘快捷键 帮助"
                 onSelect={() => run(() => onShowShortcuts?.())}
@@ -180,16 +189,16 @@ export function CommandPalette({
                 <CommandShortcut>{account.username}</CommandShortcut>
               </CommandItem>
             </CommandGroup>
-            {isAdmin ? (
+            {effectiveAdmin ? (
               <>
                 <CommandSeparator aria-hidden="true" />
                 <CommandGroup
-                  heading={search.searching ? "账户（搜索中…）" : "账户（全站）"}
+                  heading={search.searching ? "员工（搜索中…）" : "员工（全站）"}
                 >
                   {search.term.trim().length === 0 ? (
                     <CommandItem value="__hint" disabled>
                       <UsersIcon />
-                      输入用户名以搜索账户
+                      输入用户名以搜索员工
                     </CommandItem>
                   ) : (
                     search.results.map((item) => (

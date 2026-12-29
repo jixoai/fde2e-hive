@@ -89,6 +89,68 @@ func (a *api) chatOIDCAuditFailure(ctx context.Context, accountID *string, actor
 	return chatOIDCInvalidTokenError()
 }
 
+// chatExternalAppGate enforces Chat app status for external accounts at OIDC
+// exchange: public_off stop service (readable 403 + failed audit), beta list
+// membership, or public_on with an active app authorization / capability.
+func (a *api) chatExternalAppGate(ctx context.Context, accountID, username, realm string) *apierr.Error {
+	app, err := a.queries.GetApplicationByKey(ctx, "chat")
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return internalError(a.logger, "chat exchange load app", err)
+	}
+	meta := requestMetaFrom(ctx)
+	deny := func(code apierr.Code, message, reason string, status int) *apierr.Error {
+		_ = audit.Insert(ctx, a.queries, audit.Event{
+			AccountID: &accountID, ActorName: username, EventType: "chat.login.fail",
+			Summary: audit.Summary("chat.login.fail", reason), Severity: audit.SeverityWarning,
+			IP: meta.IP, UserAgent: meta.UserAgent, Result: audit.ResultFailed,
+			TargetKind: "application", TargetID: &app.Key,
+			Meta: map[string]any{"via": "oidc", "clientId": chatOIDCClientID, "appKey": "chat", "reason": reason, "realm": realm},
+		})
+		return apierr.New(status, code, message).WithAction("请联系管理员或稍后再试")
+	}
+	switch app.Status {
+	case "public_off":
+		return deny(apierr.CodeForbidden, "Chat 已停止服务，当前无法登录", "chat_app_stopped", http.StatusForbidden)
+	case "internal_only":
+		return deny(apierr.CodeForbidden, "Chat 未对当前账号开放", "chat_app_internal_only", http.StatusForbidden)
+	case "beta":
+		inList, lerr := a.queries.IsSubjectInAppBetaList(ctx, sqlcgen.IsSubjectInAppBetaListParams{AppKey: "chat", AccountID: accountID})
+		if lerr != nil {
+			return internalError(a.logger, "chat beta list check", lerr)
+		}
+		if !inList {
+			return deny(apierr.CodeForbidden, "Chat 仅对名单内客户开放", "chat_not_in_beta_list", http.StatusForbidden)
+		}
+	case "public_on":
+		// public_on external users need an active app authorization OR a granted
+		// chat capability (capability rule). Migration backfilled app_authorizations.
+		hasAuth, herr := a.queries.HasActiveAppAuthorization(ctx, sqlcgen.HasActiveAppAuthorizationParams{AppKey: "chat", AccountID: accountID})
+		if herr != nil {
+			return internalError(a.logger, "chat app authorization check", herr)
+		}
+		if !hasAuth {
+			held, capErr := a.effectiveCapabilities(ctx, session.Snapshot{AccountID: accountID, Account: session.Account{ID: accountID, Realm: realm, Username: username}})
+			if capErr != nil {
+				return capErr
+			}
+			granted := false
+			for _, slug := range app.AllowedCapabilities {
+				if held[slug] {
+					granted = true
+					break
+				}
+			}
+			if !granted {
+				return deny(apierr.CodeForbidden, "Chat 未开通当前账号的访问授权", "chat_not_authorized", http.StatusForbidden)
+			}
+		}
+	}
+	return nil
+}
+
 func (a *api) chatAuthOIDCExchange(ctx context.Context, in *chatAuthOIDCExchangeInput) (*chatAuthOIDCExchangeOutput, error) {
 	if a.oidc == nil {
 		return nil, notConfiguredError()
@@ -144,6 +206,10 @@ func (a *api) chatAuthOIDCExchange(ctx context.Context, in *chatAuthOIDCExchange
 		id := row.AccountID
 		return nil, a.chatOIDCAuditFailure(ctx, &id, chatOIDCClientID, "client_mismatch")
 	}
+	if a.oidc != nil && row.Issuer != a.oidc.Issuer() {
+		id := row.AccountID
+		return nil, a.chatOIDCAuditFailure(ctx, &id, chatOIDCClientID, "issuer_mismatch")
+	}
 	// Disabling the public chat-web client is an admin security switch: it
 	// must also stop exchanging live access tokens for new chat sessions, not
 	// only new authorize/token calls.
@@ -187,6 +253,13 @@ func (a *api) chatAuthOIDCExchange(ctx context.Context, in *chatAuthOIDCExchange
 		id := account.ID
 		return nil, a.chatOIDCAuditFailure(ctx, &id, account.Username, "password_change_required")
 	}
+	// Chat product app stop-service/beta gate for external accounts: public_off
+	// or beta-not-in-list rejects exchange with a readable reason + failed audit.
+	if account.Realm != "internal" {
+		if appGateErr := a.chatExternalAppGate(ctx, account.ID, account.Username, account.Realm); appGateErr != nil {
+			return nil, appGateErr
+		}
+	}
 
 	token, mintErr := chatNewToken()
 	if mintErr != nil {
@@ -215,6 +288,7 @@ func (a *api) chatAuthOIDCExchange(ctx context.Context, in *chatAuthOIDCExchange
 			Meta: map[string]any{
 				"via":      "oidc",
 				"clientId": chatOIDCClientID,
+				"issuer":   "accounts",
 				"username": account.Username,
 			},
 		})

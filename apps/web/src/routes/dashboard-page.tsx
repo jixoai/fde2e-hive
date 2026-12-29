@@ -4,7 +4,7 @@
 //   ① 身份一行：名字 + 角色人话 + 作用域 + 能力摘要；用户名/账户 id/原始能力标识折叠进「技术信息」。
 //   ② 上手路径：隧道/令牌全为 0 时给 1-2-3 引导；任一有数据即退场，交给关键指标。
 //   ③ 关键指标：只给**有值**的资源升格成卡片；零值收敛成一行「尚未创建」；取数失败给就地重试。
-//   ④ 配额与用量：带宽池/子账号带口径与上限；「无数据 = 0」与「取数失败」分型呈现。
+//   ④ 配额与用量：带宽池/组织成员带口径与上限；「无数据 = 0」与「取数失败」分型呈现。
 //   ⑤ 最近活动：人话摘要，每条可点进审计日志。
 //   动作入口只保留页头一处（底部「快捷动作」已按去重要求移除）。
 //
@@ -75,7 +75,7 @@ import { useScope } from "@/lib/scope";
 
 const KIND_LABEL: Record<string, string> = {
   personal: "个人账号",
-  sub: "子账号",
+  orgMember: "组织成员",
 };
 
 const RECENT_LIMIT = 5;
@@ -300,12 +300,12 @@ export function DashboardPage() {
 
   const zeroAssets: Array<{ label: string; to: string }> = [];
   if (tunnelTotal === 0) zeroAssets.push({ label: "隧道", to: "/tunnels" });
-  if (!isSub && subTotal === 0) zeroAssets.push({ label: "子账号", to: "/subaccounts" });
+  if (!isSub && subTotal === 0) zeroAssets.push({ label: "组织成员", to: "/orgs" });
   if (isAdmin && tokenTotal === 0) zeroAssets.push({ label: "API 令牌", to: "/tokens" });
 
   const scopeExplanation = all
-    ? "当前统计全站所有账户的隧道与子账号（仅管理员可切换作用域）。"
-    : "当前统计你名下的资源；管理员可在顶栏切换到「全站」查看所有账户。";
+    ? "当前统计全站所有成员的隧道与组织成员（仅管理员可切换作用域）。"
+    : "当前统计你名下的资源；管理员可在顶栏切换到「全站」查看所有成员。";
 
   const recentItems = recent.data?.items ?? [];
   const recentError = recent.isError ? errorInfo(recent.error) : null;
@@ -316,8 +316,8 @@ export function DashboardPage() {
         title={`欢迎回来，${account?.displayName ?? "朋友"}`}
         description={
           isAdmin
-            ? "管理接入、子账号与平台治理；API 令牌可签发覆盖全部能力的机器凭据。"
-            : "管理你的接入、子账号与个人资源。"
+            ? "管理接入、组织成员与平台治理；API 令牌可签发覆盖全部能力的机器凭据。"
+            : "管理你的接入、组织成员与个人资源。"
         }
         actions={
           showOnboarding ? undefined : (
@@ -356,7 +356,7 @@ export function DashboardPage() {
               <dl className="mt-3 grid gap-x-4 gap-y-2 rounded-lg border bg-muted/40 p-3 text-sm sm:grid-cols-[7rem_minmax(0,1fr)]">
                 <dt className="text-muted-foreground">用户名</dt>
                 <dd className="font-mono break-all">{account?.username ?? "—"}</dd>
-                <dt className="text-muted-foreground">账户 ID</dt>
+                <dt className="text-muted-foreground">用户 ID</dt>
                 <dd className="font-mono break-all">{account?.id ?? "—"}</dd>
                 <dt className="text-muted-foreground">邮箱</dt>
                 <dd className="break-all">{account?.email ?? "—"}</dd>
@@ -424,8 +424,8 @@ export function DashboardPage() {
             </ItemGroup>
             <p className="text-xs text-muted-foreground">
               需要给同事开账号？可在
-              <Link className="mx-1 underline underline-offset-4 hover:text-foreground" to="/subaccounts">
-                子账号
+              <Link className="mx-1 underline underline-offset-4 hover:text-foreground" to="/orgs">
+                组织成员
               </Link>
               中开通
               {subLimit !== undefined ? `（每个主账号最多 ${subLimit} 个）` : ""}。
@@ -478,10 +478,10 @@ export function DashboardPage() {
             {isSub ? null : subAccounts.isPending ? (
               <Skeleton className="h-24 w-full rounded-xl" />
             ) : subAccounts.isError ? (
-              <MetricErrorCard title="子账号" onRetry={() => void subAccounts.refetch()} />
+              <MetricErrorCard title="组织成员" onRetry={() => void subAccounts.refetch()} />
             ) : subTotal && subTotal > 0 ? (
               <MetricCard
-                title="子账号"
+                title="组织成员"
                 icon={<UsersIcon className="text-muted-foreground" />}
                 value={subTotal}
                 hint={subLimit !== undefined ? `上限 ${subLimit} 个` : "为团队开通的账号"}
@@ -555,18 +555,18 @@ export function DashboardPage() {
 
             {isSub ? (
               <div className="flex flex-col gap-1">
-                <span className="text-sm font-medium">子账号</span>
-                <p className="text-xs text-muted-foreground">子账号不可再嵌套开通子账号。</p>
+                <span className="text-sm font-medium">组织成员</span>
+                <p className="text-xs text-muted-foreground">组织成员不可再嵌套开通组织成员。</p>
               </div>
             ) : (
               <QuotaRow
-                label="子账号"
+                label="组织成员"
                 used={subTotal}
                 limit={subLimit}
                 isPending={subAccounts.isPending}
                 isError={subAccounts.isError}
                 onRetry={() => void subAccounts.refetch()}
-                caption={`每个主账号最多开通 ${subLimit ?? "—"} 个子账号。`}
+                caption={`每个主账号最多开通 ${subLimit ?? "—"} 个组织成员。`}
               />
             )}
           </CardContent>
@@ -577,7 +577,7 @@ export function DashboardPage() {
           <CardHeader>
             <CardTitle>最近活动</CardTitle>
             <CardDescription>
-              {isAdmin ? "全站关键操作记录；点击任意一条查看完整审计日志。" : "你账户的关键操作记录。"}
+              {isAdmin ? "全站关键操作记录；点击任意一条查看完整审计日志。" : "你账号的关键操作记录。"}
             </CardDescription>
             {isAdmin ? (
               <CardAction>

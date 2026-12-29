@@ -1,9 +1,7 @@
-// FDE2E Hive web —— /register 页（收编 shadcn 官方 block signup-03 的 page 壳）
+// FDE2E Hive web —— /register 页（accounts 统一登录中心；不区分 realm）
 //
-// 官方出处：https://ui.shadcn.com/r/styles/base-nova/signup-03.json（page.tsx）
-// 机械适配：IconPlaceholder → 本仓品牌标识单源 BrandMark（lucide ShapesIcon 单色）；import 路径改本仓别名。
-// 业务接线：按 GET /api/auth/registration-policy 渲染三态——open=注册表单 /
-//   invite=邀请注册（邀请码＋表单）/ closed=关闭态说明；加载＝Skeleton、错误＝Alert+重试（全状态齐备）。
+// 按 GET /api/auth/registration-policy 渲染三态——open=注册表单 / invite=邀请注册 /
+// closed=关闭态说明；加载＝Skeleton、错误＝Alert+重试。
 import { Link } from "react-router";
 
 import { BrandMark } from "@/components/blocks/brand-mark";
@@ -27,7 +25,7 @@ function PageShell({ children }: { children: React.ReactNode }) {
       <div className="flex w-full max-w-sm flex-col gap-6">
         <Link to="/" className="flex items-center gap-2 self-center font-medium">
           <BrandMark />
-          FDE2E Hive
+          FDE2E
         </Link>
         {children}
       </div>
@@ -44,7 +42,6 @@ export function RegisterPage() {
         <Card>
           <CardHeader className="text-center">
             <Skeleton className="mx-auto h-6 w-32" />
-            <Skeleton className="mx-auto h-4 w-48" />
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <Skeleton className="h-8 w-full" />
@@ -80,15 +77,12 @@ export function RegisterPage() {
           <CardContent>
             <Empty>
               <EmptyHeader>
-                <EmptyTitle>注册已关闭</EmptyTitle>
-                <EmptyDescription>
-                  当前平台暂不开放注册；如你<span className="whitespace-nowrap">已有账号</span>
-                  ，请直接登录，或联系管理员。
-                </EmptyDescription>
+                <EmptyTitle>注册未开放</EmptyTitle>
+                <EmptyDescription>请联系管理员开通账号，或使用有效的邀请码。</EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
                 <Button variant="outline" render={<Link to="/login" />} nativeButton={false}>
-                  前往登录
+                  返回登录
                 </Button>
               </EmptyContent>
             </Empty>

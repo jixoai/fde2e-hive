@@ -9,6 +9,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 
 import { AppShell } from "@/routes/app-shell";
+import { EntryProvider } from "@/lib/entry-context";
 import { Toaster } from "@/components/ui/sonner";
 import { json, makeMe, mountApi } from "@/test/list-harness";
 
@@ -135,6 +136,47 @@ describe("AppShell 键盘与可访问性", () => {
       const accessibleName = button.getAttribute("aria-label") ?? button.textContent?.trim() ?? "";
       expect(accessibleName.length).toBeGreaterThan(0);
     }
+  });
+
+  it("390 触控：顶栏壳层控件与命令面板触发按钮带移动端 44px 类", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderShell();
+    await screen.findByRole("main");
+
+    for (const name of ["展开或收起侧栏", "通知", "切换主题"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.className).toContain("max-md:size-11");
+      expect(button.className).toContain("pointer-coarse:size-11");
+    }
+    for (const name of ["打开命令面板", "账户菜单", "切换作用域"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.className).toContain("max-md:h-11");
+      expect(button.className).toContain("pointer-coarse:h-11");
+    }
+  });
+
+  it("accounts 入口文档标题为「FDE2E 账号」；hive 默认为「Hive 管理端」", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/"]}>
+          <EntryProvider entry="accounts">
+            <AppShell />
+          </EntryProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("main");
+    expect(document.title).toBe("FDE2E 账号");
   });
 
   it("Toast 区域以 aria-live=polite 播报（role=status 语义）且中文标注", () => {

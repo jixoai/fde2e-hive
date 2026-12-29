@@ -87,7 +87,11 @@ func newTestEnv(t *testing.T, pool *pgxpool.Pool, mutate func(*httpapi.Config)) 
 	if mutate != nil {
 		mutate(&cfg)
 	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var logWriter io.Writer = io.Discard
+	if os.Getenv("HIVE_TEST_LOG") != "" {
+		logWriter = os.Stderr
+	}
+	logger := slog.New(slog.NewTextHandler(logWriter, nil))
 	server := httptest.NewServer(httpapi.NewHandler(cfg, pool, logger))
 	t.Cleanup(server.Close)
 
@@ -139,14 +143,15 @@ func (e *testEnv) do(t *testing.T, method, path, body string, headers map[string
 
 func (e *testEnv) login(t *testing.T, username, password string) httpResult {
 	t.Helper()
-	// Seeded test accounts default to kind=personal (enterprise login mode).
-	return e.loginAs(t, username, password, "enterprise")
+	return e.loginAs(t, username, password, "")
 }
 
-func (e *testEnv) loginAs(t *testing.T, username, password, loginType string) httpResult {
+// loginAs keeps the legacy signature for existing call sites; unified login
+// ignores the loginType value (the field is no longer part of the contract).
+func (e *testEnv) loginAs(t *testing.T, username, password, _ string) httpResult {
 	t.Helper()
 	return e.do(t, http.MethodPost, "/api/auth/login",
-		fmt.Sprintf(`{"identifier":%q,"password":%q,"loginType":%q}`, username, password, loginType),
+		fmt.Sprintf(`{"identifier":%q,"password":%q}`, username, password),
 		map[string]string{"User-Agent": "hive-httpapi-test/1.0"})
 }
 
@@ -171,8 +176,10 @@ func randomSuffix(t *testing.T) string {
 type accountSeed struct {
 	Username            string
 	Password            string
-	Kind                string
-	ParentID            string
+	Kind                string // legacy test alias: user→external human; personal/sub→internal human
+	ParentID            string // legacy, ignored (sub-account model removed)
+	Realm               string // internal | external (overrides Kind)
+	ActorKind           string // human | agent
 	Status              string
 	MustChangePassword  bool
 	CredentialExpiresAt *time.Time
@@ -187,8 +194,20 @@ func seedAccount(t *testing.T, pool *pgxpool.Pool, seed accountSeed) string {
 	if seed.Status == "" {
 		seed.Status = "active"
 	}
-	if seed.Kind == "" {
-		seed.Kind = "personal"
+	realm := seed.Realm
+	actorKind := seed.ActorKind
+	if realm == "" {
+		switch seed.Kind {
+		case "user":
+			realm = "external"
+		case "sub":
+			realm = "external"
+		default:
+			realm = "internal"
+		}
+	}
+	if actorKind == "" {
+		actorKind = "human"
 	}
 	hash, err := auth.HashPassword(seed.Password)
 	if err != nil {
@@ -200,11 +219,11 @@ func seedAccount(t *testing.T, pool *pgxpool.Pool, seed accountSeed) string {
 	}
 	var id string
 	err = pool.QueryRow(ctx, `
-		INSERT INTO accounts (username, display_name, kind, parent_id, role, status,
+		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status,
 		                      must_change_password, created_via)
-		VALUES ($1, $1, $2, NULLIF($3, '')::uuid, 'user', $4, $5, 'internal')
+		VALUES ($1, $1, $2, $3, 'user', $4, $5, 'internal')
 		RETURNING id::text`,
-		seed.Username, seed.Kind, seed.ParentID, seed.Status, seed.MustChangePassword,
+		seed.Username, realm, actorKind, seed.Status, seed.MustChangePassword,
 	).Scan(&id)
 	if err != nil {
 		t.Fatalf("insert seed account %s: %v", seed.Username, err)
@@ -233,6 +252,27 @@ func cleanupAccount(t *testing.T, pool *pgxpool.Pool, accountID string) {
 	})
 }
 
+// seedExternalChatAccount seeds an external customer with the customer-default
+// template capability (chat.basic) so Chat OIDC exchange/usage paths exercise
+// an authorized customer after the account-domains migration.
+func seedExternalChatAccount(t *testing.T, pool *pgxpool.Pool, seed accountSeed) string {
+	t.Helper()
+	if seed.Realm == "" {
+		seed.Realm = "external"
+	}
+	if seed.Kind != "" && seed.Realm == "external" {
+		seed.Kind = ""
+	}
+	id := seedAccount(t, pool, seed)
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO capability_grants (account_id, capability_slug, source)
+		VALUES ($1::uuid, 'chat.basic', 'template')
+		ON CONFLICT (account_id, capability_slug) DO NOTHING`, id); err != nil {
+		t.Fatalf("grant chat.basic to %s: %v", seed.Username, err)
+	}
+	return id
+}
+
 func seedCapabilityDefinition(t *testing.T, pool *pgxpool.Pool, slug, name, group string) {
 	t.Helper()
 	ctx := context.Background()
@@ -243,8 +283,8 @@ func seedCapabilityDefinition(t *testing.T, pool *pgxpool.Pool, slug, name, grou
 		t.Fatalf("insert capability group %s: %v", group, err)
 	}
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO capability_definitions (slug, name, description, group_key)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO capability_definitions (slug, name, description, group_key, realm_scope)
+		VALUES ($1, $2, $3, $4, 'both')
 		ON CONFLICT (slug) DO NOTHING`, slug, name, name+" 说明", group); err != nil {
 		t.Fatalf("insert capability definition %s: %v", slug, err)
 	}
@@ -254,6 +294,7 @@ func seedCapabilityDefinition(t *testing.T, pool *pgxpool.Pool, slug, name, grou
 		// Grants reference the definition with ON DELETE RESTRICT and may be
 		// removed later (account cascade), so drop grants first.
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM capability_grants WHERE capability_slug = $1`, slug)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM org_capability_grants WHERE capability_slug = $1`, slug)
 		if _, err := pool.Exec(cleanupCtx, `DELETE FROM capability_definitions WHERE slug = $1`, slug); err != nil {
 			t.Logf("cleanup capability definition %s: %v", slug, err)
 		}
@@ -320,7 +361,28 @@ func loginOK(t *testing.T, env *testEnv, username, password string) map[string]a
 	if res.status != http.StatusOK {
 		t.Fatalf("login status = %d, body %s", res.status, res.body)
 	}
+	// 管理端测试辅助：internal admin 浏览器登录后，生产由 accounts 登录再经
+	// POST /api/auth/sso/exchange 换取 hive host-only 会话；这里把该账号刚建立的
+	// 测试会话的 audience 置为 hive，等价于已完成 SSO 换取（专用 SSO/audience
+	// 负例测试使用 env.login 原始会话，不经此提升）。
+	var role, realm, actorKind string
+	if err := env.pool.QueryRow(context.Background(), `
+		SELECT role, realm, actor_kind FROM accounts WHERE username = $1`, username).
+		Scan(&role, &realm, &actorKind); err == nil && role == "admin" && realm == "internal" && actorKind == "human" {
+		promoteAdminSessionAudience(t, env.pool, username)
+	}
 	return decode(t, res.body)
+}
+
+// promoteAdminSessionAudience mirrors the accounts-login -> SSO-exchange step
+// for tests that log in an internal admin with env.login directly.
+func promoteAdminSessionAudience(t *testing.T, pool *pgxpool.Pool, username string) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE sessions SET audience = 'hive' WHERE account_id = (SELECT id FROM accounts WHERE username = $1)`,
+		username); err != nil {
+		t.Fatalf("promote admin session audience for %s: %v", username, err)
+	}
 }
 
 func sessionCookie(t *testing.T, env *testEnv, username, password string) string {

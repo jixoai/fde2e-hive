@@ -23,6 +23,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/audit"
 	"github.com/jixoai/fde2e-hive/server/internal/contact"
 	"github.com/jixoai/fde2e-hive/server/internal/contact/export"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
@@ -516,27 +517,47 @@ func (a *api) requireCapability(ctx context.Context, slug string) (session.Snaps
 	if apiErr != nil {
 		return snap, apiErr
 	}
-	if isAdmin(snap) {
+	// contact:* is internal-only: external accounts (even with org inheritance)
+	// are never allowed.
+	if slug == contactScopeRead || slug == contactScopeWrite || slug == contactScopeManage {
+		if snap.Account.Realm != "internal" {
+			a.auditFailedGate(ctx, snap, "contact.device", "realm_external", map[string]any{"capability": slug})
+			return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "没有该模块的访问权限").
+				WithHint("外部账号不可访问内部资源")
+		}
+	}
+	if isInternalAdminSnapshot(snap) {
 		return snap, nil
 	}
-	var parent *string
-	if snap.Account.ParentAccountID != "" {
-		p := snap.Account.ParentAccountID
-		parent = &p
-	}
-	rows, err := a.queries.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
-		AccountID:       snap.AccountID,
-		ParentAccountID: parent,
-	})
+	rows, err := a.queries.ListEffectiveCapabilities(ctx, snap.AccountID)
 	if err != nil {
 		return snap, internalError(a.logger, "list effective capabilities for "+slug, err)
 	}
 	if !capabilityGranted(rows, slug) {
+		a.auditFailedGate(ctx, snap, "capability.denied", "missing_capability", map[string]any{"capability": slug})
 		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "没有该模块的访问权限").
 			WithHint("账号缺少 " + slug + " 能力").
 			WithAction("请联系管理员开通")
 	}
 	return snap, nil
+}
+
+// auditFailedGate records a failed (403) access audit when a capability/realm
+// gate rejects a request.
+func (a *api) auditFailedGate(ctx context.Context, snap session.Snapshot, eventType, reason string, extra map[string]any) {
+	if a.pool == nil || a.queries == nil {
+		return
+	}
+	meta := requestMetaFrom(ctx)
+	fields := map[string]any{"reason": reason, "username": snap.Account.Username, "realm": snap.Account.Realm, "actorKind": snap.Account.ActorKind}
+	for k, v := range extra {
+		fields[k] = v
+	}
+	_ = audit.Insert(ctx, a.queries, audit.Event{
+		AccountID: &snap.AccountID, ActorName: snap.Account.Username, EventType: eventType,
+		Summary: "访问被拒绝：" + reason, Severity: audit.SeverityWarning,
+		IP: meta.IP, UserAgent: meta.UserAgent, Result: audit.ResultFailed, Meta: fields,
+	})
 }
 
 // capabilityGranted is the pure part of the gate (unit-tested without a DB).

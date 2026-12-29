@@ -12,17 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const acquireSubAccountQuotaLock = `-- name: AcquireSubAccountQuotaLock :exec
-SELECT pg_advisory_xact_lock(hashtext($1::text))
-`
-
-// Serializes "count children then create" for one parent account. Transaction
-// scoped; callers must already be inside db.WithTx.
-func (q *Queries) AcquireSubAccountQuotaLock(ctx context.Context, parentAccountID string) error {
-	_, err := q.db.Exec(ctx, acquireSubAccountQuotaLock, parentAccountID)
-	return err
-}
-
 const banAccount = `-- name: BanAccount :one
 UPDATE accounts
 SET status = 'banned', updated_at = now()
@@ -55,64 +44,33 @@ func (q *Queries) BanAccount(ctx context.Context, accountID string) (BanAccountR
 const countAccountsAdmin = `-- name: CountAccountsAdmin :one
 SELECT count(*)::bigint AS total
 FROM accounts a
-WHERE a.kind IN ('personal', 'sub')
-  AND (
+WHERE (
     $1::text IS NULL
     OR a.username ILIKE '%' || $1::text || '%'
     OR a.display_name ILIKE '%' || $1::text || '%'
   )
-  AND ($2::text IS NULL OR a.role = $2::text)
-  AND ($3::text IS NULL OR a.status = $3::text)
-  AND ($4::text IS NULL OR a.kind = $4::text)
-  AND (
-    $5::text IS NULL
-    OR a.parent_id = $5::text::uuid
-  )
+  AND ($2::text IS NULL OR a.realm = $2::text)
+  AND ($3::text IS NULL OR a.actor_kind = $3::text)
+  AND ($4::text IS NULL OR a.role = $4::text)
+  AND ($5::text IS NULL OR a.status = $5::text)
 `
 
 type CountAccountsAdminParams struct {
-	Search          *string `json:"search"`
-	Role            *string `json:"role"`
-	Status          *string `json:"status"`
-	Kind            *string `json:"kind"`
-	ParentAccountID *string `json:"parent_account_id"`
+	Search    *string `json:"search"`
+	Realm     *string `json:"realm"`
+	ActorKind *string `json:"actor_kind"`
+	Role      *string `json:"role"`
+	Status    *string `json:"status"`
 }
 
 func (q *Queries) CountAccountsAdmin(ctx context.Context, arg CountAccountsAdminParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countAccountsAdmin,
 		arg.Search,
+		arg.Realm,
+		arg.ActorKind,
 		arg.Role,
 		arg.Status,
-		arg.Kind,
-		arg.ParentAccountID,
 	)
-	var total int64
-	err := row.Scan(&total)
-	return total, err
-}
-
-const countSubAccounts = `-- name: CountSubAccounts :one
-SELECT count(*)::bigint AS total
-FROM accounts a
-WHERE a.kind = 'sub'
-  AND (
-    $1::text IS NULL
-    OR a.parent_id = $1::text::uuid
-  )
-  AND (
-    $2::text IS NULL
-    OR a.username ILIKE '%' || $2::text || '%'
-    OR a.display_name ILIKE '%' || $2::text || '%'
-  )
-`
-
-type CountSubAccountsParams struct {
-	ParentAccountID *string `json:"parent_account_id"`
-	Search          *string `json:"search"`
-}
-
-func (q *Queries) CountSubAccounts(ctx context.Context, arg CountSubAccountsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countSubAccounts, arg.ParentAccountID, arg.Search)
 	var total int64
 	err := row.Scan(&total)
 	return total, err
@@ -121,7 +79,7 @@ func (q *Queries) CountSubAccounts(ctx context.Context, arg CountSubAccountsPara
 const createAccount = `-- name: CreateAccount :one
 WITH created AS (
   INSERT INTO accounts (
-    username, display_name, kind, parent_id, role, status,
+    username, display_name, realm, actor_kind, role, status,
     must_change_password, initial_password_expires_at, created_via, created_by,
     created_at, updated_at
   )
@@ -129,7 +87,7 @@ WITH created AS (
     $1::text,
     $2::text,
     $3::text,
-    $4::text::uuid,
+    $4::text,
     $5::text,
     'active',
     $6::boolean,
@@ -138,7 +96,7 @@ WITH created AS (
     $9::text::uuid,
     now(), now()
   )
-  RETURNING id, username, display_name, kind, parent_id, role, status,
+  RETURNING id, username, display_name, realm, actor_kind, role, status,
             must_change_password, initial_password_expires_at, created_via,
             created_by, created_at, updated_at
 ),
@@ -152,8 +110,8 @@ SELECT
   c.id::text AS id,
   c.username,
   c.display_name,
-  c.kind,
-  (COALESCE(c.parent_id::text, ''))::text AS parent_account_id,
+  c.realm,
+  c.actor_kind,
   c.role,
   c.status,
   c.must_change_password,
@@ -168,8 +126,8 @@ FROM created c
 type CreateAccountParams struct {
 	Username                 string             `json:"username"`
 	DisplayName              string             `json:"display_name"`
-	Kind                     string             `json:"kind"`
-	ParentAccountID          *string            `json:"parent_account_id"`
+	Realm                    string             `json:"realm"`
+	ActorKind                string             `json:"actor_kind"`
 	Role                     string             `json:"role"`
 	MustChangePassword       bool               `json:"must_change_password"`
 	InitialPasswordExpiresAt pgtype.Timestamptz `json:"initial_password_expires_at"`
@@ -182,8 +140,8 @@ type CreateAccountRow struct {
 	ID                       string             `json:"id"`
 	Username                 string             `json:"username"`
 	DisplayName              string             `json:"display_name"`
-	Kind                     string             `json:"kind"`
-	ParentAccountID          string             `json:"parent_account_id"`
+	Realm                    string             `json:"realm"`
+	ActorKind                string             `json:"actor_kind"`
 	Role                     string             `json:"role"`
 	Status                   string             `json:"status"`
 	MustChangePassword       bool               `json:"must_change_password"`
@@ -194,16 +152,15 @@ type CreateAccountRow struct {
 	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
 }
 
-// One round trip: account row + password credential. `created_via` is an input
-// so open/invite/internal registration can share the statement. The optional
-// initial password expiry is mirrored onto the credential row (expired initial
-// passwords must be rejected at login).
+// One round trip: account row + password credential. `realm` and `actor_kind`
+// are explicit inputs (columns have no default). `created_via` is an input so
+// open/invite/internal registration can share the statement.
 func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (CreateAccountRow, error) {
 	row := q.db.QueryRow(ctx, createAccount,
 		arg.Username,
 		arg.DisplayName,
-		arg.Kind,
-		arg.ParentAccountID,
+		arg.Realm,
+		arg.ActorKind,
 		arg.Role,
 		arg.MustChangePassword,
 		arg.InitialPasswordExpiresAt,
@@ -216,8 +173,8 @@ func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (C
 		&i.ID,
 		&i.Username,
 		&i.DisplayName,
-		&i.Kind,
-		&i.ParentAccountID,
+		&i.Realm,
+		&i.ActorKind,
 		&i.Role,
 		&i.Status,
 		&i.MustChangePassword,
@@ -309,9 +266,11 @@ SELECT
   a.id::text AS id,
   a.username,
   a.display_name,
-  a.kind,
-  (COALESCE(a.parent_id::text, ''))::text AS parent_account_id,
-  p.username AS parent_username,
+  a.realm,
+  a.actor_kind,
+  a.contact_name,
+  a.contact_email,
+  a.contact_phone,
   a.role,
   a.status,
   a.must_change_password,
@@ -322,7 +281,6 @@ SELECT
   a.updated_at,
   c.expires_at AS credential_expires_at
 FROM accounts a
-LEFT JOIN accounts p ON p.id = a.parent_id
 LEFT JOIN credentials c ON c.account_id = a.id AND c.provider = 'password'
 WHERE a.id = $1::text::uuid
 `
@@ -331,9 +289,11 @@ type GetAccountAdminByIDRow struct {
 	ID                       string             `json:"id"`
 	Username                 string             `json:"username"`
 	DisplayName              string             `json:"display_name"`
-	Kind                     string             `json:"kind"`
-	ParentAccountID          string             `json:"parent_account_id"`
-	ParentUsername           *string            `json:"parent_username"`
+	Realm                    string             `json:"realm"`
+	ActorKind                string             `json:"actor_kind"`
+	ContactName              *string            `json:"contact_name"`
+	ContactEmail             *string            `json:"contact_email"`
+	ContactPhone             *string            `json:"contact_phone"`
 	Role                     string             `json:"role"`
 	Status                   string             `json:"status"`
 	MustChangePassword       bool               `json:"must_change_password"`
@@ -352,9 +312,11 @@ func (q *Queries) GetAccountAdminByID(ctx context.Context, accountID string) (Ge
 		&i.ID,
 		&i.Username,
 		&i.DisplayName,
-		&i.Kind,
-		&i.ParentAccountID,
-		&i.ParentUsername,
+		&i.Realm,
+		&i.ActorKind,
+		&i.ContactName,
+		&i.ContactEmail,
+		&i.ContactPhone,
 		&i.Role,
 		&i.Status,
 		&i.MustChangePassword,
@@ -400,9 +362,11 @@ SELECT
   a.id::text AS id,
   a.username,
   a.display_name,
-  a.kind,
-  (COALESCE(a.parent_id::text, ''))::text AS parent_account_id,
-  p.username AS parent_username,
+  a.realm,
+  a.actor_kind,
+  a.contact_name,
+  a.contact_email,
+  a.contact_phone,
   a.role,
   a.status,
   a.must_change_password,
@@ -413,43 +377,40 @@ SELECT
   a.updated_at,
   c.expires_at AS credential_expires_at
 FROM accounts a
-LEFT JOIN accounts p ON p.id = a.parent_id
 LEFT JOIN credentials c ON c.account_id = a.id AND c.provider = 'password'
-WHERE a.kind IN ('personal', 'sub')
-  AND (
+WHERE (
     $1::text IS NULL
     OR a.username ILIKE '%' || $1::text || '%'
     OR a.display_name ILIKE '%' || $1::text || '%'
   )
-  AND ($2::text IS NULL OR a.role = $2::text)
-  AND ($3::text IS NULL OR a.status = $3::text)
-  AND ($4::text IS NULL OR a.kind = $4::text)
-  AND (
-    $5::text IS NULL
-    OR a.parent_id = $5::text::uuid
-  )
+  AND ($2::text IS NULL OR a.realm = $2::text)
+  AND ($3::text IS NULL OR a.actor_kind = $3::text)
+  AND ($4::text IS NULL OR a.role = $4::text)
+  AND ($5::text IS NULL OR a.status = $5::text)
 ORDER BY a.created_at DESC, a.id DESC
 LIMIT $7::int
 OFFSET ((GREATEST($6::int, 1) - 1) * $7::int)
 `
 
 type ListAccountsAdminParams struct {
-	Search          *string `json:"search"`
-	Role            *string `json:"role"`
-	Status          *string `json:"status"`
-	Kind            *string `json:"kind"`
-	ParentAccountID *string `json:"parent_account_id"`
-	Page            int32   `json:"page"`
-	PageSize        int32   `json:"page_size"`
+	Search    *string `json:"search"`
+	Realm     *string `json:"realm"`
+	ActorKind *string `json:"actor_kind"`
+	Role      *string `json:"role"`
+	Status    *string `json:"status"`
+	Page      int32   `json:"page"`
+	PageSize  int32   `json:"page_size"`
 }
 
 type ListAccountsAdminRow struct {
 	ID                       string             `json:"id"`
 	Username                 string             `json:"username"`
 	DisplayName              string             `json:"display_name"`
-	Kind                     string             `json:"kind"`
-	ParentAccountID          string             `json:"parent_account_id"`
-	ParentUsername           *string            `json:"parent_username"`
+	Realm                    string             `json:"realm"`
+	ActorKind                string             `json:"actor_kind"`
+	ContactName              *string            `json:"contact_name"`
+	ContactEmail             *string            `json:"contact_email"`
+	ContactPhone             *string            `json:"contact_phone"`
 	Role                     string             `json:"role"`
 	Status                   string             `json:"status"`
 	MustChangePassword       bool               `json:"must_change_password"`
@@ -469,10 +430,10 @@ type ListAccountsAdminRow struct {
 func (q *Queries) ListAccountsAdmin(ctx context.Context, arg ListAccountsAdminParams) ([]ListAccountsAdminRow, error) {
 	rows, err := q.db.Query(ctx, listAccountsAdmin,
 		arg.Search,
+		arg.Realm,
+		arg.ActorKind,
 		arg.Role,
 		arg.Status,
-		arg.Kind,
-		arg.ParentAccountID,
 		arg.Page,
 		arg.PageSize,
 	)
@@ -487,9 +448,11 @@ func (q *Queries) ListAccountsAdmin(ctx context.Context, arg ListAccountsAdminPa
 			&i.ID,
 			&i.Username,
 			&i.DisplayName,
-			&i.Kind,
-			&i.ParentAccountID,
-			&i.ParentUsername,
+			&i.Realm,
+			&i.ActorKind,
+			&i.ContactName,
+			&i.ContactEmail,
+			&i.ContactPhone,
 			&i.Role,
 			&i.Status,
 			&i.MustChangePassword,
@@ -609,100 +572,6 @@ func (q *Queries) ListDirectCapabilityGrantsForAccounts(ctx context.Context, acc
 			&i.GroupKey,
 			&i.Source,
 			&i.ExpiresAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSubAccounts = `-- name: ListSubAccounts :many
-SELECT
-  a.id::text AS id,
-  a.username,
-  a.display_name,
-  (COALESCE(a.parent_id::text, ''))::text AS parent_account_id,
-  p.username AS parent_username,
-  a.role,
-  a.status,
-  a.must_change_password,
-  a.initial_password_expires_at,
-  a.created_via,
-  (COALESCE(a.created_by::text, ''))::text AS created_by,
-  a.created_at,
-  a.updated_at
-FROM accounts a
-LEFT JOIN accounts p ON p.id = a.parent_id
-WHERE a.kind = 'sub'
-  AND (
-    $1::text IS NULL
-    OR a.parent_id = $1::text::uuid
-  )
-  AND (
-    $2::text IS NULL
-    OR a.username ILIKE '%' || $2::text || '%'
-    OR a.display_name ILIKE '%' || $2::text || '%'
-  )
-ORDER BY a.created_at DESC, a.id DESC
-LIMIT $4::int
-OFFSET ((GREATEST($3::int, 1) - 1) * $4::int)
-`
-
-type ListSubAccountsParams struct {
-	ParentAccountID *string `json:"parent_account_id"`
-	Search          *string `json:"search"`
-	Page            int32   `json:"page"`
-	PageSize        int32   `json:"page_size"`
-}
-
-type ListSubAccountsRow struct {
-	ID                       string             `json:"id"`
-	Username                 string             `json:"username"`
-	DisplayName              string             `json:"display_name"`
-	ParentAccountID          string             `json:"parent_account_id"`
-	ParentUsername           *string            `json:"parent_username"`
-	Role                     string             `json:"role"`
-	Status                   string             `json:"status"`
-	MustChangePassword       bool               `json:"must_change_password"`
-	InitialPasswordExpiresAt pgtype.Timestamptz `json:"initial_password_expires_at"`
-	CreatedVia               string             `json:"created_via"`
-	CreatedBy                string             `json:"created_by"`
-	CreatedAt                pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
-}
-
-func (q *Queries) ListSubAccounts(ctx context.Context, arg ListSubAccountsParams) ([]ListSubAccountsRow, error) {
-	rows, err := q.db.Query(ctx, listSubAccounts,
-		arg.ParentAccountID,
-		arg.Search,
-		arg.Page,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSubAccountsRow
-	for rows.Next() {
-		var i ListSubAccountsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Username,
-			&i.DisplayName,
-			&i.ParentAccountID,
-			&i.ParentUsername,
-			&i.Role,
-			&i.Status,
-			&i.MustChangePassword,
-			&i.InitialPasswordExpiresAt,
-			&i.CreatedVia,
-			&i.CreatedBy,
-			&i.CreatedAt,
-			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

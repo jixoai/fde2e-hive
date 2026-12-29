@@ -1,6 +1,6 @@
 // FDE2E Hive web —— 邮箱管理（admin，change feat-hive-mail-service）
 //
-// 列表（筛选/分页）→ 开通（账号或 AI 员工）→ 停用/恢复 → 重置密码（一次性）
+// 列表（筛选/分页）→ 开通（归属账号，含 AI 员工账号）→ 停用/恢复 → 重置密码（一次性）
 // → 别名维护 → 删除（键入地址确认）→ 健康条（引擎/MX/SPF/DMARC/中继/任务）。
 // 桌面表格 + 390 卡片双分支；开通后由 reconciler 异步激活，pending 行 5s 轮询。
 import { useEffect, useMemo, useState } from "react";
@@ -8,7 +8,6 @@ import { useNavigate, useSearchParams } from "react-router";
 import {
   AtSignIcon,
   BanIcon,
-  BotIcon,
   EyeIcon,
   EyeOffIcon,
   KeyRoundIcon,
@@ -83,7 +82,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import type { Mailbox, MailboxOwnerType } from "@/lib/api";
+import type { Mailbox } from "@/lib/api";
 import { humanizeErrorMessage } from "@/lib/errors";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import {
@@ -112,21 +111,9 @@ const STATUS_OPTIONS = [
   { value: "deleted", label: "已删除" },
 ];
 
-const OWNER_OPTIONS = [
-  { value: "all", label: "全部归属" },
-  { value: "account", label: "账号" },
-  { value: "agent", label: "AI 员工" },
-];
-
-const OWNER_TYPE_OPTIONS = [
-  { value: "account", label: "Hive 账号" },
-  { value: "agent", label: "AI 员工" },
-];
-
-/** 列表行的密码语义：agent 邮箱没有 Hive 身份，只能用于邮件客户端。 */
-function passwordHint(mailbox: Mailbox): string {
-  if (mailbox.ownerType === "agent") return "客户端登录（IMAP/SMTP）";
-  return mailbox.passwordFollowsHive ? "与 Hive 密码同步" : "独立邮箱密码";
+/** 列表行的密码语义：邮箱密码为独立 app password，不跟随 FDE2E 登录密码。 */
+function passwordHint(_mailbox: Mailbox): string {
+  return "独立邮箱密码";
 }
 
 export function AdminMailboxesPage() {
@@ -136,7 +123,6 @@ export function AdminMailboxesPage() {
   const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
   const pageSize = Math.max(1, Number(searchParams.get("pageSize") ?? "20") || 20);
   const statusFilter = searchParams.get("status") ?? "all";
-  const ownerFilter = searchParams.get("ownerType") ?? "all";
   const qParam = searchParams.get("q") ?? "";
   const [search, setSearch] = useState(qParam);
   const debouncedSearch = useDebouncedValue(search, 400);
@@ -160,15 +146,12 @@ export function AdminMailboxesPage() {
     page,
     pageSize,
     status: statusFilter === "all" ? "" : statusFilter,
-    ownerType: ownerFilter === "all" ? "" : ownerFilter,
     q: debouncedSearch,
   });
   const health = useAdminMailHealth();
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   const total = query.data?.total ?? 0;
-  const filtersActive = Boolean(
-    statusFilter !== "all" || ownerFilter !== "all" || debouncedSearch,
-  );
+  const filtersActive = Boolean(statusFilter !== "all" || debouncedSearch);
 
   const createMutation = useAdminCreateMailbox();
   const updateMutation = useAdminUpdateMailbox();
@@ -179,9 +162,7 @@ export function AdminMailboxesPage() {
   const deleteAliasMutation = useAdminDeleteMailAlias();
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [ownerType, setOwnerType] = useState<MailboxOwnerType>("account");
   const [ownerAccountId, setOwnerAccountId] = useState("");
-  const [ownerRef, setOwnerRef] = useState("");
   const [localPart, setLocalPart] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [quotaMiB, setQuotaMiB] = useState("");
@@ -198,10 +179,15 @@ export function AdminMailboxesPage() {
   const accountsQuery = useAdminAccounts({ page: 1, pageSize: 100, search: "" }, createOpen);
   const accountItems = useMemo(
     () =>
-      (accountsQuery.data?.items ?? []).map((account) => ({
-        value: account.id,
-        label: `${account.username} · ${account.displayName}`,
-      })),
+      (accountsQuery.data?.items ?? [])
+        .filter((account) => !account.banned)
+        .map((account) => ({
+          value: account.id,
+          label:
+            account.actorKind === "agent"
+              ? `${account.username} · ${account.displayName}（AI 员工）`
+              : `${account.username} · ${account.displayName}`,
+        })),
     [accountsQuery.data],
   );
 
@@ -209,9 +195,7 @@ export function AdminMailboxesPage() {
   const aliases = aliasesQuery.data?.items ?? [];
 
   const openCreate = () => {
-    setOwnerType("account");
     setOwnerAccountId("");
-    setOwnerRef("");
     setLocalPart("");
     setDisplayName("");
     setQuotaMiB("");
@@ -223,9 +207,8 @@ export function AdminMailboxesPage() {
     const quota = Number(quotaMiB);
     createMutation.mutate(
       {
-        ownerType,
-        ownerAccountId: ownerType === "account" ? ownerAccountId : undefined,
-        ownerRef: ownerType === "agent" ? ownerRef : undefined,
+        ownerType: "account",
+        ownerAccountId,
         localPart: localPart || undefined,
         displayName: displayName || undefined,
         quotaBytes: quota > 0 ? Math.round(quota * 1024 * 1024) : undefined,
@@ -306,9 +289,7 @@ export function AdminMailboxesPage() {
 
   const header = (
     <PageHeader
-      eyebrow="管理"
       title="邮箱管理"
-      description="为账号或 AI 员工开通 @fde2e.com 工作邮箱；停用、配额、别名与一次性密码重置都在这里。"
       actions={
         <>
           <Button
@@ -371,30 +352,6 @@ export function AdminMailboxesPage() {
           </SelectGroup>
         </SelectContent>
       </Select>
-      <Select
-        value={ownerFilter}
-        onValueChange={(value) =>
-          updateParams({ ownerType: value && value !== "all" ? value : undefined, page: "1" })
-        }
-        items={OWNER_OPTIONS}
-      >
-        <SelectTrigger
-          size="sm"
-          className="w-32 max-sm:w-auto max-sm:min-w-0 max-sm:flex-1 max-md:min-h-11 pointer-coarse:min-h-11"
-          aria-label="按归属筛选"
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {OWNER_OPTIONS.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
       <Button
         variant="outline"
         size="sm"
@@ -410,7 +367,7 @@ export function AdminMailboxesPage() {
 
   const clearFilters = () => {
     setSearch("");
-    updateParams({ status: undefined, ownerType: undefined, q: undefined, page: "1" }, true);
+    updateParams({ status: undefined, q: undefined, page: "1" }, true);
   };
 
   const emptyView = (
@@ -424,11 +381,11 @@ export function AdminMailboxesPage() {
       }
       action={
         filtersActive ? (
-          <Button variant="outline" onClick={clearFilters}>
+          <Button variant="outline" onClick={clearFilters} className="max-md:h-11 pointer-coarse:h-11">
             清除筛选
           </Button>
         ) : (
-          <Button onClick={openCreate}>
+          <Button onClick={openCreate} className="max-md:h-11 pointer-coarse:h-11">
             <PlusIcon data-icon="inline-start" />
             新建邮箱
           </Button>
@@ -479,9 +436,7 @@ export function AdminMailboxesPage() {
                   <ItemContent>
                     <ItemTitle className="font-mono">{mailbox.address}</ItemTitle>
                     <ItemDescription>
-                      {mailbox.ownerType === "agent"
-                        ? `AI 员工 · ${mailbox.ownerRef ?? "—"}`
-                        : `${mailbox.ownerUsername ?? "—"} · ${mailbox.ownerDisplayName ?? ""}`}
+                      {`${mailbox.ownerUsername ?? "—"} · ${mailbox.ownerDisplayName ?? ""}`}
                     </ItemDescription>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <StatusBadge
@@ -540,11 +495,10 @@ export function AdminMailboxesPage() {
                         </TableCell>
                         <TableCell>
                           <div className="flex items-center gap-1.5 text-sm">
-                            {mailbox.ownerType === "agent" ? <BotIcon /> : <UsersIcon />}
+                            <UsersIcon />
                             <span>
-                              {mailbox.ownerType === "agent"
-                                ? mailbox.ownerRef ?? "—"
-                                : mailbox.ownerUsername ?? "—"}
+                              {mailbox.ownerUsername ?? "—"}
+                              {mailbox.ownerDisplayName ? ` · ${mailbox.ownerDisplayName}` : ""}
                             </span>
                           </div>
                         </TableCell>
@@ -575,76 +529,43 @@ export function AdminMailboxesPage() {
           <DialogHeader>
             <DialogTitle>新建工作邮箱</DialogTitle>
             <DialogDescription>
-              选择归属并提交；邮箱由后台 reconciler 开通，创建后可用「设置密码」选择同步 Hive 密码或生成一次性密码。
+              选择归属并提交；邮箱由后台 reconciler 开通，创建后可在「设置密码」里设置独立邮箱密码。
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3">
             <Field>
-              <FieldLabel>归属类型</FieldLabel>
+              <FieldLabel>账号</FieldLabel>
               <Select
-                value={ownerType}
-                onValueChange={(value) => setOwnerType(value as MailboxOwnerType)}
-                items={OWNER_TYPE_OPTIONS}
+                value={ownerAccountId}
+                onValueChange={(value) => setOwnerAccountId(value ?? "")}
+                items={accountItems}
               >
-                <SelectTrigger aria-label="归属类型">
-                  <SelectValue />
+                <SelectTrigger aria-label="选择账号" className="max-md:min-h-11 pointer-coarse:min-h-11">
+                  <SelectValue placeholder="选择账号" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    {OWNER_TYPE_OPTIONS.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {option.label}
+                    {accountItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
                       </SelectItem>
                     ))}
                   </SelectGroup>
                 </SelectContent>
               </Select>
+              <FieldDescription>
+                {accountsQuery.isPending
+                  ? "正在加载账号…"
+                  : accountItems.length === 0
+                    ? "没有可用账号。"
+                    : "包含 AI 员工账号。"}
+              </FieldDescription>
             </Field>
-            {ownerType === "account" ? (
-              <Field>
-                <FieldLabel>账号</FieldLabel>
-                <Select
-                  value={ownerAccountId}
-                  onValueChange={(value) => setOwnerAccountId(value ?? "")}
-                  items={accountItems}
-                >
-                  <SelectTrigger aria-label="选择账号">
-                    <SelectValue placeholder="选择账号" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {accountItems.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <FieldDescription>
-                  {accountsQuery.isPending
-                    ? "正在加载账号…"
-                    : accountItems.length === 0
-                      ? "没有可用账号（开放注册或管理员代开后可选）。"
-                      : "只列出正常状态账号。"}
-                </FieldDescription>
-              </Field>
-            ) : (
-              <Field>
-                <FieldLabel>AI 员工标识</FieldLabel>
-                <Input
-                  value={ownerRef}
-                  placeholder="echo"
-                  onChange={(event) => setOwnerRef(event.target.value)}
-                />
-                <FieldDescription>稳定标识（如 echo / lens）；地址默认取它。</FieldDescription>
-              </Field>
-            )}
             <Field>
               <FieldLabel>地址前缀（可选）</FieldLabel>
               <Input
                 value={localPart}
-                placeholder={ownerType === "account" ? "默认取用户名" : "默认取员工标识"}
+                placeholder="默认取用户名"
                 onChange={(event) => setLocalPart(event.target.value)}
               />
             </Field>
@@ -675,15 +596,13 @@ export function AdminMailboxesPage() {
             ) : null}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setCreateOpen(false)}>
+            <Button variant="outline" onClick={() => setCreateOpen(false)} className="max-md:h-11 pointer-coarse:h-11" >
               取消
             </Button>
             <Button
-              disabled={
-                createMutation.isPending ||
-                (ownerType === "account" ? !ownerAccountId : ownerRef.trim() === "")
-              }
+              disabled={createMutation.isPending || !ownerAccountId}
               onClick={submitCreate}
+              className="max-md:h-11 pointer-coarse:h-11"
             >
               {createMutation.isPending ? "提交中…" : "提交开通"}
             </Button>
@@ -716,6 +635,7 @@ export function AdminMailboxesPage() {
             <Button
               disabled={createAliasMutation.isPending || aliasInput.trim() === "" || !aliasTarget}
               onClick={() => {
+
                 if (!aliasTarget) return;
                 createAliasMutation.mutate(
                   { mailboxId: aliasTarget.id, address: aliasInput.trim() },
@@ -729,8 +649,7 @@ export function AdminMailboxesPage() {
                       toast.error(humanizeErrorMessage(error, "别名添加失败，请稍后重试。")),
                   },
                 );
-              }}
-            >
+              }} className="max-md:h-11 pointer-coarse:h-11" >
               添加
             </Button>
           </div>
@@ -773,8 +692,7 @@ export function AdminMailboxesPage() {
                         onError: (error) =>
                           toast.error(humanizeErrorMessage(error, "别名删除失败，请稍后重试。")),
                       });
-                    }}
-                  >
+                    }} className="max-md:size-11 pointer-coarse:size-11" >
                     <Trash2Icon />
                   </Button>
                 </li>
@@ -831,30 +749,9 @@ export function AdminMailboxesPage() {
             <DialogTitle>设置邮箱密码</DialogTitle>
             <DialogDescription>
               {resetTarget?.address ?? ""}：管理员可生成一次性随机密码或手动设置独立密码；
-              不能把邮箱密码设为用户的 Hive 密码。
+              不能把邮箱密码设为用户的 FDE2E 登录密码。
             </DialogDescription>
           </DialogHeader>
-          {resetTarget?.ownerType === "agent" ? (
-            <div className="rounded-lg border bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
-              <p className="font-medium text-foreground">AI 员工邮箱没有 Hive 账号，此密码用于邮件客户端，不能登录 Hive 控制台。</p>
-              {resetTarget.client ? (
-                <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono">
-                  <dt>IMAP</dt>
-                  <dd>
-                    {resetTarget.client.imapHost}:{resetTarget.client.imapPort}
-                    {resetTarget.client.imapSecure ? "（SSL/TLS）" : "（STARTTLS）"}
-                  </dd>
-                  <dt>SMTP</dt>
-                  <dd>
-                    {resetTarget.client.smtpHost}:{resetTarget.client.submissionPort}
-                    {resetTarget.client.smtpSecure ? "（SSL/TLS）" : "（STARTTLS）"}
-                  </dd>
-                  <dt>用户名</dt>
-                  <dd>{resetTarget.client.username}</dd>
-                </dl>
-              ) : null}
-            </div>
-          ) : null}
           <Field>
             <FieldLabel>密码模式</FieldLabel>
             <RadioGroup
@@ -873,7 +770,7 @@ export function AdminMailboxesPage() {
                 <RadioGroupItem value="manual" className="mt-0.5" />
                 <span>
                   <span className="font-medium">手动设置独立密码</span>
-                  <span className="block text-muted-foreground">不返回明文，也不再跟随 Hive 改密。</span>
+                  <span className="block text-muted-foreground">不返回明文，不与 FDE2E 登录密码同步。</span>
                 </span>
               </label>
             </RadioGroup>
@@ -903,8 +800,7 @@ export function AdminMailboxesPage() {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={() => setShowResetPassword((value) => !value)}
-                >
+                  onClick={() => setShowResetPassword((value) => !value)} className="max-md:h-11 pointer-coarse:h-11" >
                   {showResetPassword ? <EyeOffIcon data-icon="inline-start" /> : <EyeIcon data-icon="inline-start" />}
                   {showResetPassword ? "隐藏密码" : "显示密码"}
                 </Button>
@@ -917,7 +813,7 @@ export function AdminMailboxesPage() {
               </p>
           ) : null}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setResetTarget(null)}>
+            <Button variant="outline" onClick={() => setResetTarget(null)} className="max-md:h-11 pointer-coarse:h-11" >
               取消
             </Button>
             <Button
@@ -928,6 +824,7 @@ export function AdminMailboxesPage() {
                     resetPasswordValue !== resetPasswordConfirm))
               }
               onClick={submitResetPassword}
+              className="max-md:h-11 pointer-coarse:h-11"
             >
               {resetMutation.isPending ? "处理中…" : "保存"}
             </Button>
@@ -941,7 +838,7 @@ export function AdminMailboxesPage() {
           if (!open) setSecret(null);
         }}
         title="邮箱密码已重置"
-        description="把密码交给邮箱使用者；Hive 不会再次展示它。"
+        description="把密码交给邮箱使用者；FDE2E 不会再次展示它。"
         fields={[{ label: "邮箱密码", value: secret ?? "" }]}
       />
     </>
@@ -950,7 +847,7 @@ export function AdminMailboxesPage() {
   function renderRowActions(mailbox: Mailbox, size: "icon-sm" | "icon-lg") {
     return (
       <RowActions label={`操作 ${mailbox.address}`} size={size}>
-        {mailbox.ownerType === "agent" && mailbox.status === "active" ? (
+        {mailbox.status === "active" ? (
           <DropdownMenuItem
             onClick={() => navigate(`/mail?mailbox=${encodeURIComponent(mailbox.id)}`)}
           >
@@ -1072,9 +969,8 @@ function MailHealthBar({ health }: { health: ReturnType<typeof useAdminMailHealt
             variant="outline"
             size="sm"
             disabled={retry.isPending}
-            onClick={() =>
-              retry.mutate(undefined, { onSuccess: () => void health.refetch() })
-            }
+            onClick={() => retry.mutate(undefined, { onSuccess: () => void health.refetch() })}
+            className="max-md:h-11 pointer-coarse:h-11"
           >
             {retry.isPending ? "重试中…" : "重试失败任务"}
           </Button>

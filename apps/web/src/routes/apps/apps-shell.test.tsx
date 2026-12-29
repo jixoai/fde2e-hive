@@ -12,7 +12,7 @@ import type { Capability } from "@/lib/api";
 import { ScopeProvider } from "@/lib/scope";
 import { BugsinkApp } from "@/routes/apps/bugsink-app";
 import { SkillsApp } from "@/routes/apps/skills-app";
-import { router } from "@/router";
+import { buildRoutes } from "@/router";
 import { json, makeMe, mountApi } from "@/test/list-harness";
 
 function capability(name: string): Capability {
@@ -50,8 +50,11 @@ afterEach(() => {
 
 describe("应用路由路径契约", () => {
   it("AppShell 子路由含 apps/bugsink/* 与 apps/skills/*（通配交容器内部分工）", () => {
-    const shell = router.routes.find((route) => route.path === "/");
-    const paths = (shell?.children ?? []).map((child) => child.path);
+    const root = buildRoutes("hive")[0];
+    const shell = root.children?.find((route) => route.path === "/");
+    const paths = (shell && "children" in shell ? shell.children : []).map(
+      (child: { path?: string }) => child.path,
+    );
 
     expect(paths).toContain("apps/bugsink/*");
     expect(paths).toContain("apps/skills/*");

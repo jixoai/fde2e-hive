@@ -132,7 +132,7 @@ scp -q "$REPO_ROOT/deploy/hive/docker-compose.go.yml" "$SSH_ALIAS:/tmp/hive-comp
 scp -q "$REPO_ROOT/deploy/tunnel/frps.toml" "$SSH_ALIAS:/tmp/hive-frps.toml"
 scp -q "$REPO_ROOT/deploy/hive/tcp-dnat.sh" "$SSH_ALIAS:/tmp/hive-tcp-dnat.sh"
 scp -q "$REPO_ROOT/deploy/hive/fde2e-hive-tcp-dnat.service" "$SSH_ALIAS:/tmp/hive-tcp-dnat.service"
-tar -czf "/tmp/hive-mail-src.tgz" -C "$REPO_ROOT/deploy/hive" mail nginx/mail.fde2e.com.conf nginx/hive.fde2e.com.conf
+tar -czf "/tmp/hive-mail-src.tgz" -C "$REPO_ROOT/deploy/hive" mail nginx/mail.fde2e.com.conf nginx/hive.fde2e.com.conf nginx/accounts.fde2e.com.conf
 scp -q "/tmp/hive-mail-src.tgz" "$SSH_ALIAS:/tmp/hive-mail-src.tgz"
 KEY_FILE="${ENV_FILE%/*}/oidc-signing-key.pem"
 [[ -f "$KEY_FILE" ]] && scp -q "$KEY_FILE" "$SSH_ALIAS:/tmp/hive-oidc-key-$TAG"
@@ -242,15 +242,34 @@ else
   sudo -n rm -f /tmp/hive-mail-vhost-bootstrap.conf
   echo "mail vhost: dedicated cert missing, installed wildcard bootstrap"
 fi
-# OIDC discovery/JWKS/oauth 需要直达 API；先备份再替换 vhost。
-HIVE_VHOST=/opt/1panel/apps/openresty/openresty/conf/conf.d/hive.fde2e.com.conf
+# hive / accounts 双入口 vhost（同一 API 进程；accounts 承载统一登录/OIDC issuer/CLI 授权）；
+# 先备份再替换；证书沿用 *.fde2e.com 泛证书（/www/alpha/_ssl/），无新增 cert 文件需求。
+CONF_DIR=/opt/1panel/apps/openresty/openresty/conf/conf.d
+HIVE_VHOST=\$CONF_DIR/hive.fde2e.com.conf
+ACCOUNTS_VHOST=\$CONF_DIR/accounts.fde2e.com.conf
+VHOST_CHANGED=0
 if ! sudo -n cmp -s \$ROOT/src/deploy/hive/nginx/hive.fde2e.com.conf "\$HIVE_VHOST"; then
   sudo -n test -f "\$HIVE_VHOST" && sudo -n cp "\$HIVE_VHOST" "\$HIVE_VHOST.pre-deploy"
   sudo -n install -m 644 \$ROOT/src/deploy/hive/nginx/hive.fde2e.com.conf "\$HIVE_VHOST"
+  VHOST_CHANGED=1
+fi
+if ! sudo -n cmp -s \$ROOT/src/deploy/hive/nginx/accounts.fde2e.com.conf "\$ACCOUNTS_VHOST"; then
+  sudo -n test -f "\$ACCOUNTS_VHOST" && sudo -n cp "\$ACCOUNTS_VHOST" "\$ACCOUNTS_VHOST.pre-deploy"
+  sudo -n install -m 644 \$ROOT/src/deploy/hive/nginx/accounts.fde2e.com.conf "\$ACCOUNTS_VHOST"
+  VHOST_CHANGED=1
 fi
 NGINX_CONTAINER=\$(sudo -n docker ps --format '{{.Names}}' | grep '^1Panel-openresty-' | head -1 || true)
-if [ -n "\$NGINX_CONTAINER" ]; then
-  sudo -n docker exec "\$NGINX_CONTAINER" nginx -t
+if [ -n "\$NGINX_CONTAINER" ] && [ "\$VHOST_CHANGED" = 1 ]; then
+  # 先 nginx -t：配置语法/模块（auth_request/lua）不通过时回滚本轮替换的 vhost 再失败。
+  if ! sudo -n docker exec "\$NGINX_CONTAINER" nginx -t; then
+    sudo -n test -f "\$HIVE_VHOST.pre-deploy" && sudo -n install -m 644 "\$HIVE_VHOST.pre-deploy" "\$HIVE_VHOST" || true
+    if sudo -n test -f "\$ACCOUNTS_VHOST.pre-deploy"; then
+      sudo -n install -m 644 "\$ACCOUNTS_VHOST.pre-deploy" "\$ACCOUNTS_VHOST"
+    else
+      sudo -n rm -f "\$ACCOUNTS_VHOST"
+    fi
+    exit 1
+  fi
   sudo -n docker exec "\$NGINX_CONTAINER" nginx -s reload
 fi
 sudo -n systemctl daemon-reload
@@ -285,21 +304,31 @@ REMOTE
 echo "== public smoke =="
 # 本机 curl 在部分代理/TLS 栈下会对 hive.fde2e.com 返回 000；用 Python 的
 # OpenSSL 栈做公网探测，避免把本地 curl 假阴性当成部署失败。
+# hive 页面未登录按 hive-account-domains 规则 302 到 accounts 登录中心（不跟随重定向，
+# 断言 302 而非 200）；accounts 登录中心与两域 healthz 必须 200。
 code() {
-  python3 - "$1" <<'PY'
-import sys, urllib.request
+  python3 - "$1" <<'PYCODE'
+import sys, urllib.request, urllib.error
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+opener = urllib.request.build_opener(NoRedirect)
 try:
-    with urllib.request.urlopen(sys.argv[1], timeout=10) as response:
+    with opener.open(sys.argv[1], timeout=10) as response:
         print(response.status)
+except urllib.error.HTTPError as response:
+    print(response.code)
 except Exception:
     print("000")
-PY
+PYCODE
 }
-home=$(code https://hive.fde2e.com/)
-login=$(code https://hive.fde2e.com/login)
+accounts_home=$(code https://accounts.fde2e.com/)
+accounts_healthz=$(code https://accounts.fde2e.com/healthz)
+hive_home=$(code https://hive.fde2e.com/)
+hive_login=$(code https://hive.fde2e.com/login)
 healthz=$(code https://hive.fde2e.com/healthz)
-echo "home=$home login=$login healthz=$healthz"
-[ "$home" = 200 ] && [ "$login" = 200 ] && [ "$healthz" = 200 ] || {
+echo "accounts_home=$accounts_home accounts_healthz=$accounts_healthz hive_home=$hive_home hive_login=$hive_login healthz=$healthz"
+[ "$accounts_home" = 200 ] && [ "$accounts_healthz" = 200 ] && [ "$hive_home" = 302 ] && [ "$hive_login" = 302 ] && [ "$healthz" = 200 ] || {
   echo "public smoke failed" >&2
   exit 1
 }

@@ -102,6 +102,10 @@ type Config struct {
 	// a readable 503 without affecting the rest of Hive.
 	Contact *contact.Service
 
+	// HiveOrigin is HIVE_ORIGIN (default https://hive.fde2e.com): the only
+	// origin the accounts SSO redirectTo allowlist accepts.
+	HiveOrigin string
+
 	// OIDC is the OpenID Provider. nil keeps the /oauth and /.well-known
 	// endpoints unregistered (an unconfigured Hive behaves exactly as before).
 	OIDC *oidc.Provider
@@ -202,6 +206,11 @@ type api struct {
 	// (30/min, burst 10): ceremony rows are written per begin, so the budget
 	// caps DB write amplification and challenge minting.
 	webauthnLoginLimiter *oidcRateLimiter
+
+	// ssoExchangeLimiter bounds anonymous POST /api/auth/sso/exchange per IP.
+	ssoExchangeLimiter *oidcRateLimiter
+	// orgInviteLimiter bounds org invitation creation per account.
+	orgInviteLimiter *oidcRateLimiter
 
 	// chatExchangeLimiter bounds anonymous POST /api/chat/auth/oidc/exchange
 	// per IP (30/min, burst 10). Every failure writes a chat.login.fail audit

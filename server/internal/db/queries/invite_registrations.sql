@@ -50,7 +50,8 @@ WHERE (
 
 -- name: CreateInviteRegistration :one
 INSERT INTO invite_registrations (
-  code_hash, code_hint, created_by, status, max_uses, grant_slugs, expires_at, created_at
+  code_hash, code_hint, created_by, status, max_uses, grant_slugs, expires_at, created_at,
+  realm, template_id, org_id
 )
 VALUES (
   sqlc.arg('code_hash')::text,
@@ -60,7 +61,10 @@ VALUES (
   sqlc.arg('max_uses')::int,
   COALESCE(sqlc.arg('grant_slugs')::text[], '{}'::text[]),
   sqlc.narg('expires_at')::timestamptz,
-  now()
+  now(),
+  sqlc.arg('realm')::text,
+  sqlc.narg('template_id')::text::uuid,
+  sqlc.narg('org_id')::text::uuid
 )
 RETURNING
   id::text AS id,
@@ -72,7 +76,8 @@ RETURNING
   used_count,
   grant_slugs,
   expires_at,
-  created_at;
+  created_at,
+  realm;
 
 -- name: GetInviteRegistrationByID :one
 SELECT
@@ -91,7 +96,10 @@ SELECT
   i.used_count,
   i.grant_slugs,
   i.expires_at,
-  i.created_at
+  i.created_at,
+  i.realm,
+  (COALESCE(i.template_id::text, ''))::text AS template_id,
+  (COALESCE(i.org_id::text, ''))::text AS org_id
 FROM invite_registrations i
 LEFT JOIN accounts c ON c.id = i.created_by
 WHERE i.id = sqlc.arg('invite_registration_id')::text::uuid;
@@ -133,7 +141,10 @@ SELECT
   i.used_count,
   i.grant_slugs,
   i.expires_at,
-  i.created_at
+  i.created_at,
+  i.realm,
+  (COALESCE(i.template_id::text, ''))::text AS template_id,
+  (COALESCE(i.org_id::text, ''))::text AS org_id
 FROM invite_registrations i
 WHERE i.code_hash = sqlc.arg('code_hash')::text
 FOR UPDATE;

@@ -86,6 +86,7 @@ const PAGE_TITLE = "域名管理";
 const DEFAULT_ENDPOINT_PLACEHOLDER = "https://alidns.aliyuncs.com/";
 const DEFAULT_PAGE_SIZE = 20;
 const DNS_TYPES = ["A", "AAAA", "CNAME", "TXT", "MX", "NS", "SRV", "CAA"] as const;
+const TOUCH_BUTTON = "max-md:h-11 pointer-coarse:h-11";
 
 const CHANNEL_STATUS: Record<string, { tone: "success" | "neutral"; label: string }> = {
   active: { tone: "success", label: "启用" },
@@ -333,10 +334,10 @@ function DomainChannelDialog({
           </div>
           {formError ? <FieldError>{formError}</FieldError> : null}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" className={TOUCH_BUTTON} onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={invalid || pending}>
+            <Button type="submit" className={TOUCH_BUTTON} disabled={invalid || pending}>
               {pending ? <Spinner /> : null}
               {editing ? "保存修改" : "创建通道"}
             </Button>
@@ -538,10 +539,10 @@ function RecordDialog({
           </Field>
           {formError ? <FieldError>{formError}</FieldError> : null}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" className={TOUCH_BUTTON} onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={invalid || pending}>
+            <Button type="submit" className={TOUCH_BUTTON} disabled={invalid || pending}>
               {pending ? <Spinner /> : null}
               {editing ? "保存修改" : "创建记录"}
             </Button>
@@ -632,7 +633,7 @@ function RecordsSection({
       <CardHeader className="flex flex-row items-start justify-between gap-3">
         <CardTitle>{`解析记录 · ${domainName}`}</CardTitle>
         {canWrite ? (
-          <Button size="sm" onClick={openCreate}>
+          <Button size="sm" className={TOUCH_BUTTON} onClick={openCreate}>
             <PlusIcon data-icon="inline-start" />
             新建记录
           </Button>
@@ -715,11 +716,11 @@ function RecordsSection({
             description={filtered ? undefined : "当前域名下没有解析记录。"}
             action={
               filtered ? (
-                <Button size="sm" variant="outline" onClick={clearFilters}>
+                <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={clearFilters}>
                   清除筛选
                 </Button>
               ) : canWrite ? (
-                <Button size="sm" onClick={openCreate}>
+                <Button size="sm" className={TOUCH_BUTTON} onClick={openCreate}>
                   <PlusIcon data-icon="inline-start" />
                   新建记录
                 </Button>
@@ -748,11 +749,11 @@ function RecordsSection({
                   {canWrite ? (
                     <ItemActions>
                       <div className="flex flex-wrap justify-end gap-1.5">
-                        <Button size="sm" variant="outline" onClick={() => openEdit(record)}>
+                        <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={() => openEdit(record)}>
                           <PencilIcon data-icon="inline-start" />
                           编辑
                         </Button>
-                        <Button size="sm" variant="outline" onClick={() => setDeleteTarget(record)}>
+                        <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={() => setDeleteTarget(record)}>
                           <Trash2Icon data-icon="inline-start" />
                           删除记录
                         </Button>
@@ -800,11 +801,11 @@ function RecordsSection({
                     <TableCell className="text-right">
                       {canWrite ? (
                         <div className="flex flex-wrap justify-end gap-1.5">
-                          <Button size="sm" variant="outline" onClick={() => openEdit(record)}>
+                          <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={() => openEdit(record)}>
                             <PencilIcon data-icon="inline-start" />
                             编辑
                           </Button>
-                          <Button size="sm" variant="outline" onClick={() => setDeleteTarget(record)}>
+                          <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={() => setDeleteTarget(record)}>
                             <Trash2Icon data-icon="inline-start" />
                             删除记录
                           </Button>
@@ -987,6 +988,7 @@ export function DomainsPage() {
         actions={
           <Button
             variant="outline"
+            className={TOUCH_BUTTON}
             onClick={() => {
               void channelsQuery.refetch();
               if (activeChannelId) void domainsQuery.refetch();
@@ -1027,7 +1029,7 @@ export function DomainsPage() {
           description="绑定阿里云 RAM 账户后读取域名与解析记录。"
           action={
             canWrite ? (
-              <Button onClick={openCreateChannel}>
+              <Button className={TOUCH_BUTTON} onClick={openCreateChannel}>
                 <PlusIcon data-icon="inline-start" />
                 新建通道
               </Button>
@@ -1040,7 +1042,7 @@ export function DomainsPage() {
             <CardHeader className="flex flex-row items-start justify-between gap-3">
               <CardTitle>域名通道</CardTitle>
               {canWrite ? (
-                <Button size="sm" onClick={openCreateChannel}>
+                <Button size="sm" className={TOUCH_BUTTON} onClick={openCreateChannel}>
                   <PlusIcon data-icon="inline-start" />
                   新建通道
                 </Button>
@@ -1056,6 +1058,7 @@ export function DomainsPage() {
                       key={channel.id}
                       size="sm"
                       variant={active ? "default" : "outline"}
+                      className={TOUCH_BUTTON}
                       onClick={() => setSelectedChannelId(channel.id)}
                     >
                       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -1101,6 +1104,7 @@ export function DomainsPage() {
                       <Button
                         size="sm"
                         variant="outline"
+                        className={TOUCH_BUTTON}
                         disabled={test.isPending}
                         onClick={() =>
                           test.mutate(activeChannel.id, {
@@ -1117,6 +1121,7 @@ export function DomainsPage() {
                       <Button
                         size="sm"
                         variant="outline"
+                        className={TOUCH_BUTTON}
                         onClick={() => openEditChannel(activeChannel)}
                       >
                         <PencilIcon data-icon="inline-start" />
@@ -1125,6 +1130,7 @@ export function DomainsPage() {
                       <Button
                         size="sm"
                         variant="outline"
+                        className={TOUCH_BUTTON}
                         onClick={() => setDeleteChannelTarget(activeChannel)}
                       >
                         <Trash2Icon data-icon="inline-start" />
@@ -1187,11 +1193,11 @@ export function DomainsPage() {
                   }
                   action={
                     domainKeyword ? (
-                      <Button size="sm" variant="outline" onClick={clearDomainSearch}>
+                      <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={clearDomainSearch}>
                         清除搜索
                       </Button>
                     ) : (
-                      <Button size="sm" variant="outline" onClick={() => void domainsQuery.refetch()}>
+                      <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={() => void domainsQuery.refetch()}>
                         <RefreshCcwIcon data-icon="inline-start" />
                         刷新
                       </Button>
@@ -1216,6 +1222,7 @@ export function DomainsPage() {
                           <Button
                             size="sm"
                             variant={active ? "default" : "outline"}
+                            className={TOUCH_BUTTON}
                             onClick={() => setSelectedDomain(domain.domainName)}
                           >
                             查看记录
@@ -1247,6 +1254,7 @@ export function DomainsPage() {
                             <Button
                               size="sm"
                               variant={active ? "default" : "outline"}
+                              className={TOUCH_BUTTON}
                               onClick={() => setSelectedDomain(domain.domainName)}
                             >
                               查看记录

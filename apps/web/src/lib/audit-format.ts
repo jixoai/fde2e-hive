@@ -35,7 +35,7 @@ const AUDIT_TYPE_META: Record<string, AuditTypeMeta> = {
   "account.ban": { label: "封禁账户", tone: "danger" },
   "account.unban": { label: "解禁账户", tone: "neutral" },
   "account.create": { label: "创建账户", tone: "neutral" },
-  "account.sub.create": { label: "开通子账号", tone: "neutral" },
+  "account.sub.create": { label: "加入组织成员", tone: "neutral" },
   "capability.grant": { label: "授予能力", tone: "neutral" },
   "capability.revoke": { label: "回收能力", tone: "danger" },
   "settings.update": { label: "更新注册策略", tone: "neutral" },

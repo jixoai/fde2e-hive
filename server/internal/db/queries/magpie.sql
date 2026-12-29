@@ -191,7 +191,7 @@ VALUES (
 
 -- name: GetChatSessionByTokenHash :one
 SELECT s.id::text AS id, s.account_id::text AS account_id, s.token_hash, s.expires_at, s.created_at,
-  a.username, a.display_name, a.kind, COALESCE(a.parent_id::text, '') AS parent_account_id,
+  a.username, a.display_name, a.realm, a.actor_kind,
   a.role, a.status, a.must_change_password, a.initial_password_expires_at, a.created_via,
   a.created_at AS account_created_at
 FROM chat_sessions s

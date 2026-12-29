@@ -1,4 +1,4 @@
-// FDE2E Hive web —— PageHeader 单测（eyebrow / h1 层级 / 描述 / 动作区）
+// FDE2E Hive web —— PageHeader 单测（h1 层级 / 去眉标无描述 / 动作区）
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 
@@ -12,30 +12,21 @@ describe("PageHeader", () => {
     expect(screen.getAllByRole("heading")).toHaveLength(1);
   });
 
-  it("eyebrow / description / actions 全部渲染", () => {
-    render(
-      <PageHeader
-        eyebrow="平台 · 通道"
-        title="通道"
-        description="把本机服务映射到公网，吊销后立即断开。"
-        actions={<button type="button">创建通道</button>}
-      />,
-    );
-    expect(screen.getByText("平台 · 通道")).toBeInTheDocument();
-    expect(screen.getByText("把本机服务映射到公网，吊销后立即断开。")).toBeInTheDocument();
+  it("actions 渲染（不传眉标与描述）", () => {
+    render(<PageHeader title="通道" actions={<button type="button">创建通道</button>} />);
     expect(screen.getByRole("button", { name: "创建通道" })).toBeInTheDocument();
+    expect(document.querySelectorAll("p")).toHaveLength(0);
   });
 
   it("可选部分缺省时不渲染空容器", () => {
     const { container } = render(<PageHeader title="总览" />);
     expect(container.querySelector("h1")).toBeInTheDocument();
-    // 只有 h1；eyebrow / description 段落与动作区都不存在。
     expect(container.querySelectorAll("p")).toHaveLength(0);
     expect(container.querySelector("h1")?.nextElementSibling).toBeNull();
   });
 
   it("className 追加在页头容器上（业务布局钩子）", () => {
-    const { container } = render(<PageHeader title="账户" className="mb-6" />);
+    const { container } = render(<PageHeader title="首页" className="mb-6" />);
     expect(container.querySelector('[data-slot="page-header"]')).toHaveClass("mb-6");
   });
 });

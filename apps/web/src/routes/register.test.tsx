@@ -135,9 +135,9 @@ describe("RegisterPage（策略三态）", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     renderWithProviders(<RegisterPage />);
-    expect(await screen.findByText("注册已关闭")).toBeInTheDocument();
+    expect(await screen.findByText("注册未开放")).toBeInTheDocument();
     /* Base UI Button（render=Link, nativeButton=false）按按钮语义渲染，仍保留 href 导航目标。 */
-    const loginAction = screen.getByRole("button", { name: /前往登录/ });
+    const loginAction = screen.getByRole("button", { name: /返回登录/ });
     expect(loginAction).toHaveAttribute("href", "/login");
   });
 
@@ -156,6 +156,6 @@ describe("RegisterPage（策略三态）", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderWithProviders(<RegisterPage />);
     expect(await screen.findByLabelText("邀请码")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /完成邀请注册/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /兑换邀请并注册/ })).toBeInTheDocument();
   });
 });

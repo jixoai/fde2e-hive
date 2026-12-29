@@ -54,13 +54,17 @@ func newLoginCommand(a *App) *cobra.Command {
 	options := &loginOptions{}
 	command := &cobra.Command{
 		Use:   "login",
-		Short: "浏览器授权登录（本机回环 + PKCE S256）",
-		Long: `浏览器授权登录。
+		Short: "浏览器授权登录（FDE2E 统一登录中心，本机回环 + PKCE S256）",
+		Long: `浏览器授权登录（登录 FDE2E）。
 
 CLI 在本机 127.0.0.1 随机端口启动回环监听，生成 state 与 PKCE S256，
-打开 <origin>/cli/authorize；浏览器批准后回跳一次性 code，CLI 用
-code + codeVerifier 调 POST /api/cli/token 换取令牌，并以 /api/auth/me
-校验后写入系统凭据存储（不可用时回退 ~/.hive/credentials.json，0600）。
+打开 <accounts-origin>/cli/authorize（默认 https://accounts.fde2e.com，
+即 FDE2E 统一登录中心；可用 --accounts-origin / HIVE_ACCOUNTS_ORIGIN /
+ACCOUNTS_ORIGIN 或 profile 的 accounts_origin 覆盖）；浏览器批准后回跳一次性
+code，CLI 用 code + codeVerifier 调 <accounts-origin> POST /api/cli/token
+换取令牌，随后以 <origin> 的 GET /api/auth/me 校验并写入系统凭据存储
+（不可用时回退 ~/.hive/credentials.json，0600）。之后所有业务 API 请求仍发往
+<origin>（默认 https://hive.fde2e.com）并携带 Bearer 令牌。
 
 CI / 无浏览器环境可用 --token-stdin 从标准输入读取令牌；完全避免系统钥匙串
 （例如 macOS 无 TTY 时的授权弹窗）可设 HIVE_CREDENTIAL_STORE=file。`,
@@ -106,7 +110,7 @@ func (a *App) runLogin(ctx context.Context, options *loginOptions) error {
 
 	redirectURI := fmt.Sprintf("http://127.0.0.1:%d/callback", port)
 	deviceName := resolveDeviceName(options.deviceName)
-	authorizeURL, err := buildAuthorizeURL(r.Origin, state, challenge, redirectURI, deviceName)
+	authorizeURL, err := buildAuthorizeURL(r.AccountsOrigin, state, challenge, redirectURI, deviceName)
 	if err != nil {
 		return newCLIError(err.Error())
 	}
@@ -128,7 +132,7 @@ func (a *App) runLogin(ctx context.Context, options *loginOptions) error {
 		"code":         code,
 		"codeVerifier": verifier,
 	})
-	exchangeClient := a.apiClient(r, "")
+	exchangeClient := a.apiClientAt(r, r.AccountsOrigin, "")
 	response, err := exchangeClient.Do(ctx, apiclient.Request{
 		Method: http.MethodPost,
 		Path:   "/api/cli/token",
@@ -149,7 +153,7 @@ func (a *App) runLogin(ctx context.Context, options *loginOptions) error {
 	}
 	if strings.TrimSpace(exchanged.Token) == "" {
 		return newCLIError("令牌兑换失败：服务端未返回 token").
-			withHint("确认后端 /api/cli/token 已上线，且 origin 指向正确的 Hive 部署。")
+			withHint("确认后端 /api/cli/token 已上线，且 accounts origin 指向正确的 FDE2E 登录中心。")
 	}
 
 	tokenClient := a.apiClient(r, exchanged.Token)
@@ -180,7 +184,7 @@ func (a *App) runLogin(ctx context.Context, options *loginOptions) error {
 			withHint("检查系统凭据存储或 ~/.hive/credentials.json 的权限。")
 	}
 
-	a.info("登录成功（profile: %s, origin: %s）", r.Profile, r.Origin)
+	a.info("登录成功（profile: %s, accounts: %s, origin: %s）", r.Profile, r.AccountsOrigin, r.Origin)
 	if me.MustChangePassword {
 		a.warn("该账号仍需修改初始密码；部分命令可能被服务端拒绝。")
 	}
@@ -302,18 +306,19 @@ func newWhoamiCommand(a *App) *cobra.Command {
 // meResponse mirrors GET /api/auth/me (only the fields the CLI displays).
 type meResponse struct {
 	Account struct {
-		ID              string `json:"id"`
-		Username        string `json:"username"`
-		DisplayName     string `json:"displayName"`
-		Email           string `json:"email"`
-		Role            string `json:"role"`
-		RoleLabel       string `json:"roleLabel"`
-		Kind            string `json:"kind"`
-		KindLabel       string `json:"kindLabel"`
-		Status          string `json:"status"`
-		StatusLabel     string `json:"statusLabel"`
-		ParentAccountID string `json:"parentAccountId"`
-		CreatedAt       string `json:"createdAt"`
+		ID             string `json:"id"`
+		Username       string `json:"username"`
+		DisplayName    string `json:"displayName"`
+		Email          string `json:"email"`
+		Role           string `json:"role"`
+		RoleLabel      string `json:"roleLabel"`
+		Realm          string `json:"realm"`
+		RealmLabel     string `json:"realmLabel"`
+		ActorKind      string `json:"actorKind"`
+		ActorKindLabel string `json:"actorKindLabel"`
+		Status         string `json:"status"`
+		StatusLabel    string `json:"statusLabel"`
+		CreatedAt      string `json:"createdAt"`
 	} `json:"account"`
 	Capabilities []struct {
 		Slug       string `json:"slug"`
@@ -348,18 +353,19 @@ type whoamiSnapshot struct {
 }
 
 type accountSnapshot struct {
-	ID              string `json:"id"`
-	Username        string `json:"username"`
-	DisplayName     string `json:"displayName"`
-	Email           string `json:"email,omitempty"`
-	Role            string `json:"role"`
-	RoleLabel       string `json:"roleLabel,omitempty"`
-	Kind            string `json:"kind"`
-	KindLabel       string `json:"kindLabel,omitempty"`
-	Status          string `json:"status"`
-	StatusLabel     string `json:"statusLabel,omitempty"`
-	ParentAccountID string `json:"parentAccountId,omitempty"`
-	CreatedAt       string `json:"createdAt,omitempty"`
+	ID             string `json:"id"`
+	Username       string `json:"username"`
+	DisplayName    string `json:"displayName"`
+	Email          string `json:"email,omitempty"`
+	Role           string `json:"role"`
+	RoleLabel      string `json:"roleLabel,omitempty"`
+	Realm          string `json:"realm"`
+	RealmLabel     string `json:"realmLabel,omitempty"`
+	ActorKind      string `json:"actorKind"`
+	ActorKindLabel string `json:"actorKindLabel,omitempty"`
+	Status         string `json:"status"`
+	StatusLabel    string `json:"statusLabel,omitempty"`
+	CreatedAt      string `json:"createdAt,omitempty"`
 }
 
 type tokenSnapshot struct {
@@ -386,18 +392,19 @@ func buildWhoamiSnapshot(r *resolved, me *meResponse, credential *credentials.Cr
 		Profile: r.Profile,
 		Origin:  r.Origin,
 		Account: accountSnapshot{
-			ID:              me.Account.ID,
-			Username:        me.Account.Username,
-			DisplayName:     me.Account.DisplayName,
-			Email:           me.Account.Email,
-			Role:            me.Account.Role,
-			RoleLabel:       me.Account.RoleLabel,
-			Kind:            me.Account.Kind,
-			KindLabel:       me.Account.KindLabel,
-			Status:          me.Account.Status,
-			StatusLabel:     me.Account.StatusLabel,
-			ParentAccountID: me.Account.ParentAccountID,
-			CreatedAt:       me.Account.CreatedAt,
+			ID:             me.Account.ID,
+			Username:       me.Account.Username,
+			DisplayName:    me.Account.DisplayName,
+			Email:          me.Account.Email,
+			Role:           me.Account.Role,
+			RoleLabel:      me.Account.RoleLabel,
+			Realm:          me.Account.Realm,
+			RealmLabel:     me.Account.RealmLabel,
+			ActorKind:      me.Account.ActorKind,
+			ActorKindLabel: me.Account.ActorKindLabel,
+			Status:         me.Account.Status,
+			StatusLabel:    me.Account.StatusLabel,
+			CreatedAt:      me.Account.CreatedAt,
 		},
 		Capabilities:       capabilities,
 		MustChangePassword: me.MustChangePassword,
@@ -439,7 +446,8 @@ func (a *App) writeWhoami(r *resolved, me *meResponse, credential *credentials.C
 		fmt.Fprintf(a.Out, "Origin: %s\n", snapshot.Origin)
 		fmt.Fprintf(a.Out, "账号: %s（%s）\n", account.Username, display)
 		fmt.Fprintf(a.Out, "角色: %s（%s）\n", labelOr(account.RoleLabel, account.Role), account.Role)
-		fmt.Fprintf(a.Out, "类型: %s（%s）\n", labelOr(account.KindLabel, account.Kind), account.Kind)
+		fmt.Fprintf(a.Out, "Realm: %s（%s）\n", labelOr(account.RealmLabel, account.Realm), account.Realm)
+		fmt.Fprintf(a.Out, "主体: %s（%s）\n", labelOr(account.ActorKindLabel, account.ActorKind), account.ActorKind)
 		fmt.Fprintf(a.Out, "状态: %s（%s）\n", labelOr(account.StatusLabel, account.Status), account.Status)
 		if len(snapshot.Capabilities) == 0 {
 			fmt.Fprintln(a.Out, "能力: -")

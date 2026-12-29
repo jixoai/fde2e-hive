@@ -91,8 +91,167 @@ func registerAccounts(humaAPI huma.API, a *api) {
 		Errors:      []int{400, 401, 403, 404, 500, 503},
 	}, a.adminResetInitialPassword)
 
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "admin-account-get",
+		Method:      http.MethodGet,
+		Path:        "/api/admin/accounts/{id}",
+		Summary:     "员工/账号详情",
+		Description: "返回账号完整快照（含 realm/actor_kind/角色/联系方式脱敏/直接与有效能力）。",
+		Tags:        []string{"admin", "accounts"},
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, a.adminGetAccount)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "admin-account-role-set",
+		Method:      http.MethodPatch,
+		Path:        "/api/admin/accounts/{id}/role",
+		Summary:     "变更账号角色（仅 internal human 可设 admin）",
+		Description: "external/agent 账号尝试设为 admin 返回 400 并写失败审计；仅 internal human 可设 admin。",
+		Tags:        []string{"admin", "accounts"},
+		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
+	}, a.adminSetAccountRole)
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "admin-account-role-put",
+		Method:      http.MethodPut,
+		Path:        "/api/admin/accounts/{id}/role",
+		Summary:     "变更账号角色（PUT 别名）",
+		Tags:        []string{"admin", "accounts"},
+		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
+	}, a.adminSetAccountRole)
+
 	registerAccountCapabilities(humaAPI, a)
-	registerSubAccounts(humaAPI, a)
+}
+
+type adminAccountDetailResponse struct {
+	Account        AdminAccountDTO      `json:"account"`
+	Effective      []AdminCapabilityDTO `json:"effectiveCapabilities"`
+	EffectiveCount int                  `json:"effectiveCount"`
+}
+
+type adminAccountDetailOutput struct {
+	Body adminAccountDetailResponse
+}
+
+type adminSetAccountRoleInput struct {
+	ID   string `path:"id"`
+	Body struct {
+		Role string `json:"role" enum:"admin,user"`
+	}
+}
+
+func (a *api) adminGetAccount(ctx context.Context, in *accountIDInput) (*adminAccountDetailOutput, error) {
+	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
+		return nil, apiErr
+	}
+	account, lookupErr := a.accountByID(ctx, a.queries, in.ID)
+	if lookupErr != nil {
+		return nil, lookupErr
+	}
+	badges, err := a.accountCapabilityBadges(ctx, []sqlcgen.ListAccountsAdminRow{{
+		ID: account.ID, Username: account.Username, DisplayName: account.DisplayName,
+		Realm: account.Realm, ActorKind: account.ActorKind, Role: account.Role, Status: account.Status,
+		MustChangePassword: account.MustChangePassword, InitialPasswordExpiresAt: account.InitialPasswordExpiresAt,
+		CreatedVia: account.CreatedVia, CreatedAt: account.CreatedAt,
+		ContactName: account.ContactName, ContactEmail: account.ContactEmail, ContactPhone: account.ContactPhone,
+	}})
+	if err != nil {
+		return nil, err
+	}
+	dto := accountDTO(accountFromAdminDetailRow(account))
+	dto.ContactEmail = maskContactEmail(dto.ContactEmail)
+	list := badges[account.ID]
+	if list == nil {
+		list = []adminCapabilityBadge{}
+	}
+	payload, payloadErr := a.capabilityAdminPayload(ctx, a.queries, account)
+	if payloadErr != nil {
+		return nil, payloadErr
+	}
+	out := &adminAccountDetailOutput{}
+	out.Body.Account = AdminAccountDTO{AccountDTO: dto, BanReason: nil, BanExpires: nil, Capabilities: list}
+	out.Body.Effective = payload.Effective
+	out.Body.EffectiveCount = len(payload.Effective)
+	return out, nil
+}
+
+func accountFromAdminDetailRow(row sqlcgen.GetAccountAdminByIDRow) session.Account {
+	return session.Account{
+		ID: row.ID, Username: row.Username, DisplayName: row.DisplayName,
+		Realm: row.Realm, ActorKind: row.ActorKind,
+		ContactName: row.ContactName, ContactEmail: row.ContactEmail, ContactPhone: row.ContactPhone,
+		Role: row.Role, Status: row.Status, MustChangePassword: row.MustChangePassword,
+		InitialPasswordExpiresAt: timePtr(row.InitialPasswordExpiresAt),
+		CreatedVia:               row.CreatedVia, CreatedAt: row.CreatedAt.Time,
+	}
+}
+
+func (a *api) adminSetAccountRole(ctx context.Context, in *adminSetAccountRoleInput) (*adminAccountDetailOutput, error) {
+	snap, apiErr := requireAdminConsole(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	role := strings.TrimSpace(in.Body.Role)
+	if role != "admin" && role != "user" {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "role 只能是 admin 或 user")
+	}
+	if !isAccountID(strings.TrimSpace(in.ID)) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "账号不存在")
+	}
+	meta := requestMetaFrom(ctx)
+	account, lookupErr := a.accountByID(ctx, a.queries, in.ID)
+	if lookupErr != nil {
+		return nil, lookupErr
+	}
+	if role == "admin" && (account.Realm != "internal" || account.ActorKind != "human") {
+		// external/agent cannot become admin; failed audit + 400.
+		_ = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
+			return audit.Insert(ctx, q, audit.Event{
+				AccountID: &snap.AccountID, ActorName: snap.Account.Username, EventType: "account.role.set",
+				Summary: "设置 admin 角色被拒绝：非 internal human", Severity: audit.SeverityWarning,
+				IP: meta.IP, UserAgent: meta.UserAgent, TargetKind: "account", TargetID: &account.ID,
+				Result: audit.ResultFailed, Meta: map[string]any{"accountId": account.ID, "role": role, "reason": "non_internal_human", "realm": account.Realm, "actorKind": account.ActorKind},
+			})
+		})
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "仅 internal human 账号可以设为管理员").
+			WithHint("external 或 AI 员工账号不可成为 admin")
+	}
+	if account.Role == "admin" && role == "user" && account.ID == snap.AccountID {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "不能撤销当前登录管理员自己的角色")
+	}
+	err := db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
+		if _, err := q.UpdateAccountRole(ctx, sqlcgen.UpdateAccountRoleParams{AccountID: account.ID, Role: role}); err != nil {
+			return err
+		}
+		return audit.Insert(ctx, q, audit.Event{
+			AccountID: &snap.AccountID, ActorName: snap.Account.Username, EventType: "account.role.set",
+			Summary: audit.Summary("account.role.set", ""), Severity: audit.SeverityWarning,
+			IP: meta.IP, UserAgent: meta.UserAgent, TargetKind: "account", TargetID: &account.ID,
+			Meta: map[string]any{"accountId": account.ID, "fromRole": account.Role, "role": role, "operatorId": snap.AccountID},
+		})
+	})
+	if err != nil {
+		return nil, a.writeAccountFailure(err, "set account role")
+	}
+	if role != "admin" && account.Role == "admin" {
+		// Losing admin: revoke hive sessions (audience=hive) for the demoted account.
+		_, _ = a.pool.Exec(ctx, `DELETE FROM sessions WHERE account_id = $1::text::uuid AND audience = 'hive'`, account.ID)
+	}
+	return a.adminGetAccount(ctx, &accountIDInput{ID: account.ID})
+}
+
+type accountIDInput struct {
+	ID string `path:"id" doc:"账号 id"`
+}
+
+func optionalTrimmed(v *string) *string {
+	if v == nil {
+		return nil
+	}
+	t := strings.TrimSpace(*v)
+	if t == "" {
+		return nil
+	}
+	return &t
 }
 
 // ---------------------------------------------------------------------------
@@ -132,9 +291,13 @@ type accountsOKOutput struct {
 // ---------------------------------------------------------------------------
 
 type adminListAccountsInput struct {
-	Page     int    `query:"page" default:"1" minimum:"1" maximum:"1000000" doc:"页码（默认 1）"`
-	PageSize int    `query:"pageSize" default:"20" minimum:"1" maximum:"1000" doc:"每页条数（默认 20，上限 100）"`
-	Search   string `query:"search" maxLength:"64" doc:"用户名/显示名模糊搜索"`
+	Page      int    `query:"page" default:"1" minimum:"1" maximum:"1000000" doc:"页码（默认 1）"`
+	PageSize  int    `query:"pageSize" default:"20" minimum:"1" maximum:"1000" doc:"每页条数（默认 20，上限 100）"`
+	Search    string `query:"search" maxLength:"64" doc:"用户名/显示名模糊搜索"`
+	Realm     string `query:"realm" doc:"realm 过滤：internal | external"`
+	ActorKind string `query:"actorKind" doc:"主体类型过滤：human | agent"`
+	Role      string `query:"role" doc:"角色过滤：user | admin"`
+	Status    string `query:"status" doc:"状态过滤：active | banned"`
 }
 
 type adminAccountsResponse struct {
@@ -150,11 +313,14 @@ type adminAccountsOutput struct {
 
 type adminCreateAccountInput struct {
 	Body struct {
-		Username        string  `json:"username" minLength:"1" maxLength:"64" doc:"用户名（小写归一，3-30 位字母数字）"`
-		DisplayName     string  `json:"displayName,omitempty" maxLength:"64" doc:"展示名（缺省＝用户名）"`
-		Password        *string `json:"password,omitempty" doc:"初始密码（缺省则生成一次性强密码）"`
-		Kind            string  `json:"kind,omitempty" doc:"账号类型 personal|sub（缺省 personal）"`
-		ParentAccountID string  `json:"parentAccountId,omitempty" maxLength:"64" doc:"子账号的父账号 id（仅 kind=sub）"`
+		Username     string  `json:"username" minLength:"1" maxLength:"64" doc:"用户名（小写归一，3-30 位字母数字）"`
+		DisplayName  string  `json:"displayName,omitempty" maxLength:"64" doc:"展示名（缺省＝用户名）"`
+		Password     *string `json:"password,omitempty" doc:"初始密码（缺省则生成一次性强密码）"`
+		Realm        string  `json:"realm,omitempty" doc:"账号 realm：internal|external（缺省 internal）"`
+		ActorKind    string  `json:"actorKind,omitempty" doc:"主体类型：human|agent（缺省 human）"`
+		ContactName  *string `json:"contactName,omitempty" doc:"联系人姓名（可选）"`
+		ContactEmail *string `json:"contactEmail,omitempty" doc:"联系邮箱（可选）"`
+		ContactPhone *string `json:"contactPhone,omitempty" doc:"联系电话（可选）"`
 	}
 }
 
@@ -199,20 +365,38 @@ type adminResetInitialPasswordOutput struct {
 // ---------------------------------------------------------------------------
 
 func (a *api) adminListAccounts(ctx context.Context, in *adminListAccountsInput) (*adminAccountsOutput, error) {
-	if _, apiErr := requireAdmin(ctx); apiErr != nil {
+	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
 		return nil, apiErr
 	}
 	page, pageSize, _ := normalizePage(in.Page, in.PageSize)
 	search := optionalSearch(in.Search)
 
-	total, err := a.queries.CountAccountsAdmin(ctx, sqlcgen.CountAccountsAdminParams{Search: search})
+	realmValue := strings.TrimSpace(in.Realm)
+	if realmValue == "" {
+		// 员工列表默认 internal；客户列表走 /api/admin/customers 或 realm=external。
+		realmValue = "internal"
+	}
+	if realmValue != "internal" && realmValue != "external" {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "realm 只能是 internal 或 external")
+	}
+	realm := &realmValue
+	actorKind := optionalSearch(in.ActorKind)
+	role := optionalSearch(in.Role)
+	status := optionalSearch(in.Status)
+	total, err := a.queries.CountAccountsAdmin(ctx, sqlcgen.CountAccountsAdminParams{
+		Search: search, Realm: realm, ActorKind: actorKind, Role: role, Status: status,
+	})
 	if err != nil {
 		return nil, internalError(a.logger, "count admin accounts", err)
 	}
 	rows, err := a.queries.ListAccountsAdmin(ctx, sqlcgen.ListAccountsAdminParams{
-		Search:   search,
-		Page:     int32(page),
-		PageSize: int32(pageSize),
+		Search:    search,
+		Realm:     realm,
+		ActorKind: actorKind,
+		Role:      role,
+		Status:    status,
+		Page:      int32(page),
+		PageSize:  int32(pageSize),
 	})
 	if err != nil {
 		return nil, internalError(a.logger, "list admin accounts", err)
@@ -271,7 +455,7 @@ func (a *api) accountCapabilityBadges(ctx context.Context, rows []sqlcgen.ListAc
 }
 
 func (a *api) adminCreateAccount(ctx context.Context, in *adminCreateAccountInput) (*adminCreateAccountOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -288,37 +472,41 @@ func (a *api) adminCreateAccount(ctx context.Context, in *adminCreateAccountInpu
 			WithDetails(apierr.Detail{Message: "显示名最长 64 个字符", Location: "body.displayName"})
 	}
 
-	kind := strings.TrimSpace(in.Body.Kind)
-	if kind == "" {
-		kind = "personal"
+	realm := strings.TrimSpace(in.Body.Realm)
+	if realm == "" {
+		realm = "internal"
 	}
-	parentID := strings.TrimSpace(in.Body.ParentAccountID)
-	switch kind {
-	case "personal":
-		if parentID != "" {
-			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "主账号不能指定父账号").
-				WithHint("只有 kind=sub 的子账号需要父账号")
-		}
-	case "sub":
-		if parentID == "" {
-			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "子账号必须指定父账号").
-				WithDetails(apierr.Detail{Message: "kind=sub 时 parentAccountId 必填", Location: "body.parentAccountId"})
-		}
-		parent, lookupErr := a.accountByID(ctx, a.queries, parentID)
-		if lookupErr != nil {
-			if lookupErr.Status() == http.StatusNotFound {
-				return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "父账号不存在").
-					WithDetails(apierr.Detail{Message: "parentAccountId 未匹配任何账号", Location: "body.parentAccountId"})
-			}
-			return nil, lookupErr
-		}
-		if parent.Kind != "personal" {
-			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "父账号必须是主账号").
-				WithHint("子账号不能再挂子账号")
-		}
-	default:
-		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "账号类型不合法").
-			WithDetails(apierr.Detail{Message: "kind 只支持 personal 或 sub", Location: "body.kind"})
+	if realm != "internal" && realm != "external" {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "账号 realm 不合法").
+			WithDetails(apierr.Detail{Message: "realm 只支持 internal 或 external", Location: "body.realm"})
+	}
+	actorKind := strings.TrimSpace(in.Body.ActorKind)
+	if actorKind == "" {
+		actorKind = "human"
+	}
+	if actorKind != "human" && actorKind != "agent" {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "主体类型不合法").
+			WithDetails(apierr.Detail{Message: "actorKind 只支持 human 或 agent", Location: "body.actorKind"})
+	}
+	if actorKind == "agent" && realm != "internal" {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "AI 员工只能创建在内部 realm").
+			WithDetails(apierr.Detail{Message: "actorKind=agent 仅支持 internal", Location: "body.actorKind"})
+	}
+	contactName := optionalTrimmed(in.Body.ContactName)
+	contactEmail := optionalTrimmed(in.Body.ContactEmail)
+	contactPhone := optionalTrimmed(in.Body.ContactPhone)
+	if actorKind == "agent" {
+		// AI 员工默认没有社会身份/联系方式字段。
+		contactName, contactEmail, contactPhone = nil, nil, nil
+	}
+	if contactName != nil && utf8.RuneCountInString(*contactName) > 128 {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "联系人姓名过长")
+	}
+	if contactEmail != nil && (utf8.RuneCountInString(*contactEmail) > 254) {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "联系邮箱过长")
+	}
+	if contactPhone != nil && (utf8.RuneCountInString(*contactPhone) > 64) {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "联系电话过长")
 	}
 
 	password := ""
@@ -351,8 +539,8 @@ func (a *api) adminCreateAccount(ctx context.Context, in *adminCreateAccountInpu
 		created, err = q.CreateAccount(ctx, sqlcgen.CreateAccountParams{
 			Username:                 username,
 			DisplayName:              displayName,
-			Kind:                     kind,
-			ParentAccountID:          nullableString(parentID),
+			Realm:                    realm,
+			ActorKind:                actorKind,
 			Role:                     "user",
 			MustChangePassword:       true,
 			InitialPasswordExpiresAt: accountTimestamp(expiry),
@@ -363,11 +551,24 @@ func (a *api) adminCreateAccount(ctx context.Context, in *adminCreateAccountInpu
 		if err != nil {
 			return err
 		}
-		if err := seedDefaultModuleCapabilities(ctx, q, created.ID); err != nil {
-			return err
+		if contactName != nil || contactEmail != nil || contactPhone != nil {
+			if _, err := q.UpdateAccountContact(ctx, sqlcgen.UpdateAccountContactParams{
+				AccountID: created.ID, ContactName: contactName, ContactEmail: contactEmail, ContactPhone: contactPhone,
+			}); err != nil {
+				return err
+			}
+		}
+		if realm == "internal" {
+			if err := a.applySeedTemplateToAccountTx(ctx, q, created.ID, seedTemplateInternalDefault, "replace"); err != nil {
+				return err
+			}
+		} else {
+			if err := a.applySeedTemplateToAccountTx(ctx, q, created.ID, seedTemplateCustomerDefault, "replace"); err != nil {
+				return err
+			}
 		}
 		if err := a.auditAccountEvent(ctx, q, snap.Account.Username, "register.internal", created.ID, audit.SeverityInfo,
-			map[string]any{"username": username, "operatorId": snap.AccountID, "kind": kind}); err != nil {
+			map[string]any{"username": username, "operatorId": snap.AccountID, "realm": realm, "actorKind": actorKind}); err != nil {
 			return err
 		}
 		return a.auditAccountEvent(ctx, q, snap.Account.Username, "account.create", created.ID, audit.SeverityInfo,
@@ -390,7 +591,7 @@ func (a *api) adminCreateAccount(ctx context.Context, in *adminCreateAccountInpu
 }
 
 func (a *api) adminBanAccount(ctx context.Context, in *adminAccountBanInput) (*accountsOKOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -408,29 +609,7 @@ func (a *api) adminBanAccount(ctx context.Context, in *adminAccountBanInput) (*a
 		reason = strings.TrimSpace(in.Body.Reason)
 	}
 
-	// A banned parent must not leave inherited contact subscriptions alive in
-	// its active sub-accounts. Collect them before the ban and disable the whole
-	// one-level tree after commit; admin-role children are left alone.
 	contactTargets := []string{id}
-	if a.contact != nil && a.contact.Enabled() {
-		rows, queryErr := a.pool.Query(ctx, `
-SELECT id::text FROM accounts WHERE parent_id = $1::uuid AND status = 'active' AND role <> 'admin'`, id)
-		if queryErr != nil {
-			return nil, internalError(a.logger, "list subaccounts for contact ban cleanup", queryErr)
-		}
-		for rows.Next() {
-			var childID string
-			if err := rows.Scan(&childID); err != nil {
-				rows.Close()
-				return nil, internalError(a.logger, "scan subaccount for contact ban cleanup", err)
-			}
-			contactTargets = append(contactTargets, childID)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, internalError(a.logger, "read subaccounts for contact ban cleanup", err)
-		}
-	}
 
 	var revoked int64
 	var revokedChat int64
@@ -502,7 +681,7 @@ SELECT id::text FROM accounts WHERE parent_id = $1::uuid AND status = 'active' A
 }
 
 func (a *api) adminUnbanAccount(ctx context.Context, in *adminAccountUnbanInput) (*accountsOKOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -526,7 +705,7 @@ func (a *api) adminUnbanAccount(ctx context.Context, in *adminAccountUnbanInput)
 }
 
 func (a *api) adminResetInitialPassword(ctx context.Context, in *adminResetInitialPasswordInput) (*adminResetInitialPasswordOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -617,11 +796,6 @@ func (a *api) adminResetInitialPassword(ctx context.Context, in *adminResetIniti
 		a.tokenAPIHub.closeMemberAccount(id, "密码已重置，请重新登录")
 	}
 
-	// The mailbox follows Hive: rotate the engine password now so the old Hive
-	// password cannot keep working over Webmail/IMAP after an admin reset.
-	if a.mail != nil && a.mail.Enabled() && !a.syncMailboxPasswordNow(ctx, id, snap.Account.Username, password) {
-		a.logger.Warn("admin password reset: mailbox password sync skipped or failed", "account_id", id)
-	}
 	if a.oidc != nil {
 		a.oidc.NotifyBackchannelLogout(id, "")
 	}
@@ -841,8 +1015,11 @@ func accountFromAdminListRow(row sqlcgen.ListAccountsAdminRow) session.Account {
 		ID:                       row.ID,
 		Username:                 row.Username,
 		DisplayName:              row.DisplayName,
-		Kind:                     row.Kind,
-		ParentAccountID:          row.ParentAccountID,
+		Realm:                    row.Realm,
+		ActorKind:                row.ActorKind,
+		ContactName:              row.ContactName,
+		ContactEmail:             row.ContactEmail,
+		ContactPhone:             row.ContactPhone,
 		Role:                     row.Role,
 		Status:                   row.Status,
 		MustChangePassword:       row.MustChangePassword,
@@ -857,24 +1034,8 @@ func accountFromCreateRow(row sqlcgen.CreateAccountRow) session.Account {
 		ID:                       row.ID,
 		Username:                 row.Username,
 		DisplayName:              row.DisplayName,
-		Kind:                     row.Kind,
-		ParentAccountID:          row.ParentAccountID,
-		Role:                     row.Role,
-		Status:                   row.Status,
-		MustChangePassword:       row.MustChangePassword,
-		InitialPasswordExpiresAt: timePtr(row.InitialPasswordExpiresAt),
-		CreatedVia:               row.CreatedVia,
-		CreatedAt:                row.CreatedAt.Time,
-	}
-}
-
-func accountFromSubRow(row sqlcgen.ListSubAccountsRow) session.Account {
-	return session.Account{
-		ID:                       row.ID,
-		Username:                 row.Username,
-		DisplayName:              row.DisplayName,
-		Kind:                     "sub",
-		ParentAccountID:          row.ParentAccountID,
+		Realm:                    row.Realm,
+		ActorKind:                row.ActorKind,
 		Role:                     row.Role,
 		Status:                   row.Status,
 		MustChangePassword:       row.MustChangePassword,

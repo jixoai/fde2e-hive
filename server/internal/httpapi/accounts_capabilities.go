@@ -96,33 +96,31 @@ func registerAccountCapabilities(humaAPI huma.API, a *api) {
 // apps/web/src/lib/api.ts `Capability`) and adds the human/technical fields the
 // console renders next to them.
 type AdminCapabilityDTO struct {
-	Capability          string                   `json:"capability" doc:"能力标识（can(x) 使用）"`
-	Name                string                   `json:"name" doc:"能力中文名"`
-	Description         string                   `json:"description" doc:"能力说明"`
-	Group               string                   `json:"group" doc:"能力分组"`
-	Source              string                   `json:"source" enum:"manual,invite,plan" doc:"授予来源原始值"`
-	SourceLabel         string                   `json:"sourceLabel" doc:"授予来源人话"`
-	GrantedAt           *time.Time               `json:"grantedAt,omitempty" doc:"授予时间（有效集可能没有该字段）"`
-	ExpiresAt           *time.Time               `json:"expiresAt" doc:"授权到期时间（null 表示永久）"`
-	InheritedFromParent bool                     `json:"inheritedFromParent" doc:"true＝继承自父账号"`
-	InheritedFromUserID *string                  `json:"inheritedFromUserId" doc:"继承来源账号（父账号 id；直接授予为 null）"`
-	Technical           AdminCapabilityTechnical `json:"technical" doc:"原始值（技术详情）"`
+	Capability       string                   `json:"capability" doc:"能力标识（can(x) 使用）"`
+	Name             string                   `json:"name" doc:"能力中文名"`
+	Description      string                   `json:"description" doc:"能力说明"`
+	Group            string                   `json:"group" doc:"能力分组"`
+	Source           string                   `json:"source" enum:"manual,invite,plan,template,app" doc:"授予来源原始值"`
+	SourceLabel      string                   `json:"sourceLabel" doc:"授予来源人话"`
+	GrantedAt        *time.Time               `json:"grantedAt,omitempty" doc:"授予时间（有效集可能没有该字段）"`
+	ExpiresAt        *time.Time               `json:"expiresAt" doc:"授权到期时间（null 表示永久）"`
+	InheritedFromOrg bool                     `json:"inheritedFromOrg" doc:"true＝继承自所属组织"`
+	Technical        AdminCapabilityTechnical `json:"technical" doc:"原始值（技术详情）"`
 }
 
 // AdminCapabilityTechnical repeats the raw capability fields.
 type AdminCapabilityTechnical struct {
-	Slug                string `json:"slug"`
-	Group               string `json:"group"`
-	Source              string `json:"source" enum:"manual,invite,plan"`
-	InheritedFromParent bool   `json:"inheritedFromParent"`
+	Slug             string `json:"slug"`
+	Group            string `json:"group"`
+	Source           string `json:"source" enum:"manual,invite,plan,template,app"`
+	InheritedFromOrg bool   `json:"inheritedFromOrg"`
 }
 
 // CapabilityAdminResponse is the admin capability editor payload.
 type CapabilityAdminResponse struct {
-	Items               []AdminCapabilityDTO `json:"items" doc:"直接授予（含已过期项）"`
-	Effective           []AdminCapabilityDTO `json:"effective" doc:"当前有效能力（含父账号继承）"`
-	ParentAccountID     *string              `json:"parentAccountId" doc:"父账号 id（子账号才有）"`
-	InheritedFromParent bool                 `json:"inheritedFromParent" doc:"true＝存在父账号继承来源"`
+	Items            []AdminCapabilityDTO `json:"items" doc:"直接授予（含已过期项）"`
+	Effective        []AdminCapabilityDTO `json:"effective" doc:"当前有效能力（含所属组织继承）"`
+	InheritedFromOrg bool                 `json:"inheritedFromOrg" doc:"true＝存在组织继承来源"`
 }
 
 type capabilityCatalogGroup struct {
@@ -205,7 +203,7 @@ type capabilityGrantRecord struct {
 // ---------------------------------------------------------------------------
 
 func (a *api) adminGetCapabilities(ctx context.Context, in *adminCapabilitiesInput) (*adminCapabilitiesOutput, error) {
-	if _, apiErr := requireAdmin(ctx); apiErr != nil {
+	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
 		return nil, apiErr
 	}
 	account, lookupErr := a.accountByID(ctx, a.queries, in.ID)
@@ -220,7 +218,7 @@ func (a *api) adminGetCapabilities(ctx context.Context, in *adminCapabilitiesInp
 }
 
 func (a *api) adminPutCapabilities(ctx context.Context, in *adminPutCapabilitiesInput) (*adminCapabilitiesOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -234,6 +232,9 @@ func (a *api) adminPutCapabilities(ctx context.Context, in *adminPutCapabilities
 	}
 	desired, apiErr := a.normalizeDesiredGrants(ctx, in.Body.Grants)
 	if apiErr != nil {
+		return nil, apiErr
+	}
+	if apiErr := a.validateGrantRealmCompat(ctx, account, desired); apiErr != nil {
 		return nil, apiErr
 	}
 
@@ -315,7 +316,7 @@ func (a *api) adminPutCapabilities(ctx context.Context, in *adminPutCapabilities
 }
 
 func (a *api) adminGrantCapability(ctx context.Context, in *adminGrantCapabilityInput) (*adminGrantCapabilityOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -327,6 +328,13 @@ func (a *api) adminGrantCapability(ctx context.Context, in *adminGrantCapability
 	definition, apiErr := a.requireCapabilityDefinition(ctx, slug)
 	if apiErr != nil {
 		return nil, apiErr
+	}
+	if definition.RealmScope == "internal" && (account.Realm != "internal" || account.ActorKind != "human") {
+		a.auditFailedGate(ctx, session.Snapshot{AccountID: snap.AccountID, Account: snap.Account}, "capability.grant.failed", "internal_only_capability", map[string]any{
+			"capability": slug, "targetAccountId": account.ID, "realm": account.Realm,
+		})
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "internal-only 能力不能授予外部账号："+slug).
+			WithDetails(apierr.Detail{Message: "能力范围 internal 仅 internal 账号可授予", Location: "body.capability"})
 	}
 
 	err := db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
@@ -355,7 +363,7 @@ func (a *api) adminGrantCapability(ctx context.Context, in *adminGrantCapability
 }
 
 func (a *api) adminRevokeCapability(ctx context.Context, in *adminRevokeCapabilityInput) (*accountsOKOutput, error) {
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -406,10 +414,7 @@ func (a *api) cleanupContactSubscriptionsIfNoManage(
 	if account.Role == "admin" || a.contact == nil || !a.contact.Enabled() {
 		return nil
 	}
-	rows, err := a.queries.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
-		AccountID:       account.ID,
-		ParentAccountID: nullableString(account.ParentAccountID),
-	})
+	rows, err := a.queries.ListEffectiveCapabilities(ctx, account.ID)
 	if err != nil {
 		return internalError(a.logger, "check remaining contact manage", err)
 	}
@@ -419,46 +424,6 @@ func (a *api) cleanupContactSubscriptionsIfNoManage(
 	actor := a.contactActor(ctx, snap)
 	if _, err := a.contact.DisableSubscriptionsCreatedBy(ctx, account.ID, actor); err != nil {
 		return internalError(a.logger, "disable subscriptions after capability loss", err)
-	}
-	// Parent grants are inherited by sub-accounts. When the parent loses manage,
-	// children without their own grant lose it too and must be cleaned now, not
-	// only by the worker sweep.
-	children, err := a.pool.Query(ctx, `
-SELECT id::text FROM accounts WHERE parent_id = $1::uuid AND status = 'active'`, account.ID)
-	if err != nil {
-		return internalError(a.logger, "list subaccounts for contact cleanup", err)
-	}
-	var childIDs []string
-	for children.Next() {
-		var childID string
-		if err := children.Scan(&childID); err != nil {
-			children.Close()
-			return internalError(a.logger, "scan subaccount for contact cleanup", err)
-		}
-		childIDs = append(childIDs, childID)
-	}
-	children.Close()
-	if err := children.Err(); err != nil {
-		return internalError(a.logger, "read subaccounts for contact cleanup", err)
-	}
-	for _, childID := range childIDs {
-		child, lookupErr := a.accountByID(ctx, a.queries, childID)
-		if lookupErr != nil {
-			return lookupErr
-		}
-		childRows, capsErr := a.queries.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
-			AccountID:       child.ID,
-			ParentAccountID: nullableString(child.ParentAccountID),
-		})
-		if capsErr != nil {
-			return internalError(a.logger, "check subaccount contact manage", capsErr)
-		}
-		if capabilityGranted(childRows, contactScopeManage) {
-			continue
-		}
-		if _, disableErr := a.contact.DisableSubscriptionsCreatedBy(ctx, child.ID, actor); disableErr != nil {
-			return internalError(a.logger, "disable subaccount subscriptions after parent capability loss", disableErr)
-		}
 	}
 	return nil
 }
@@ -517,19 +482,45 @@ func (a *api) capabilityAdminPayload(ctx context.Context, q *sqlcgen.Queries, ac
 	if err != nil {
 		return nil, internalError(a.logger, "list direct capability grants", err)
 	}
-	effective, err := q.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
-		AccountID:       account.ID,
-		ParentAccountID: nullableString(account.ParentAccountID),
-	})
+	effective, err := q.ListEffectiveCapabilities(ctx, account.ID)
 	if err != nil {
 		return nil, internalError(a.logger, "list effective capabilities", err)
 	}
+	inherited := false
+	for _, row := range effective {
+		if row.Inherited {
+			inherited = true
+			break
+		}
+	}
 	return &CapabilityAdminResponse{
-		Items:               directCapabilityDTOs(items),
-		Effective:           effectiveCapabilityDTOs(effective, account.ParentAccountID),
-		ParentAccountID:     nullableString(account.ParentAccountID),
-		InheritedFromParent: account.Kind == "sub" && account.ParentAccountID != "",
+		Items:            directCapabilityDTOs(items),
+		Effective:        effectiveCapabilityDTOs(effective),
+		InheritedFromOrg: inherited,
 	}, nil
+}
+
+// validateGrantRealmCompat rejects granting internal-only capabilities to
+// external (or non-human agent) accounts (design §9 / account-realms spec).
+func (a *api) validateGrantRealmCompat(ctx context.Context, account sqlcgen.GetAccountAdminByIDRow, desired []adminCapabilityGrant) *apierr.Error {
+	if account.Realm == "internal" && (account.ActorKind == "human" || account.ActorKind == "agent") {
+		return nil
+	}
+	for _, grant := range desired {
+		def, err := a.queries.GetCapabilityDefinition(ctx, grant.Capability)
+		if err != nil {
+			continue
+		}
+		if def.RealmScope == "internal" {
+			snap, _ := SessionFromContext(ctx)
+			a.auditFailedGate(ctx, snap, "capability.grant.failed", "internal_only_capability", map[string]any{
+				"capability": grant.Capability, "targetAccountId": account.ID, "realm": account.Realm,
+			})
+			return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "internal-only 能力不能授予外部账号："+grant.Capability).
+				WithDetails(apierr.Detail{Message: "能力范围 internal 仅 internal 账号可授予", Location: "body.grants"})
+		}
+	}
+	return nil
 }
 
 // normalizeDesiredGrants trims, dedupes (last expiry wins) and validates the
@@ -609,29 +600,23 @@ func directCapabilityDTOs(rows []sqlcgen.ListDirectCapabilityGrantsRow) []AdminC
 // effectiveCapabilityDTOs renders the derived effective set. Inherited rows
 // point at the parent account id so the console can explain where they come
 // from.
-func effectiveCapabilityDTOs(rows []sqlcgen.ListEffectiveCapabilitiesRow, parentAccountID string) []AdminCapabilityDTO {
+func effectiveCapabilityDTOs(rows []sqlcgen.ListEffectiveCapabilitiesRow) []AdminCapabilityDTO {
 	out := make([]AdminCapabilityDTO, 0, len(rows))
 	for _, row := range rows {
-		var inheritedFrom *string
-		if row.Inherited && parentAccountID != "" {
-			parent := parentAccountID
-			inheritedFrom = &parent
-		}
 		out = append(out, AdminCapabilityDTO{
-			Capability:          row.Slug,
-			Name:                row.Name,
-			Description:         row.Description,
-			Group:               row.GroupKey,
-			Source:              row.Source,
-			SourceLabel:         humanize.CapabilitySourceLabel(row.Source),
-			ExpiresAt:           timePtr(row.ExpiresAt),
-			InheritedFromParent: row.Inherited,
-			InheritedFromUserID: inheritedFrom,
+			Capability:       row.Slug,
+			Name:             row.Name,
+			Description:      row.Description,
+			Group:            row.GroupKey,
+			Source:           row.Source,
+			SourceLabel:      humanize.CapabilitySourceLabel(row.Source),
+			ExpiresAt:        timePtr(row.ExpiresAt),
+			InheritedFromOrg: row.Inherited,
 			Technical: AdminCapabilityTechnical{
-				Slug:                row.Slug,
-				Group:               row.GroupKey,
-				Source:              row.Source,
-				InheritedFromParent: row.Inherited,
+				Slug:             row.Slug,
+				Group:            row.GroupKey,
+				Source:           row.Source,
+				InheritedFromOrg: row.Inherited,
 			},
 		})
 	}

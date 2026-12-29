@@ -20,6 +20,7 @@ SELECT
   g.name AS group_name,
   d.risk,
   d.sort_order,
+  d.realm_scope,
   d.created_at,
   d.updated_at
 FROM capability_definitions d
@@ -35,6 +36,7 @@ type GetCapabilityDefinitionRow struct {
 	GroupName   string             `json:"group_name"`
 	Risk        string             `json:"risk"`
 	SortOrder   int32              `json:"sort_order"`
+	RealmScope  string             `json:"realm_scope"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
@@ -50,6 +52,7 @@ func (q *Queries) GetCapabilityDefinition(ctx context.Context, slug string) (Get
 		&i.GroupName,
 		&i.Risk,
 		&i.SortOrder,
+		&i.RealmScope,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -66,6 +69,7 @@ SELECT
   g.sort_order AS group_sort_order,
   d.risk,
   d.sort_order,
+  d.realm_scope,
   d.created_at,
   d.updated_at
 FROM capability_definitions d
@@ -82,6 +86,7 @@ type ListCapabilityDefinitionsRow struct {
 	GroupSortOrder int32              `json:"group_sort_order"`
 	Risk           string             `json:"risk"`
 	SortOrder      int32              `json:"sort_order"`
+	RealmScope     string             `json:"realm_scope"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
@@ -104,6 +109,7 @@ func (q *Queries) ListCapabilityDefinitions(ctx context.Context) ([]ListCapabili
 			&i.GroupSortOrder,
 			&i.Risk,
 			&i.SortOrder,
+			&i.RealmScope,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -127,6 +133,7 @@ SELECT
   g.sort_order AS group_sort_order,
   d.risk,
   d.sort_order,
+  d.realm_scope,
   d.created_at,
   d.updated_at
 FROM capability_definitions d
@@ -144,6 +151,7 @@ type ListCapabilityDefinitionsByGroupRow struct {
 	GroupSortOrder int32              `json:"group_sort_order"`
 	Risk           string             `json:"risk"`
 	SortOrder      int32              `json:"sort_order"`
+	RealmScope     string             `json:"realm_scope"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
@@ -166,6 +174,7 @@ func (q *Queries) ListCapabilityDefinitionsByGroup(ctx context.Context, groupKey
 			&i.GroupSortOrder,
 			&i.Risk,
 			&i.SortOrder,
+			&i.RealmScope,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {

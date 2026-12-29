@@ -1,7 +1,7 @@
-// FDE2E Hive web —— 找回密码（change feat-hive-password-reset-ui）
+// FDE2E Hive web —— 找回密码（accounts 统一登录中心；不区分 realm）
 //
-// 两步：邮箱 → 验证码 + 新密码。发送阶段服务端始终 202，页面使用反枚举文案；
-// 成功后旧会话/令牌由服务端吊销，前端回登录页。
+// 两步：工作邮箱 → 验证码 + 新密码；发送阶段服务端始终 202（反枚举文案）。
+// 没有工作邮箱（外部客户/组织成员）走管理员重置引导（design §3.1 / password-reset spec）。
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ArrowLeftIcon } from "lucide-react";
@@ -10,14 +10,8 @@ import { toast } from "sonner";
 import { BrandMark } from "@/components/blocks/brand-mark";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { errorMessage } from "@/lib/errors";
@@ -37,7 +31,7 @@ export function ForgotPasswordPage() {
   const start = usePasswordEmailStart();
   const verify = usePasswordEmailVerify();
 
-  const [step, setStep] = useState<"request" | "verify">("request");
+  const [step, setStep] = useState<"request" | "verify" | "admin">("request");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
@@ -83,145 +77,163 @@ export function ForgotPasswordPage() {
     }
   };
 
+  const reset = () => {
+    setStep("request");
+    setCode("");
+    setErrors({});
+    setFormError(null);
+  };
+
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted p-6">
       <div className="flex w-full max-w-sm flex-col gap-6">
-        <div className="flex items-center justify-center gap-2 font-medium">
+        <Link to="/" className="flex items-center gap-2 self-center font-medium">
           <BrandMark />
-          <span>FDE2E Hive</span>
-        </div>
+          <span>FDE2E</span>
+        </Link>
 
         <Card>
-          <CardHeader className="text-center">
-            <CardTitle className="text-xl">找回密码</CardTitle>
-            <CardDescription>
-              {step === "request"
-                ? "输入账号已绑定的邮箱，我们会发送 6 位验证码。"
-                : `验证码已发送至 ${email}，请输入验证码并设置新密码。`}
-            </CardDescription>
+          <CardHeader>
+            <CardTitle className="text-2xl font-semibold">找回密码</CardTitle>
           </CardHeader>
           <CardContent>
-            <FieldGroup>
-              {formError ? (
-                <Alert variant="destructive">
-                  <AlertTitle>操作失败</AlertTitle>
-                  <AlertDescription>{formError}</AlertDescription>
+            {step === "admin" ? (
+              <div className="flex flex-col gap-4">
+                <Alert>
+                  <AlertTitle>没有工作邮箱时联系管理员重置</AlertTitle>
+                  <AlertDescription>管理员重置后会告知你新的初始密码。</AlertDescription>
                 </Alert>
-              ) : null}
+                <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm text-muted-foreground">
+                  <li>联系组织所有者或管理员，说明需要重置密码。</li>
+                  <li>管理员设置新的初始密码。</li>
+                  <li>用新密码登录后按提示设置自己的密码。</li>
+                </ol>
+                <Button onClick={() => navigate("/login", { replace: true })}>返回登录</Button>
+                <Button variant="link" size="sm" className="self-center" onClick={reset}>
+                  使用工作邮箱找回
+                </Button>
+              </div>
+            ) : (
+              <FieldGroup>
+                {formError ? (
+                  <Alert variant="destructive">
+                    <AlertTitle>操作失败</AlertTitle>
+                    <AlertDescription>{formError}</AlertDescription>
+                  </Alert>
+                ) : null}
 
-              <Field data-invalid={errors.email ? true : undefined}>
-                <FieldLabel htmlFor="reset-email">邮箱</FieldLabel>
-                <Input
-                  id="reset-email"
-                  type="email"
-                  autoComplete="email"
-                  placeholder="name@example.com"
-                  value={email}
-                  readOnly={step === "verify"}
-                  aria-invalid={errors.email ? true : undefined}
-                  onChange={(event) => setEmail(event.target.value)}
-                />
-                <FieldDescription>
-                  验证码只发送到已绑定且 active 的邮箱；未绑定也会返回同样的提示。
-                </FieldDescription>
-                <FieldError errors={errors.email ? [{ message: errors.email }] : undefined} />
-              </Field>
+                <Field data-invalid={errors.email ? true : undefined}>
+                  <FieldLabel htmlFor="reset-email">工作邮箱</FieldLabel>
+                  <Input
+                    id="reset-email"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="name@fde2e.com"
+                    value={email}
+                    readOnly={step === "verify"}
+                    aria-invalid={errors.email ? true : undefined}
+                    onChange={(event) => setEmail(event.target.value)}
+                  />
+                  <FieldError errors={errors.email ? [{ message: errors.email }] : undefined} />
+                </Field>
 
-              {step === "verify" ? (
-                <>
-                  <Field data-invalid={errors.code ? true : undefined}>
-                    <FieldLabel htmlFor="reset-code">验证码</FieldLabel>
-                    <Input
-                      id="reset-code"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      placeholder="6 位数字"
-                      value={code}
-                      aria-invalid={errors.code ? true : undefined}
-                      onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))}
-                    />
-                    <FieldError errors={errors.code ? [{ message: errors.code }] : undefined} />
-                  </Field>
-                  <Field data-invalid={errors.password ? true : undefined}>
-                    <FieldLabel htmlFor="reset-password">新密码</FieldLabel>
-                    <Input
-                      id="reset-password"
-                      type={showPassword ? "text" : "password"}
-                      autoComplete="new-password"
-                      value={password}
-                      aria-invalid={errors.password ? true : undefined}
-                      onChange={(event) => setPassword(event.target.value)}
-                    />
-                    <FieldDescription>
-                      {PASSWORD_MIN}–128 位；建议使用密码管理器生成。
-                    </FieldDescription>
-                    <FieldError
-                      errors={errors.password ? [{ message: errors.password }] : undefined}
-                    />
-                  </Field>
-                  <Field data-invalid={errors.confirm ? true : undefined}>
-                    <FieldLabel htmlFor="reset-confirm">确认新密码</FieldLabel>
-                    <Input
-                      id="reset-confirm"
-                      type={showPassword ? "text" : "password"}
-                      autoComplete="new-password"
-                      value={confirm}
-                      aria-invalid={errors.confirm ? true : undefined}
-                      onChange={(event) => setConfirm(event.target.value)}
-                    />
-                    <FieldError
-                      errors={errors.confirm ? [{ message: errors.confirm }] : undefined}
-                    />
-                  </Field>
+                {step === "verify" ? (
+                  <>
+                    <Field data-invalid={errors.code ? true : undefined}>
+                      <FieldLabel htmlFor="reset-code">验证码</FieldLabel>
+                      <Input
+                        id="reset-code"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        placeholder="6 位数字"
+                        value={code}
+                        aria-invalid={errors.code ? true : undefined}
+                        onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))}
+                      />
+                      <FieldError errors={errors.code ? [{ message: errors.code }] : undefined} />
+                    </Field>
+                    <Field data-invalid={errors.password ? true : undefined}>
+                      <FieldLabel htmlFor="reset-password">新密码</FieldLabel>
+                      <Input
+                        id="reset-password"
+                        type={showPassword ? "text" : "password"}
+                        autoComplete="new-password"
+                        placeholder="10–128 位新密码"
+                        value={password}
+                        aria-invalid={errors.password ? true : undefined}
+                        onChange={(event) => setPassword(event.target.value)}
+                      />
+                      <FieldError
+                        errors={errors.password ? [{ message: errors.password }] : undefined}
+                      />
+                    </Field>
+                    <Field data-invalid={errors.confirm ? true : undefined}>
+                      <FieldLabel htmlFor="reset-confirm">确认新密码</FieldLabel>
+                      <Input
+                        id="reset-confirm"
+                        type={showPassword ? "text" : "password"}
+                        autoComplete="new-password"
+                        placeholder="再次输入新密码"
+                        value={confirm}
+                        aria-invalid={errors.confirm ? true : undefined}
+                        onChange={(event) => setConfirm(event.target.value)}
+                      />
+                      <FieldError
+                        errors={errors.confirm ? [{ message: errors.confirm }] : undefined}
+                      />
+                    </Field>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="self-start"
+                      onClick={() => setShowPassword((value) => !value)}
+                    >
+                      {showPassword ? "隐藏密码" : "显示密码"}
+                    </Button>
+                  </>
+                ) : null}
+
+                <Field>
                   <Button
                     type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setShowPassword((value) => !value)}
+                    onClick={step === "request" ? () => void requestCode() : () => void resetPassword()}
+                    disabled={start.isPending || verify.isPending}
                   >
-                    {showPassword ? "隐藏密码" : "显示密码"}
+                    {start.isPending || verify.isPending ? <Spinner data-icon="inline-start" /> : null}
+                    {step === "request" ? "发送验证码" : "重置密码"}
                   </Button>
-                </>
-              ) : null}
+                </Field>
 
-              <Field>
-                <Button
-                  type="button"
-                  onClick={step === "request" ? () => void requestCode() : () => void resetPassword()}
-                  disabled={start.isPending || verify.isPending}
-                >
-                  {start.isPending || verify.isPending ? <Spinner data-icon="inline-start" /> : null}
-                  {step === "request" ? "发送验证码" : "重置密码"}
-                </Button>
-              </Field>
-
-              {step === "verify" ? (
-                <div className="flex flex-col items-center gap-2 text-sm text-muted-foreground">
+                {step === "verify" ? (
+                  <div className="flex flex-col items-center gap-2 text-sm text-muted-foreground">
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      disabled={start.isPending}
+                      onClick={() => void requestCode()}
+                    >
+                      重新发送验证码
+                    </Button>
+                    <Button type="button" variant="link" size="sm" onClick={reset}>
+                      修改邮箱
+                    </Button>
+                  </div>
+                ) : (
                   <Button
                     type="button"
                     variant="link"
                     size="sm"
-                    disabled={start.isPending}
-                    onClick={() => void requestCode()}
+                    className="self-center"
+                    onClick={() => setStep("admin")}
                   >
-                    重新发送验证码
+                    没有工作邮箱？联系管理员重置
                   </Button>
-                  <button
-                    type="button"
-                    className="underline underline-offset-4 hover:text-foreground"
-                    onClick={() => {
-                      setStep("request");
-                      setCode("");
-                      setErrors({});
-                      setFormError(null);
-                    }}
-                  >
-                    修改邮箱
-                  </button>
-                </div>
-              ) : null}
-            </FieldGroup>
+                )}
+              </FieldGroup>
+            )}
           </CardContent>
         </Card>
 

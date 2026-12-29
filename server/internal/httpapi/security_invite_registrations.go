@@ -132,10 +132,10 @@ OFFSET $2::int`
 // TODO(sqlc): CreateInviteRegistrationWithNote.
 const inviteInsertSQL = `
 INSERT INTO invite_registrations (
-  code_hash, code_hint, created_by, note, status, max_uses, grant_slugs, expires_at, created_at
+  code_hash, code_hint, created_by, note, status, max_uses, grant_slugs, expires_at, created_at, realm
 )
 VALUES (
-  $1::text, $2::text, $3::text::uuid, $4::text, 'active', $5::int, $6::text[], $7::timestamptz, now()
+  $1::text, $2::text, $3::text::uuid, $4::text, 'active', $5::int, $6::text[], $7::timestamptz, now(), 'internal'
 )
 RETURNING
   id::text,

@@ -30,13 +30,11 @@ import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
 import {
   Field,
-  FieldDescription,
   FieldError,
   FieldLabel,
   FieldLegend,
@@ -52,7 +50,6 @@ import { errorInfo, errorMessage } from "@/lib/errors";
 import { useAdminSettings, useAdminUpdateSettings } from "@/lib/hooks";
 
 const PAGE_TITLE = "注册策略";
-const PAGE_DESC = "控制新账户的注册方式与初始密码有效期；保存后立即生效。";
 
 const MODES: Array<{
   value: RegistrationMode;
@@ -76,7 +73,7 @@ const MODES: Array<{
     value: "closed",
     label: "关闭注册",
     description: "停止一切自助注册入口。",
-    impact: "注册页停用；新账户只能由管理员在「账户管理」代开。",
+    impact: "注册页停用；新员工只能由管理员在「员工列表」代开。",
   },
 ];
 
@@ -126,7 +123,7 @@ export function AdminSettingsPage() {
   if (settings.isPending) {
     return (
       <>
-        <PageHeader title={PAGE_TITLE} description={PAGE_DESC} />
+        <PageHeader title={PAGE_TITLE} />
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="flex flex-col gap-4">
             <Skeleton className="h-72 w-full rounded-xl" />
@@ -142,7 +139,7 @@ export function AdminSettingsPage() {
     const info = errorInfo(settings.error);
     return (
       <>
-        <PageHeader title={PAGE_TITLE} description={PAGE_DESC} />
+        <PageHeader title={PAGE_TITLE} />
         <ErrorState
           title="注册策略暂时无法加载"
           message={info.message}
@@ -186,11 +183,7 @@ export function AdminSettingsPage() {
 
   return (
     <>
-      <PageHeader
-        title={PAGE_TITLE}
-        description={PAGE_DESC}
-        actions={<Badge variant="outline">仅管理员可见</Badge>}
-      />
+      <PageHeader title={PAGE_TITLE} />
 
       {/* 吸底保存栏（sticky bottom-4）悬浮在内容之上：内容区必须预留 ≥ 栏高 + 16px 的
           底部留白，滚动到底时最后一张卡可完整露出、不被栏体压住（视觉契约 §3.3 / X2）。
@@ -200,7 +193,6 @@ export function AdminSettingsPage() {
           <Card>
             <CardHeader>
               <CardTitle>注册模式</CardTitle>
-              <CardDescription>当前生效：{modeLabel(currentMode)}</CardDescription>
             </CardHeader>
             <CardContent>
               <FieldSet>
@@ -222,11 +214,8 @@ export function AdminSettingsPage() {
                         className="flex flex-col items-start gap-1"
                       >
                         <span>{entry.label}</span>
-                        <span className="text-sm font-normal text-muted-foreground">
-                          {entry.description}
-                        </span>
                         <span className="text-xs font-normal text-muted-foreground">
-                          影响：{entry.impact}
+                          {entry.impact}
                         </span>
                       </FieldLabel>
                     </Field>
@@ -239,7 +228,6 @@ export function AdminSettingsPage() {
           <Card>
             <CardHeader>
               <CardTitle>初始密码有效期</CardTitle>
-              <CardDescription>内部账号首次登录强改密的时限（小时）。</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               <Field data-invalid={ttlInvalid ? true : undefined} className="max-w-64">
@@ -253,10 +241,6 @@ export function AdminSettingsPage() {
                   aria-invalid={ttlInvalid ? true : undefined}
                   onChange={(event) => setTtlHours(Number(event.target.value))}
                 />
-                <FieldDescription>
-                  范围 1-720 小时，超期未改密将无法登录。当前设置 ={" "}
-                  {ttlInvalid ? "—" : describeHours(ttlHours)}。
-                </FieldDescription>
                 <FieldError>
                   {ttlInvalid ? "请输入 1-720 之间的整数（小时）" : null}
                 </FieldError>
@@ -285,8 +269,7 @@ export function AdminSettingsPage() {
         <Card className="xl:sticky xl:top-[calc(var(--header-height)+1rem)]">
           <CardHeader>
             <CardTitle>变更摘要</CardTitle>
-            <CardDescription>保存后立即对新注册生效。</CardDescription>
-          </CardHeader>
+                      </CardHeader>
           <CardContent className="flex flex-col gap-3 text-sm">
             <div className="flex flex-col gap-1">
               <span className="text-muted-foreground">当前生效</span>
@@ -311,9 +294,6 @@ export function AdminSettingsPage() {
               <p className="text-muted-foreground">没有待保存的修改。</p>
             )}
             <Separator />
-            <p className="text-xs text-muted-foreground">
-              此页仅管理员可见；每次保存都会记录到审计日志（更新注册策略）。
-            </p>
           </CardContent>
         </Card>
       </div>

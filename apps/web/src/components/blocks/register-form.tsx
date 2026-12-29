@@ -1,11 +1,7 @@
-// FDE2E Hive web —— 注册表单（收编 shadcn 官方 block signup-03 的 SignupForm）
+// FDE2E Hive web —— 注册表单（shadcn 官方 block signup-03 结构）
 //
-// 官方出处：https://ui.shadcn.com/r/styles/base-nova/signup-03.json（components/signup-form.tsx）
-// 机械适配：import 路径改本仓别名（@/components/ui/*）；无 IconPlaceholder 引用。
-// 业务接线（允许的组合层）：RHF + z resolver + 官方 Field 族；
-//   字段按 Hive 契约改为 username/displayName/password（schema §用户名规则）；
-//   邀请注册模式追加 inviteCode 字段（design §3.2「邀请注册：邀请码＋表单」）；
-//   使用官方 Alert 呈现统一失败文案。官方 class/结构/状态语义逐字保留。
+// 统一注册不区分 realm：字段 username/password/confirmPassword（邀请模式追加 inviteCode）。
+// 对外注册落 external 客户（不承诺工作邮箱）；internal 员工仅由管理员代开或内部邀请创建。
 import { useMemo, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -17,7 +13,6 @@ import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -151,13 +146,10 @@ export function RegisterForm({
   return (
     <div className={cn("flex flex-col gap-6", className)} {...props}>
       <Card>
-        <CardHeader className="text-center">
-          <CardTitle className="text-xl">创建你的账号</CardTitle>
-          <CardDescription>
-            {inviteRegistrationMode
-              ? "填写邀请码，完成邀请注册"
-              : "用户名将作为你在 FDE2E Hive 的身份标识"}
-          </CardDescription>
+        <CardHeader>
+          <CardTitle className="text-2xl font-semibold">
+            {inviteRegistrationMode ? "使用邀请码注册" : "创建账号"}
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <form onSubmit={onSubmit} noValidate>
@@ -180,7 +172,7 @@ export function RegisterForm({
                   <Input
                     id="invite-code"
                     type="text"
-                    placeholder="粘贴管理员发给你的邀请码"
+                    placeholder="输入邀请码"
                     autoComplete="off"
                     required
                     aria-invalid={inviteCodeError ? true : undefined}
@@ -208,14 +200,7 @@ export function RegisterForm({
                       : "该用户名已被占用，请更换"}
                   </FieldError>
                 ) : (
-                  formatHint(availability) ??
-                  (usernameError ? null : (
-                    <FieldDescription>
-                      {policy
-                        ? `${policy.usernameMinLength}-${policy.usernameMaxLength} 位小写字母或数字；将用于你的服务域名与登录用户名`
-                        : "3-30 位小写字母或数字；将用于你的服务域名与登录用户名"}
-                    </FieldDescription>
-                  ))
+                  formatHint(availability)
                 )}
                 <FieldError errors={usernameError ? [usernameError] : undefined} />
               </Field>
@@ -229,9 +214,6 @@ export function RegisterForm({
                   aria-invalid={form.formState.errors.displayName ? true : undefined}
                   {...form.register("displayName")}
                 />
-                <FieldDescription>
-                  普通用户账号仅支持用户名登录，不含邮箱功能；如需邮箱登录请联系管理员开通企业账号。
-                </FieldDescription>
                 <FieldError
                   errors={
                     form.formState.errors.displayName ? [form.formState.errors.displayName] : undefined
@@ -243,14 +225,12 @@ export function RegisterForm({
                 <Input
                   id="password"
                   type="password"
+                  placeholder="10–128 位"
                   className="bg-background"
                   required
                   aria-invalid={form.formState.errors.password ? true : undefined}
                   {...form.register("password")}
                 />
-                <FieldDescription>
-                  至少 {PASSWORD_MIN} 位（10-128 位，无需特殊符号）
-                </FieldDescription>
                 <FieldError
                   errors={form.formState.errors.password ? [form.formState.errors.password] : undefined}
                 />
@@ -260,6 +240,7 @@ export function RegisterForm({
                 <Input
                   id="confirm-password"
                   type="password"
+                  placeholder="再次输入密码"
                   className="bg-background"
                   required
                   aria-invalid={form.formState.errors.confirmPassword ? true : undefined}
@@ -276,20 +257,22 @@ export function RegisterForm({
               <Field>
                 <Button type="submit" disabled={busy}>
                   {busy && <Spinner data-icon="inline-start" />}
-                  {inviteRegistrationMode ? "完成邀请注册" : "创建账号"}
+                  {inviteRegistrationMode ? "兑换邀请并注册" : "创建账号"}
                 </Button>
-                <FieldDescription className="text-center">
-                  已有账号？<Link to="/login">直接登录</Link>
-                </FieldDescription>
+                <p className="text-center text-sm text-muted-foreground">
+                  已有账号？
+                  <Link
+                    to="/login"
+                    className="text-foreground underline underline-offset-4 hover:text-primary"
+                  >
+                    登录
+                  </Link>
+                </p>
               </Field>
             </FieldGroup>
           </form>
         </CardContent>
       </Card>
-      <FieldDescription className="px-6 text-center">
-        注册即表示同意平台服务条款；
-        <span className="whitespace-nowrap">用户名创建后不可修改</span>。
-      </FieldDescription>
     </div>
   );
 }

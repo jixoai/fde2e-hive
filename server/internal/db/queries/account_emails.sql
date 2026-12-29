@@ -8,8 +8,8 @@ SELECT
   a.id::text AS id,
   a.username,
   a.display_name,
-  a.kind,
-  (COALESCE(a.parent_id::text, ''))::text AS parent_account_id,
+  a.realm,
+  a.actor_kind,
   a.role,
   a.status,
   a.must_change_password,
@@ -23,10 +23,8 @@ FROM accounts a
 JOIN credentials c ON c.account_id = a.id AND c.provider = 'password'
 WHERE (sqlc.arg('username')::text <> '' AND a.username = sqlc.arg('username')::text)
    OR (
-     -- Ordinary users (kind='user') have no mailbox features: an email
-     -- identifier must never resolve to them, even if a legacy active
-     -- account_emails row exists.
-     a.kind <> 'user'
+     -- 只有 internal 账号持有工作邮箱身份；external 账号不得以邮箱解析登录。
+     a.realm = 'internal'
      AND sqlc.arg('email')::text <> ''
      AND EXISTS (
        SELECT 1 FROM account_emails e
@@ -47,7 +45,7 @@ SELECT
   e.verified_at,
   e.status,
   a.username,
-  a.kind AS account_kind,
+  a.realm AS account_realm,
   a.status AS account_status
 FROM account_emails e
 JOIN accounts a ON a.id = e.account_id
@@ -64,7 +62,7 @@ SELECT
   e.verified_at,
   e.status,
   a.username,
-  a.kind AS account_kind,
+  a.realm AS account_realm,
   a.status AS account_status
 FROM account_emails e
 JOIN accounts a ON a.id = e.account_id

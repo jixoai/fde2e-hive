@@ -1,13 +1,14 @@
 -- Opaque session tokens: only the sha256 hex of the token is persisted.
 
 -- name: InsertSession :one
-INSERT INTO sessions (token_hash, account_id, ip, user_agent, expires_at)
+INSERT INTO sessions (token_hash, account_id, ip, user_agent, expires_at, audience)
 VALUES (
   sqlc.arg('token_hash')::text,
   sqlc.arg('account_id')::text::uuid,
   sqlc.narg('ip')::text::inet,
   sqlc.narg('user_agent')::text,
-  sqlc.arg('expires_at')::timestamptz
+  sqlc.arg('expires_at')::timestamptz,
+  sqlc.arg('audience')::text
 )
 RETURNING id::text AS id, expires_at;
 
@@ -20,8 +21,9 @@ SELECT
   s.created_at,
   a.username,
   a.display_name,
-  a.kind,
-  (COALESCE(a.parent_id::text, ''))::text AS parent_account_id,
+  a.realm,
+  a.actor_kind,
+  s.audience,
   a.role,
   a.status,
   a.must_change_password,

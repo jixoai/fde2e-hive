@@ -17,6 +17,8 @@ type fakeSeenStore struct {
 	recentForwarded int
 }
 
+func contactStrPtr(v string) *string { return &v }
+
 func newFakeSeen(ids ...string) *fakeSeenStore {
 	store := &fakeSeenStore{rows: map[string]SeenRecord{}}
 	if len(ids) > 0 {
@@ -149,7 +151,7 @@ func (f *fakeWebmail) Send(_ context.Context, _ *mail.Mailbox, req webmail.SendR
 }
 
 func inboundMailbox() *mail.Mailbox {
-	return &mail.Mailbox{ID: "mb1", Address: "contact@fde2e.com", Status: "active", OwnerType: "agent"}
+	return &mail.Mailbox{ID: "mb1", Address: "contact@fde2e.com", Status: "active", OwnerType: "account", OwnerActorKind: "agent", OwnerUsername: contactStrPtr(contactAgentUsername())}
 }
 
 func summary(id, from, subject string) webmail.EmailSummary {
@@ -501,16 +503,16 @@ func TestForwardIdempotencyKeyIsStableASCII(t *testing.T) {
 }
 
 func TestMailboxOwnedByHub(t *testing.T) {
-	ref := mailboxOwnerRef
-	if !mailboxOwnedByHub(&mail.Mailbox{OwnerType: "agent", OwnerRef: &ref}) {
-		t.Fatal("hub-owned agent mailbox rejected")
-	}
+	hub := contactAgentUsername()
 	other := "someone"
+	if !mailboxOwnedByHub(&mail.Mailbox{OwnerType: "account", OwnerActorKind: "agent", OwnerUsername: &hub}) {
+		t.Fatal("hub-owned AI employee mailbox rejected")
+	}
 	for _, mb := range []*mail.Mailbox{
 		nil,
-		{OwnerType: "account", OwnerRef: &ref},
-		{OwnerType: "agent", OwnerRef: &other},
-		{OwnerType: "agent"},
+		{OwnerType: "account", OwnerActorKind: "human", OwnerUsername: &hub},
+		{OwnerType: "account", OwnerActorKind: "agent", OwnerUsername: &other},
+		{OwnerType: "account", OwnerActorKind: "agent"},
 	} {
 		if mailboxOwnedByHub(mb) {
 			t.Errorf("mailbox %+v accepted as hub-owned", mb)

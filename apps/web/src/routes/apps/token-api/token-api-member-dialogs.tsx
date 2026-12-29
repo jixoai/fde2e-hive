@@ -1,7 +1,7 @@
 // FDE2E Hive web —— Token API 成员账号弹窗（启用成员 / 修改名称与席位 / 启用成功提示）
 //
-// 成员没有授权码明文：这里只管理 Hive 账号访问的启用、名称与席位，不显示任何密码或授权码；
-// 成功对话框只提示「使用 Hive 账号密码直接登录」，不出现明文/复制授权码。
+// 成员没有授权码明文：这里只管理 FDE2E 账号访问的启用、名称与席位，不显示任何密码或授权码；
+// 成功对话框只提示「使用 FDE2E 账号密码直接登录」，不出现明文/复制授权码。
 import { useEffect, useId, useState } from "react";
 import { UserRoundIcon, UserRoundPlusIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -51,7 +51,7 @@ function CandidateList({
   if (candidates.length === 0) return null;
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-xs font-medium text-muted-foreground">名下子账号（点击填入）</span>
+      <span className="text-xs font-medium text-muted-foreground">名下成员（点击填入）</span>
       <div className="flex flex-wrap gap-1.5">
         {candidates.map((account) => {
           const username = account.username ?? "";
@@ -341,7 +341,7 @@ export function TokenApiEditMemberDialog({
           <DialogTitle>修改名称与席位</DialogTitle>
           <DialogDescription>
             {member
-              ? `更新成员账号「${tokenApiSubjectTitle(member)}」的启用名称与最大设备席位；成员登录密码仍由其 Hive 账号管理。`
+              ? `更新成员账号「${tokenApiSubjectTitle(member)}」的启用名称与最大设备席位；成员登录密码仍由其 FDE2E 账号管理。`
               : "更新成员账号的启用名称与设备席位。"}
           </DialogDescription>
         </DialogHeader>
@@ -442,9 +442,9 @@ export function TokenApiMemberCreatedDialog({
 
         <Alert>
           <UserRoundIcon />
-          <AlertTitle>使用 Hive 账号密码直接登录</AlertTitle>
+          <AlertTitle>使用 FDE2E 账号密码直接登录</AlertTitle>
           <AlertDescription>
-            成员可在 Token API 客户端使用 Hive 账号密码直接登录；无需授权码，系统也不会显示或生成任何登录明文。
+            成员可在 Token API 客户端使用 FDE2E 账号密码直接登录；无需授权码，系统也不会显示或生成任何登录明文。
           </AlertDescription>
         </Alert>
 

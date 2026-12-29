@@ -50,6 +50,7 @@ type Client struct {
 	ClientID            string
 	Name                string
 	Kind                string // public | confidential
+	RealmScope          string // internal | external | both
 	RegisteredRedirects []string
 	PostLogoutRedirects []string
 	// BackchannelLogoutURI is the exact HTTPS RP endpoint that receives a
@@ -158,6 +159,7 @@ func ClientFromRow(row sqlcgen.GetOIDCClientByClientIDRow) Client {
 		ClientID:             row.ClientID,
 		Name:                 row.Name,
 		Kind:                 row.Kind,
+		RealmScope:           row.RealmScope,
 		RegisteredRedirects:  append([]string(nil), row.RedirectUris...),
 		PostLogoutRedirects:  append([]string(nil), row.PostLogoutRedirectUris...),
 		BackchannelLogoutURI: stringOrEmpty(row.BackchannelLogoutUri),
@@ -178,6 +180,7 @@ func ClientFromListRow(row sqlcgen.ListOIDCClientsRow) Client {
 		ClientID:             row.ClientID,
 		Name:                 row.Name,
 		Kind:                 row.Kind,
+		RealmScope:           row.RealmScope,
 		RegisteredRedirects:  append([]string(nil), row.RedirectUris...),
 		PostLogoutRedirects:  append([]string(nil), row.PostLogoutRedirectUris...),
 		BackchannelLogoutURI: stringOrEmpty(row.BackchannelLogoutUri),
@@ -197,6 +200,7 @@ type ClientInput struct {
 	ClientID             string
 	Name                 string
 	Kind                 string
+	RealmScope           string
 	RedirectURIs         []string
 	PostLogoutRedirects  []string
 	BackchannelLogoutURI string
@@ -224,6 +228,7 @@ func NormalizeClientInput(in ClientInput) (ClientInput, error) {
 		ClientID:             strings.TrimSpace(in.ClientID),
 		Name:                 strings.TrimSpace(in.Name),
 		Kind:                 strings.ToLower(strings.TrimSpace(in.Kind)),
+		RealmScope:           strings.ToLower(strings.TrimSpace(in.RealmScope)),
 		RedirectURIs:         trimAll(in.RedirectURIs),
 		PostLogoutRedirects:  trimAll(in.PostLogoutRedirects),
 		BackchannelLogoutURI: strings.TrimSpace(in.BackchannelLogoutURI),
@@ -233,6 +238,12 @@ func NormalizeClientInput(in ClientInput) (ClientInput, error) {
 	}
 	if out.Kind != "public" && out.Kind != "confidential" {
 		return out, invalidField("kind", "must be public or confidential")
+	}
+	if out.RealmScope == "" {
+		out.RealmScope = "internal"
+	}
+	if out.RealmScope != "internal" && out.RealmScope != "external" && out.RealmScope != "both" {
+		return out, invalidField("realmScope", "must be internal, external or both")
 	}
 	if out.Name == "" {
 		return out, invalidField("name", "is required")

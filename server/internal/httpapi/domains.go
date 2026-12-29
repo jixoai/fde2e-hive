@@ -47,7 +47,8 @@ func domainsCapabilityForScope(scope string) string {
 }
 
 // domainsAccess enforces the domain module gate: session + token scope +
-// module capability (admin bypass).
+// module capability (admin bypass) + app catalog status gate (domains app:
+// internal only, external denied on internal_only/public_off/beta-outside-list).
 func (a *api) domainsAccess(ctx context.Context, scope string) (session.Snapshot, *apierr.Error) {
 	snap, apiErr := requireSession(ctx)
 	if apiErr != nil {
@@ -57,6 +58,9 @@ func (a *api) domainsAccess(ctx context.Context, scope string) (session.Snapshot
 		return snap, apiErr
 	}
 	if apiErr := a.requireModuleCapability(ctx, snap, domainsCapabilityForScope(scope)); apiErr != nil {
+		return snap, apiErr
+	}
+	if apiErr := a.enforceAppGate(ctx, snap, "domains"); apiErr != nil {
 		return snap, apiErr
 	}
 	return snap, nil

@@ -10,7 +10,6 @@ import (
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/apps"
-	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
@@ -126,10 +125,7 @@ func registerApps(humaAPI huma.API, a *api) {
 // inherited parent grants). It is evaluated per request: hiding a button in
 // the console is never trusted.
 func (a *api) effectiveCapabilities(ctx context.Context, snap session.Snapshot) (map[string]bool, *apierr.Error) {
-	rows, err := a.queries.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
-		AccountID:       snap.AccountID,
-		ParentAccountID: nullableString(snap.Account.ParentAccountID),
-	})
+	rows, err := a.queries.ListEffectiveCapabilities(ctx, snap.AccountID)
 	if err != nil {
 		return nil, internalError(a.logger, "list effective capabilities", err)
 	}
@@ -165,11 +161,23 @@ func (s *appsAPI) requireCapability(ctx context.Context, required string) (sessi
 	if apiErr != nil {
 		return snap, apiErr
 	}
+	// bugsink/skills are internal-only integration services: external accounts
+	// are refused regardless of grants (design §9).
+	if snap.Account.Realm != "internal" {
+		s.api.auditFailedGate(ctx, snap, "capability.denied", "realm_external", map[string]any{"capability": required})
+		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该功能仅对内部账号开放").
+			WithHint("外部账号不可访问内部集成服务")
+	}
 	// Admin bypass matches /me (which publishes the full catalog) and the
 	// console's navigation rule; without it an admin sees app entries but every
 	// API call answers 403.
 	if isAdmin(snap) {
 		return snap, nil
+	}
+	if appKey := appKeyForCapability(required); appKey != "" {
+		if gateErr := s.api.enforceAppGate(ctx, snap, appKey); gateErr != nil {
+			return snap, gateErr
+		}
 	}
 	held, apiErr := s.api.effectiveCapabilities(ctx, snap)
 	if apiErr != nil {
@@ -181,6 +189,19 @@ func (s *appsAPI) requireCapability(ctx context.Context, required string) (sessi
 			WithAction("请联系管理员为你的账号开通后重试")
 	}
 	return snap, nil
+}
+
+// appKeyForCapability maps Bugsink/Skills capability slugs to their app catalog
+// key so the runtime status gate applies consistently.
+func appKeyForCapability(required string) string {
+	switch {
+	case strings.HasPrefix(required, "bugtracker:"):
+		return "bugsink"
+	case strings.HasPrefix(required, "skills:"):
+		return "skills"
+	default:
+		return ""
+	}
 }
 
 // ---------------------------------------------------------------------------

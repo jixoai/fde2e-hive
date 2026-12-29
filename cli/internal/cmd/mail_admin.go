@@ -74,8 +74,11 @@ func newMailAdminMailboxesCommand(a *App) *cobra.Command {
 			if strings.TrimSpace(status) != "" {
 				values.Set("status", strings.TrimSpace(status))
 			}
-			if strings.TrimSpace(ownerType) != "" {
-				values.Set("ownerType", strings.TrimSpace(ownerType))
+			if ownerFilter := strings.TrimSpace(ownerType); ownerFilter != "" {
+				if ownerFilter != "account" {
+					return newUsageError("--owner-type 只能是 account（agent 归属已移除）")
+				}
+				values.Set("ownerType", ownerFilter)
 			}
 			if strings.TrimSpace(query) != "" {
 				values.Set("q", strings.TrimSpace(query))
@@ -92,7 +95,7 @@ func newMailAdminMailboxesCommand(a *App) *cobra.Command {
 			rows := make([][]string, 0, len(envelope.Items))
 			for _, item := range envelope.Items {
 				box := objectOf(item)
-				owner := firstNonEmpty(output.Field(box, "ownerUsername"), output.Field(box, "ownerRef"), "-")
+				owner := firstNonEmpty(output.Field(box, "ownerUsername"), output.Field(box, "ownerAccountId"), "-")
 				rows = append(rows, []string{
 					output.Field(box, "id"),
 					output.Field(box, "address"),
@@ -107,7 +110,7 @@ func newMailAdminMailboxesCommand(a *App) *cobra.Command {
 		},
 	}
 	list.Flags().StringVar(&status, "status", "", "状态筛选：pending|active|suspended")
-	list.Flags().StringVar(&ownerType, "owner-type", "", "归属筛选：account|agent")
+	list.Flags().StringVar(&ownerType, "owner-type", "", "归属筛选：account")
 	list.Flags().StringVar(&query, "search", "", "地址/名称搜索")
 	list.Flags().IntVar(&page, "page", 1, "页码（从 1 开始）")
 	list.Flags().IntVar(&pageSize, "page-size", 20, fmt.Sprintf("每页条数（1-%d）", maxMailAdminPageSize))
@@ -139,7 +142,6 @@ func newMailAdminMailboxesCommand(a *App) *cobra.Command {
 
 	var (
 		ownerAccountID string
-		ownerRef       string
 		localPart      string
 		displayName    string
 		quotaBytes     int64
@@ -148,26 +150,21 @@ func newMailAdminMailboxesCommand(a *App) *cobra.Command {
 	create := &cobra.Command{
 		Use:   "create",
 		Short: "开通邮箱（POST /api/admin/mailboxes；需 mail:admin）",
-		Long: `为账号（--owner-account-id）或 AI 员工（--owner-ref）创建待开通邮箱。
+		Long: `为账号（--owner-account-id，含 AI 员工账号）创建待开通邮箱。
+归属类型已收敛为 account（owner-type=agent 不再支持）。
 引擎调用由 reconciler 异步完成；新邮箱不返回密码，用 reset-password 获取一次性明文。`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			kind := strings.TrimSpace(ownerType)
-			if kind != "account" && kind != "agent" {
-				return newUsageError("--owner-type 只能是 account 或 agent")
+			if kind != "" && kind != "account" {
+				return newUsageError("--owner-type 只能是 account")
 			}
-			body := map[string]any{"ownerType": kind}
-			switch kind {
-			case "account":
-				if strings.TrimSpace(ownerAccountID) == "" {
-					return newUsageError("--owner-account-id 必填（account 型邮箱）")
-				}
-				body["ownerAccountId"] = strings.TrimSpace(ownerAccountID)
-			case "agent":
-				if strings.TrimSpace(ownerRef) == "" {
-					return newUsageError("--owner-ref 必填（agent 型邮箱）")
-				}
-				body["ownerRef"] = strings.TrimSpace(ownerRef)
+			if strings.TrimSpace(ownerAccountID) == "" {
+				return newUsageError("--owner-account-id 必填")
+			}
+			body := map[string]any{
+				"ownerType":      "account",
+				"ownerAccountId": strings.TrimSpace(ownerAccountID),
 			}
 			if strings.TrimSpace(localPart) != "" {
 				body["localPart"] = strings.TrimSpace(localPart)
@@ -178,7 +175,7 @@ func newMailAdminMailboxesCommand(a *App) *cobra.Command {
 			if quotaBytes > 0 {
 				body["quotaBytes"] = quotaBytes
 			}
-			plan := "开通 " + kind + " 型邮箱"
+			plan := "开通账号邮箱"
 			if strings.TrimSpace(displayName) != "" {
 				plan += "：" + displayName
 			}
@@ -202,10 +199,9 @@ func newMailAdminMailboxesCommand(a *App) *cobra.Command {
 			})
 		},
 	}
-	create.Flags().StringVar(&ownerType, "owner-type", "account", "归属类型：account|agent")
-	create.Flags().StringVar(&ownerAccountID, "owner-account-id", "", "账号 id（owner-type=account）")
-	create.Flags().StringVar(&ownerRef, "owner-ref", "", "员工稳定标识（owner-type=agent）")
-	create.Flags().StringVar(&localPart, "local-part", "", "地址 local part（缺省用用户名/ownerRef）")
+	create.Flags().StringVar(&ownerType, "owner-type", "account", "归属类型：account")
+	create.Flags().StringVar(&ownerAccountID, "owner-account-id", "", "账号 id（含 AI 员工账号）")
+	create.Flags().StringVar(&localPart, "local-part", "", "地址 local part（缺省用账号用户名）")
 	create.Flags().StringVar(&displayName, "display-name", "", "展示名")
 	create.Flags().Int64Var(&quotaBytes, "quota-bytes", 0, "配额字节（缺省用服务默认值）")
 	addYesFlag(create, &createYes)
@@ -369,7 +365,6 @@ manual 模式提交 --new-password（10-128 位）；管理员不能用 follow_h
 			if err := a.renderValue(auth.Resolved, value, "table", func() error {
 				return writeDetailTable(a.Out, [][2]string{
 					{"模式", output.Field(result, "mode")},
-					{"跟随 Hive 密码", output.Field(result, "passwordFollowsHive")},
 				})
 			}); err != nil {
 				return err
@@ -597,10 +592,9 @@ func mailboxDetailRows(mailbox map[string]any) [][2]string {
 		{"展示名", output.Field(mailbox, "displayName")},
 		{"状态", output.Field(mailbox, "status")},
 		{"归属类型", output.Field(mailbox, "ownerType")},
-		{"归属账号", firstNonEmpty(output.Field(mailbox, "ownerUsername"), output.Field(mailbox, "ownerAccountId"), output.Field(mailbox, "ownerRef"))},
+		{"归属账号", firstNonEmpty(output.Field(mailbox, "ownerUsername"), output.Field(mailbox, "ownerAccountId"))},
 		{"配额", output.Field(mailbox, "quotaBytes")},
 		{"已用", output.Field(mailbox, "usedBytes")},
-		{"密码跟随 Hive", output.Field(mailbox, "passwordFollowsHive")},
 		{"创建时间", output.Field(mailbox, "createdAt")},
 	}
 	if aliases, ok := mailbox["aliases"].([]any); ok && len(aliases) > 0 {

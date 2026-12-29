@@ -145,9 +145,10 @@ type tokenAPIMemberTarget struct {
 	ID          string
 	Username    string
 	DisplayName string
-	Kind        string
-	ParentID    string
+	Realm       string
+	ActorKind   string
 	Status      string
+	InOrg       bool
 }
 
 func (a *api) tokenAPICreateMember(ctx context.Context, in *tokenAPIMemberCreateInput) (*tokenAPIMemberOutput, error) {
@@ -161,9 +162,19 @@ func (a *api) tokenAPICreateMember(ctx context.Context, in *tokenAPIMemberCreate
 	}
 	var target tokenAPIMemberTarget
 	err := a.pool.QueryRow(ctx, `
-SELECT id::text, username, display_name, kind, COALESCE(parent_id::text, '')::text, status
-FROM accounts WHERE username = $1::text`, username).Scan(
-		&target.ID, &target.Username, &target.DisplayName, &target.Kind, &target.ParentID, &target.Status)
+SELECT a.id::text, a.username, a.display_name, a.realm, a.actor_kind, a.status,
+       EXISTS (
+         SELECT 1 FROM org_members om
+         JOIN orgs o ON o.id = om.org_id
+         JOIN org_members actor ON actor.org_id = o.id
+         WHERE om.account_id = a.id AND om.status = 'active'
+           AND o.status = 'active'
+           AND actor.account_id = $2::text::uuid
+           AND actor.status = 'active'
+           AND actor.role IN ('owner', 'admin')
+       )
+FROM accounts a WHERE a.username = $1::text`, username, snap.AccountID).Scan(
+		&target.ID, &target.Username, &target.DisplayName, &target.Realm, &target.ActorKind, &target.Status, &target.InOrg)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, tokenAPIValidation("成员账号不存在：请检查用户名", "body.username")
 	}
@@ -171,10 +182,10 @@ FROM accounts WHERE username = $1::text`, username).Scan(
 		return nil, internalError(a.logger, "token-api: load member target", err)
 	}
 	if !tokenAPIAdminConsole(snap) {
-		if target.Kind != "sub" || target.ParentID != snap.AccountID {
-			return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "只能启用自己名下的企业成员账号").
-				WithHint("目标账号不是当前账号名下的子账号").
-				WithAction("请选择「子账号」列表中的企业成员账号")
+		if target.Realm != "external" || target.ActorKind != "human" || !target.InOrg {
+			return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "只能启用所属组织的企业成员账号").
+				WithHint("目标账号不是当前账号所属组织的成员").
+				WithAction("请选择所属组织的成员账号")
 		}
 	}
 	if target.Status != "active" {
@@ -566,6 +577,14 @@ func (a *api) tokenAPIMemberLogin(ctx context.Context, in *tokenAPIMemberLoginIn
 	if row.Status != "active" {
 		return nil, fail(&row.ID, "banned")
 	}
+	// TokenAPI is a product app: enforce the full app-catalog status matrix
+	// (public_off stop-service, internal_only, beta list, public_on auth/cap)
+	// for external accounts. Internal accounts keep managing/iterating.
+	if denial, gateErr := a.tokenAPIAppGateForExternal(ctx, row.ID, row.Realm, row.Username, "member-login"); gateErr != nil {
+		return nil, gateErr
+	} else if denial != nil {
+		return nil, denial.apiError()
+	}
 	if row.CredentialExpiresAt.Valid && row.CredentialExpiresAt.Time.Before(time.Now()) {
 		if auditErr := a.auditLoginFailure(ctx, &row.ID, ident.normalized, "member", "initial_password_expired", meta); auditErr != nil {
 			return nil, auditErr
@@ -578,8 +597,8 @@ func (a *api) tokenAPIMemberLogin(ctx context.Context, in *tokenAPIMemberLoginIn
 			return nil, auditErr
 		}
 		return nil, apierr.New(http.StatusForbidden, apierr.CodePasswordChangeRequired,
-			"首次登录须先在 Hive 网页修改初始密码").
-			WithAction("请先在 Hive 网页完成首次改密，再登录 Token API")
+			"首次登录须先在 accounts.fde2e.com 修改初始密码").
+			WithAction("请先在 accounts.fde2e.com 完成首次改密，再登录 Token API")
 	}
 
 	tx, qtx, apiErr := a.tokenAPIBegin(ctx)
@@ -588,16 +607,42 @@ func (a *api) tokenAPIMemberLogin(ctx context.Context, in *tokenAPIMemberLoginIn
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var accessID, codeStatus, ownerStatus, memberStatus, codeKind string
+	var accessID, codeStatus, ownerStatus, memberStatus, codeKind, memberRealm, memberActorKind string
 	var maxDevices int
 	var memberID string
+	var memberInOwnerOrg bool
+	// The member access stays valid while the member is still an active,
+	// unexpired member of an active organization that the enabling account
+	// (c.account_id) belongs to as owner/admin — covers owner-created,
+	// org-admin-created and admin-created (any active org) accesses. An admin
+	// enabling an account that belongs to no active org is rejected too.
 	err = tx.QueryRow(ctx, `
-SELECT c.id::text, c.kind, c.status, c.max_devices, c.member_account_id::text, a.status, m.status
+SELECT c.id::text, c.kind, c.status, c.max_devices, c.member_account_id::text, a.status, m.status, m.realm, m.actor_kind,
+       EXISTS (
+         SELECT 1 FROM org_members om
+         JOIN orgs o ON o.id = om.org_id
+         WHERE om.account_id = c.member_account_id
+           AND om.status = 'active'
+           AND o.status = 'active'
+           AND (om.expires_at IS NULL OR om.expires_at > now())
+           AND (
+             o.owner_account_id = c.account_id
+             OR EXISTS (
+               SELECT 1 FROM org_members actor
+               WHERE actor.org_id = o.id
+                 AND actor.account_id = c.account_id
+                 AND actor.status = 'active'
+                 AND (actor.expires_at IS NULL OR actor.expires_at > now())
+                 AND actor.role IN ('owner', 'admin')
+             )
+             OR EXISTS (SELECT 1 FROM accounts ea WHERE ea.id = c.account_id AND ea.realm = 'internal' AND ea.role = 'admin')
+           )
+       ) AS member_in_owner_org
 FROM token_api_codes c
 JOIN accounts a ON a.id = c.account_id
 JOIN accounts m ON m.id = c.member_account_id
 WHERE c.kind = 'member' AND c.member_account_id = $1::text::uuid
-FOR UPDATE OF c`, row.ID).Scan(&accessID, &codeKind, &codeStatus, &maxDevices, &memberID, &ownerStatus, &memberStatus)
+FOR UPDATE OF c`, row.ID).Scan(&accessID, &codeKind, &codeStatus, &maxDevices, &memberID, &ownerStatus, &memberStatus, &memberRealm, &memberActorKind, &memberInOwnerOrg)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, memberNotEnabledError()
 	}
@@ -615,6 +660,15 @@ FOR UPDATE OF c`, row.ID).Scan(&accessID, &codeKind, &codeStatus, &maxDevices, &
 	}
 	if codeStatus != "active" {
 		return nil, memberNotEnabledError()
+	}
+	// The member access stays valid only while the member is still an active,
+	// unexpired member of an active organization owned by the access owner.
+	if memberRealm != "external" || memberActorKind != "human" || !memberInOwnerOrg {
+		a.auditTokenAPIMemberGate(ctx, row.ID, row.Username, accessID, "org_membership_invalid")
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden,
+			"成员账号已不再属于该组织或组织已停用，Token API 访问已失效").
+			WithHint("成员账号必须仍是组织所有者名下 active 组织的有效成员").
+			WithAction("请联系管理员重新启用成员访问")
 	}
 
 	// Device seat binding (same semantics as tokenAPIBindDevice).
@@ -696,7 +750,6 @@ SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at,
 		return nil, internalError(a.logger, "token-api: commit member login", err)
 	}
 	// Best effort: keep a following mailbox password in step with Hive.
-	a.syncMailboxPassword(ctx, row.ID, row.Username, in.Body.Password)
 
 	accessRow, err := a.tokenAPILoadCodeByID(ctx, accessID)
 	if err != nil {
@@ -711,6 +764,175 @@ SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at,
 	out.Body.ExpiresAt = expiresAt
 	out.Body.Access = dto
 	return out, nil
+}
+
+// tokenAPIAppGateDenial describes a failed app-catalog status gate for an
+// external account on the tokenapi product app. It is shared by the anonymous
+// member login, the guest WebSocket handshake and the member WebSocket bind so
+// every entry point applies the same status x realm matrix and audit fact.
+type tokenAPIAppGateDenial struct {
+	Reason  string
+	WSCode  string
+	Message string
+	Hint    string
+	Action  string
+}
+
+func (d *tokenAPIAppGateDenial) apiError() *apierr.Error {
+	apiErr := apierr.New(http.StatusForbidden, apierr.CodeForbidden, d.Message)
+	if d.Hint != "" {
+		apiErr = apiErr.WithHint(d.Hint)
+	}
+	if d.Action != "" {
+		apiErr = apiErr.WithAction(d.Action)
+	}
+	return apiErr
+}
+
+func (d *tokenAPIAppGateDenial) wsError() *tokenAPIWSError {
+	return &tokenAPIWSError{Code: d.WSCode, Message: d.Message}
+}
+
+// tokenAPIAppGateForExternal evaluates the app-catalog matrix for an external
+// account: public_off -> stop; internal_only -> 403; beta -> beta list (account
+// or active unexpired org membership); public_on -> active app authorization or
+// a granted allowed capability. Internal accounts bypass the gate (they keep
+// managing/iterating in public_off per the app-catalog matrix). Every denial
+// writes an app.access.denied failed audit fact.
+func (a *api) tokenAPIAppGateForExternal(ctx context.Context, accountID, realm, actorName, scene string) (*tokenAPIAppGateDenial, *apierr.Error) {
+	if realm == "internal" {
+		return nil, nil
+	}
+	app, err := a.queries.GetApplicationByKey(ctx, "tokenapi")
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, internalError(a.logger, "token-api: load app status for gate", err)
+	}
+	deny := func(reason, wsCode, message, hint, action string) (*tokenAPIAppGateDenial, *apierr.Error) {
+		meta := requestMetaFrom(ctx)
+		accountPtr := accountID
+		var target *string
+		key := app.Key
+		target = &key
+		_ = audit.Insert(ctx, a.queries, audit.Event{
+			AccountID: &accountPtr, ActorName: actorName, EventType: "app.access.denied",
+			Summary: "TokenAPI 访问被拒绝：" + reason, Severity: audit.SeverityWarning,
+			IP: meta.IP, UserAgent: meta.UserAgent, Result: audit.ResultFailed,
+			TargetKind: "application", TargetID: target,
+			Meta: map[string]any{"appKey": app.Key, "reason": reason, "realm": realm, "accountId": accountID, "scene": scene},
+		})
+		return &tokenAPIAppGateDenial{Reason: reason, WSCode: wsCode, Message: message, Hint: hint, Action: action}, nil
+	}
+	if !containsString(app.VisibleRealms, "external") {
+		return deny("app_not_visible_realm", "app_unavailable", "该应用未对当前账号开放", "应用未声明对当前账号类型可见", "请联系管理员")
+	}
+	switch app.Status {
+	case "public_off":
+		return deny("app_status_public_off", "app_stopped", "TokenAPI 已停止服务", "应用当前停止对用户开放", "请联系管理员")
+	case "internal_only":
+		return deny("app_status_internal_only", "app_unavailable", "该应用未对当前账号开放", "应用当前仅对内部账号开放", "请联系管理员")
+	case "beta":
+		var inList bool
+		err := a.pool.QueryRow(ctx, `
+SELECT EXISTS (
+  SELECT 1 FROM app_state_subjects s
+  JOIN applications ap ON ap.id = s.app_id
+  WHERE ap.key = 'tokenapi' AND (
+    (s.subject_type = 'account' AND s.subject_id = $1::text::uuid)
+    OR (s.subject_type = 'org' AND EXISTS (
+      SELECT 1 FROM org_members om JOIN orgs o ON o.id = om.org_id
+      WHERE om.org_id = s.subject_id AND om.account_id = $1::text::uuid
+        AND om.status = 'active' AND o.status = 'active'
+        AND (om.expires_at IS NULL OR om.expires_at > now())
+    ))
+  )
+)`, accountID).Scan(&inList)
+		if err != nil {
+			return nil, internalError(a.logger, "token-api: beta list check", err)
+		}
+		if !inList {
+			return deny("not_in_beta_list", "not_in_beta_list", "TokenAPI 仅对名单内客户开放", "当前账号或所属组织不在尝鲜名单内", "请联系管理员加入名单")
+		}
+	case "public_on":
+		var authorized bool
+		err := a.pool.QueryRow(ctx, `
+SELECT EXISTS (
+  SELECT 1 FROM app_authorizations z
+  JOIN applications ap ON ap.id = z.app_id
+  WHERE ap.key = 'tokenapi' AND z.status = 'active' AND (
+    z.account_id = $1::text::uuid
+    OR (z.org_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM org_members om JOIN orgs o ON o.id = om.org_id
+      WHERE om.org_id = z.org_id AND om.account_id = $1::text::uuid
+        AND om.status = 'active' AND o.status = 'active'
+        AND (om.expires_at IS NULL OR om.expires_at > now())
+    ))
+  )
+)`, accountID).Scan(&authorized)
+		if err != nil {
+			return nil, internalError(a.logger, "token-api: app authorization check", err)
+		}
+		if !authorized {
+			err := a.pool.QueryRow(ctx, `
+SELECT EXISTS (
+  SELECT 1 FROM applications ap
+  WHERE ap.key = 'tokenapi' AND (
+    EXISTS (
+      SELECT 1 FROM capability_grants g
+      WHERE g.account_id = $1::text::uuid
+        AND g.capability_slug = ANY(ap.allowed_capabilities)
+        AND (g.expires_at IS NULL OR g.expires_at > now())
+    )
+    OR EXISTS (
+      SELECT 1 FROM org_capability_grants og
+      JOIN orgs o ON o.id = og.org_id AND o.status = 'active'
+      JOIN org_members om ON om.org_id = o.id AND om.account_id = $1::text::uuid
+        AND om.status = 'active' AND (om.expires_at IS NULL OR om.expires_at > now())
+      WHERE og.capability_slug = ANY(ap.allowed_capabilities)
+        AND (og.expires_at IS NULL OR og.expires_at > now())
+    )
+  )
+)`, accountID).Scan(&authorized)
+			if err != nil {
+				return nil, internalError(a.logger, "token-api: capability authorization check", err)
+			}
+		}
+		if !authorized {
+			return deny("app_not_authorized", "not_authorized", "尚未获得 TokenAPI 使用授权", "TokenAPI 需要应用授权或对应能力", "请联系管理员开通")
+		}
+	default:
+		return deny("app_status_unavailable", "app_unavailable", "该应用未对当前账号开放", "", "请联系管理员")
+	}
+	return nil, nil
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+// auditTokenAPIMemberGate records a failed member access gate (org membership
+// or realm change) for both the login and WebSocket paths.
+func (a *api) auditTokenAPIMemberGate(ctx context.Context, memberAccountID, username, accessID, reason string) {
+	meta := requestMetaFrom(ctx)
+	fields := map[string]any{"reason": reason, "memberAccountId": memberAccountID, "appKey": "tokenapi"}
+	var target *string
+	if accessID != "" {
+		fields["accessId"] = accessID
+		target = &accessID
+	}
+	_ = audit.Insert(ctx, a.queries, audit.Event{
+		AccountID: &memberAccountID, ActorName: username, EventType: "token-api.member.gate.denied",
+		Summary: "Token API 成员访问被拒绝：" + reason, Severity: audit.SeverityWarning,
+		IP: meta.IP, UserAgent: meta.UserAgent, Result: audit.ResultFailed,
+		TargetKind: "token-api", TargetID: target, Meta: fields,
+	})
 }
 
 func memberNotEnabledError() *apierr.Error {

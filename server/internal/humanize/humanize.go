@@ -20,17 +20,27 @@ func RoleLabel(role string) string {
 	}
 }
 
-// KindLabel maps accounts.kind to the Chinese label.
-func KindLabel(kind string) string {
-	switch kind {
-	case "personal":
-		return "主账号"
-	case "sub":
-		return "子账号"
-	case "user":
-		return "普通用户"
+// RealmLabel maps accounts.realm to the Chinese label used in the console.
+func RealmLabel(realm string) string {
+	switch realm {
+	case "internal":
+		return "内部"
+	case "external":
+		return "外部"
 	default:
-		return "未知类型"
+		return "未知范围"
+	}
+}
+
+// ActorKindLabel maps accounts.actor_kind to the Chinese label.
+func ActorKindLabel(kind string) string {
+	switch kind {
+	case "human":
+		return "人类"
+	case "agent":
+		return "AI 员工"
+	default:
+		return "未知主体"
 	}
 }
 
@@ -71,6 +81,10 @@ func CapabilitySourceLabel(source string) string {
 		return "邀请注册预置"
 	case "plan":
 		return "套餐预置"
+	case "template":
+		return "权限模板"
+	case "app":
+		return "应用授权"
 	case "admin":
 		return "管理员直通"
 	case "group":
@@ -201,6 +215,45 @@ var eventTypeLabels = map[string]string{
 	"token-api.member.unbind":           "解绑 Token API 成员设备",
 	"token-api.member.login":            "成员账号登录 Token API",
 	"mail.mailbox.create":               "开通工作邮箱",
+	"org.create":                        "创建组织",
+	"org.rename":                        "修改组织名称",
+	"org.update":                        "更新组织",
+	"org.dissolve":                      "解散组织",
+	"org.owner.transfer":                "转让组织 owner",
+	"org.member.add":                    "添加组织成员",
+	"org.member.remove":                 "移除组织成员",
+	"org.member.role":                   "变更组织成员角色",
+	"org.member.leave":                  "退出组织",
+	"org.grants.set":                    "设置组织能力",
+	"org.grant.add":                     "授予组织能力",
+	"org.grant.remove":                  "回收组织能力",
+	"org.invitation.create":             "创建组织邀请",
+	"org.invitation.revoke":             "吊销组织邀请",
+	"org.invitation.redeem":             "核销组织邀请",
+	"org.creation.request.create":       "提交组织创建申请",
+	"org.creation.request.withdraw":     "撤回组织创建申请",
+	"org.creation.request.approve":      "批准组织创建申请",
+	"org.creation.request.reject":       "拒绝组织创建申请",
+	"permission-template.create":        "创建权限模板",
+	"permission-template.update":        "更新权限模板",
+	"permission-template.delete":        "删除权限模板",
+	"permission-template.apply":         "套用权限模板",
+	"app.state.set":                     "切换应用发布状态",
+	"app.authorize":                     "授权应用",
+	"app.revoke":                        "回收应用授权",
+	"app.beta.subject.add":              "添加应用尝鲜名单",
+	"app.beta.subject.remove":           "移除应用尝鲜名单",
+	"app.access.denied":                 "应用访问被拒",
+	"app.stop.oidc":                     "停止服务撤销 OIDC 令牌",
+	"customer.lead.convert":             "线索转客户",
+	"account.role.set":                  "变更账号角色",
+	"sso.issue":                         "签发 SSO 授权码",
+	"sso.issue.fail":                    "签发 SSO 授权码失败",
+	"sso.exchange":                      "换取 hive 管理会话",
+	"sso.exchange.fail":                 "换取 hive 管理会话失败",
+	"capability.denied":                 "能力访问被拒",
+	"contact.device":                    "联系线索访问被拒",
+	"oauth.authorize.realm_denied":      "OIDC 授权 realm 不匹配被拒",
 	"mail.mailbox.update":               "更新工作邮箱",
 	"mail.mailbox.suspend":              "停用工作邮箱",
 	"mail.mailbox.resume":               "恢复工作邮箱",

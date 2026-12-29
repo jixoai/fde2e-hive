@@ -13,7 +13,6 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/config"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/logging"
-	"github.com/jixoai/fde2e-hive/server/internal/mail"
 )
 
 // adminEnv is the administrator identity read from the process environment.
@@ -107,39 +106,6 @@ func newAdminSetPasswordCmd() *cobra.Command {
 			})
 			if err != nil {
 				return err
-			}
-
-			// A reset must revoke the old mailbox password too when the mailbox
-			// follows Hive; otherwise Webmail/IMAP keep accepting the old value.
-			if result.PasswordReset && cfg.Mail.Enabled {
-				mailCfg := mail.Config{
-					Enabled:           true,
-					EngineURL:         cfg.Mail.EngineURL,
-					AdminUser:         cfg.Mail.AdminUser,
-					AdminPassword:     cfg.Mail.AdminPassword,
-					Domain:            cfg.Mail.Domain,
-					Domains:           cfg.Mail.Domains,
-					Hostname:          cfg.Mail.Hostname,
-					RelayHost:         cfg.Mail.RelayHost,
-					RelayPort:         cfg.Mail.RelayPort,
-					RelayUser:         cfg.Mail.RelayUser,
-					RelayPassword:     cfg.Mail.RelayPassword,
-					RelaySecurity:     cfg.Mail.RelaySecurity,
-					AutoProvision:     cfg.Mail.AutoProvision,
-					DefaultQuotaBytes: cfg.Mail.DefaultQuotaBytes,
-					MaxQuotaBytes:     cfg.Mail.MaxQuotaBytes,
-					DailySendLimit:    cfg.Mail.DailySendLimit,
-					WebmailURL:        cfg.Mail.WebmailURL,
-				}
-				mailSvc := mail.New(pool, mailCfg, mail.NewStalwartEngine(mailCfg), logger)
-				actorID := result.AccountID
-				if !mailSvc.SyncPasswordFromHive(ctx, result.AccountID, in.Password, mail.Actor{
-					AccountID: &actorID,
-					Name:      "admin set-password",
-				}) {
-					logger.Warn("admin set-password: mailbox password sync skipped or failed",
-						"account_id", result.AccountID)
-				}
 			}
 
 			switch {

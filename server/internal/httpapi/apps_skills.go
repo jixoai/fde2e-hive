@@ -303,6 +303,9 @@ func (s *appsAPI) requireSkillsManage(ctx context.Context) (session.Snapshot, er
 }
 
 func (s *appsAPI) skillsCatalog(ctx context.Context, in *appSkillsCatalogInput) (*appSkillsCatalogOutput, error) {
+	if _, apiErr := s.requireCapability(ctx, capSkillsRead); apiErr != nil {
+		return nil, withNoStore(apiErr)
+	}
 	if apiErr := s.skillsPublicReady(); apiErr != nil {
 		return nil, apiErr
 	}

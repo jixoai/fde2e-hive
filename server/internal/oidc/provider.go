@@ -146,6 +146,7 @@ func NewProvider(cfg Config) (*Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("oidc: build provider: %w", err)
 	}
+	cfg.Storage.SetIssuer(cfg.Issuer)
 	logger := cfg.Logger
 	if logger == nil {
 		logger = nopLogger{}
@@ -252,6 +253,21 @@ func (p *Provider) AuthorizeHandler(w http.ResponseWriter, r *http.Request, sess
 	if authReq.CodeChallenge != "" && authReq.CodeChallengeMethod != oidc.CodeChallengeMethodS256 {
 		op.AuthRequestError(w, r, authReq, oidc.ErrInvalidRequest().WithDescription("only PKCE S256 is supported"), p)
 		return
+	}
+	// realm_scope enforcement: authorization must match account realm.
+	if sessionAccountID != "" {
+		if hc, ok := client.(*Client); ok {
+			accountRow, accErr := p.storage.queries.GetAccountByID(ctx, sessionAccountID)
+			if accErr != nil {
+				op.AuthRequestError(w, r, authReq, oidc.ErrServerError().WithParent(accErr), p)
+				return
+			}
+			if !clientRealmAllows(hc.RealmScope, accountRow.Realm) {
+				p.recordRealmDenied(ctx, authReq.ClientID, sessionAccountID, accountRow.Realm, hc.RealmScope, "authorize")
+				op.AuthRequestError(w, r, authReq, oidc.ErrAccessDenied().WithDescription("the account realm is not allowed for this client"), p)
+				return
+			}
+		}
 	}
 	requestedScopes := stringSlice(authReq.Scopes)
 	// The library only rejects unknown scopes; standard scopes (profile/email/
@@ -424,6 +440,10 @@ func (p *Provider) ApproveConsent(ctx context.Context, requestID, accountID, ses
 	if err := p.assertRedirectStillRegistered(ctx, row); err != nil {
 		return "", err
 	}
+	if err := p.storage.CheckAccountRealmForClient(ctx, row.ClientID, accountID); err != nil {
+		p.recordRealmDenied(ctx, row.ClientID, accountID, "", "", "consent")
+		return "", errors.New("oidc: account realm is not allowed for this client")
+	}
 	if authTime.IsZero() {
 		authTime = time.Now()
 	}
@@ -482,6 +502,21 @@ func (p *Provider) ApproveConsent(ctx context.Context, requestID, accountID, ses
 		return "", err
 	}
 	return redirect, nil
+}
+
+// recordRealmDenied writes a non-fail-closed audit fact for a realm_scope rejection.
+func (p *Provider) recordRealmDenied(ctx context.Context, clientID, accountID, accountRealm, clientScope, stage string) {
+	if p.runner == nil || p.audit == nil {
+		return
+	}
+	_ = p.runner.WithTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
+		return p.audit.Insert(ctx, q, AuditEvent{
+			AccountID: accountID, EventType: "oauth.authorize.realm_denied",
+			Summary: "OIDC 授权被拒：账号 realm 与 client realm_scope 不匹配", Severity: SeverityWarning,
+			TargetKind: "oidc_client", TargetID: clientID,
+			Meta: map[string]any{"clientId": clientID, "accountId": accountID, "realm": accountRealm, "realmScope": clientScope, "stage": stage, "reason": "realm_mismatch"},
+		})
+	})
 }
 
 // DenyConsent audits the refusal and returns the access_denied redirect. The

@@ -1,8 +1,8 @@
 // FDE2E Hive web —— 账户菜单（顶栏与侧栏页脚共用的**同一份**菜单内容）
 //
 // 组合官方件：DropdownMenu + Avatar + Button。身份区显示用户名/显示名，动作区给
-// 「我的账户」「我的 WebRTC」「审计日志」「账户管理」（仅 admin）与「退出登录」
-// （destructive）。
+// 按入口给菜单：hive＝员工列表（仅 admin）/ 审计日志；accounts＝我的账号 / 关联的应用。
+// 「退出登录」destructive（确认后结束会话；hive 域退出后经守卫回 accounts 登录）。
 // 单一实现两处呈现（顶栏头像菜单 / 侧栏页脚 NavUser），避免两份菜单各自漂移。
 // 「我的 WebRTC」入口为 spec webrtc-turn-selfservice「我的 WebRTC 页面」所要求
 // （账户中心与顶栏用户菜单 SHALL 有入口）——G1 壳层重做时遗漏，此处补回。
@@ -11,11 +11,15 @@ import { Link, useNavigate } from "react-router";
 import {
   ChevronsUpDownIcon,
   CircleUserRoundIcon,
+  FingerprintIcon,
   LogOutIcon,
-  RadioTowerIcon,
   ScrollTextIcon,
   UsersIcon,
 } from "lucide-react";
+
+import { accountsLoginUrl } from "@/lib/entry";
+import { useEntry } from "@/lib/entry-context";
+import { replaceExternal } from "@/lib/external-nav";
 
 import {
   AlertDialog,
@@ -50,13 +54,20 @@ function initialOf(account: Account): string {
 function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
   const logout = useLogout();
   const navigate = useNavigate();
+  const entry = useEntry();
   const [logoutOpen, setLogoutOpen] = useState(false);
   const initial = initialOf(account);
   const signOut = () => {
     void logout
       .mutateAsync()
-      .then(() => navigate("/login", { replace: true }))
-      .catch(() => navigate("/login", { replace: true }));
+      .then(() => {
+        if (entry === "accounts") navigate("/login", { replace: true });
+        else replaceExternal(accountsLoginUrl());
+      })
+      .catch(() => {
+        if (entry === "accounts") navigate("/login", { replace: true });
+        else replaceExternal(accountsLoginUrl());
+      });
   };
   return (
     <>
@@ -76,23 +87,34 @@ function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: b
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
-          <DropdownMenuItem render={<Link to="/account" />}>
-            <CircleUserRoundIcon />
-            我的账户
-          </DropdownMenuItem>
-          <DropdownMenuItem render={<Link to="/webrtc" />}>
-            <RadioTowerIcon />
-            我的 WebRTC
-          </DropdownMenuItem>
-          <DropdownMenuItem render={<Link to="/audit" />}>
-            <ScrollTextIcon />
-            审计日志
-          </DropdownMenuItem>
-          {isAdmin && (
-            <DropdownMenuItem render={<Link to="/users" />}>
-              <UsersIcon />
-              账户管理
-            </DropdownMenuItem>
+          {entry === "accounts" ? (
+            <>
+              <DropdownMenuItem render={<Link to="/account" />}>
+                <CircleUserRoundIcon />
+                账号信息
+              </DropdownMenuItem>
+              <DropdownMenuItem render={<Link to="/account/authorized-apps" />}>
+                <FingerprintIcon />
+                关联的应用
+              </DropdownMenuItem>
+            </>
+          ) : (
+            <>
+              <DropdownMenuItem render={<Link to="/webrtc" />}>
+                <CircleUserRoundIcon />
+                我的 WebRTC
+              </DropdownMenuItem>
+              <DropdownMenuItem render={<Link to="/audit" />}>
+                <ScrollTextIcon />
+                审计日志
+              </DropdownMenuItem>
+              {isAdmin && (
+                <DropdownMenuItem render={<Link to="/users" />}>
+                  <UsersIcon />
+                  员工列表
+                </DropdownMenuItem>
+              )}
+            </>
           )}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
@@ -138,7 +160,7 @@ export function AccountMenu({ account, isAdmin }: { account: Account; isAdmin: b
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button variant="ghost" aria-label="账户菜单">
+          <Button variant="ghost" aria-label="账户菜单" className="max-md:h-11 max-md:min-w-11 pointer-coarse:h-11 pointer-coarse:min-w-11">
             <Avatar className="size-6">
               <AvatarFallback>{initial}</AvatarFallback>
             </Avatar>

@@ -78,10 +78,10 @@ func EnsureAdmin(ctx context.Context, pool *pgxpool.Pool, in AdminInput) (Result
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	err = tx.QueryRow(ctx, `
-		INSERT INTO accounts (username, display_name, kind, role, status,
+		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status,
 		                      must_change_password, initial_password_expires_at,
 		                      created_via, created_by)
-		VALUES ($1, $2, 'personal', 'admin', 'active', false, NULL, 'internal', NULL)
+		VALUES ($1, $2, 'internal', 'human', 'admin', 'active', false, NULL, 'internal', NULL)
 		ON CONFLICT (username) DO NOTHING
 		RETURNING id::text`, username, displayName).Scan(&result.AccountID)
 
@@ -102,14 +102,17 @@ func EnsureAdmin(ctx context.Context, pool *pgxpool.Pool, in AdminInput) (Result
 
 	case errors.Is(err, pgx.ErrNoRows):
 		// Username already exists (idempotent rerun or a pre-existing account).
-		var role string
+		var role, realm, actorKind string
 		if err := tx.QueryRow(ctx,
-			`SELECT id::text, role FROM accounts WHERE username = $1`, username,
-		).Scan(&result.AccountID, &role); err != nil {
+			`SELECT id::text, role, realm, actor_kind FROM accounts WHERE username = $1`, username,
+		).Scan(&result.AccountID, &role, &realm, &actorKind); err != nil {
 			return Result{}, fmt.Errorf("load existing account: %w", err)
 		}
 		result.Username = username
 		if role != "admin" {
+			if realm != "internal" || actorKind != "human" {
+				return Result{}, fmt.Errorf("bootstrap: account %q must be realm=internal actor_kind=human to be promoted to admin (got realm=%s actor_kind=%s)", username, realm, actorKind)
+			}
 			if _, err := tx.Exec(ctx,
 				`UPDATE accounts SET role = 'admin', updated_at = now() WHERE id = $1::uuid`,
 				result.AccountID); err != nil {
@@ -191,10 +194,10 @@ func SyncAdmin(ctx context.Context, pool *pgxpool.Pool, in SyncAdminInput) (Sync
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	err = tx.QueryRow(ctx, `
-		INSERT INTO accounts (username, display_name, kind, role, status,
+		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status,
 		                      must_change_password, initial_password_expires_at,
 		                      created_via, created_by)
-		VALUES ($1, $2, 'personal', 'admin', 'active', false, NULL, 'internal', NULL)
+		VALUES ($1, $2, 'internal', 'human', 'admin', 'active', false, NULL, 'internal', NULL)
 		ON CONFLICT (username) DO NOTHING
 		RETURNING id::text`, username, displayName).Scan(&result.AccountID)
 
@@ -218,17 +221,20 @@ func SyncAdmin(ctx context.Context, pool *pgxpool.Pool, in SyncAdminInput) (Sync
 	case errors.Is(err, pgx.ErrNoRows):
 		// Username already exists: lock the row and reconcile role, display name
 		// and credential.
-		var role, status, currentDisplay string
+		var role, status, currentDisplay, realm, actorKind string
 		if err := tx.QueryRow(ctx, `
-			SELECT id::text, role, status, display_name
+			SELECT id::text, role, status, display_name, realm, actor_kind
 			FROM accounts WHERE username = $1
 			FOR UPDATE`, username,
-		).Scan(&result.AccountID, &role, &status, &currentDisplay); err != nil {
+		).Scan(&result.AccountID, &role, &status, &currentDisplay, &realm, &actorKind); err != nil {
 			return SyncAdminResult{}, fmt.Errorf("load existing account: %w", err)
 		}
 		result.Status = status
 
 		if role != "admin" {
+			if realm != "internal" || actorKind != "human" {
+				return SyncAdminResult{}, fmt.Errorf("bootstrap: account %q must be realm=internal actor_kind=human to be promoted to admin (got realm=%s actor_kind=%s)", username, realm, actorKind)
+			}
 			if _, err := tx.Exec(ctx,
 				`UPDATE accounts SET role = 'admin', updated_at = now() WHERE id = $1::uuid`,
 				result.AccountID); err != nil {

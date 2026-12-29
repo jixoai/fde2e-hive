@@ -15,6 +15,7 @@ import (
 
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
 	"github.com/jixoai/fde2e-hive/server/internal/magpie"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
 const tokenAPITemplateBody = `{
@@ -241,11 +242,44 @@ func tokenAPIToken(t *testing.T, env *testEnv, scopes ...string) string {
 	}
 	res := env.do(t, http.MethodPost, "/api/tokens",
 		`{"name":"tokenapi-test","scopes":[`+strings.Join(quoted, ",")+`]}`, nil)
-	if res.status != http.StatusCreated {
+	if res.status == http.StatusCreated {
+		tok, _ := decode(t, res.body)["token"].(string)
+		return tok
+	}
+	// External organization owners can no longer self-create PATs (tokens:*
+	// is an internal-only capability surface). Issue the scoped token directly
+	// for the currently logged-in account, mirroring a CLI/admin-issued token.
+	if res.status != http.StatusForbidden {
 		t.Fatalf("create token status = %d, body %s", res.status, res.body)
 	}
-	tok, _ := decode(t, res.body)["token"].(string)
+	accountID := loggedInAccountID(t, env)
+	tok := "hive_test_" + randomSuffix(t) + randomSuffix(t)
+	if _, err := env.pool.Exec(context.Background(), `
+		INSERT INTO api_tokens (account_id, name, prefix, token_hash, scopes)
+		VALUES ($1::text::uuid, 'tokenapi-test', $2, $3, $4::text[])`,
+		accountID, tok[:12], sha256HexOf(tok), scopes); err != nil {
+		t.Fatalf("seed scoped token: %v", err)
+	}
 	return tok
+}
+
+// loggedInAccountID resolves the account bound to the current browser session.
+func loggedInAccountID(t *testing.T, env *testEnv) string {
+	t.Helper()
+	cookies := env.client.Jar.Cookies(serverURL(t, env))
+	for _, c := range cookies {
+		if c.Name != session.CookieName {
+			continue
+		}
+		var accountID string
+		if err := env.pool.QueryRow(context.Background(),
+			`SELECT account_id::text FROM sessions WHERE token_hash = $1`,
+			session.HashToken(c.Value)).Scan(&accountID); err == nil {
+			return accountID
+		}
+	}
+	t.Fatal("no logged-in session account found")
+	return ""
 }
 
 func TestTokenAPITemplatesCodesAndScopes(t *testing.T) {

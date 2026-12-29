@@ -18,9 +18,13 @@ func newConfigCommand(a *App) *cobra.Command {
   default_profile             默认 profile
   output                     默认输出格式（table|json|yaml）
   timeout                    默认请求超时（例如 30s、2m）
-  profiles.<name>.origin     Hive 部署地址
+  profiles.<name>.origin     Hive API 地址（默认 https://hive.fde2e.com）
+  profiles.<name>.accounts_origin  统一登录中心地址（默认 https://accounts.fde2e.com）
   profiles.<name>.output     该 profile 的输出格式
   profiles.<name>.timeout    该 profile 的请求超时
+
+登录中心也可用环境变量覆盖：HIVE_ACCOUNTS_ORIGIN（优先）或 ACCOUNTS_ORIGIN；
+CLI 全局 --accounts-origin 优先级最高。
 
 已知键有校验（origin 规范化、output 枚举、timeout 时长）；未知键会原样保留，
 但注释不会保留（TOML 库限制）。

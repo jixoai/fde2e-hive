@@ -47,7 +47,8 @@ describe("AdminSettingsPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    expect(await screen.findByText("当前生效：开放注册")).toBeInTheDocument();
+    expect(await screen.findByText("当前生效")).toBeInTheDocument();
+    expect(screen.getAllByText("开放注册").length).toBeGreaterThan(0);
     expect(screen.getByText("注册模式")).toBeInTheDocument();
     expect(screen.getByDisplayValue("72")).toBeInTheDocument();
     expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
@@ -66,7 +67,7 @@ describe("AdminSettingsPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    await screen.findByText("当前生效：开放注册");
+    await screen.findByText("当前生效");
     fireEvent.click(screen.getByRole("radio", { name: /关闭注册/ }));
 
     const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
@@ -90,7 +91,7 @@ describe("AdminSettingsPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    await screen.findByText("当前生效：开放注册");
+    await screen.findByText("当前生效");
     fireEvent.change(screen.getByLabelText("有效期（小时）"), { target: { value: "0" } });
 
     expect(await screen.findByText("请输入 1-720 之间的整数（小时）")).toBeInTheDocument();

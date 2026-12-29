@@ -38,6 +38,20 @@ describe("DataPagination", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("移动端触控：上一页/下一页/页码/每页 Select 带 44px 触控类", () => {
+    setup({ page: 2 });
+    const prev = screen.getByRole("button", { name: "上一页" });
+    const next = screen.getByRole("button", { name: "下一页" });
+    const pageLink = screen.getByLabelText("第 1 页");
+    const pageSize = screen.getByLabelText("每页条数");
+    expect(prev.className).toContain("max-md:size-11");
+    expect(prev.className).toContain("pointer-coarse:size-11");
+    expect(next.className).toContain("max-md:size-11");
+    expect(pageLink.className).toContain("max-md:size-11");
+    expect(pageSize.className).toContain("max-md:min-h-11");
+    expect(pageSize.className).toContain("pointer-coarse:min-h-11");
+  });
+
   it("正常渲染范围计数与每页大小控件", () => {
     setup();
     expect(screen.getByText("第 1–20 条，共 100 条")).toBeInTheDocument();

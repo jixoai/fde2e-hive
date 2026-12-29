@@ -59,7 +59,7 @@ func (a *api) resolveToken(ctx context.Context, raw string) (session.Snapshot, t
 	// slice lands; kept inline here so the auth path is testable first.
 	const query = `
 SELECT t.id::text, t.account_id::text, t.scopes, t.last_used_at, t.issued_via,
-       a.username, a.display_name, a.kind, COALESCE(a.parent_id::text, ''),
+       a.username, a.display_name, a.realm, a.actor_kind,
        a.role, a.status, a.must_change_password, a.initial_password_expires_at,
        a.created_via, a.created_at
 FROM api_tokens t
@@ -68,12 +68,11 @@ WHERE t.token_hash = $1
   AND t.revoked_at IS NULL
   AND (t.expires_at IS NULL OR t.expires_at > now())`
 
-	var parentID string
 	var createdAt time.Time
 	err := a.pool.QueryRow(ctx, query, session.HashToken(raw)).Scan(
 		&principal.TokenID, &principal.AccountID, &principal.Scopes, &principal.LastUsedAt,
 		&snap.TokenIssuedVia,
-		&snap.Account.Username, &snap.Account.DisplayName, &snap.Account.Kind, &parentID,
+		&snap.Account.Username, &snap.Account.DisplayName, &snap.Account.Realm, &snap.Account.ActorKind,
 		&snap.Account.Role, &snap.Account.Status, &snap.Account.MustChangePassword,
 		&snap.Account.InitialPasswordExpiresAt, &snap.Account.CreatedVia, &createdAt,
 	)
@@ -87,7 +86,6 @@ WHERE t.token_hash = $1
 	snap.AccountID = principal.AccountID
 	snap.TokenHash = session.HashToken(raw)
 	snap.Account.ID = principal.AccountID
-	snap.Account.ParentAccountID = parentID
 	snap.Account.CreatedAt = createdAt
 	snap.AuthSource = session.AuthSourceToken
 	snap.TokenScopes = principal.Scopes
