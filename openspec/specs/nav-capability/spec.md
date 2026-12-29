@@ -52,6 +52,8 @@ SHALL 在令牌 scope 之外校验账号能力（admin 直通，`write` 蕴含 `
 - THEN 可看到 `dive:*`、`models:*`、`tokenapi:*` 并可按组授予。
 
 #### Scenario: 高阶能力蕴含低阶能力出现在 /me
-- GIVEN 非 admin 账号持有全局 `sms:write`（或 `sms:admin`）能力
+- GIVEN 非 admin 账号持有全局 `sms:admin`（或 `sms:write`/`sms:send`）能力
 - WHEN 调用 `GET /api/auth/me`
-- THEN capabilities 同时含被蕴含的 `sms:read`/`sms:send` 条目，使控制台 `can(x)` 与服务端排序一致。
+- THEN capabilities 同时含被蕴含的条目（`sms:admin` ⇒ `sms:write`+`sms:send`+`sms:read`；
+  `sms:write`/`sms:send` ⇒ `sms:read`，不发布 `sms:send` 给 `sms:write`），且派生条目继承原授予
+  的 `expiresAt`，使控制台 `can(x)` 与服务端排序一致。

@@ -517,9 +517,9 @@ func (a *api) logout(ctx context.Context, _ *struct{}) (*logoutOutput, error) {
 }
 
 // appendImpliedSMSCapabilities publishes the sms:* capabilities that the
-// backend's ordering rules imply (sms:admin ⇒ write/send/read; sms:write ⇒
-// send/read; sms:send ⇒ read). The console's can(x) is exact-match, so without
-// these entries a stored global grant would be usable by the API yet hide the
+// backend's ordering rules imply (sms:admin ⇒ write/send/read; sms:write ⇒ read;
+// sms:send ⇒ read). The console's can(x) is exact-match, so without these
+// entries a stored global grant would be usable by the API yet hide the
 // page/nav gate.
 func appendImpliedSMSCapabilities(capabilities []CapabilityDTO) []CapabilityDTO {
 	type meta struct{ name, description string }
@@ -534,7 +534,7 @@ func appendImpliedSMSCapabilities(capabilities []CapabilityDTO) []CapabilityDTO 
 	}
 	implied := map[string][]string{
 		smsCapSend:  {smsCapRead},
-		smsCapWrite: {smsCapSend, smsCapRead},
+		smsCapWrite: {smsCapRead},
 		smsCapAdmin: {smsCapWrite, smsCapSend, smsCapRead},
 	}
 	// Walk in dependency order so e.g. sms:admin implies write, which then
@@ -557,6 +557,7 @@ func appendImpliedSMSCapabilities(capabilities []CapabilityDTO) []CapabilityDTO 
 				Group:       "sms",
 				Source:      grant.Source,
 				SourceLabel: grant.SourceLabel,
+				ExpiresAt:   grant.ExpiresAt,
 				Inherited:   grant.Inherited,
 				Technical: CapabilityTechnical{
 					Slug:      slug,

@@ -485,17 +485,36 @@ func TestSMSGlobalWriteAndCrossGroupIsolation(t *testing.T) {
 	for _, raw := range me["capabilities"].([]any) {
 		gotSlugs[raw.(map[string]any)["slug"].(string)] = true
 	}
-	for _, slug := range []string{"sms:read", "sms:send", "sms:write"} {
+	for _, slug := range []string{"sms:read", "sms:write"} {
 		if !gotSlugs[slug] {
 			t.Errorf("/me for sms:write grant missing implied %s: %v", slug, gotSlugs)
 		}
 	}
-	// sms:write implies send/read in the backend ordering; the draft template
-	// yields a conflict (not a permission denial), proving the gate passed.
+	// sms:write ("编辑短信模板") does NOT imply sending (send needs sms:send or
+	// a group operator/manager role); the /me implication must not publish
+	// sms:send either.
+	if gotSlugs["sms:send"] {
+		t.Errorf("sms:write must not derive sms:send: %v", gotSlugs)
+	}
 	if res := writerEnv.do(t, http.MethodPost, "/api/sms/send", mustJSON(t, map[string]any{
 		"groupId": g1ID, "templateId": tplID, "to": "13800138000",
-	}), nil); res.status != http.StatusConflict {
-		t.Errorf("sms:write draft send status = %d, want 409 (body %s)", res.status, res.body)
+	}), nil); res.status != http.StatusForbidden {
+		t.Errorf("sms:write-only send status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	// sms:admin implies write/send/read for /me (global equivalent of manager).
+	adminGrantID, adminGrantName := smsSeed(t, pool, "gwa", false)
+	grantCapability(t, pool, adminGrantID, "sms:admin", nil)
+	adminGrantEnv := newTestEnv(t, pool, nil)
+	loginOK(t, adminGrantEnv, adminGrantName, "sms test password 123")
+	meAdmin := assertStatus(t, adminGrantEnv.do(t, http.MethodGet, "/api/auth/me", "", nil), http.StatusOK)
+	adminSlugs := map[string]bool{}
+	for _, raw := range meAdmin["capabilities"].([]any) {
+		adminSlugs[raw.(map[string]any)["slug"].(string)] = true
+	}
+	for _, slug := range []string{"sms:read", "sms:send", "sms:write", "sms:admin"} {
+		if !adminSlugs[slug] {
+			t.Errorf("/me for sms:admin grant missing implied %s: %v", slug, adminSlugs)
+		}
 	}
 
 	// Channel endpoint SSRF guard: loopback/private endpoints are rejected at

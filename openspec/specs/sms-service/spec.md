@@ -67,6 +67,11 @@ MUST 加密落库，接口只回掩码。
 - WHEN 创建/修改该分组模板或签名
 - THEN 允许（与 OpenAPI/CLI 权限说明一致）；通道/成员/分组管理仍需分组 manager 或 `sms:admin`。
 
+#### Scenario: 全局能力蕴含关系
+- GIVEN 账号持有全局 `sms:write`、`sms:send` 或 `sms:admin`
+- WHEN 调用 `GET /api/auth/me`
+- THEN `sms:admin` 蕴含 `sms:write`、`sms:send`、`sms:read`；`sms:write`/`sms:send` 仅蕴含 `sms:read`（`sms:write` 不蕴含发送）；派生的 `/me` 条目继承原授予的 `expiresAt`。
+
 #### Scenario: 模板审批门
 - GIVEN 模板状态为 draft 或 disabled
 - WHEN 调用发送接口使用该模板

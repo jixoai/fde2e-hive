@@ -158,4 +158,78 @@ describe("SmsPage", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.queryByText("13800138000")).not.toBeInTheDocument();
   });
+
+  it("用量 tab 无数据时展示引导式空态", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url.startsWith("/api/sms/groups/g-1/templates")) return json({ items: [TEMPLATE] });
+      if (url.startsWith("/api/sms/groups/g-1/channels")) return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "用量" }));
+    fireEvent.click(screen.getByRole("tab", { name: "用量" }));
+    expect(await screen.findByText("还没有用量记录")).toBeInTheDocument();
+  });
+
+  it("发送对话框切换分组后重置旧模板与参数", async () => {
+    const GROUP2: SmsGroup = { ...GROUP, id: "g-2", slug: "mkt", name: "营销短信" };
+    const TEMPLATE2 = { ...TEMPLATE, id: "t-2", groupId: "g-2", name: "营销通知", category: "marketing" as const };
+    const api = mountApi((url, init) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP, GROUP2], total: 2 });
+      if (url.startsWith("/api/sms/groups/g-1/templates")) return json({ items: [TEMPLATE] });
+      if (url.startsWith("/api/sms/groups/g-2/templates")) return json({ items: [TEMPLATE2] });
+      if (url.includes("/channels")) return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/groups/g-2/messages") || url.startsWith("/api/sms/messages")) {
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      if (url === "/api/sms/send" && init.method === "POST") {
+        return json({ message: { id: "m-2", status: "sent", toMasked: "138****8000" }, duplicate: false });
+      }
+      throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    fireEvent.click(screen.getByRole("button", { name: /发送短信/ }));
+    await screen.findByRole("dialog");
+    fireEvent.change(screen.getByLabelText("接收号码"), { target: { value: "13800138000" } });
+    fireEvent.change(screen.getByLabelText("code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Switch to the second group and open the send dialog again: the old
+    // template/params/phone must be reset (and the template must belong to g-2).
+    fireEvent.click(screen.getByRole("button", { name: /营销短信/ }));
+    await screen.findByText("营销通知");
+    fireEvent.click(screen.getByRole("button", { name: /发送短信/ }));
+    await screen.findByRole("dialog");
+    expect(screen.getByLabelText("接收号码")).toHaveValue("");
+    await screen.findByText("营销通知");
+    fireEvent.change(screen.getByLabelText("接收号码"), { target: { value: "13900139000" } });
+    fireEvent.click(screen.getByRole("button", { name: /^发送短信$/ }));
+    await waitFor(() => expect(api.calls).toContain("/api/sms/send"));
+    // The submitted payload uses t-2 (g-2's template), never g-1's t-1.
+    const body = JSON.stringify(api.initOf("/api/sms/send").body ?? "");
+    expect(body).toContain("t-2");
+    expect(body).not.toContain("t-1");
+    expect(body).not.toContain("123456");
+  });
 });

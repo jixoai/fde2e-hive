@@ -300,9 +300,12 @@ func (acc smsAccess) hasGlobal(slug string) bool {
 	}
 	switch slug {
 	case smsCapRead:
+		// Any sms:* capability implies read-only visibility.
 		return acc.held[smsCapSend] || acc.held[smsCapWrite] || acc.held[smsCapAdmin]
 	case smsCapSend:
-		return acc.held[smsCapWrite] || acc.held[smsCapAdmin]
+		// sms:admin is the global equivalent of a group manager (which may
+		// send). sms:write ("编辑短信模板") does NOT imply sending.
+		return acc.held[smsCapAdmin]
 	case smsCapWrite:
 		return acc.held[smsCapAdmin]
 	}
