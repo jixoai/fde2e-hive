@@ -286,8 +286,8 @@ function AliyunRamDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectItem value="active" label="启用" />
-                    <SelectItem value="disabled" label="已停用" />
+                    <SelectItem value="active">启用</SelectItem>
+                    <SelectItem value="disabled">已停用</SelectItem>
                   </SelectGroup>
                 </SelectContent>
               </Select>

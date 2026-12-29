@@ -421,9 +421,9 @@ function ChannelCreateDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectItem value="draft" label="草稿" />
-                    <SelectItem value="active" label="启用" />
-                    <SelectItem value="disabled" label="停用" />
+                    <SelectItem value="draft">草稿</SelectItem>
+                    <SelectItem value="active">启用</SelectItem>
+                    <SelectItem value="disabled">停用</SelectItem>
                   </SelectGroup>
                 </SelectContent>
               </Select>
@@ -557,9 +557,9 @@ function ChannelEditDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectItem value="draft" label="草稿" />
-                    <SelectItem value="active" label="启用" />
-                    <SelectItem value="disabled" label="停用" />
+                    <SelectItem value="draft">草稿</SelectItem>
+                    <SelectItem value="active">启用</SelectItem>
+                    <SelectItem value="disabled">停用</SelectItem>
                   </SelectGroup>
                 </SelectContent>
               </Select>
@@ -672,7 +672,9 @@ function SendDialog({
                       key={template.id}
                       value={template.id}
                       label={`${template.name}（${CATEGORY_LABEL[template.category] ?? template.category}）`}
-                    />
+                    >
+                      {`${template.name}（${CATEGORY_LABEL[template.category] ?? template.category}）`}
+                    </SelectItem>
                   ))}
                 </SelectGroup>
               </SelectContent>
@@ -1324,9 +1326,9 @@ function TemplatePanel({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectGroup>
-                        <SelectItem value="otp" label="验证码" />
-                        <SelectItem value="notification" label="通知" />
-                        <SelectItem value="marketing" label="营销" />
+                        <SelectItem value="otp">验证码</SelectItem>
+                        <SelectItem value="notification">通知</SelectItem>
+                        <SelectItem value="marketing">营销</SelectItem>
                       </SelectGroup>
                     </SelectContent>
                   </Select>
@@ -1598,9 +1600,9 @@ function MemberPanel({ group }: { group: SmsGroup }) {
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  <SelectItem value="viewer" label="只读" />
-                  <SelectItem value="operator" label="可发送" />
-                  <SelectItem value="manager" label="管理员" />
+                  <SelectItem value="viewer">只读</SelectItem>
+                  <SelectItem value="operator">可发送</SelectItem>
+                  <SelectItem value="manager">管理员</SelectItem>
                 </SelectGroup>
               </SelectContent>
             </Select>
