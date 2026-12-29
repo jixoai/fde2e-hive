@@ -1,17 +1,18 @@
 // Trade points P2P (change trade-points-p2p): shared crypto/shape helpers,
 // DTOs, event hub and event dispatch.
 //
-// 边界：服务端只验证 P-256 公钥点、ECDSA DER 签名与密文信封形状/大小；不存交易
-// 密码/私钥，不解密信封，不把密文/签名原文写入审计或日志。
+// 边界：服务端只验证抗量子公钥形状（ML-KEM-768 ek / ML-DSA-65 pub）、ML-DSA-65
+// 签名与 v2 密文信封形状/大小；不存交易密码/私钥，不解密信封，不把密文/签名原文
+// 写入审计或日志。
 package httpapi
 
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
+	"crypto/mlkem"
 	"crypto/rand"
-	"crypto/sha256"
+	"crypto/sha3"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -30,16 +32,28 @@ import (
 )
 
 const (
-	tradeMaxAmountCents     = 100000000
-	tradeMaxMemoRunes       = 200
-	tradeMaxEnvelopeBytes   = 32 * 1024
-	tradeMaxInputSchema     = 4 * 1024
-	tradeMaxPublishBytes    = 32 * 1024
-	tradeIntentTTL          = 10 * time.Minute
-	tradeConfirmPrefix      = "fde2e-trade-confirm-v1"
-	tradeRotatePrefix       = "fde2e-trade-rotate-v1"
-	tradeEnvelopeAlg        = "P256-ECDH-AES-256-GCM"
-	tradeEnvelopeVersion    = 1
+	tradeMaxAmountCents   = 100000000
+	tradeMaxMemoRunes     = 200
+	tradeMaxEnvelopeBytes = 64 * 1024
+	tradeMaxInputSchema   = 4 * 1024
+	tradeMaxPublishBytes  = 32 * 1024
+	tradeIntentTTL        = 10 * time.Minute
+	// Post-quantum E2EE contract (change chat-contacts-e2ee-messaging, v2):
+	// ML-KEM-768 (FIPS 203) + ML-DSA-65 (FIPS 204) + SHA3-256 + HKDF + AES-256-GCM.
+	// Envelope: {v:2, alg:"MLKEM768-HKDF-SHA3-AES256GCM", kemCt, iv, ct};
+	// AAD/KDF info = "fde2e-trade-envelope-v2".
+	tradeAlgorithm          = "MLKEM768-MLDSA65-SHA3-AES256GCM"
+	tradeConfirmPrefix      = "fde2e-trade-confirm-v2"
+	tradeRotatePrefix       = "fde2e-trade-rotate-v2"
+	tradeEnvelopeAAD        = "fde2e-trade-envelope-v2"
+	tradeEnvelopeAlg        = "MLKEM768-HKDF-SHA3-AES256GCM"
+	tradeEnvelopeVersion    = 2
+	tradeKemPublicKeySize   = mlkem.EncapsulationKeySize768
+	tradeKemCiphertextSize  = mlkem.CiphertextSize768
+	tradeSignPublicKeySize  = mldsa.MLDSA65PublicKeySize
+	tradeSignatureSize      = mldsa.MLDSA65SignatureSize
+	tradeEnvelopeIVSize     = 12
+	tradeEnvelopeMinCTBytes = 17 // 16-byte GCM tag + at least 1 byte payload
 	tradeDefaultGroupKey    = "normal"
 	tradeDefaultGroupName   = "普通组"
 	tradeDefaultConcurrency = 4
@@ -69,7 +83,7 @@ func tradeNotFound(message string) *apierr.Error {
 }
 
 // ---------------------------------------------------------------------------
-// base64url / P-256 / envelope helpers
+// base64url / post-quantum public keys & signatures / envelope helpers
 // ---------------------------------------------------------------------------
 
 // tradeBase64URLDecode decodes unpadded base64url only (the contract's noble
@@ -87,42 +101,61 @@ func tradeBase64URLDecode(value string) ([]byte, bool) {
 	return data, true
 }
 
-// tradeParsePublicKey validates a P-256 uncompressed point (65 bytes) encoded
-// as base64url and returns it as an *ecdsa.PublicKey.
-func tradeParsePublicKey(value string) (*ecdsa.PublicKey, bool) {
+// tradeValidateKemPublicKey validates an ML-KEM-768 encapsulation key (1184
+// bytes) encoded as unpadded base64url and returns its decoded bytes.
+func tradeValidateKemPublicKey(value string) ([]byte, bool) {
 	raw, ok := tradeBase64URLDecode(value)
-	if !ok || len(raw) != 65 || raw[0] != 0x04 {
+	if !ok || len(raw) != tradeKemPublicKeySize {
 		return nil, false
 	}
-	x, y := elliptic.Unmarshal(elliptic.P256(), raw)
-	if x == nil || y == nil {
+	if _, err := mlkem.NewEncapsulationKey768(raw); err != nil {
 		return nil, false
 	}
-	return &ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}, true
+	return raw, true
 }
 
-// tradeKeyFingerprint is base64url(sha256(publicKeyEnc || publicKeySign))[:16].
+// tradeValidateSignPublicKey validates an ML-DSA-65 public key (1952 bytes)
+// encoded as unpadded base64url and returns its decoded bytes.
+func tradeValidateSignPublicKey(value string) ([]byte, bool) {
+	raw, ok := tradeBase64URLDecode(value)
+	if !ok || len(raw) != tradeSignPublicKeySize {
+		return nil, false
+	}
+	if _, err := mldsa.NewPublicKey(mldsa.MLDSA65(), raw); err != nil {
+		return nil, false
+	}
+	return raw, true
+}
+
+// tradeKeyFingerprint is base64url(sha3-256(kemPublicKeyRaw || signPublicKeyRaw))[:16].
 func tradeKeyFingerprint(publicKeyEnc, publicKeySign string) string {
 	encRaw, _ := tradeBase64URLDecode(publicKeyEnc)
 	signRaw, _ := tradeBase64URLDecode(publicKeySign)
-	h := sha256.New()
+	h := sha3.New256()
 	h.Write(encRaw)
 	h.Write(signRaw)
 	sum := h.Sum(nil)
 	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
+// tradeVerifySignature verifies an ML-DSA-65 signature (3309 raw bytes,
+// base64url no padding) over the canonical string against the account's
+// registered sign public key. Go verifies both deterministic and randomized
+// FIPS 204 signatures (noble signs with extraEntropy:false deterministically).
 func tradeVerifySignature(publicKeySignB64, canonical, signatureB64 string) bool {
-	pub, ok := tradeParsePublicKey(publicKeySignB64)
+	signRaw, ok := tradeValidateSignPublicKey(publicKeySignB64)
 	if !ok {
 		return false
 	}
-	sig, ok := tradeBase64URLDecode(signatureB64)
-	if !ok || len(sig) == 0 || len(sig) > 128 {
+	pub, err := mldsa.NewPublicKey(mldsa.MLDSA65(), signRaw)
+	if err != nil {
 		return false
 	}
-	digest := sha256.Sum256([]byte(canonical))
-	return ecdsa.VerifyASN1(pub, digest[:], sig)
+	sig, ok := tradeBase64URLDecode(signatureB64)
+	if !ok || len(sig) != tradeSignatureSize {
+		return false
+	}
+	return mldsa.Verify(pub, []byte(canonical), sig, nil) == nil
 }
 
 func tradeConfirmCanonical(intentID, kind, fromAccountID, toAccountID string, amountCents int64, nonce string) string {
@@ -178,18 +211,24 @@ func tradeRandomNonce() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
-// tradeEnvelope is the client E2EE envelope shape (server never decrypts it).
+// tradeEnvelope is the client E2EE envelope shape (server never decrypts it):
+//
+//	{v:2, alg:"MLKEM768-HKDF-SHA3-AES256GCM", kemCt:<1088B b64u>, iv:<12B b64u>, ct:<AES-GCM ct+tag b64u>}
+//
+// Client derivation: ML-KEM-768 encapsulate(recipient ek) -> sharedSecret;
+// HKDF-SHA3-256(secret=sharedSecret, salt=kemCt||recipientKemPub, info="fde2e-trade-envelope-v2", 32)
+// -> AES-256-GCM(key, iv, plaintext, AAD="fde2e-trade-envelope-v2").
 type tradeEnvelope struct {
-	V   int    `json:"v"`
-	Alg string `json:"alg"`
-	Epk string `json:"epk"`
-	Iv  string `json:"iv"`
-	Ct  string `json:"ct"`
+	V     int    `json:"v"`
+	Alg   string `json:"alg"`
+	KemCt string `json:"kemCt"`
+	Iv    string `json:"iv"`
+	Ct    string `json:"ct"`
 }
 
-// tradeValidateEnvelope validates the envelope's shape and size only (≤32KB,
-// v=1, alg=P256-ECDH-AES-256-GCM, epk 65-byte uncompressed P-256 point, iv
-// 12 bytes, non-empty ct). raw is preserved verbatim in the database.
+// tradeValidateEnvelope validates the envelope's shape and size only (≤64KB,
+// v=2, alg=MLKEM768-HKDF-SHA3-AES256GCM, kemCt 1088-byte ML-KEM-768
+// ciphertext, iv 12 bytes, non-empty ct). raw is preserved verbatim in the database.
 func tradeValidateEnvelope(raw json.RawMessage, location string) (json.RawMessage, *apierr.Error) {
 	if len(raw) == 0 {
 		return nil, tradeValidationError("密文信封必填", location)
@@ -200,31 +239,28 @@ func tradeValidateEnvelope(raw json.RawMessage, location string) (json.RawMessag
 	}
 	compact := json.RawMessage(buf.Bytes())
 	if len(compact) > tradeMaxEnvelopeBytes {
-		return nil, tradeValidationError("密文信封超过 32KB 上限", location)
+		return nil, tradeValidationError("密文信封超过 64KB 上限", location)
 	}
 	var env tradeEnvelope
 	if err := json.Unmarshal(compact, &env); err != nil {
-		return nil, tradeValidationError("密文信封必须是 JSON 对象 {v,alg,epk,iv,ct}", location)
+		return nil, tradeValidationError("密文信封必须是 JSON 对象 {v,alg,kemCt,iv,ct}", location)
 	}
 	if env.V != tradeEnvelopeVersion {
-		return nil, tradeValidationError("密文信封 v 必须为 1", location+".v")
+		return nil, tradeValidationError("密文信封 v 必须为 2", location+".v")
 	}
 	if env.Alg != tradeEnvelopeAlg {
-		return nil, tradeValidationError("密文信封 alg 必须为 P256-ECDH-AES-256-GCM", location+".alg")
+		return nil, tradeValidationError("密文信封 alg 必须为 MLKEM768-HKDF-SHA3-AES256GCM", location+".alg")
 	}
-	epk, ok := tradeBase64URLDecode(env.Epk)
-	if !ok || len(epk) != 65 || epk[0] != 0x04 {
-		return nil, tradeValidationError("密文信封 epk 必须是 65 字节未压缩 P-256 点（base64url）", location+".epk")
-	}
-	if _, valid := tradeParsePublicKey(env.Epk); !valid {
-		return nil, tradeValidationError("密文信封 epk 不是合法 P-256 点", location+".epk")
+	kemCt, ok := tradeBase64URLDecode(env.KemCt)
+	if !ok || len(kemCt) != tradeKemCiphertextSize {
+		return nil, tradeValidationError("密文信封 kemCt 必须是 1088 字节 ML-KEM-768 密文（base64url）", location+".kemCt")
 	}
 	iv, ok := tradeBase64URLDecode(env.Iv)
-	if !ok || len(iv) != 12 {
+	if !ok || len(iv) != tradeEnvelopeIVSize {
 		return nil, tradeValidationError("密文信封 iv 必须是 12 字节（base64url）", location+".iv")
 	}
 	ct, ok := tradeBase64URLDecode(env.Ct)
-	if !ok || len(ct) < 17 {
+	if !ok || len(ct) < tradeEnvelopeMinCTBytes {
 		return nil, tradeValidationError("密文信封 ct 必须包含 GCM tag（base64url）", location+".ct")
 	}
 	return compact, nil
@@ -496,7 +532,17 @@ func tradeLedgerEntryFromInsert(row sqlcgen.InsertPointsLedgerRow) tradeLedgerEn
 // event hub (live SSE connections per account)
 // ---------------------------------------------------------------------------
 
+// dmRelayEventName is the SSE event name used for transient DM relay frames.
+// They share the tradeEventFrame JSON shape but are never persisted/replayed.
+const dmRelayEventName = "dm-relay"
+
+// dmRelaySeqBase keeps process-local relay seqs far away from event_log seqs.
+const dmRelaySeqBase int64 = 1_000_000_000
+
 type tradeEventFrame struct {
+	// EventName selects the SSE `event:` field; empty means "trade-event".
+	// It is never serialized into the frame data JSON.
+	EventName string          `json:"-"`
 	Seq       int64           `json:"seq"`
 	Topic     string          `json:"topic"`
 	Subid     string          `json:"subid"`
@@ -505,6 +551,10 @@ type tradeEventFrame struct {
 	CreatedAt time.Time       `json:"createdAt"`
 }
 
+// isRelay reports whether the frame is a transient DM relay frame (its seq is
+// process-local and must not participate in event_log replay/dedupe).
+func (f tradeEventFrame) isRelay() bool { return f.EventName == dmRelayEventName }
+
 type tradeEventConn struct {
 	accountID string
 	frames    chan tradeEventFrame
@@ -512,8 +562,9 @@ type tradeEventConn struct {
 }
 
 type tradeEventHub struct {
-	mu    sync.Mutex
-	conns map[string]map[*tradeEventConn]struct{}
+	mu       sync.Mutex
+	conns    map[string]map[*tradeEventConn]struct{}
+	relaySeq atomic.Int64
 }
 
 func newTradeEventHub() *tradeEventHub {
@@ -570,6 +621,30 @@ func (h *tradeEventHub) deliver(accountID string, frame tradeEventFrame) {
 			// Slow consumer: drop rather than blocking settlement/dispatch.
 		}
 	}
+}
+
+// nextRelaySeq returns the next process-local transient frame seq. It starts at
+// dmRelaySeqBase+1 and is not persisted or comparable across restarts/replicas.
+func (h *tradeEventHub) nextRelaySeq() int64 {
+	return dmRelaySeqBase + h.relaySeq.Add(1)
+}
+
+// deliverRelay delivers a transient frame to every live connection of the
+// target account without persisting anything. It reports whether at least one
+// connection accepted the frame; full channels drop the frame (non-blocking).
+func (h *tradeEventHub) deliverRelay(accountID string, frame tradeEventFrame) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delivered := false
+	for conn := range h.conns[accountID] {
+		select {
+		case conn.frames <- frame:
+			delivered = true
+		default:
+			// Slow consumer / full buffer: drop rather than block the sender.
+		}
+	}
+	return delivered
 }
 
 // tradeEventEnvelope is the queued event to be broadcast after commit.

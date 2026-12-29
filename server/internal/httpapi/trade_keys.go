@@ -39,7 +39,7 @@ func registerTradeKeyOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/chat/trade/key",
 		Summary:     "注册交易公钥",
-		Description: "提交 P-256 未压缩点 publicKeyEnc/publicKeySign（base64url）。首次 201 created=true；已存在且两公钥相同 200 created=false（幂等）；不同 409 E_TRADE_KEY_EXISTS；非法点 400 E_VALIDATION。",
+		Description: "提交抗量子公钥对：publicKeyEnc = ML-KEM-768 封装公钥（1184B base64url 无 padding），publicKeySign = ML-DSA-65 公钥（1952B base64url 无 padding）。首次 201 created=true；已存在且两公钥相同 200 created=false（幂等）；不同 409 E_TRADE_KEY_EXISTS；非法公钥 400 E_VALIDATION。keyFingerprint = base64url(sha3-256(kemRaw||signRaw))[:16]。",
 		Tags:        []string{"chat", "trade"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 409, 500, 503},
@@ -50,7 +50,7 @@ func registerTradeKeyOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/chat/trade/key",
 		Summary:     "轮换交易公钥",
-		Description: "提交新公钥对及 previousSignature（对 fde2e-trade-rotate-v1 规范串用旧 sign 私钥签名）。无既有公钥 409 E_TRADE_KEY_NOT_SET；验签失败 401 E_TRADE_SIGNATURE_INVALID。",
+		Description: "提交新抗量子公钥对及 previousSignature（对 fde2e-trade-rotate-v2 规范串用旧 ML-DSA-65 sign 私钥签名，签名 3309 字节 base64url 无 padding）。无既有公钥 409 E_TRADE_KEY_NOT_SET；验签失败 401 E_TRADE_SIGNATURE_INVALID。",
 		Tags:        []string{"chat", "trade"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 409, 500, 503},
@@ -83,16 +83,16 @@ type chatTradeMeOutput struct {
 
 type chatTradeKeyInput struct {
 	Body struct {
-		PublicKeyEnc  string `json:"publicKeyEnc" doc:"P-256 未压缩点（65 字节 base64url）"`
-		PublicKeySign string `json:"publicKeySign" doc:"P-256 未压缩点（65 字节 base64url）"`
+		PublicKeyEnc  string `json:"publicKeyEnc" doc:"ML-KEM-768 封装公钥（1184 字节 base64url 无 padding）"`
+		PublicKeySign string `json:"publicKeySign" doc:"ML-DSA-65 签名公钥（1952 字节 base64url 无 padding）"`
 	}
 }
 
 type chatTradeKeyRotateInput struct {
 	Body struct {
-		PublicKeyEnc      string `json:"publicKeyEnc" doc:"新加密公钥（65 字节未压缩点 base64url）"`
-		PublicKeySign     string `json:"publicKeySign" doc:"新签名公钥（65 字节未压缩点 base64url）"`
-		PreviousSignature string `json:"previousSignature" doc:"旧 sign 私钥对轮换规范串的 ECDSA P-256 DER 签名（base64url）"`
+		PublicKeyEnc      string `json:"publicKeyEnc" doc:"新 ML-KEM-768 封装公钥（1184 字节 base64url 无 padding）"`
+		PublicKeySign     string `json:"publicKeySign" doc:"新 ML-DSA-65 签名公钥（1952 字节 base64url 无 padding）"`
+		PreviousSignature string `json:"previousSignature" doc:"旧 ML-DSA-65 sign 私钥对轮换规范串的签名（3309 字节 base64url 无 padding）"`
 	}
 }
 
@@ -180,11 +180,11 @@ func (a *api) chatTradeMe(ctx context.Context, _ *struct{}) (*chatTradeMeOutput,
 }
 
 func tradeValidateKeyPair(publicKeyEnc, publicKeySign string) *apierr.Error {
-	if _, ok := tradeParsePublicKey(publicKeyEnc); !ok {
-		return tradeValidationError("publicKeyEnc 必须是 P-256 未压缩点（65 字节 base64url）", "body.publicKeyEnc")
+	if _, ok := tradeValidateKemPublicKey(publicKeyEnc); !ok {
+		return tradeValidationError("publicKeyEnc 必须是 ML-KEM-768 封装公钥（1184 字节 base64url 无 padding）", "body.publicKeyEnc")
 	}
-	if _, ok := tradeParsePublicKey(publicKeySign); !ok {
-		return tradeValidationError("publicKeySign 必须是 P-256 未压缩点（65 字节 base64url）", "body.publicKeySign")
+	if _, ok := tradeValidateSignPublicKey(publicKeySign); !ok {
+		return tradeValidationError("publicKeySign 必须是 ML-DSA-65 公钥（1952 字节 base64url 无 padding）", "body.publicKeySign")
 	}
 	return nil
 }

@@ -193,7 +193,7 @@ type chatTradeProductIDInput struct {
 type chatTradeOrderCreateInput struct {
 	Body struct {
 		ProductID        string          `json:"productId" doc:"商品 id"`
-		BuyerInputCipher json.RawMessage `json:"buyerInputCipher" doc:"买家输入密文信封 {v,alg,epk,iv,ct}（≤32KB）"`
+		BuyerInputCipher json.RawMessage `json:"buyerInputCipher" doc:"买家输入密文信封 {v:2,alg:MLKEM768-HKDF-SHA3-AES256GCM,kemCt,iv,ct}（≤64KB）"`
 		IdempotencyKey   string          `json:"idempotencyKey" doc:"幂等键（1..128）"`
 	}
 }
@@ -246,7 +246,7 @@ type chatTradeOrderDeliveryOutput struct {
 type chatTradeOrderDeliverInput struct {
 	ID   string `path:"id" doc:"订单 id"`
 	Body struct {
-		DeliveryCipher json.RawMessage `json:"deliveryCipher" doc:"发货密文信封 {v,alg,epk,iv,ct}（≤32KB）"`
+		DeliveryCipher json.RawMessage `json:"deliveryCipher" doc:"发货密文信封 {v:2,alg:MLKEM768-HKDF-SHA3-AES256GCM,kemCt,iv,ct}（≤64KB）"`
 		IdempotencyKey string          `json:"idempotencyKey,omitempty" doc:"幂等键（可选）"`
 	}
 }

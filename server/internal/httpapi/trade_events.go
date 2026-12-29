@@ -483,7 +483,14 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 			if err != nil {
 				return err
 			}
-			if _, err := fmt.Fprintf(writer, "event: trade-event\nid: %d\ndata: %s\n\n", frame.Seq, payload); err != nil {
+			eventName := frame.EventName
+			if eventName == "" {
+				eventName = "trade-event"
+			}
+			// Transient DM relay frames use `event: dm-relay`, carry a
+			// process-local seq in `id:` (never a replayed event_log seq), and
+			// are never persisted. Remote counters ignore them.
+			if _, err := fmt.Fprintf(writer, "event: %s\nid: %d\ndata: %s\n\n", eventName, frame.Seq, payload); err != nil {
 				return err
 			}
 			flushWriter(writer)
@@ -501,6 +508,11 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 		}
 		seen := make(map[frameKey]bool, len(replayFrames)+32)
 		sent := func(frame tradeEventFrame) bool {
+			// Relay frames are transient and never deduped/replayed: their
+			// seq lives outside the event_log cursor space.
+			if frame.isRelay() {
+				return false
+			}
 			key := frameKey{seq: frame.Seq, topic: frame.Topic, subid: frame.Subid, from: frame.From}
 			if frame.Seq <= since || seen[key] {
 				return true
@@ -516,7 +528,7 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 			if err := writeFrame(frame); err != nil {
 				return
 			}
-			if frame.Seq > maxSentSeq {
+			if !frame.isRelay() && frame.Seq > maxSentSeq {
 				maxSentSeq = frame.Seq
 			}
 		}
@@ -535,7 +547,7 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 					if err := writeFrame(frame); err != nil {
 						return err
 					}
-					if frame.Seq > maxSentSeq {
+					if !frame.isRelay() && frame.Seq > maxSentSeq {
 						maxSentSeq = frame.Seq
 					}
 				default:
@@ -566,7 +578,7 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 				if err := writeFrame(frame); err != nil {
 					return
 				}
-				if frame.Seq > maxSentSeq {
+				if !frame.isRelay() && frame.Seq > maxSentSeq {
 					maxSentSeq = frame.Seq
 				}
 				// Bounded memory: drop seen keys far behind the newest seq.

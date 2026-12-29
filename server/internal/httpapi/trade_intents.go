@@ -47,7 +47,7 @@ func registerTradeIntentOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/chat/trade/intents/{id}/confirm",
 		Summary:     "确认交易意图（验签并结算）",
-		Description: "仅发起方可确认 pending 未过期意图；用发起方 publicKeySign 验证 ECDSA P-256 DER 签名（base64url）。成功后原子更新双方积分、写两条 points_ledger、同步 Magpie limit/off-key、写审计并在提交后发布事件；payment 同事务置订单 paid。重复确认 409 不重复扣款。",
+		Description: "仅发起方可确认 pending 未过期意图；用发起方 publicKeySign（ML-DSA-65）验证对 canonicalString（fde2e-trade-confirm-v2 规范串）的签名（3309 字节 base64url 无 padding）。成功后原子更新双方积分、写两条 points_ledger、同步 Magpie limit/off-key、写审计并在提交后发布事件；payment 同事务置订单 paid。重复确认 409 不重复扣款。",
 		Tags:        []string{"chat", "trade"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 502, 503},
@@ -130,7 +130,7 @@ type chatTradeIntentConfirmInput struct {
 	// the handler and returns the contract's 401 E_TRADE_SIGNATURE_INVALID
 	// (instead of huma's 422 validation error).
 	Body struct {
-		Signature string `json:"signature,omitempty" doc:"对 canonicalString 的 ECDSA P-256 DER 签名（base64url）；缺失或不可验返回 401 E_TRADE_SIGNATURE_INVALID"`
+		Signature string `json:"signature,omitempty" doc:"对 canonicalString 的 ML-DSA-65 签名（3309 字节 base64url 无 padding）；缺失或不可验返回 401 E_TRADE_SIGNATURE_INVALID"`
 	}
 }
 
