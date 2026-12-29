@@ -293,7 +293,6 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/mail/settings": { title: "邮箱设置", group: "我的账号" },
   "/account": { title: "我的账号", group: "我的账号" },
   "/account/authorized-apps": { title: "已授权应用", group: "我的账号" },
->>>>>>> d27d136 (feat(web): 双入口 Host 分流、统一登录 FDE2E 与 accounts 扁平用户端壳层)
 };
 
 /** 用户端（accounts）与共享路径的面包屑覆盖：同一路径在两入口的标题/分组不同。 */
