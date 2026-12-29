@@ -17,7 +17,7 @@ Hive 目前只有一套账号模型，直接把「企业内部员工」与「外
 - **一个仓库、统一登录中心与两个入口**：同一后端/数据库、同一身份内核；`accounts.fde2e.com` 是统一账号中心与用户端（所有人类账号登录、OIDC issuer；消费级扁平导航：首页/我的应用/账号信息/登录与安全/关联的应用/我的组织）；`hive.fde2e.com` 是内部管理端（员工管理/客户管理/企业管理/应用/权限模板/系统）。管理端会话通过 accounts 登录换取，仅 internal 账号可建立。
 - **账号主体模型**：`accounts` 增加 `realm`（internal / external）与 `actor_kind`（human / agent，法律/社会身份标记）；删除旧 `kind`（personal/sub）与 `parent_id` 父子模型，企业成员关系改由「组织成员」承载。`role=admin` 仅限 internal human；human 的社会身份/联系方式字段为可选，不做强制校验；AI 员工（actor_kind=agent）默认无。
 - **员工统一主体**：人类员工与 AI 员工共用同一账号、凭证、会话、登录方式与能力体系；AI 员工就是标准 AI 员工账号（actor_kind=agent、realm=internal），可用能力、可被禁用/重置，普通用户与外部客户暂不可创建/使用 AI 员工。
-- **企业管理（全新）**：新增 `orgs`、`org_members`（角色 owner/admin/member，状态 active/…）、`org_capability_grants`、组织邀请与席位上限；组织是一等实体，一个外部客户可属于多个组织，企业客户＝组织；原 `subaccounts` 收敛为组织成员/席位，能力继承改为从所属组织继承。
+- **企业管理（全新）**：新增 `orgs`、`org_members`（角色 owner/admin/member，状态 active/…）、`org_capability_grants`、`org_invitations`、`org_creation_requests`（创建组织需管理员审核、默认席位上限 5）；组织是一等实体，一个外部客户可属于多个组织，企业客户＝组织；原 `subaccounts` 收敛为组织成员/席位，能力继承改为从所属组织继承。
 - **邮箱**：工作邮箱只服务内部员工（human 与 AI 员工账号）；外部客户不自动开通且不获得工作邮箱；取消邮箱密码跟随 FDE2E 密码（`password_follows_hive`），改为独立邮箱 app password；AI 员工邮箱迁移为标准 AI 员工账号的账号型邮箱（保留邮箱能力，不丢弃）。
 - **认证**：人类员工与 AI 员工统一使用账号凭证登录（用户名/密码，首登强改密等既有流程），不单设机器令牌登录分支；公钥/私钥或机器令牌作为后续 additive 选项。
 - **员工管理**（原账户管理）：内部人类员工 + AI 员工，统一列表筛选，支持角色/状态/重置/禁用；二级导航纳入「能力分配」（原能力管理）、「邮箱管理」、「邀请注册」。

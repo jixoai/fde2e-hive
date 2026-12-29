@@ -16,12 +16,12 @@
 #### Scenario: 组织表与成员表结构
 
 - **WHEN** 检查迁移后的 schema
-- **THEN** `orgs` 含 id/name/slug/status(active|suspended|dissolved)/owner_account_id/seat_limit/created_by/dissolved_at 可空/dissolved_by 可空/时间戳；`org_members` 含 org_id/account_id/role(owner|admin|member)/status(active|suspended)/invited_by/joined_at/expires_at 可空/时间戳，主键 (org_id, account_id)；`status` 只允许 active/suspended（解散后成员行被移除或置 suspended）
+- **THEN** `orgs` 含 id/name/slug/status(active|suspended|dissolved)/owner_account_id/seat_limit/created_by/dissolved_at 可空/dissolved_by 可空/时间戳；`org_members` 含 org_id/account_id/role(owner|admin|member)/status(active|suspended)/invited_by/joined_at/expires_at 可空/时间戳，主键 (org_id, account_id)；`org_creation_requests` 含 id/requester_account_id/name/note/status(pending|approved|rejected|withdrawn)/reviewed_by/reviewed_at/reject_reason/org_id/时间戳，同账号至多一条 pending（部分唯一索引）；创建组织时 `seat_limit` 默认 5（范围 1–100）
 
-#### Scenario: 创建组织并成为 owner
+#### Scenario: 管理员直接创建组织（已审核）
 
-- **WHEN** 外部人类主账号（`realm='external'`、`actor_kind='human'`）创建一个组织
-- **THEN** 落库 org（owner_account_id=主账号）与 owner 角色成员行，主账号可在 accounts 用户端管理该组织；internal 账号不能成为 org owner/member
+- **WHEN** Hive 管理员为 external 人类账号 A 直接创建组织
+- **THEN** 落库 org（owner_account_id=A、seat_limit 默认 5）与 owner 成员行，A 可在 accounts 用户端管理该组织；internal 账号不能成为 org owner/member
 
 #### Scenario: 组织角色不越权
 
@@ -33,17 +33,53 @@
 - **WHEN** 组织 owner 转移给另一 external 成员
 - **THEN** `orgs.owner_account_id` 与该成员 `role='owner'` 行同事务更新，原 owner 降为 admin 或 member，写审计
 
-### Requirement: 组织创建与个人升级为企业
+### Requirement: 组织创建申请与管理员审核
 
-external 人类账号 SHALL 可创建组织并立即成为 owner（无需改变账号类型：账号仍为 `realm='external'`、
-`actor_kind='human'`，只新增 owner 成员关系；一个账号可同时拥有/属于多个组织）。个人→企业＝创建组织，
-不是账号类型切换。非 owner 成员 SHALL 可退出组织并释放席位；owner 不可直接退出，MUST 先转移 owner 或解散。
+external 人类账号 MUST NOT 自助创建 active 组织：创建组织 MUST 走管理员审核。用户提交创建申请
+（组织名称 + 可选用途说明）落 `org_creation_requests(status pending|approved|rejected|withdrawn)`，
+同一账号同时最多一条 pending；管理员审核批准 MUST 同事务创建 active org（owner_account_id=申请人、
+owner 成员行、`seat_limit` 默认 5）并写审计；拒绝 MUST 记录原因并写审计；申请人可撤销待审核申请。
+管理员直接创建组织（`POST /api/admin/orgs`）视为已审核，同样套用默认席位上限。个人→企业＝申请并
+获批创建组织，账号类型不变（仍为 `realm='external'`、`actor_kind='human'`）。
 
-#### Scenario: 个人账号创建组织即成为 owner
+#### Scenario: 提交创建组织申请
 
-- **WHEN** external 人类账号 A 在 accounts 创建组织「远山设计」
-- **THEN** 落库 org（owner_account_id=A，status=active）与 A 的 owner 成员行；A 的账号类型不变，仍为 external human；
-  管理端客户列表中该账号因拥有/属于 active 组织显示为企业客户
+- **WHEN** external 人类账号 A 提交创建组织申请（名称「远山设计」+ 可选说明）
+- **THEN** 落库 org_creation_requests（status=pending, requester_account_id=A），返回「审核中」；
+  A 此时尚无 active 组织；同账号再次提交返回 409
+
+#### Scenario: 管理员批准创建申请
+
+- **WHEN** Hive 管理员批准 A 的创建申请
+- **THEN** 同事务建立 org（status=active、owner_account_id=A、seat_limit 默认 5、created_from request）
+  + A 的 owner 成员行，request 置 approved 并关联 org_id，写审计；A 在 accounts 成为企业客户与 owner
+
+#### Scenario: 管理员拒绝创建申请
+
+- **WHEN** Hive 管理员拒绝创建申请并填写原因
+- **THEN** request 置 rejected 并记录 reject_reason，不创建 org，写审计；A 收到可读拒绝原因并可重新申请
+
+#### Scenario: 申请人撤销待审核申请
+
+- **WHEN** A 撤销自己的 pending 申请
+- **THEN** request 置 withdrawn，不可再被批准；A 可重新提交
+
+#### Scenario: 直接自助创建被拒
+
+- **WHEN** external 账号尝试调用直接创建组织入口（不经过申请审核）
+- **THEN** 返回 403/404（不提供自助建组织接口），引导走创建申请
+
+### Requirement: 个人升级企业的路径
+
+外部个人账号成为企业客户（拥有组织）MUST 仅通过「创建组织申请获批」或「加入既有组织成为成员」；
+账号本身仍是 `realm='external'`、`actor_kind='human'`，不发生账号类型切换。非 owner 成员 SHALL
+可退出组织并释放席位；owner 不可直接退出，MUST 先转移 owner 或解散。
+
+#### Scenario: 个人账号获批后成为 owner
+
+- **WHEN** external 人类账号 A 的创建申请获批
+- **THEN** A 的账号类型不变，仍为 external human；管理端客户列表中 A 因拥有 active 组织显示为企业客户；
+  A 可进入 accounts「我的组织」管理（成员与席位/邀请/应用/设置）
 
 #### Scenario: 成员退出组织
 
