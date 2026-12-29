@@ -61,7 +61,7 @@ export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
   },
   { slug: "sms:read", group: "sms", risk: "read", description: "查看可访问短信分组、模板与发送记录" },
   { slug: "sms:send", group: "sms", risk: "write", description: "通过已审核模板发送短信（按分组授权）" },
-  { slug: "sms:write", group: "sms", risk: "write", description: "管理短信分组、通道、签名与模板" },
+  { slug: "sms:write", group: "sms", risk: "write", description: "新建/修改/停用短信模板与签名（分组内）" },
   { slug: "tunnels:read", group: "tunnels", risk: "read", description: "查看隧道列表与连接配置" },
   {
     slug: "tunnels:write",
