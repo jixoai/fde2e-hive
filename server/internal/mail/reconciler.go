@@ -137,41 +137,31 @@ func (s *Service) CreateMailbox(ctx context.Context, p CreateMailboxParams) (*Ma
 		return nil, ErrDisabled
 	}
 	ownerType := strings.ToLower(strings.TrimSpace(p.OwnerType))
-	if ownerType != "account" && ownerType != "agent" {
+	if ownerType != "account" {
 		return nil, ErrInvalidAddress
 	}
 	localRaw := p.LocalPart
 	display := strings.TrimSpace(p.DisplayName)
-	ownerRef := ""
-	if ownerType == "account" {
-		if p.OwnerAccountID == nil || strings.TrimSpace(*p.OwnerAccountID) == "" {
-			return nil, ErrNotFound
-		}
-		var username, name string
-		err := s.pool.QueryRow(ctx, `SELECT username, display_name FROM accounts WHERE id=$1::uuid AND status='active'`, *p.OwnerAccountID).Scan(&username, &name)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-		if err != nil {
-			return nil, fmt.Errorf("mail: load account: %w", err)
-		}
-		if localRaw == "" {
-			localRaw = username
-		}
-		if display == "" {
-			display = name
-		}
-	} else {
-		if p.OwnerRef == nil {
-			return nil, ErrInvalidAddress
-		}
-		ownerRef = strings.ToLower(strings.TrimSpace(*p.OwnerRef))
-		if localRaw == "" {
-			localRaw = ownerRef
-		}
-		if display == "" {
-			display = ownerRef
-		}
+	if p.OwnerAccountID == nil || strings.TrimSpace(*p.OwnerAccountID) == "" {
+		return nil, ErrNotFound
+	}
+	var username, name, realm string
+	err := s.pool.QueryRow(ctx, `SELECT username, display_name, realm FROM accounts WHERE id=$1::uuid AND status='active'`, *p.OwnerAccountID).Scan(&username, &name, &realm)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("mail: load account: %w", err)
+	}
+	// Only internal staff (human or AI employee) may own a work mailbox.
+	if realm != "internal" {
+		return nil, ErrInvalidAddress
+	}
+	if localRaw == "" {
+		localRaw = username
+	}
+	if display == "" {
+		display = name
 	}
 
 	local, err := NormalizeLocalPart(localRaw, false)
@@ -207,11 +197,11 @@ func (s *Service) CreateMailbox(ctx context.Context, p CreateMailboxParams) (*Ma
 	var id string
 	err = tx.QueryRow(ctx, `
 		INSERT INTO mailboxes
-		  (address, local_part, domain, owner_type, owner_account_id, owner_ref,
+		  (address, local_part, domain, owner_type, owner_account_id,
 		   display_name, status, quota_bytes, created_by)
-		VALUES ($1,$2,$3,$4,$5::uuid,$6,$7,'pending',$8,$9::uuid)
+		VALUES ($1,$2,$3,$4,$5::uuid,$6,'pending',$7,$8::uuid)
 		RETURNING id::text`,
-		address, local, s.cfg.Domain, ownerType, p.OwnerAccountID, nullableText(ownerRef),
+		address, local, s.cfg.Domain, ownerType, p.OwnerAccountID,
 		display, quota, p.CreatedBy).Scan(&id)
 	if err != nil {
 		return nil, ErrFromUnique(err)
@@ -232,42 +222,38 @@ func (s *Service) CreateMailbox(ctx context.Context, p CreateMailboxParams) (*Ma
 		WHERE address = $1 AND status = 'active'`, address).Scan(&existingIdentity)
 	switch {
 	case err == nil:
-		if ownerType != "account" || existingIdentity != *p.OwnerAccountID {
+		if existingIdentity != *p.OwnerAccountID {
 			return nil, ErrAddressConflict
 		}
 	case errors.Is(err, pgx.ErrNoRows):
 	default:
 		return nil, fmt.Errorf("mail: check existing email identity: %w", err)
 	}
-	if ownerType == "account" {
-		if _, err := tx.Exec(ctx, `
-			UPDATE account_emails
-			SET is_primary = false, updated_at = now()
-			WHERE account_id = $1::uuid AND status = 'active'
-			  AND address <> $2 AND is_primary`, *p.OwnerAccountID, address); err != nil {
-			return nil, fmt.Errorf("mail: demote previous primary email: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO account_emails (account_id, address, source, is_primary, verified_at)
-			VALUES ($1::uuid, $2, 'mailbox', true, now())
-			ON CONFLICT (address) WHERE status = 'active'
-			DO UPDATE SET source = 'mailbox', is_primary = true,
-			              verified_at = COALESCE(account_emails.verified_at, now()),
-			              updated_at = now()
-			WHERE account_emails.account_id = EXCLUDED.account_id`,
-			*p.OwnerAccountID, address); err != nil {
-			return nil, fmt.Errorf("mail: link account email identity: %w", err)
-		}
+	if _, err := tx.Exec(ctx, `
+		UPDATE account_emails
+		SET is_primary = false, updated_at = now()
+		WHERE account_id = $1::uuid AND status = 'active'
+		  AND address <> $2 AND is_primary`, *p.OwnerAccountID, address); err != nil {
+		return nil, fmt.Errorf("mail: demote previous primary email: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO account_emails (account_id, address, source, is_primary, verified_at)
+		VALUES ($1::uuid, $2, 'mailbox', true, now())
+		ON CONFLICT (address) WHERE status = 'active'
+		DO UPDATE SET source = 'mailbox', is_primary = true,
+		              verified_at = COALESCE(account_emails.verified_at, now()),
+		              updated_at = now()
+		WHERE account_emails.account_id = EXCLUDED.account_id`,
+		*p.OwnerAccountID, address); err != nil {
+		return nil, fmt.Errorf("mail: link account email identity: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO mail_jobs (action, mailbox_id) VALUES ('provision',$1::uuid)
 		ON CONFLICT DO NOTHING`, id); err != nil {
 		return nil, fmt.Errorf("mail: enqueue provision: %w", err)
 	}
-	if ownerType == "account" {
-		if err := grantMailCapability(ctx, tx, *p.OwnerAccountID); err != nil {
-			return nil, err
-		}
+	if err := grantMailCapability(ctx, tx, *p.OwnerAccountID); err != nil {
+		return nil, err
 	}
 	if err := s.writeAudit(ctx, tx, p.Actor, "mail.mailbox.create", "开通工作邮箱："+address, id, map[string]any{
 		"address": address, "ownerType": ownerType, "quotaBytes": quota,

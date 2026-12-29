@@ -4,9 +4,33 @@
       "AccountDTO": {
         "additionalProperties": false,
         "properties": {
+          "actorKind": {
+            "description": "主体类型",
+            "enum": [
+              "human",
+              "agent"
+            ],
+            "type": "string"
+          },
+          "actorKindLabel": {
+            "description": "主体类型人话",
+            "type": "string"
+          },
           "banned": {
             "description": "是否封禁（status 的布尔投影）",
             "type": "boolean"
+          },
+          "contactEmail": {
+            "description": "联系邮箱（可选）",
+            "type": "string"
+          },
+          "contactName": {
+            "description": "联系人姓名（可选）",
+            "type": "string"
+          },
+          "contactPhone": {
+            "description": "联系电话（可选）",
+            "type": "string"
           },
           "createdAt": {
             "description": "账号创建时间",
@@ -43,25 +67,20 @@
             "format": "date-time",
             "type": "string"
           },
-          "kind": {
-            "description": "原始账号类型",
-            "enum": [
-              "personal",
-              "sub",
-              "user"
-            ],
-            "type": "string"
-          },
-          "kindLabel": {
-            "description": "账号类型人话",
-            "type": "string"
-          },
           "mustChangePassword": {
             "description": "是否需要先修改初始密码",
             "type": "boolean"
           },
-          "parentAccountId": {
-            "description": "子账号的父账号 id",
+          "realm": {
+            "description": "账号 realm",
+            "enum": [
+              "internal",
+              "external"
+            ],
+            "type": "string"
+          },
+          "realmLabel": {
+            "description": "realm 人话",
             "type": "string"
           },
           "role": {
@@ -101,10 +120,12 @@
           "id",
           "username",
           "displayName",
+          "realm",
+          "realmLabel",
+          "actorKind",
+          "actorKindLabel",
           "role",
           "roleLabel",
-          "kind",
-          "kindLabel",
           "status",
           "statusLabel",
           "createdVia",
@@ -120,6 +141,13 @@
       "AccountTechnical": {
         "additionalProperties": false,
         "properties": {
+          "actorKind": {
+            "enum": [
+              "human",
+              "agent"
+            ],
+            "type": "string"
+          },
           "createdVia": {
             "enum": [
               "open",
@@ -128,18 +156,14 @@
             ],
             "type": "string"
           },
-          "kind": {
-            "enum": [
-              "personal",
-              "sub",
-              "user"
-            ],
-            "type": "string"
-          },
           "mustChangePassword": {
             "type": "boolean"
           },
-          "parentAccountId": {
+          "realm": {
+            "enum": [
+              "internal",
+              "external"
+            ],
             "type": "string"
           },
           "role": {
@@ -158,7 +182,8 @@
           }
         },
         "required": [
-          "kind",
+          "realm",
+          "actorKind",
           "role",
           "status",
           "createdVia",
@@ -310,6 +335,18 @@
       "AdminAccountDTO": {
         "additionalProperties": false,
         "properties": {
+          "actorKind": {
+            "description": "主体类型",
+            "enum": [
+              "human",
+              "agent"
+            ],
+            "type": "string"
+          },
+          "actorKindLabel": {
+            "description": "主体类型人话",
+            "type": "string"
+          },
           "banExpires": {
             "description": "封禁到期时间（当前 schema 无该列，恒为 null）",
             "format": "date-time",
@@ -338,6 +375,18 @@
               "array",
               "null"
             ]
+          },
+          "contactEmail": {
+            "description": "联系邮箱（可选）",
+            "type": "string"
+          },
+          "contactName": {
+            "description": "联系人姓名（可选）",
+            "type": "string"
+          },
+          "contactPhone": {
+            "description": "联系电话（可选）",
+            "type": "string"
           },
           "createdAt": {
             "description": "账号创建时间",
@@ -374,25 +423,20 @@
             "format": "date-time",
             "type": "string"
           },
-          "kind": {
-            "description": "原始账号类型",
-            "enum": [
-              "personal",
-              "sub",
-              "user"
-            ],
-            "type": "string"
-          },
-          "kindLabel": {
-            "description": "账号类型人话",
-            "type": "string"
-          },
           "mustChangePassword": {
             "description": "是否需要先修改初始密码",
             "type": "boolean"
           },
-          "parentAccountId": {
-            "description": "子账号的父账号 id",
+          "realm": {
+            "description": "账号 realm",
+            "enum": [
+              "internal",
+              "external"
+            ],
+            "type": "string"
+          },
+          "realmLabel": {
+            "description": "realm 人话",
             "type": "string"
           },
           "role": {
@@ -435,10 +479,12 @@
           "id",
           "username",
           "displayName",
+          "realm",
+          "realmLabel",
+          "actorKind",
+          "actorKindLabel",
           "role",
           "roleLabel",
-          "kind",
-          "kindLabel",
           "status",
           "statusLabel",
           "createdVia",
@@ -715,16 +761,9 @@
             "description": "能力分组",
             "type": "string"
           },
-          "inheritedFromParent": {
-            "description": "true＝继承自父账号",
+          "inheritedFromOrg": {
+            "description": "true＝继承自所属组织",
             "type": "boolean"
-          },
-          "inheritedFromUserId": {
-            "description": "继承来源账号（父账号 id；直接授予为 null）",
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "name": {
             "description": "能力中文名",
@@ -735,7 +774,9 @@
             "enum": [
               "manual",
               "invite",
-              "plan"
+              "plan",
+              "template",
+              "app"
             ],
             "type": "string"
           },
@@ -756,8 +797,7 @@
           "source",
           "sourceLabel",
           "expiresAt",
-          "inheritedFromParent",
-          "inheritedFromUserId",
+          "inheritedFromOrg",
           "technical"
         ],
         "type": "object"
@@ -786,7 +826,7 @@
           "group": {
             "type": "string"
           },
-          "inheritedFromParent": {
+          "inheritedFromOrg": {
             "type": "boolean"
           },
           "slug": {
@@ -796,7 +836,9 @@
             "enum": [
               "manual",
               "invite",
-              "plan"
+              "plan",
+              "template",
+              "app"
             ],
             "type": "string"
           }
@@ -805,7 +847,7 @@
           "slug",
           "group",
           "source",
-          "inheritedFromParent"
+          "inheritedFromOrg"
         ],
         "type": "object"
       },
@@ -913,22 +955,21 @@
       "AdminCreateAccountInputBody": {
         "additionalProperties": false,
         "properties": {
+          "actorKind": {
+            "description": "主体类型：human|agent（缺省 human）",
+            "type": "string"
+          },
           "displayName": {
             "description": "展示名（缺省＝用户名）",
             "maxLength": 64,
             "type": "string"
           },
-          "kind": {
-            "description": "账号类型 personal|sub（缺省 personal）",
-            "type": "string"
-          },
-          "parentAccountId": {
-            "description": "子账号的父账号 id（仅 kind=sub）",
-            "maxLength": 64,
-            "type": "string"
-          },
           "password": {
             "description": "初始密码（缺省则生成一次性强密码）",
+            "type": "string"
+          },
+          "realm": {
+            "description": "账号 realm：internal|external（缺省 internal）",
             "type": "string"
           },
           "username": {
@@ -3166,7 +3207,7 @@
         "additionalProperties": false,
         "properties": {
           "effective": {
-            "description": "当前有效能力（含父账号继承）",
+            "description": "当前有效能力（含所属组织继承）",
             "items": {
               "$ref": "#/components/schemas/AdminCapabilityDTO"
             },
@@ -3175,8 +3216,8 @@
               "null"
             ]
           },
-          "inheritedFromParent": {
-            "description": "true＝存在父账号继承来源",
+          "inheritedFromOrg": {
+            "description": "true＝存在组织继承来源",
             "type": "boolean"
           },
           "items": {
@@ -3188,20 +3229,12 @@
               "array",
               "null"
             ]
-          },
-          "parentAccountId": {
-            "description": "父账号 id（子账号才有）",
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
         "required": [
           "items",
           "effective",
-          "parentAccountId",
-          "inheritedFromParent"
+          "inheritedFromOrg"
         ],
         "type": "object"
       },
@@ -3312,11 +3345,11 @@
             "type": "string"
           },
           "inherited": {
-            "description": "true＝继承自父账号",
+            "description": "true＝继承自所属组织",
             "type": "boolean"
           },
-          "inheritedFromParent": {
-            "description": "是否继承自父账号（与 inherited 同值）",
+          "inheritedFromOrg": {
+            "description": "是否继承自所属组织（与 inherited 同值）",
             "type": "boolean"
           },
           "name": {
@@ -3328,11 +3361,13 @@
             "type": "string"
           },
           "source": {
-            "description": "授予来源原始值；admin＝管理员直通；group＝分组成员派生",
+            "description": "授予来源原始值",
             "enum": [
               "manual",
               "invite",
               "plan",
+              "template",
+              "app",
               "admin",
               "group"
             ],
@@ -3349,7 +3384,7 @@
         },
         "required": [
           "capability",
-          "inheritedFromParent",
+          "inheritedFromOrg",
           "slug",
           "name",
           "description",
@@ -3378,6 +3413,8 @@
               "manual",
               "invite",
               "plan",
+              "template",
+              "app",
               "admin",
               "group"
             ],
@@ -4871,63 +4908,6 @@
           "email",
           "active",
           "createdAt"
-        ],
-        "type": "object"
-      },
-      "CreateSubAccountInputBody": {
-        "additionalProperties": false,
-        "properties": {
-          "displayName": {
-            "description": "展示名（缺省＝用户名）",
-            "maxLength": 64,
-            "type": "string"
-          },
-          "parentAccountId": {
-            "description": "父账号 id（管理员可指定；主账号缺省＝自己）",
-            "maxLength": 64,
-            "type": "string"
-          },
-          "password": {
-            "description": "初始密码（缺省则生成一次性强密码）",
-            "type": "string"
-          },
-          "username": {
-            "description": "用户名（小写归一，3-30 位字母数字）",
-            "maxLength": 64,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "username"
-        ],
-        "type": "object"
-      },
-      "CreateSubAccountResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "account": {
-            "$ref": "#/components/schemas/AccountDTO",
-            "description": "新建子账号快照"
-          },
-          "generated": {
-            "description": "true＝密码由服务端生成",
-            "type": "boolean"
-          },
-          "initialPassword": {
-            "description": "一次性初始密码（明文只返回这一次）",
-            "type": "string"
-          },
-          "parentAccountId": {
-            "description": "子账号所属的父账号 id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "account",
-          "initialPassword",
-          "generated",
-          "parentAccountId"
         ],
         "type": "object"
       },
@@ -8261,6 +8241,14 @@
               "null"
             ]
           },
+          "realmScope": {
+            "enum": [
+              "internal",
+              "external",
+              "both"
+            ],
+            "type": "string"
+          },
           "redirectUris": {
             "items": {
               "type": "string"
@@ -8294,6 +8282,7 @@
           "clientId",
           "name",
           "kind",
+          "realmScope",
           "redirectUris",
           "postLogoutRedirectUris",
           "scopes",
@@ -8370,6 +8359,15 @@
               "array",
               "null"
             ]
+          },
+          "realmScope": {
+            "description": "realm 可见范围（缺省 internal）",
+            "enum": [
+              "internal",
+              "external",
+              "both"
+            ],
+            "type": "string"
           },
           "redirectUris": {
             "description": "精确匹配的 redirect_uri",
@@ -8449,6 +8447,14 @@
             },
             "maxItems": 10,
             "type": "array"
+          },
+          "realmScope": {
+            "enum": [
+              "internal",
+              "external",
+              "both"
+            ],
+            "type": "string"
           },
           "redirectUris": {
             "items": {
@@ -10158,173 +10164,6 @@
         },
         "required": [
           "summary",
-          "items"
-        ],
-        "type": "object"
-      },
-      "SubAccountDTO": {
-        "additionalProperties": false,
-        "properties": {
-          "banned": {
-            "description": "是否封禁（status 的布尔投影）",
-            "type": "boolean"
-          },
-          "createdAt": {
-            "description": "账号创建时间",
-            "format": "date-time",
-            "type": "string"
-          },
-          "createdVia": {
-            "description": "原始创建来源",
-            "enum": [
-              "open",
-              "invite",
-              "internal"
-            ],
-            "type": "string"
-          },
-          "createdViaLabel": {
-            "description": "创建来源人话",
-            "type": "string"
-          },
-          "displayName": {
-            "description": "展示名",
-            "type": "string"
-          },
-          "email": {
-            "description": "邮箱（Hive 账号无邮箱时为空串）",
-            "type": "string"
-          },
-          "id": {
-            "description": "账号 id（技术标识）",
-            "type": "string"
-          },
-          "initialPasswordExpiresAt": {
-            "description": "初始密码到期时间（无则为空）",
-            "format": "date-time",
-            "type": "string"
-          },
-          "kind": {
-            "description": "原始账号类型",
-            "enum": [
-              "personal",
-              "sub",
-              "user"
-            ],
-            "type": "string"
-          },
-          "kindLabel": {
-            "description": "账号类型人话",
-            "type": "string"
-          },
-          "mustChangePassword": {
-            "description": "是否需要先修改初始密码",
-            "type": "boolean"
-          },
-          "parentAccountId": {
-            "description": "子账号的父账号 id",
-            "type": "string"
-          },
-          "parentUsername": {
-            "description": "父账号用户名",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "role": {
-            "description": "原始角色标识",
-            "enum": [
-              "user",
-              "admin"
-            ],
-            "type": "string"
-          },
-          "roleLabel": {
-            "description": "角色人话",
-            "type": "string"
-          },
-          "status": {
-            "description": "原始状态标识",
-            "enum": [
-              "active",
-              "banned"
-            ],
-            "type": "string"
-          },
-          "statusLabel": {
-            "description": "状态人话",
-            "type": "string"
-          },
-          "technical": {
-            "$ref": "#/components/schemas/AccountTechnical",
-            "description": "原始值（技术详情）"
-          },
-          "username": {
-            "description": "登录用户名（小写归一）",
-            "type": "string"
-          }
-        },
-        "required": [
-          "parentUsername",
-          "id",
-          "username",
-          "displayName",
-          "role",
-          "roleLabel",
-          "kind",
-          "kindLabel",
-          "status",
-          "statusLabel",
-          "createdVia",
-          "createdViaLabel",
-          "mustChangePassword",
-          "createdAt",
-          "email",
-          "banned",
-          "technical"
-        ],
-        "type": "object"
-      },
-      "SubAccountsResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "description": "子账号分页结果",
-            "items": {
-              "$ref": "#/components/schemas/SubAccountDTO"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "limit": {
-            "description": "每个主账号的子账号配额",
-            "format": "int64",
-            "type": "integer"
-          },
-          "page": {
-            "description": "当前页码（从 1 开始）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "pageSize": {
-            "description": "每页条数（默认 20，上限 100）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "total": {
-            "description": "符合条件的总条数",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "total",
-          "page",
-          "pageSize",
-          "limit",
           "items"
         ],
         "type": "object"
@@ -13321,248 +13160,6 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/accounts/sub": {
-      "get": {
-        "description": "主账号只能看到自己的子账号（parentAccountId 缺省＝自己）；管理员可查看全部或按父账号过滤；子账号自身返回 403。",
-        "operationId": "sub-accounts-list",
-        "parameters": [
-          {
-            "description": "页码（默认 1）",
-            "explode": false,
-            "in": "query",
-            "name": "page",
-            "schema": {
-              "default": 1,
-              "description": "页码（默认 1）",
-              "format": "int64",
-              "maximum": 1000000,
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "description": "每页条数（默认 20，上限 100）",
-            "explode": false,
-            "in": "query",
-            "name": "pageSize",
-            "schema": {
-              "default": 20,
-              "description": "每页条数（默认 20，上限 100）",
-              "format": "int64",
-              "maximum": 1000,
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "description": "用户名/显示名模糊搜索",
-            "explode": false,
-            "in": "query",
-            "name": "search",
-            "schema": {
-              "description": "用户名/显示名模糊搜索",
-              "maxLength": 64,
-              "type": "string"
-            }
-          },
-          {
-            "description": "父账号过滤（管理员可指定；主账号缺省＝自己）",
-            "explode": false,
-            "in": "query",
-            "name": "parentAccountId",
-            "schema": {
-              "description": "父账号过滤（管理员可指定；主账号缺省＝自己）",
-              "maxLength": 64,
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SubAccountsResponse"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "列出子账号（分页/搜索）",
-        "tags": [
-          "accounts",
-          "sub"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": false,
-        "x-hive-name": "hive subaccounts list"
-      },
-      "post": {
-        "description": "父账号必须是 personal 主账号；配额在事务内用咨询锁串行化；未给密码时生成一次性强密码；强制首登改密；建号与审计同事务。",
-        "operationId": "sub-account-create",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateSubAccountInputBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CreateSubAccountResponse"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "开通子账号（一次性初始密码）",
-        "tags": [
-          "accounts",
-          "sub"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": true,
-        "x-hive-name": "hive subaccounts create"
-      }
-    },
     "/api/admin/accounts": {
       "get": {
         "description": "管理员账号列表：人话字段 + 封禁信息 + 直接能力徽章。能力按页批量加载，不产生 N+1 查询。",
@@ -13604,6 +13201,46 @@
             "schema": {
               "description": "用户名/显示名模糊搜索",
               "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "description": "realm 过滤：internal | external",
+            "explode": false,
+            "in": "query",
+            "name": "realm",
+            "schema": {
+              "description": "realm 过滤：internal | external",
+              "type": "string"
+            }
+          },
+          {
+            "description": "主体类型过滤：human | agent",
+            "explode": false,
+            "in": "query",
+            "name": "actorKind",
+            "schema": {
+              "description": "主体类型过滤：human | agent",
+              "type": "string"
+            }
+          },
+          {
+            "description": "角色过滤：user | admin",
+            "explode": false,
+            "in": "query",
+            "name": "role",
+            "schema": {
+              "description": "角色过滤：user | admin",
+              "type": "string"
+            }
+          },
+          {
+            "description": "状态过滤：active | banned",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "状态过滤：active | banned",
               "type": "string"
             }
           }

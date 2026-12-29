@@ -634,8 +634,8 @@ func TestRegistrationAndMeExposeEmailIdentity(t *testing.T) {
 	// Ordinary users (kind=user) have no email identity: registration must not
 	// write account_emails and the account snapshot carries no email.
 	account := bodyAccount(t, res.body)
-	if account["kind"] != "user" {
-		t.Errorf("registration account.kind = %v, want user", account["kind"])
+	if account["realm"] != "external" || account["actorKind"] != "human" {
+		t.Errorf("registration account.realm = %v, want external", account["realm"])
 	}
 	if got := account["email"]; got != "" {
 		t.Errorf("registration account.email = %v, want empty", got)

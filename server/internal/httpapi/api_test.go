@@ -171,8 +171,10 @@ func randomSuffix(t *testing.T) string {
 type accountSeed struct {
 	Username            string
 	Password            string
-	Kind                string
-	ParentID            string
+	Kind                string // legacy test alias: user→external human; personal/sub→internal human
+	ParentID            string // legacy, ignored (sub-account model removed)
+	Realm               string // internal | external (overrides Kind)
+	ActorKind           string // human | agent
 	Status              string
 	MustChangePassword  bool
 	CredentialExpiresAt *time.Time
@@ -187,8 +189,20 @@ func seedAccount(t *testing.T, pool *pgxpool.Pool, seed accountSeed) string {
 	if seed.Status == "" {
 		seed.Status = "active"
 	}
-	if seed.Kind == "" {
-		seed.Kind = "personal"
+	realm := seed.Realm
+	actorKind := seed.ActorKind
+	if realm == "" {
+		switch seed.Kind {
+		case "user":
+			realm = "external"
+		case "sub":
+			realm = "external"
+		default:
+			realm = "internal"
+		}
+	}
+	if actorKind == "" {
+		actorKind = "human"
 	}
 	hash, err := auth.HashPassword(seed.Password)
 	if err != nil {
@@ -200,11 +214,11 @@ func seedAccount(t *testing.T, pool *pgxpool.Pool, seed accountSeed) string {
 	}
 	var id string
 	err = pool.QueryRow(ctx, `
-		INSERT INTO accounts (username, display_name, kind, parent_id, role, status,
+		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status,
 		                      must_change_password, created_via)
-		VALUES ($1, $1, $2, NULLIF($3, '')::uuid, 'user', $4, $5, 'internal')
+		VALUES ($1, $1, $2, $3, 'user', $4, $5, 'internal')
 		RETURNING id::text`,
-		seed.Username, seed.Kind, seed.ParentID, seed.Status, seed.MustChangePassword,
+		seed.Username, realm, actorKind, seed.Status, seed.MustChangePassword,
 	).Scan(&id)
 	if err != nil {
 		t.Fatalf("insert seed account %s: %v", seed.Username, err)
@@ -243,8 +257,8 @@ func seedCapabilityDefinition(t *testing.T, pool *pgxpool.Pool, slug, name, grou
 		t.Fatalf("insert capability group %s: %v", group, err)
 	}
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO capability_definitions (slug, name, description, group_key)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO capability_definitions (slug, name, description, group_key, realm_scope)
+		VALUES ($1, $2, $3, $4, 'both')
 		ON CONFLICT (slug) DO NOTHING`, slug, name, name+" 说明", group); err != nil {
 		t.Fatalf("insert capability definition %s: %v", slug, err)
 	}
@@ -254,6 +268,7 @@ func seedCapabilityDefinition(t *testing.T, pool *pgxpool.Pool, slug, name, grou
 		// Grants reference the definition with ON DELETE RESTRICT and may be
 		// removed later (account cascade), so drop grants first.
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM capability_grants WHERE capability_slug = $1`, slug)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM org_capability_grants WHERE capability_slug = $1`, slug)
 		if _, err := pool.Exec(cleanupCtx, `DELETE FROM capability_definitions WHERE slug = $1`, slug); err != nil {
 			t.Logf("cleanup capability definition %s: %v", slug, err)
 		}

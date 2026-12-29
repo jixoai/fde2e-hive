@@ -187,7 +187,7 @@ func (a *api) emailCodeStart(ctx context.Context, rawEmail, purpose string) (*em
 	case err == nil:
 		// Ordinary users (kind=user) have no mailbox features: an email bound
 		// to one is treated exactly like an unknown address (no mail, 202).
-		if identity.AccountStatus == "active" && identity.Status == "active" && identity.AccountKind != "user" {
+		if identity.AccountStatus == "active" && identity.Status == "active" && identity.AccountRealm == "internal" {
 			id := identity.AccountID
 			accountID = &id
 		}
@@ -363,7 +363,7 @@ func (a *api) authEmailVerify(ctx context.Context, in *emailVerifyInput) (*email
 	// Re-check the account/email inside the transaction: a ban or unbind that
 	// raced the code request must not mint a session.
 	current, err := qtx.GetActiveAccountEmailByAddress(ctx, email)
-	if err != nil || current.AccountID != locked.AccountID || current.AccountStatus != "active" || current.Status != "active" || current.AccountKind == "user" {
+	if err != nil || current.AccountID != locked.AccountID || current.AccountStatus != "active" || current.Status != "active" || current.AccountRealm != "internal" {
 		if _, incErr := qtx.ConsumeEmailLoginCode(ctx, locked.ID); incErr != nil {
 			return nil, internalError(a.logger, "consume email code for inactive identity", incErr)
 		}
@@ -513,7 +513,7 @@ func (a *api) authPasswordEmailVerify(ctx context.Context, in *passwordEmailVeri
 	}
 
 	current, err := qtx.GetActiveAccountEmailByAddress(ctx, email)
-	if err != nil || current.AccountID != locked.AccountID || current.AccountStatus != "active" || current.Status != "active" || current.AccountKind == "user" {
+	if err != nil || current.AccountID != locked.AccountID || current.AccountStatus != "active" || current.Status != "active" || current.AccountRealm != "internal" {
 		if _, incErr := qtx.ConsumeEmailLoginCode(ctx, locked.ID); incErr != nil {
 			return nil, internalError(a.logger, "consume reset code for inactive identity", incErr)
 		}
@@ -621,7 +621,7 @@ func (a *api) activeEmailIdentity(ctx context.Context, q *sqlcgen.Queries, email
 	}
 	// Ordinary users (kind=user) have no mailbox features: email login and
 	// password reset are refused with the uniform 401 anti-enumeration answer.
-	if identity.Status != "active" || identity.AccountStatus != "active" || identity.AccountKind == "user" {
+	if identity.Status != "active" || identity.AccountStatus != "active" || identity.AccountRealm != "internal" {
 		return identity, a.emailAuthFailure(ctx, &identity.AccountID, email, purpose, "identity_inactive", meta)
 	}
 	return identity, nil

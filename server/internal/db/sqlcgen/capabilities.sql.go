@@ -19,22 +19,28 @@ WITH own AS (
   WHERE g.account_id = $1::text::uuid
     AND (g.expires_at IS NULL OR g.expires_at > now())
 ),
+org_grants AS (
+  SELECT og.capability_slug, og.source, og.expires_at
+  FROM org_capability_grants og
+  JOIN orgs o ON o.id = og.org_id AND o.status = 'active'
+  JOIN org_members om ON om.org_id = o.id
+    AND om.account_id = $1::text::uuid
+    AND om.status = 'active'
+  WHERE (og.expires_at IS NULL OR og.expires_at > now())
+),
 inherited AS (
-  SELECT g.capability_slug, g.source, g.expires_at
-  FROM capability_grants g
-  WHERE $2::text IS NOT NULL
-    AND g.account_id = $2::text::uuid
-    AND (g.expires_at IS NULL OR g.expires_at > now())
-    AND NOT EXISTS (
-      SELECT 1 FROM own o WHERE o.capability_slug = g.capability_slug
-    )
+  SELECT capability_slug, source, expires_at
+  FROM org_grants g
+  WHERE NOT EXISTS (
+    SELECT 1 FROM own o WHERE o.capability_slug = g.capability_slug
+  )
 ),
 merged AS (
   SELECT capability_slug, source, expires_at, false AS inherited FROM own
   UNION ALL
   SELECT capability_slug, source, expires_at, true AS inherited FROM inherited
 )
-SELECT
+SELECT DISTINCT ON (m.capability_slug)
   m.capability_slug AS slug,
   d.name,
   d.description,
@@ -44,13 +50,8 @@ SELECT
   m.inherited
 FROM merged m
 JOIN capability_definitions d ON d.slug = m.capability_slug
-ORDER BY d.group_key, m.capability_slug
+ORDER BY m.capability_slug, m.inherited ASC, d.group_key
 `
-
-type ListEffectiveCapabilitiesParams struct {
-	AccountID       string  `json:"account_id"`
-	ParentAccountID *string `json:"parent_account_id"`
-}
 
 type ListEffectiveCapabilitiesRow struct {
 	Slug        string             `json:"slug"`
@@ -64,12 +65,13 @@ type ListEffectiveCapabilitiesRow struct {
 
 // Effective capabilities for the `can(x)` contract.
 //
-// Personal accounts: their own unexpired grants.
-// Sub-accounts: their own unexpired grants UNION unexpired parent grants;
-// an unexpired own grant shadows the parent grant for the same slug, while an
-// expired own grant does NOT shadow (the parent grant keeps working).
-func (q *Queries) ListEffectiveCapabilities(ctx context.Context, arg ListEffectiveCapabilitiesParams) ([]ListEffectiveCapabilitiesRow, error) {
-	rows, err := q.db.Query(ctx, listEffectiveCapabilities, arg.AccountID, arg.ParentAccountID)
+// Effective set = own unexpired direct grants UNION unexpired grants of every
+// active organization the account belongs to (active member, active org).
+// An unexpired own grant shadows the organization grant for the same slug; an
+// expired own grant does NOT shadow (the organization grant keeps working).
+// Multiple organizations are unioned.
+func (q *Queries) ListEffectiveCapabilities(ctx context.Context, accountID string) ([]ListEffectiveCapabilitiesRow, error) {
+	rows, err := q.db.Query(ctx, listEffectiveCapabilities, accountID)
 	if err != nil {
 		return nil, err
 	}

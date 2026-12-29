@@ -38,10 +38,6 @@ const (
 
 // chatSessionAccount mirrors session.Account from a chat_sessions row.
 func chatSessionAccount(row sqlcgen.GetChatSessionByTokenHashRow) session.Account {
-	parent := ""
-	if value, ok := row.ParentAccountID.(string); ok {
-		parent = value
-	}
 	var expires *time.Time
 	if row.InitialPasswordExpiresAt.Valid {
 		t := row.InitialPasswordExpiresAt.Time
@@ -51,8 +47,8 @@ func chatSessionAccount(row sqlcgen.GetChatSessionByTokenHashRow) session.Accoun
 		ID:                       row.AccountID,
 		Username:                 row.Username,
 		DisplayName:              row.DisplayName,
-		Kind:                     row.Kind,
-		ParentAccountID:          parent,
+		Realm:                    row.Realm,
+		ActorKind:                row.ActorKind,
 		Role:                     row.Role,
 		Status:                   row.Status,
 		MustChangePassword:       row.MustChangePassword,

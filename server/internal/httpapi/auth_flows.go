@@ -776,8 +776,8 @@ func authFlowCreateAccountParams(username, displayName, passwordHash, createdVia
 	return sqlcgen.CreateAccountParams{
 		Username:                 username,
 		DisplayName:              displayName,
-		Kind:                     "user",
-		ParentAccountID:          nil,
+		Realm:                    "external",
+		ActorKind:                "human",
 		Role:                     "user",
 		MustChangePassword:       false,
 		InitialPasswordExpiresAt: pgtype.Timestamptz{}, // NULL: self-registered accounts have no initial-password TTL
@@ -792,8 +792,8 @@ func authFlowAccountFromCreateRow(row sqlcgen.CreateAccountRow) session.Account 
 		ID:                       row.ID,
 		Username:                 row.Username,
 		DisplayName:              row.DisplayName,
-		Kind:                     row.Kind,
-		ParentAccountID:          row.ParentAccountID,
+		Realm:                    row.Realm,
+		ActorKind:                row.ActorKind,
 		Role:                     row.Role,
 		Status:                   row.Status,
 		MustChangePassword:       row.MustChangePassword,

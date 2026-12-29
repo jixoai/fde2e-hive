@@ -136,7 +136,7 @@ func (q *Queries) GetAccountsByIDs(ctx context.Context, ids []string) ([]GetAcco
 
 const getChatSessionByTokenHash = `-- name: GetChatSessionByTokenHash :one
 SELECT s.id::text AS id, s.account_id::text AS account_id, s.token_hash, s.expires_at, s.created_at,
-  a.username, a.display_name, a.kind, COALESCE(a.parent_id::text, '') AS parent_account_id,
+  a.username, a.display_name, a.realm, a.actor_kind,
   a.role, a.status, a.must_change_password, a.initial_password_expires_at, a.created_via,
   a.created_at AS account_created_at
 FROM chat_sessions s
@@ -154,8 +154,8 @@ type GetChatSessionByTokenHashRow struct {
 	CreatedAt                pgtype.Timestamptz `json:"created_at"`
 	Username                 string             `json:"username"`
 	DisplayName              string             `json:"display_name"`
-	Kind                     string             `json:"kind"`
-	ParentAccountID          interface{}        `json:"parent_account_id"`
+	Realm                    string             `json:"realm"`
+	ActorKind                string             `json:"actor_kind"`
 	Role                     string             `json:"role"`
 	Status                   string             `json:"status"`
 	MustChangePassword       bool               `json:"must_change_password"`
@@ -175,8 +175,8 @@ func (q *Queries) GetChatSessionByTokenHash(ctx context.Context, tokenHash strin
 		&i.CreatedAt,
 		&i.Username,
 		&i.DisplayName,
-		&i.Kind,
-		&i.ParentAccountID,
+		&i.Realm,
+		&i.ActorKind,
 		&i.Role,
 		&i.Status,
 		&i.MustChangePassword,

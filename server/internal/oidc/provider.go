@@ -146,6 +146,7 @@ func NewProvider(cfg Config) (*Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("oidc: build provider: %w", err)
 	}
+	cfg.Storage.SetIssuer(cfg.Issuer)
 	logger := cfg.Logger
 	if logger == nil {
 		logger = nopLogger{}

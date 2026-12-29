@@ -34,7 +34,8 @@ func (q *Queries) CountInviteRegistrations(ctx context.Context, status *string) 
 
 const createInviteRegistration = `-- name: CreateInviteRegistration :one
 INSERT INTO invite_registrations (
-  code_hash, code_hint, created_by, status, max_uses, grant_slugs, expires_at, created_at
+  code_hash, code_hint, created_by, status, max_uses, grant_slugs, expires_at, created_at,
+  realm, template_id, org_id
 )
 VALUES (
   $1::text,
@@ -44,7 +45,10 @@ VALUES (
   $4::int,
   COALESCE($5::text[], '{}'::text[]),
   $6::timestamptz,
-  now()
+  now(),
+  $7::text,
+  $8::text::uuid,
+  $9::text::uuid
 )
 RETURNING
   id::text AS id,
@@ -56,7 +60,8 @@ RETURNING
   used_count,
   grant_slugs,
   expires_at,
-  created_at
+  created_at,
+  realm
 `
 
 type CreateInviteRegistrationParams struct {
@@ -66,6 +71,9 @@ type CreateInviteRegistrationParams struct {
 	MaxUses    int32              `json:"max_uses"`
 	GrantSlugs []string           `json:"grant_slugs"`
 	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	Realm      string             `json:"realm"`
+	TemplateID *string            `json:"template_id"`
+	OrgID      *string            `json:"org_id"`
 }
 
 type CreateInviteRegistrationRow struct {
@@ -79,6 +87,7 @@ type CreateInviteRegistrationRow struct {
 	GrantSlugs    []string           `json:"grant_slugs"`
 	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	Realm         string             `json:"realm"`
 }
 
 func (q *Queries) CreateInviteRegistration(ctx context.Context, arg CreateInviteRegistrationParams) (CreateInviteRegistrationRow, error) {
@@ -89,6 +98,9 @@ func (q *Queries) CreateInviteRegistration(ctx context.Context, arg CreateInvite
 		arg.MaxUses,
 		arg.GrantSlugs,
 		arg.ExpiresAt,
+		arg.Realm,
+		arg.TemplateID,
+		arg.OrgID,
 	)
 	var i CreateInviteRegistrationRow
 	err := row.Scan(
@@ -102,6 +114,7 @@ func (q *Queries) CreateInviteRegistration(ctx context.Context, arg CreateInvite
 		&i.GrantSlugs,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.Realm,
 	)
 	return i, err
 }
@@ -123,7 +136,10 @@ SELECT
   i.used_count,
   i.grant_slugs,
   i.expires_at,
-  i.created_at
+  i.created_at,
+  i.realm,
+  (COALESCE(i.template_id::text, ''))::text AS template_id,
+  (COALESCE(i.org_id::text, ''))::text AS org_id
 FROM invite_registrations i
 WHERE i.code_hash = $1::text
 FOR UPDATE
@@ -141,6 +157,9 @@ type GetInviteRegistrationByCodeHashForUpdateRow struct {
 	GrantSlugs    []string           `json:"grant_slugs"`
 	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	Realm         string             `json:"realm"`
+	TemplateID    string             `json:"template_id"`
+	OrgID         string             `json:"org_id"`
 }
 
 // Row lock for redemption. The caller validates derived status after acquiring
@@ -161,6 +180,9 @@ func (q *Queries) GetInviteRegistrationByCodeHashForUpdate(ctx context.Context, 
 		&i.GrantSlugs,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.Realm,
+		&i.TemplateID,
+		&i.OrgID,
 	)
 	return i, err
 }
@@ -182,7 +204,10 @@ SELECT
   i.used_count,
   i.grant_slugs,
   i.expires_at,
-  i.created_at
+  i.created_at,
+  i.realm,
+  (COALESCE(i.template_id::text, ''))::text AS template_id,
+  (COALESCE(i.org_id::text, ''))::text AS org_id
 FROM invite_registrations i
 LEFT JOIN accounts c ON c.id = i.created_by
 WHERE i.id = $1::text::uuid
@@ -200,6 +225,9 @@ type GetInviteRegistrationByIDRow struct {
 	GrantSlugs        []string           `json:"grant_slugs"`
 	ExpiresAt         pgtype.Timestamptz `json:"expires_at"`
 	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	Realm             string             `json:"realm"`
+	TemplateID        string             `json:"template_id"`
+	OrgID             string             `json:"org_id"`
 }
 
 func (q *Queries) GetInviteRegistrationByID(ctx context.Context, inviteRegistrationID string) (GetInviteRegistrationByIDRow, error) {
@@ -217,6 +245,9 @@ func (q *Queries) GetInviteRegistrationByID(ctx context.Context, inviteRegistrat
 		&i.GrantSlugs,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.Realm,
+		&i.TemplateID,
+		&i.OrgID,
 	)
 	return i, err
 }

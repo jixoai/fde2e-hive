@@ -145,11 +145,12 @@ func argonGateSessionContext(accountID, username, role string) context.Context {
 	snap := session.Snapshot{
 		AccountID: accountID,
 		Account: session.Account{
-			ID:       accountID,
-			Username: username,
-			Kind:     "personal",
-			Role:     role,
-			Status:   "active",
+			ID:        accountID,
+			Username:  username,
+			Realm:     "internal",
+			ActorKind: "human",
+			Role:      role,
+			Status:    "active",
 		},
 	}
 	ctx := withSession(context.Background(), snap)
@@ -249,8 +250,8 @@ func seedArgonGateInvite(t *testing.T, pool *pgxpool.Pool, code string) string {
 	}
 	var id string
 	if err := pool.QueryRow(context.Background(), `
-		INSERT INTO invite_registrations (code_hash, code_hint, max_uses)
-		VALUES ($1, $2, 1)
+		INSERT INTO invite_registrations (code_hash, code_hint, max_uses, realm)
+		VALUES ($1, $2, 1, 'external')
 		RETURNING id::text`, authFlowInviteCodeHash(code), hint).Scan(&id); err != nil {
 		t.Fatalf("seed invite: %v", err)
 	}
@@ -523,30 +524,30 @@ func TestArgonGateAdminResetBusy(t *testing.T) {
 	assertSlotStillHeldOnlyByTest(t, g)
 }
 
-// TestArgonGateSubAccountCreateBusy covers sub-account creation.
-func TestArgonGateSubAccountCreateBusy(t *testing.T) {
+// TestArgonGateAdminCreateAccountBusy covers admin account creation.
+func TestArgonGateAdminCreateAccountBusy(t *testing.T) {
 	pool := requireGateTestDatabase(t)
 	g := newArgonGateTestAPI(t, pool)
 	g.holdSlot(t)
 
-	username := "agpar" + gateTestSuffix(t)
-	accountID, _ := seedGateTestAccount(t, pool, username, "argon gate parent 123")
+	adminName := "agpar" + gateTestSuffix(t)
+	adminID, _ := gateTestAccountWithRole(t, pool, adminName, "argon gate admin 123", "admin")
 
-	subName := "agsub" + gateTestSuffix(t)
-	in := &createSubAccountInput{}
-	in.Body.Username = subName
-	password := "argon gate sub 123"
+	newName := "agnew" + gateTestSuffix(t)
+	in := &adminCreateAccountInput{}
+	in.Body.Username = newName
+	password := "argon gate new 123"
 	in.Body.Password = &password
 
-	ctx, cancel := argonGateShortContext(argonGateSessionContext(accountID, username, "user"))
+	ctx, cancel := argonGateShortContext(argonGateSessionContext(adminID, adminName, "admin"))
 	defer cancel()
-	_, err := g.createSubAccount(ctx, in)
+	_, err := g.adminCreateAccount(ctx, in)
 	assertArgonGateBusy(t, err)
 	if calls := g.hashCalls.Load(); calls != 0 {
 		t.Fatalf("argon2 hashes = %d while the slot was held, want 0", calls)
 	}
-	if n := argonGateAccountCount(t, pool, subName); n != 0 {
-		t.Fatalf("sub-account create inserted %d accounts while busy, want 0", n)
+	if n := argonGateAccountCount(t, pool, newName); n != 0 {
+		t.Fatalf("admin account create inserted %d accounts while busy, want 0", n)
 	}
 	assertSlotStillHeldOnlyByTest(t, g)
 }

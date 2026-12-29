@@ -19,15 +19,15 @@ func TestLoginTypeMatchesAccountKind(t *testing.T) {
 	userName := "ltu" + suffix
 	userID := seedAccount(t, pool, accountSeed{Username: userName, Password: "login type password 123", Kind: "user"})
 	entName := "lte" + suffix
-	entID := seedAccount(t, pool, accountSeed{Username: entName, Password: "login type password 123", Kind: "personal"})
+	_ = seedAccount(t, pool, accountSeed{Username: entName, Password: "login type password 123", Realm: "internal"})
 	subName := "lts" + suffix
-	subID := seedAccount(t, pool, accountSeed{Username: subName, Password: "login type password 123", Kind: "sub", ParentID: entID})
+	subID := seedAccount(t, pool, accountSeed{Username: subName, Password: "login type password 123", Realm: "internal"})
 
 	// Matching mode succeeds.
 	if res := env.loginAs(t, userName, "login type password 123", "user"); res.status != http.StatusOK {
 		t.Fatalf("user mode login status = %d (body %s)", res.status, res.body)
-	} else if got := bodyAccount(t, res.body)["kind"]; got != "user" {
-		t.Errorf("user mode account.kind = %v, want user", got)
+	} else if got := bodyAccount(t, res.body)["realm"]; got != "external" {
+		t.Errorf("user mode account.realm = %v, want external", got)
 	}
 	for _, name := range []string{entName, subName} {
 		if res := env.loginAs(t, name, "login type password 123", "enterprise"); res.status != http.StatusOK {
@@ -43,9 +43,9 @@ func TestLoginTypeMatchesAccountKind(t *testing.T) {
 		ident     string
 		loginType string
 	}{
-		{"user kind in enterprise mode", userName, "enterprise"},
-		{"enterprise kind in user mode", entName, "user"},
-		{"sub kind in user mode", subName, "user"},
+		{"external realm in enterprise mode", userName, "enterprise"},
+		{"internal realm in user mode", entName, "user"},
+		{"internal member in user mode", subName, "user"},
 	}
 	for _, tc := range cases {
 		res := env.loginAs(t, tc.ident, "login type password 123", tc.loginType)
@@ -141,9 +141,8 @@ func TestOrdinaryUserHasNoEmailFeatures(t *testing.T) {
 
 	userName := "noemail" + suffix
 	accountID := seedAccount(t, pool, accountSeed{Username: userName, Password: "ordinary user password 123", Kind: "user"})
-	// Even a legacy/erroneous account_emails row must not enable email login.
+	// External accounts cannot hold an active account_emails row at all.
 	email := userName + "@fde2e.com"
-	seedAccountEmail(t, pool, accountID, email, "mailbox", true)
 
 	// Email-code start stays 202 but sends no mail for an ordinary user.
 	start := env.do(t, http.MethodPost, "/api/auth/email/start",
@@ -207,8 +206,8 @@ func TestOrdinaryUserHasNoEmailFeatures(t *testing.T) {
 	if add.status != http.StatusBadRequest {
 		t.Fatalf("admin add email to kind=user status = %d, want 400 (body %s)", add.status, add.body)
 	}
-	if msg, _ := decode(t, add.body)["message"].(string); !strings.Contains(msg, "普通用户") {
-		t.Errorf("admin add email kind=user message = %q, want readable 普通用户 copy", msg)
+	if msg, _ := decode(t, add.body)["message"].(string); !strings.Contains(msg, "外部客户") {
+		t.Errorf("admin add email kind=user message = %q, want readable 外部客户 copy", msg)
 	}
 	// Admin PATCH of an email identity also refuses kind=user (the legacy row
 	// seeded above is not editable through the console).
@@ -221,8 +220,8 @@ func TestOrdinaryUserHasNoEmailFeatures(t *testing.T) {
 	if list.status != http.StatusOK {
 		t.Fatalf("admin accounts list status = %d", list.status)
 	}
-	if items, _ := decode(t, list.body)["items"].([]any); len(items) != 0 {
-		t.Errorf("admin accounts list exposed kind=user: %v", items)
+	if items, _ := decode(t, list.body)["items"].([]any); len(items) != 1 {
+		t.Errorf("admin accounts list = %v, want the external account visible", items)
 	}
 	// /api/apps/magpie/accounts still includes ordinary users (key binding targets).
 	magpieURL := fmt.Sprintf("/api/apps/magpie/accounts?search=%s", userName)

@@ -155,7 +155,7 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 	// Login mode must match the account class. A mismatch shares the uniform
 	// credential-failure answer (and the password was still verified above, so
 	// kind membership is not observable by timing or status).
-	if !loginTypeAllowsAccountKind(loginType, row.Kind) {
+	if !loginTypeAllowsAccountRealm(loginType, row.Realm) {
 		if auditErr := a.auditLoginFailure(ctx, &row.ID, ident.normalized, ident.via, "invalid_credentials", meta, loginMeta); auditErr != nil {
 			return nil, auditErr
 		}
@@ -227,15 +227,15 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 	}, nil
 }
 
-// loginTypeAllowsAccountKind maps the login mode onto the account class:
-// enterprise covers personal/sub accounts (the console's account-management
-// surface); user is the ordinary account kind with no mailbox features.
-func loginTypeAllowsAccountKind(loginType, kind string) bool {
+// loginTypeAllowsAccountRealm maps the login mode onto the account realm
+// (temporary bridge until slice 2 removes loginType): enterprise covers
+// internal staff; user covers external customers.
+func loginTypeAllowsAccountRealm(loginType, realm string) bool {
 	switch loginType {
 	case "user":
-		return kind == "user"
+		return realm == "external"
 	case "enterprise":
-		return kind == "personal" || kind == "sub"
+		return realm == "internal"
 	default:
 		return false
 	}
@@ -404,10 +404,7 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		}
 		capabilities = adminCapabilityDTOs(definitions)
 	} else {
-		rows, rowsErr := a.queries.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
-			AccountID:       snap.AccountID,
-			ParentAccountID: nullableString(snap.Account.ParentAccountID),
-		})
+		rows, rowsErr := a.queries.ListEffectiveCapabilities(ctx, snap.AccountID)
 		if rowsErr != nil {
 			return nil, internalError(a.logger, "list effective capabilities", rowsErr)
 		}
@@ -416,11 +413,11 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		capabilities = a.appendSMSGroupCapabilities(ctx, snap.AccountID, capabilities)
 	}
 
-	// Ordinary users (kind=user) have no mailbox features: never expose an
-	// email identity for them, even if a legacy row exists.
+	// External customers have no email identity: never expose one for them,
+	// even if a legacy row exists.
 	emails := make([]EmailIdentityDTO, 0)
 	var primaryEmail *string
-	if snap.Account.Kind != "user" {
+	if snap.Account.Realm == "internal" {
 		var err error
 		emails, primaryEmail, err = a.accountEmailIdentities(ctx, snap.AccountID)
 		if err != nil {

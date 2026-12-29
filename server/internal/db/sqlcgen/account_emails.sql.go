@@ -186,8 +186,8 @@ SELECT
   a.id::text AS id,
   a.username,
   a.display_name,
-  a.kind,
-  (COALESCE(a.parent_id::text, ''))::text AS parent_account_id,
+  a.realm,
+  a.actor_kind,
   a.role,
   a.status,
   a.must_change_password,
@@ -201,10 +201,8 @@ FROM accounts a
 JOIN credentials c ON c.account_id = a.id AND c.provider = 'password'
 WHERE ($1::text <> '' AND a.username = $1::text)
    OR (
-     -- Ordinary users (kind='user') have no mailbox features: an email
-     -- identifier must never resolve to them, even if a legacy active
-     -- account_emails row exists.
-     a.kind <> 'user'
+     -- 只有 internal 账号持有工作邮箱身份；external 账号不得以邮箱解析登录。
+     a.realm = 'internal'
      AND $2::text <> ''
      AND EXISTS (
        SELECT 1 FROM account_emails e
@@ -224,8 +222,8 @@ type GetAccountByIdentifierRow struct {
 	ID                       string             `json:"id"`
 	Username                 string             `json:"username"`
 	DisplayName              string             `json:"display_name"`
-	Kind                     string             `json:"kind"`
-	ParentAccountID          string             `json:"parent_account_id"`
+	Realm                    string             `json:"realm"`
+	ActorKind                string             `json:"actor_kind"`
 	Role                     string             `json:"role"`
 	Status                   string             `json:"status"`
 	MustChangePassword       bool               `json:"must_change_password"`
@@ -248,8 +246,8 @@ func (q *Queries) GetAccountByIdentifier(ctx context.Context, arg GetAccountById
 		&i.ID,
 		&i.Username,
 		&i.DisplayName,
-		&i.Kind,
-		&i.ParentAccountID,
+		&i.Realm,
+		&i.ActorKind,
 		&i.Role,
 		&i.Status,
 		&i.MustChangePassword,
@@ -273,7 +271,7 @@ SELECT
   e.verified_at,
   e.status,
   a.username,
-  a.kind AS account_kind,
+  a.realm AS account_realm,
   a.status AS account_status
 FROM account_emails e
 JOIN accounts a ON a.id = e.account_id
@@ -289,7 +287,7 @@ type GetAccountEmailByIDRow struct {
 	VerifiedAt    pgtype.Timestamptz `json:"verified_at"`
 	Status        string             `json:"status"`
 	Username      string             `json:"username"`
-	AccountKind   string             `json:"account_kind"`
+	AccountRealm  string             `json:"account_realm"`
 	AccountStatus string             `json:"account_status"`
 }
 
@@ -305,7 +303,7 @@ func (q *Queries) GetAccountEmailByID(ctx context.Context, id string) (GetAccoun
 		&i.VerifiedAt,
 		&i.Status,
 		&i.Username,
-		&i.AccountKind,
+		&i.AccountRealm,
 		&i.AccountStatus,
 	)
 	return i, err
@@ -321,7 +319,7 @@ SELECT
   e.verified_at,
   e.status,
   a.username,
-  a.kind AS account_kind,
+  a.realm AS account_realm,
   a.status AS account_status
 FROM account_emails e
 JOIN accounts a ON a.id = e.account_id
@@ -338,7 +336,7 @@ type GetActiveAccountEmailByAddressRow struct {
 	VerifiedAt    pgtype.Timestamptz `json:"verified_at"`
 	Status        string             `json:"status"`
 	Username      string             `json:"username"`
-	AccountKind   string             `json:"account_kind"`
+	AccountRealm  string             `json:"account_realm"`
 	AccountStatus string             `json:"account_status"`
 }
 
@@ -355,7 +353,7 @@ func (q *Queries) GetActiveAccountEmailByAddress(ctx context.Context, address st
 		&i.VerifiedAt,
 		&i.Status,
 		&i.Username,
-		&i.AccountKind,
+		&i.AccountRealm,
 		&i.AccountStatus,
 	)
 	return i, err

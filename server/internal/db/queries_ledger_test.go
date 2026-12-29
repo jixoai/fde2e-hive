@@ -124,7 +124,7 @@ func TestAPITokenQueries(t *testing.T) {
 	if validated.ID != first.ID || validated.TokenStatus != "active" || validated.AccountStatus != "active" {
 		t.Errorf("validated token = %+v", validated)
 	}
-	if validated.Username == "" || validated.Role != "user" || validated.Kind != "personal" {
+	if validated.Username == "" || validated.Role != "user" || validated.Realm != "internal" || validated.ActorKind != "human" {
 		t.Errorf("validated account snapshot = %+v", validated)
 	}
 	if validated.RevokedAt.Valid {
@@ -193,6 +193,7 @@ func TestInvitesQueries(t *testing.T) {
 	past := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 
 	activeInvite, err := q.CreateInviteRegistration(ctx, sqlcgen.CreateInviteRegistrationParams{
+		Realm:      "external",
 		CodeHash:   sha256HexOf("invite-active-" + suffix),
 		CodeHint:   "****" + suffix[:4],
 		CreatedBy:  &creatorID,
@@ -205,6 +206,7 @@ func TestInvitesQueries(t *testing.T) {
 	}
 	cleanupQueryInvite(t, pool, activeInvite.ID)
 	expiredInvite, err := q.CreateInviteRegistration(ctx, sqlcgen.CreateInviteRegistrationParams{
+		Realm:     "external",
 		CodeHash:  sha256HexOf("invite-expired-" + suffix),
 		CodeHint:  "****e" + suffix[:3],
 		CreatedBy: &creatorID,
@@ -216,6 +218,7 @@ func TestInvitesQueries(t *testing.T) {
 	}
 	cleanupQueryInvite(t, pool, expiredInvite.ID)
 	exhaustedInvite, err := q.CreateInviteRegistration(ctx, sqlcgen.CreateInviteRegistrationParams{
+		Realm:     "external",
 		CodeHash:  sha256HexOf("invite-exhausted-" + suffix),
 		CodeHint:  "****x" + suffix[:3],
 		CreatedBy: &creatorID,
@@ -230,6 +233,7 @@ func TestInvitesQueries(t *testing.T) {
 		t.Fatalf("mark exhausted: %v", err)
 	}
 	revokedInvite, err := q.CreateInviteRegistration(ctx, sqlcgen.CreateInviteRegistrationParams{
+		Realm:     "external",
 		CodeHash:  sha256HexOf("invite-revoked-" + suffix),
 		CodeHint:  "****r" + suffix[:3],
 		CreatedBy: &creatorID,
@@ -292,6 +296,7 @@ func TestInvitesQueries(t *testing.T) {
 
 	// FOR UPDATE redemption: exactly one of two concurrent redeemers wins.
 	raceInvite, err := q.CreateInviteRegistration(ctx, sqlcgen.CreateInviteRegistrationParams{
+		Realm:      "external",
 		CodeHash:   sha256HexOf("invite-race-" + suffix),
 		CodeHint:   "****c" + suffix[:3],
 		CreatedBy:  &creatorID,

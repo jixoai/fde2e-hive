@@ -244,6 +244,7 @@ type oidcClientDTO struct {
 	ClientID               string    `json:"clientId"`
 	Name                   string    `json:"name"`
 	Kind                   string    `json:"kind" enum:"public,confidential"`
+	RealmScope             string    `json:"realmScope" enum:"internal,external,both"`
 	RedirectURIs           []string  `json:"redirectUris"`
 	PostLogoutRedirectURIs []string  `json:"postLogoutRedirectUris"`
 	BackchannelLogoutURI   string    `json:"backchannelLogoutUri,omitempty" doc:"OIDC Back-Channel Logout 通知地址（仅 HTTPS；空表示不通知）"`
@@ -262,6 +263,7 @@ func clientDTO(c oidc.Client) oidcClientDTO {
 		ClientID:               c.ClientID,
 		Name:                   c.Name,
 		Kind:                   c.Kind,
+		RealmScope:             c.RealmScope,
 		RedirectURIs:           append([]string(nil), c.RegisteredRedirects...),
 		PostLogoutRedirectURIs: append([]string(nil), c.PostLogoutRedirects...),
 		BackchannelLogoutURI:   c.BackchannelLogoutURI,
@@ -297,6 +299,7 @@ type oidcClientsCreateInput struct {
 		ClientID               string   `json:"clientId" minLength:"2" maxLength:"64" doc:"client_id（小写字母数字 . _ -）"`
 		Name                   string   `json:"name" minLength:"1" maxLength:"64" doc:"展示名"`
 		Kind                   string   `json:"kind" enum:"public,confidential" doc:"public 用 PKCE；confidential 需要 client secret"`
+		RealmScope             string   `json:"realmScope,omitempty" enum:"internal,external,both" doc:"realm 可见范围（缺省 internal）"`
 		RedirectURIs           []string `json:"redirectUris" minItems:"1" maxItems:"10" doc:"精确匹配的 redirect_uri"`
 		PostLogoutRedirectURIs []string `json:"postLogoutRedirectUris,omitempty" maxItems:"10" doc:"RP-initiated logout 允许的回跳地址"`
 		BackchannelLogoutURI   string   `json:"backchannelLogoutUri,omitempty" doc:"Back-Channel Logout 通知地址（仅 HTTPS）"`
@@ -330,6 +333,7 @@ type oidcClientsUpdateInput struct {
 		RedirectURIs           *[]string `json:"redirectUris,omitempty" maxItems:"10"`
 		PostLogoutRedirectURIs *[]string `json:"postLogoutRedirectUris,omitempty" maxItems:"10"`
 		BackchannelLogoutURI   *string   `json:"backchannelLogoutUri,omitempty" doc:"传空字符串表示清除"`
+		RealmScope             *string   `json:"realmScope,omitempty" enum:"internal,external,both"`
 		Scopes                 *[]string `json:"scopes,omitempty"`
 		RequirePKCE            *bool     `json:"requirePkce,omitempty"`
 		Disabled               *bool     `json:"disabled,omitempty"`
@@ -511,6 +515,7 @@ func (a *api) oidcClientCreate(ctx context.Context, in *oidcClientsCreateInput) 
 		ClientID:             in.Body.ClientID,
 		Name:                 in.Body.Name,
 		Kind:                 in.Body.Kind,
+		RealmScope:           in.Body.RealmScope,
 		RedirectURIs:         in.Body.RedirectURIs,
 		PostLogoutRedirects:  in.Body.PostLogoutRedirectURIs,
 		BackchannelLogoutURI: in.Body.BackchannelLogoutURI,
@@ -548,6 +553,7 @@ func (a *api) oidcClientCreate(ctx context.Context, in *oidcClientsCreateInput) 
 			ClientID:               input.ClientID,
 			Name:                   input.Name,
 			Kind:                   input.Kind,
+			RealmScope:             input.RealmScope,
 			RedirectUris:           input.RedirectURIs,
 			PostLogoutRedirectUris: input.PostLogoutRedirects,
 			BackchannelLogoutUri:   optionalString(input.BackchannelLogoutURI),
@@ -574,6 +580,7 @@ func (a *api) oidcClientCreate(ctx context.Context, in *oidcClientsCreateInput) 
 				"clientId":     input.ClientID,
 				"name":         input.Name,
 				"kind":         input.Kind,
+				"realmScope":   input.RealmScope,
 				"scopes":       input.Scopes,
 				"requirePkce":  input.RequirePKCE,
 				"redirectUris": input.RedirectURIs,
@@ -590,6 +597,7 @@ func (a *api) oidcClientCreate(ctx context.Context, in *oidcClientsCreateInput) 
 		ClientID:               input.ClientID,
 		Name:                   input.Name,
 		Kind:                   input.Kind,
+		RealmScope:             input.RealmScope,
 		RedirectURIs:           input.RedirectURIs,
 		PostLogoutRedirectURIs: input.PostLogoutRedirects,
 		BackchannelLogoutURI:   input.BackchannelLogoutURI,
@@ -640,6 +648,7 @@ func (a *api) oidcClientUpdate(ctx context.Context, in *oidcClientsUpdateInput) 
 		ClientID:             current.ClientID,
 		Name:                 current.Name,
 		Kind:                 current.Kind,
+		RealmScope:           current.RealmScope,
 		RedirectURIs:         current.RegisteredRedirects,
 		PostLogoutRedirects:  current.PostLogoutRedirects,
 		BackchannelLogoutURI: current.BackchannelLogoutURI,
@@ -657,6 +666,9 @@ func (a *api) oidcClientUpdate(ctx context.Context, in *oidcClientsUpdateInput) 
 	}
 	if in.Body.BackchannelLogoutURI != nil {
 		input.BackchannelLogoutURI = *in.Body.BackchannelLogoutURI
+	}
+	if in.Body.RealmScope != nil {
+		input.RealmScope = *in.Body.RealmScope
 	}
 	if in.Body.Scopes != nil {
 		input.Scopes = *in.Body.Scopes
@@ -682,6 +694,7 @@ func (a *api) oidcClientUpdate(ctx context.Context, in *oidcClientsUpdateInput) 
 			Scopes:                 normalized.Scopes,
 			RequirePkce:            normalized.RequirePKCE,
 			Disabled:               disabled,
+			RealmScope:             normalized.RealmScope,
 			ClientID:               current.ClientID,
 		})
 		if updErr != nil {
@@ -702,6 +715,7 @@ func (a *api) oidcClientUpdate(ctx context.Context, in *oidcClientsUpdateInput) 
 			UserAgent:  meta.UserAgent,
 			Meta: map[string]any{
 				"clientId":     current.ClientID,
+				"realmScope":   normalized.RealmScope,
 				"scopes":       normalized.Scopes,
 				"requirePkce":  normalized.RequirePKCE,
 				"disabled":     disabled,

@@ -33,8 +33,9 @@ SELECT
   s.created_at,
   a.username,
   a.display_name,
-  a.kind,
-  (COALESCE(a.parent_id::text, ''))::text AS parent_account_id,
+  a.realm,
+  a.actor_kind,
+  s.audience,
   a.role,
   a.status,
   a.must_change_password,
@@ -55,8 +56,9 @@ type GetSessionByTokenHashRow struct {
 	CreatedAt                pgtype.Timestamptz `json:"created_at"`
 	Username                 string             `json:"username"`
 	DisplayName              string             `json:"display_name"`
-	Kind                     string             `json:"kind"`
-	ParentAccountID          string             `json:"parent_account_id"`
+	Realm                    string             `json:"realm"`
+	ActorKind                string             `json:"actor_kind"`
+	Audience                 string             `json:"audience"`
 	Role                     string             `json:"role"`
 	Status                   string             `json:"status"`
 	MustChangePassword       bool               `json:"must_change_password"`
@@ -76,8 +78,9 @@ func (q *Queries) GetSessionByTokenHash(ctx context.Context, tokenHash string) (
 		&i.CreatedAt,
 		&i.Username,
 		&i.DisplayName,
-		&i.Kind,
-		&i.ParentAccountID,
+		&i.Realm,
+		&i.ActorKind,
+		&i.Audience,
 		&i.Role,
 		&i.Status,
 		&i.MustChangePassword,
@@ -90,13 +93,14 @@ func (q *Queries) GetSessionByTokenHash(ctx context.Context, tokenHash string) (
 
 const insertSession = `-- name: InsertSession :one
 
-INSERT INTO sessions (token_hash, account_id, ip, user_agent, expires_at)
+INSERT INTO sessions (token_hash, account_id, ip, user_agent, expires_at, audience)
 VALUES (
   $1::text,
   $2::text::uuid,
   $3::text::inet,
   $4::text,
-  $5::timestamptz
+  $5::timestamptz,
+  $6::text
 )
 RETURNING id::text AS id, expires_at
 `
@@ -107,6 +111,7 @@ type InsertSessionParams struct {
 	Ip        *string            `json:"ip"`
 	UserAgent *string            `json:"user_agent"`
 	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	Audience  string             `json:"audience"`
 }
 
 type InsertSessionRow struct {
@@ -122,6 +127,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (I
 		arg.Ip,
 		arg.UserAgent,
 		arg.ExpiresAt,
+		arg.Audience,
 	)
 	var i InsertSessionRow
 	err := row.Scan(&i.ID, &i.ExpiresAt)

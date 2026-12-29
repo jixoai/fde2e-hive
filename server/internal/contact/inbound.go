@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jixoai/fde2e-hive/server/internal/contact/export"
@@ -101,7 +102,7 @@ func (s InboundStats) Any() bool {
 }
 
 // ensureMailbox returns the contact@ control-plane row, provisioning it
-// idempotently as an agent mailbox on first use.
+// idempotently under the contact-hub AI employee account on first use.
 func (s *Service) ensureMailbox(ctx context.Context) (*mail.Mailbox, error) {
 	if !s.Enabled() {
 		return nil, ErrDisabled
@@ -111,9 +112,7 @@ func (s *Service) ensureMailbox(ctx context.Context) (*mail.Mailbox, error) {
 	if err == nil {
 		if !mailboxOwnedByHub(mb) {
 			// Fail closed: never adopt an employee/self-registered account
-			// mailbox that happens to use the configured address. Adopting it
-			// would put every lead's notification and Bcc subscriber list in
-			// that account's Sent folder.
+			// mailbox that happens to use the configured address.
 			return nil, fmt.Errorf("contact: mailbox %s is not owned by %s (owner=%s/%v)", address, mailboxOwnerRef, mb.OwnerType, mb.OwnerRef)
 		}
 		return mb, nil
@@ -121,13 +120,16 @@ func (s *Service) ensureMailbox(ctx context.Context) (*mail.Mailbox, error) {
 	if !errors.Is(err, mail.ErrNotFound) {
 		return nil, fmt.Errorf("contact: load mailbox %s: %w", address, err)
 	}
-	ownerRef := mailboxOwnerRef
+	ownerAccountID, acctErr := s.ensureAgentAccount(ctx)
+	if acctErr != nil {
+		return nil, acctErr
+	}
 	created, createErr := s.mailSvc.CreateMailbox(ctx, mail.CreateMailboxParams{
-		OwnerType:   "agent",
-		OwnerRef:    &ownerRef,
-		LocalPart:   s.local,
-		DisplayName: mailboxName,
-		Actor:       mail.Actor{Name: workerActorName},
+		OwnerType:      "account",
+		OwnerAccountID: &ownerAccountID,
+		LocalPart:      s.local,
+		DisplayName:    mailboxName,
+		Actor:          mail.Actor{Name: workerActorName},
 	})
 	if createErr != nil {
 		// A concurrent starter may have won the race; re-read before failing.
@@ -143,12 +145,67 @@ func (s *Service) ensureMailbox(ctx context.Context) (*mail.Mailbox, error) {
 	return created, nil
 }
 
-// mailboxOwnedByHub is the single ownership predicate for the contact mailbox.
+// contactAgentUsername is the normalized username of the contact-hub AI
+// employee account (matches migration 0044 owner_ref normalization).
+func contactAgentUsername() string {
+	raw := strings.ToLower(mailboxOwnerRef)
+	clean := make([]byte, 0, len(raw))
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			clean = append(clean, c)
+		}
+	}
+	if len(clean) > 30 {
+		clean = clean[:30]
+	}
+	if len(clean) < 3 {
+		clean = append(clean, []byte("agent")...)
+	}
+	return string(clean)
+}
+
+// ensureAgentAccount finds or creates the contact-hub AI employee account
+// (realm=internal, actor_kind=agent) that owns the contact mailbox.
+func (s *Service) ensureAgentAccount(ctx context.Context) (string, error) {
+	username := contactAgentUsername()
+	var id string
+	err := s.pool.QueryRow(ctx, `
+		SELECT id::text FROM accounts
+		WHERE username = $1 AND realm = 'internal' AND actor_kind = 'agent'`, username).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("contact: load agent account: %w", err)
+	}
+	err = s.pool.QueryRow(ctx, `
+		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status,
+		                      must_change_password, initial_password_expires_at, created_via)
+		VALUES ($1, 'FDE2E Contact', 'internal', 'agent', 'user', 'active',
+		        true, now(), 'internal')
+		ON CONFLICT (username) DO NOTHING
+		RETURNING id::text`, username).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := s.pool.QueryRow(ctx, `SELECT id::text FROM accounts WHERE username = $1`, username).Scan(&id); err != nil {
+			return "", fmt.Errorf("contact: reload agent account: %w", err)
+		}
+		return id, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("contact: create agent account: %w", err)
+	}
+	return id, nil
+}
+
+// mailboxOwnedByHub is the single ownership predicate for the contact mailbox:
+// an account-type mailbox owned by an internal AI employee whose username is
+// the normalized contact-hub agent username.
 func mailboxOwnedByHub(mb *mail.Mailbox) bool {
-	if mb == nil || mb.OwnerType != "agent" || mb.OwnerRef == nil {
+	if mb == nil || mb.OwnerType != "account" || mb.OwnerActorKind != "agent" || mb.OwnerUsername == nil {
 		return false
 	}
-	return *mb.OwnerRef == mailboxOwnerRef
+	return *mb.OwnerUsername == contactAgentUsername()
 }
 
 // processInbound runs one inbox pass for the already-ensured mailbox.

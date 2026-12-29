@@ -36,6 +36,7 @@ type Mailbox struct {
 	OwnerAccountID    *string    `json:"ownerAccountId"`
 	OwnerRef          *string    `json:"ownerRef"`
 	OwnerUsername     *string    `json:"ownerUsername"`
+	OwnerActorKind    string     `json:"-"`
 	OwnerDisplayName  *string    `json:"ownerDisplayName"`
 	DisplayName       string     `json:"displayName"`
 	Status            string     `json:"status"`
@@ -75,6 +76,7 @@ type Job struct {
 type ListFilter struct {
 	Status    string
 	OwnerType string
+	Realm     string
 	Q         string
 	Page      int
 	PageSize  int
@@ -82,23 +84,27 @@ type ListFilter struct {
 
 const mailboxSelect = `
 SELECT m.id::text, m.address, m.local_part, m.domain, m.owner_type,
-       m.owner_account_id::text, m.owner_ref, m.display_name, m.status,
+       m.owner_account_id::text, m.display_name, m.status,
        m.suspended_by_ban, m.quota_bytes, m.used_bytes, m.provider_account_id,
        m.password_set_at, m.password_follows_hive, m.created_at, m.updated_at,
-       a.username, a.display_name
+       a.username, a.display_name, a.actor_kind
 FROM mailboxes m
 LEFT JOIN accounts a ON a.id = m.owner_account_id`
 
 func scanMailbox(row pgx.Row) (*Mailbox, error) {
 	var m Mailbox
+	var actorKind *string
 	if err := row.Scan(
 		&m.ID, &m.Address, &m.LocalPart, &m.Domain, &m.OwnerType,
-		&m.OwnerAccountID, &m.OwnerRef, &m.DisplayName, &m.Status,
+		&m.OwnerAccountID, &m.DisplayName, &m.Status,
 		&m.SuspendedByBan, &m.QuotaBytes, &m.UsedBytes, &m.ProviderAccountID,
 		&m.PasswordSetAt, &m.PasswordFollowsHive, &m.CreatedAt, &m.UpdatedAt,
-		&m.OwnerUsername, &m.OwnerDisplayName,
+		&m.OwnerUsername, &m.OwnerDisplayName, &actorKind,
 	); err != nil {
 		return nil, err
+	}
+	if actorKind != nil {
+		m.OwnerActorKind = *actorKind
 	}
 	return &m, nil
 }
@@ -155,6 +161,9 @@ func ListMailboxes(ctx context.Context, db DB, f ListFilter) ([]Mailbox, int, er
 	}
 	if f.OwnerType != "" {
 		add("m.owner_type = $%d", f.OwnerType)
+	}
+	if f.Realm != "" {
+		add("a.realm = $%d", f.Realm)
 	}
 	if q := strings.TrimSpace(f.Q); q != "" {
 		args = append(args, "%"+q+"%")
@@ -383,7 +392,9 @@ func ActiveAccountsWithoutMailbox(ctx context.Context, db DB, limit int) ([]Acco
 		SELECT a.id::text, a.username, a.display_name
 		FROM accounts a
 		WHERE a.status = 'active'
-		  AND a.kind IN ('personal','sub')
+		  AND a.realm = 'internal'
+		  AND a.actor_kind = 'human'
+		  AND a.role <> 'admin' 
 		  AND NOT EXISTS (
 		    SELECT 1 FROM mailboxes m
 		    WHERE m.owner_account_id = a.id

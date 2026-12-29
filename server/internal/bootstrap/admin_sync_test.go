@@ -178,8 +178,8 @@ func TestSyncAdminCreateIdempotentResetAndRevoke(t *testing.T) {
 	promoteUsername := "syncpromo" + randomHex(t, 8)
 	var promoteID string
 	if err := pool.QueryRow(ctx, `
-		INSERT INTO accounts (username, display_name, kind, role, status, created_via)
-		VALUES ($1, $1, 'personal', 'user', 'active', 'open')
+		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
+		VALUES ($1, $1, 'internal', 'human', 'user', 'active', 'open')
 		RETURNING id::text`, promoteUsername).Scan(&promoteID); err != nil {
 		t.Fatalf("insert pre-existing account: %v", err)
 	}
@@ -226,6 +226,33 @@ func TestSyncAdminCreateIdempotentResetAndRevoke(t *testing.T) {
 	}
 	if status != "banned" {
 		t.Errorf("banned account was unexpectedly changed to %q", status)
+	}
+}
+
+func TestSyncAdminRejectsExternalPromotion(t *testing.T) {
+	pool := requireDatabase(t)
+	ctx := context.Background()
+	username := "syncext" + randomHex(t, 8)
+	var accountID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
+		VALUES ($1, $1, 'external', 'human', 'user', 'active', 'open')
+		RETURNING id::text`, username).Scan(&accountID); err != nil {
+		t.Fatalf("insert external account: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM audit_events WHERE account_id = $1::uuid OR target_id = $1::text`, accountID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM accounts WHERE id = $1::uuid`, accountID)
+	})
+	if _, err := bootstrap.SyncAdmin(ctx, pool, bootstrap.SyncAdminInput{Username: username, Password: "valid-password-1234"}); err == nil {
+		t.Fatal("SyncAdmin promoted external account to admin, want rejection")
+	}
+	var role string
+	if err := pool.QueryRow(ctx, `SELECT role FROM accounts WHERE id = $1::uuid`, accountID).Scan(&role); err != nil {
+		t.Fatal(err)
+	}
+	if role != "user" {
+		t.Errorf("external account role = %q, want user (unchanged)", role)
 	}
 }
 

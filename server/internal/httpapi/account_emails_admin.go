@@ -150,9 +150,9 @@ type adminAccountEmailUpdateOutput struct {
 // accountEmailNotForUserError refuses email identity management for ordinary
 // users (kind=user): they have no mailbox features by product contract.
 func accountEmailNotForUserError() *apierr.Error {
-	return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "普通用户账号不支持邮箱功能").
-		WithHint("只有企业账号（主账号/子账号）可以绑定邮箱身份").
-		WithDetails(apierr.Detail{Message: "kind=user 账号不支持邮箱登录/找回/绑定", Location: "path.id"})
+	return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "外部客户账号不支持工作邮箱与邮箱身份").
+		WithHint("只有内部员工账号可以绑定工作邮箱与邮箱身份").
+		WithDetails(apierr.Detail{Message: "realm=external 账号不支持邮箱登录/找回/绑定", Location: "path.id"})
 }
 
 // Handlers
@@ -182,7 +182,7 @@ func (a *api) adminAddAccountEmail(ctx context.Context, in *adminAccountEmailAdd
 	if lookupErr != nil {
 		return nil, lookupErr
 	}
-	if account.Kind == "user" {
+	if account.Realm == "external" {
 		return nil, accountEmailNotForUserError()
 	}
 	address, apiErr := normalizeEmail(in.Body.Email)
@@ -288,7 +288,7 @@ func (a *api) adminUpdateAccountEmail(ctx context.Context, in *adminAccountEmail
 	if lookupErr != nil {
 		return nil, lookupErr
 	}
-	if account.Kind == "user" {
+	if account.Realm == "external" {
 		return nil, accountEmailNotForUserError()
 	}
 	emailID := strings.TrimSpace(in.EmailID)

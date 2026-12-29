@@ -145,9 +145,10 @@ type tokenAPIMemberTarget struct {
 	ID          string
 	Username    string
 	DisplayName string
-	Kind        string
-	ParentID    string
+	Realm       string
+	ActorKind   string
 	Status      string
+	InOrg       bool
 }
 
 func (a *api) tokenAPICreateMember(ctx context.Context, in *tokenAPIMemberCreateInput) (*tokenAPIMemberOutput, error) {
@@ -161,9 +162,19 @@ func (a *api) tokenAPICreateMember(ctx context.Context, in *tokenAPIMemberCreate
 	}
 	var target tokenAPIMemberTarget
 	err := a.pool.QueryRow(ctx, `
-SELECT id::text, username, display_name, kind, COALESCE(parent_id::text, '')::text, status
-FROM accounts WHERE username = $1::text`, username).Scan(
-		&target.ID, &target.Username, &target.DisplayName, &target.Kind, &target.ParentID, &target.Status)
+SELECT a.id::text, a.username, a.display_name, a.realm, a.actor_kind, a.status,
+       EXISTS (
+         SELECT 1 FROM org_members om
+         JOIN orgs o ON o.id = om.org_id
+         JOIN org_members actor ON actor.org_id = o.id
+         WHERE om.account_id = a.id AND om.status = 'active'
+           AND o.status = 'active'
+           AND actor.account_id = $2::text::uuid
+           AND actor.status = 'active'
+           AND actor.role IN ('owner', 'admin')
+       )
+FROM accounts a WHERE a.username = $1::text`, username, snap.AccountID).Scan(
+		&target.ID, &target.Username, &target.DisplayName, &target.Realm, &target.ActorKind, &target.Status, &target.InOrg)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, tokenAPIValidation("成员账号不存在：请检查用户名", "body.username")
 	}
@@ -171,10 +182,10 @@ FROM accounts WHERE username = $1::text`, username).Scan(
 		return nil, internalError(a.logger, "token-api: load member target", err)
 	}
 	if !tokenAPIAdminConsole(snap) {
-		if target.Kind != "sub" || target.ParentID != snap.AccountID {
-			return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "只能启用自己名下的企业成员账号").
-				WithHint("目标账号不是当前账号名下的子账号").
-				WithAction("请选择「子账号」列表中的企业成员账号")
+		if target.Realm != "external" || target.ActorKind != "human" || !target.InOrg {
+			return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "只能启用所属组织的企业成员账号").
+				WithHint("目标账号不是当前账号所属组织的成员").
+				WithAction("请选择所属组织的成员账号")
 		}
 	}
 	if target.Status != "active" {

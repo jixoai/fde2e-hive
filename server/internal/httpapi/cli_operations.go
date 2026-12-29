@@ -239,8 +239,6 @@ var cliOperations = map[string]cliOperation{
 	"admin-account-email-update": browser(reasonAccountEmailBrowser),
 
 	// sub accounts
-	"sub-accounts-list":  {Name: "hive subaccounts list", Audience: cliAudienceUser},
-	"sub-account-create": {Name: "hive subaccounts create", Audience: cliAudienceUser, Destructive: true},
 
 	// invite registrations / settings (admin console)
 	"security-admin-invite-registrations-list":   {Name: "hive invite-registrations list", Audience: cliAudienceAdmin},

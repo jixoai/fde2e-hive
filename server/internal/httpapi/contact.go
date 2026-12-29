@@ -519,15 +519,7 @@ func (a *api) requireCapability(ctx context.Context, slug string) (session.Snaps
 	if isAdmin(snap) {
 		return snap, nil
 	}
-	var parent *string
-	if snap.Account.ParentAccountID != "" {
-		p := snap.Account.ParentAccountID
-		parent = &p
-	}
-	rows, err := a.queries.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
-		AccountID:       snap.AccountID,
-		ParentAccountID: parent,
-	})
+	rows, err := a.queries.ListEffectiveCapabilities(ctx, snap.AccountID)
 	if err != nil {
 		return snap, internalError(a.logger, "list effective capabilities for "+slug, err)
 	}

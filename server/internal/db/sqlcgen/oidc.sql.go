@@ -274,6 +274,7 @@ SELECT
   t.client_id,
   t.account_id::text AS account_id,
   t.scopes,
+  (COALESCE(t.issuer, ''))::text AS issuer,
   t.issued_at,
   t.expires_at,
   t.revoked_at
@@ -286,6 +287,7 @@ type GetOIDCAccessTokenByIDRow struct {
 	ClientID  string             `json:"client_id"`
 	AccountID string             `json:"account_id"`
 	Scopes    []string           `json:"scopes"`
+	Issuer    string             `json:"issuer"`
 	IssuedAt  pgtype.Timestamptz `json:"issued_at"`
 	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
 	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
@@ -299,6 +301,7 @@ func (q *Queries) GetOIDCAccessTokenByID(ctx context.Context, id string) (GetOID
 		&i.ClientID,
 		&i.AccountID,
 		&i.Scopes,
+		&i.Issuer,
 		&i.IssuedAt,
 		&i.ExpiresAt,
 		&i.RevokedAt,
@@ -469,6 +472,7 @@ SELECT
   c.client_id,
   c.name,
   c.kind,
+  c.realm_scope,
   c.redirect_uris,
   c.post_logout_redirect_uris,
   c.backchannel_logout_uri,
@@ -489,6 +493,7 @@ type GetOIDCClientByClientIDRow struct {
 	ClientID               string             `json:"client_id"`
 	Name                   string             `json:"name"`
 	Kind                   string             `json:"kind"`
+	RealmScope             string             `json:"realm_scope"`
 	RedirectUris           []string           `json:"redirect_uris"`
 	PostLogoutRedirectUris []string           `json:"post_logout_redirect_uris"`
 	BackchannelLogoutUri   *string            `json:"backchannel_logout_uri"`
@@ -510,6 +515,7 @@ func (q *Queries) GetOIDCClientByClientID(ctx context.Context, clientID string) 
 		&i.ClientID,
 		&i.Name,
 		&i.Kind,
+		&i.RealmScope,
 		&i.RedirectUris,
 		&i.PostLogoutRedirectUris,
 		&i.BackchannelLogoutUri,
@@ -535,6 +541,7 @@ SELECT
   (COALESCE(t.email_at_issue, ''))::text AS email_at_issue,
   t.auth_time,
   (COALESCE(t.session_id, ''))::text AS session_id,
+  (COALESCE(t.issuer, ''))::text AS issuer,
   t.issued_at,
   t.expires_at,
   t.revoked_at
@@ -551,6 +558,7 @@ type GetOIDCRefreshTokenByHashRow struct {
 	EmailAtIssue string             `json:"email_at_issue"`
 	AuthTime     pgtype.Timestamptz `json:"auth_time"`
 	SessionID    string             `json:"session_id"`
+	Issuer       string             `json:"issuer"`
 	IssuedAt     pgtype.Timestamptz `json:"issued_at"`
 	ExpiresAt    pgtype.Timestamptz `json:"expires_at"`
 	RevokedAt    pgtype.Timestamptz `json:"revoked_at"`
@@ -568,6 +576,7 @@ func (q *Queries) GetOIDCRefreshTokenByHash(ctx context.Context, tokenHash strin
 		&i.EmailAtIssue,
 		&i.AuthTime,
 		&i.SessionID,
+		&i.Issuer,
 		&i.IssuedAt,
 		&i.ExpiresAt,
 		&i.RevokedAt,
@@ -576,12 +585,13 @@ func (q *Queries) GetOIDCRefreshTokenByHash(ctx context.Context, tokenHash strin
 }
 
 const insertOIDCAccessToken = `-- name: InsertOIDCAccessToken :one
-INSERT INTO oidc_access_tokens (client_id, account_id, scopes, expires_at)
+INSERT INTO oidc_access_tokens (client_id, account_id, scopes, expires_at, issuer)
 VALUES (
   $1::text,
   $2::text::uuid,
   $3::text[],
-  $4::timestamptz
+  $4::timestamptz,
+  $5::text
 )
 RETURNING id::text AS id, expires_at
 `
@@ -591,6 +601,7 @@ type InsertOIDCAccessTokenParams struct {
 	AccountID string             `json:"account_id"`
 	Scopes    []string           `json:"scopes"`
 	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	Issuer    string             `json:"issuer"`
 }
 
 type InsertOIDCAccessTokenRow struct {
@@ -604,6 +615,7 @@ func (q *Queries) InsertOIDCAccessToken(ctx context.Context, arg InsertOIDCAcces
 		arg.AccountID,
 		arg.Scopes,
 		arg.ExpiresAt,
+		arg.Issuer,
 	)
 	var i InsertOIDCAccessTokenRow
 	err := row.Scan(&i.ID, &i.ExpiresAt)
@@ -613,7 +625,7 @@ func (q *Queries) InsertOIDCAccessToken(ctx context.Context, arg InsertOIDCAcces
 const insertOIDCAuthorizationRequest = `-- name: InsertOIDCAuthorizationRequest :one
 INSERT INTO oidc_authorization_codes (
   client_id, redirect_uri, scopes, state, nonce, response_type, prompt, acr,
-  code_challenge, code_challenge_method, session_id, expires_at
+  code_challenge, code_challenge_method, session_id, expires_at, issuer
 )
 VALUES (
   $1::text,
@@ -627,7 +639,8 @@ VALUES (
   $9::text,
   $10::text,
   $11::text,
-  $12::timestamptz
+  $12::timestamptz,
+  $13::text
 )
 RETURNING id::text AS id
 `
@@ -645,6 +658,7 @@ type InsertOIDCAuthorizationRequestParams struct {
 	CodeChallengeMethod *string            `json:"code_challenge_method"`
 	SessionID           *string            `json:"session_id"`
 	ExpiresAt           pgtype.Timestamptz `json:"expires_at"`
+	Issuer              string             `json:"issuer"`
 }
 
 // 授权请求落库（绑定当前会话账号）；返回内部 id 供 consent 页使用。
@@ -662,6 +676,7 @@ func (q *Queries) InsertOIDCAuthorizationRequest(ctx context.Context, arg Insert
 		arg.CodeChallengeMethod,
 		arg.SessionID,
 		arg.ExpiresAt,
+		arg.Issuer,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -670,20 +685,21 @@ func (q *Queries) InsertOIDCAuthorizationRequest(ctx context.Context, arg Insert
 
 const insertOIDCClient = `-- name: InsertOIDCClient :one
 INSERT INTO oidc_clients (
-  client_id, name, kind, redirect_uris, post_logout_redirect_uris,
+  client_id, name, kind, realm_scope, redirect_uris, post_logout_redirect_uris,
   backchannel_logout_uri, scopes, require_pkce, secret_hash, created_by
 )
 VALUES (
   $1::text,
   $2::text,
   $3::text,
-  $4::text[],
+  $4::text,
   $5::text[],
-  $6::text,
-  $7::text[],
-  $8::bool,
-  $9::text,
-  $10::text::uuid
+  $6::text[],
+  $7::text,
+  $8::text[],
+  $9::bool,
+  $10::text,
+  $11::text::uuid
 )
 RETURNING id::text AS id, client_id, created_at
 `
@@ -692,6 +708,7 @@ type InsertOIDCClientParams struct {
 	ClientID               string   `json:"client_id"`
 	Name                   string   `json:"name"`
 	Kind                   string   `json:"kind"`
+	RealmScope             string   `json:"realm_scope"`
 	RedirectUris           []string `json:"redirect_uris"`
 	PostLogoutRedirectUris []string `json:"post_logout_redirect_uris"`
 	BackchannelLogoutUri   *string  `json:"backchannel_logout_uri"`
@@ -712,6 +729,7 @@ func (q *Queries) InsertOIDCClient(ctx context.Context, arg InsertOIDCClientPara
 		arg.ClientID,
 		arg.Name,
 		arg.Kind,
+		arg.RealmScope,
 		arg.RedirectUris,
 		arg.PostLogoutRedirectUris,
 		arg.BackchannelLogoutUri,
@@ -727,7 +745,7 @@ func (q *Queries) InsertOIDCClient(ctx context.Context, arg InsertOIDCClientPara
 
 const insertOIDCRefreshToken = `-- name: InsertOIDCRefreshToken :one
 INSERT INTO oidc_refresh_tokens (
-  client_id, account_id, token_hash, scopes, email_at_issue, auth_time, session_id, expires_at
+  client_id, account_id, token_hash, scopes, email_at_issue, auth_time, session_id, expires_at, issuer
 )
 VALUES (
   $1::text,
@@ -737,7 +755,8 @@ VALUES (
   $5::text,
   $6::timestamptz,
   $7::text,
-  $8::timestamptz
+  $8::timestamptz,
+  $9::text
 )
 RETURNING id::text AS id
 `
@@ -751,6 +770,7 @@ type InsertOIDCRefreshTokenParams struct {
 	AuthTime     pgtype.Timestamptz `json:"auth_time"`
 	SessionID    *string            `json:"session_id"`
 	ExpiresAt    pgtype.Timestamptz `json:"expires_at"`
+	Issuer       string             `json:"issuer"`
 }
 
 func (q *Queries) InsertOIDCRefreshToken(ctx context.Context, arg InsertOIDCRefreshTokenParams) (string, error) {
@@ -763,6 +783,7 @@ func (q *Queries) InsertOIDCRefreshToken(ctx context.Context, arg InsertOIDCRefr
 		arg.AuthTime,
 		arg.SessionID,
 		arg.ExpiresAt,
+		arg.Issuer,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -899,6 +920,7 @@ SELECT
   c.client_id,
   c.name,
   c.kind,
+  c.realm_scope,
   c.redirect_uris,
   c.post_logout_redirect_uris,
   c.backchannel_logout_uri,
@@ -920,6 +942,7 @@ type ListOIDCClientsRow struct {
 	ClientID               string             `json:"client_id"`
 	Name                   string             `json:"name"`
 	Kind                   string             `json:"kind"`
+	RealmScope             string             `json:"realm_scope"`
 	RedirectUris           []string           `json:"redirect_uris"`
 	PostLogoutRedirectUris []string           `json:"post_logout_redirect_uris"`
 	BackchannelLogoutUri   *string            `json:"backchannel_logout_uri"`
@@ -949,6 +972,7 @@ func (q *Queries) ListOIDCClients(ctx context.Context) ([]ListOIDCClientsRow, er
 			&i.ClientID,
 			&i.Name,
 			&i.Kind,
+			&i.RealmScope,
 			&i.RedirectUris,
 			&i.PostLogoutRedirectUris,
 			&i.BackchannelLogoutUri,
@@ -1229,8 +1253,9 @@ SET name                      = $1::text,
     scopes                    = $5::text[],
     require_pkce              = $6::bool,
     disabled                  = $7::bool,
+    realm_scope               = $8::text,
     updated_at                = now()
-WHERE client_id = $8::text
+WHERE client_id = $9::text
 `
 
 type UpdateOIDCClientParams struct {
@@ -1241,6 +1266,7 @@ type UpdateOIDCClientParams struct {
 	Scopes                 []string `json:"scopes"`
 	RequirePkce            bool     `json:"require_pkce"`
 	Disabled               bool     `json:"disabled"`
+	RealmScope             string   `json:"realm_scope"`
 	ClientID               string   `json:"client_id"`
 }
 
@@ -1253,6 +1279,7 @@ func (q *Queries) UpdateOIDCClient(ctx context.Context, arg UpdateOIDCClientPara
 		arg.Scopes,
 		arg.RequirePkce,
 		arg.Disabled,
+		arg.RealmScope,
 		arg.ClientID,
 	)
 	if err != nil {

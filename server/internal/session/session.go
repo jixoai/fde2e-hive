@@ -102,22 +102,43 @@ func HashToken(token string) string {
 
 // InsertParams builds the sqlc parameters for persisting p.
 func InsertParams(p PreparedSession, accountID string, ip, userAgent *string) sqlcgen.InsertSessionParams {
+	return InsertParamsWithAudience(p, accountID, ip, userAgent, AudienceAccounts)
+}
+
+// InsertParamsWithAudience builds insert params for a session bound to one
+// host audience (accounts vs hive). The accounts and hive hosts never accept
+// each other's sessions.
+func InsertParamsWithAudience(p PreparedSession, accountID string, ip, userAgent *string, audience string) sqlcgen.InsertSessionParams {
+	if audience == "" {
+		audience = AudienceAccounts
+	}
 	return sqlcgen.InsertSessionParams{
 		TokenHash: p.Hash,
 		AccountID: accountID,
 		Ip:        ip,
 		UserAgent: userAgent,
 		ExpiresAt: pgtype.Timestamptz{Time: p.ExpiresAt, Valid: true},
+		Audience:  audience,
 	}
 }
+
+// Session audiences. A session minted on accounts.fde2e.com (audience=accounts)
+// is rejected by hive management APIs and vice versa.
+const (
+	AudienceAccounts = "accounts"
+	AudienceHive     = "hive"
+)
 
 // Account is the immutable account snapshot attached to a request.
 type Account struct {
 	ID                       string
 	Username                 string
 	DisplayName              string
-	Kind                     string
-	ParentAccountID          string // "" when the account has no parent
+	Realm                    string // internal | external
+	ActorKind                string // human | agent
+	ContactName              *string
+	ContactEmail             *string
+	ContactPhone             *string
 	Role                     string
 	Status                   string
 	MustChangePassword       bool
@@ -154,7 +175,10 @@ type Snapshot struct {
 	// CreatedAt is when the browser session was authenticated. OIDC uses it as
 	// the auth_time claim and to enforce max_age.
 	CreatedAt time.Time
-	Account   Account
+	// Audience is the session host audience (accounts | hive). Machine
+	// credentials (chat/API tokens) leave it empty.
+	Audience string
+	Account  Account
 
 	// AuthSource is "session" for browser cookies and "token" for machine
 	// credentials (Authorization: Bearer / x-api-key).
@@ -218,12 +242,13 @@ func (m *Manager) LookupByHash(ctx context.Context, tokenHash string) (Snapshot,
 		TokenHash: row.TokenHash,
 		ExpiresAt: row.ExpiresAt.Time,
 		CreatedAt: row.CreatedAt.Time,
+		Audience:  row.Audience,
 		Account: Account{
 			ID:                       row.AccountID,
 			Username:                 row.Username,
 			DisplayName:              row.DisplayName,
-			Kind:                     row.Kind,
-			ParentAccountID:          row.ParentAccountID,
+			Realm:                    row.Realm,
+			ActorKind:                row.ActorKind,
 			Role:                     row.Role,
 			Status:                   row.Status,
 			MustChangePassword:       row.MustChangePassword,

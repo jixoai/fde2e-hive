@@ -10,7 +10,6 @@ import (
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/apps"
-	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
@@ -126,10 +125,7 @@ func registerApps(humaAPI huma.API, a *api) {
 // inherited parent grants). It is evaluated per request: hiding a button in
 // the console is never trusted.
 func (a *api) effectiveCapabilities(ctx context.Context, snap session.Snapshot) (map[string]bool, *apierr.Error) {
-	rows, err := a.queries.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
-		AccountID:       snap.AccountID,
-		ParentAccountID: nullableString(snap.Account.ParentAccountID),
-	})
+	rows, err := a.queries.ListEffectiveCapabilities(ctx, snap.AccountID)
 	if err != nil {
 		return nil, internalError(a.logger, "list effective capabilities", err)
 	}

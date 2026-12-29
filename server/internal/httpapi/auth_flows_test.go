@@ -83,8 +83,8 @@ func seedInvite(t *testing.T, pool *pgxpool.Pool, seed inviteSeed) string {
 	}
 	var id string
 	if err := pool.QueryRow(context.Background(), `
-		INSERT INTO invite_registrations (code_hash, code_hint, max_uses, used_count, grant_slugs, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO invite_registrations (code_hash, code_hint, max_uses, used_count, grant_slugs, expires_at, realm)
+		VALUES ($1, $2, $3, $4, $5, $6, 'external')
 		RETURNING id::text`,
 		session.HashToken(seed.Code), hint, seed.MaxUses, seed.UsedCount, seed.GrantSlugs, expires,
 	).Scan(&id); err != nil {
@@ -285,8 +285,8 @@ func TestAuthFlowsRegisterOpen(t *testing.T) {
 	if account["createdVia"] != "open" {
 		t.Errorf("createdVia = %v, want open", account["createdVia"])
 	}
-	if account["role"] != "user" || account["kind"] != "user" {
-		t.Errorf("role/kind = %v/%v, want user/user", account["role"], account["kind"])
+	if account["role"] != "user" || account["realm"] != "external" || account["actorKind"] != "human" {
+		t.Errorf("role/realm/actorKind = %v/%v/%v, want user/external/human", account["role"], account["realm"], account["actorKind"])
 	}
 	if account["mustChangePassword"] != false {
 		t.Errorf("mustChangePassword = %v, want false", account["mustChangePassword"])
@@ -414,8 +414,8 @@ func TestAuthFlowsRegisterInvite(t *testing.T) {
 	if account["createdVia"] != "invite" {
 		t.Errorf("createdVia = %v, want invite", account["createdVia"])
 	}
-	if account["kind"] != "user" {
-		t.Errorf("invite registration kind = %v, want user", account["kind"])
+	if account["realm"] != "external" || account["actorKind"] != "human" {
+		t.Errorf("invite registration realm/actorKind = %v/%v, want external/human", account["realm"], account["actorKind"])
 	}
 	if n := countRows(t, pool, `SELECT count(*) FROM account_emails WHERE account_id = $1::uuid`, accountID); n != 0 {
 		t.Errorf("invite registration created %d account_emails rows, want 0", n)

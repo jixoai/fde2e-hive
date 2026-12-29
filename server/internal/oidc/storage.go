@@ -140,12 +140,21 @@ type Store struct {
 	queries *sqlcgen.Queries
 	pool    TxRunner
 	keys    *KeySet
+	issuer  string
 	audit   AuditSink
 	logger  Logger
 
 	cleanupMu   sync.Mutex
 	lastCleanup time.Time
 }
+
+// SetIssuer records the configured issuer URL; every OIDC token row written
+// from now on carries it. Protocol enforcement (rejecting rows signed under
+// another issuer) consumes the persisted column.
+func (s *Store) SetIssuer(issuer string) { s.issuer = issuer }
+
+// Issuer returns the configured issuer URL.
+func (s *Store) Issuer() string { return s.issuer }
 
 // SetAuditSink wires operational audit facts (token issuance/refresh/revoke).
 // It is deliberately not fail-closed: protocol correctness never depends on a
@@ -253,6 +262,7 @@ func (s *Store) CreateAuthRequest(ctx context.Context, req *oidc.AuthRequest, us
 		CodeChallengeMethod: method,
 		SessionID:           sessionPtr,
 		ExpiresAt:           pgtype.Timestamptz{Time: expiresAt, Valid: true},
+		Issuer:              s.issuer,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("oidc: store authorization request: %w", err)
@@ -463,6 +473,7 @@ func (s *Store) createAccessToken(ctx context.Context, request op.TokenRequest, 
 		AccountID: subject,
 		Scopes:    append([]string(nil), request.GetScopes()...),
 		ExpiresAt: pgtype.Timestamptz{Time: expires, Valid: true},
+		Issuer:    s.issuer,
 	})
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("oidc: insert access token: %w", err)
@@ -525,6 +536,7 @@ func (s *Store) mintRefreshToken(ctx context.Context, request op.TokenRequest) (
 		AuthTime:     pgtype.Timestamptz{Time: authTime, Valid: true},
 		SessionID:    sessionPtr,
 		ExpiresAt:    pgtype.Timestamptz{Time: time.Now().Add(refreshTokenTTL), Valid: true},
+		Issuer:       s.issuer,
 	}); err != nil {
 		return "", fmt.Errorf("oidc: insert refresh token: %w", err)
 	}
@@ -563,6 +575,7 @@ func (s *Store) mintRefreshTokenWith(ctx context.Context, request op.TokenReques
 		AuthTime:     consumed.AuthTime,
 		SessionID:    sessionPtr,
 		ExpiresAt:    pgtype.Timestamptz{Time: time.Now().Add(refreshTokenTTL), Valid: true},
+		Issuer:       s.issuer,
 	})
 	if err != nil {
 		return mintedRefresh{}, fmt.Errorf("oidc: insert rotated refresh token: %w", err)

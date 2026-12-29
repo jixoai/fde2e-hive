@@ -20,17 +20,27 @@ func RoleLabel(role string) string {
 	}
 }
 
-// KindLabel maps accounts.kind to the Chinese label.
-func KindLabel(kind string) string {
-	switch kind {
-	case "personal":
-		return "主账号"
-	case "sub":
-		return "子账号"
-	case "user":
-		return "普通用户"
+// RealmLabel maps accounts.realm to the Chinese label used in the console.
+func RealmLabel(realm string) string {
+	switch realm {
+	case "internal":
+		return "内部"
+	case "external":
+		return "外部"
 	default:
-		return "未知类型"
+		return "未知范围"
+	}
+}
+
+// ActorKindLabel maps accounts.actor_kind to the Chinese label.
+func ActorKindLabel(kind string) string {
+	switch kind {
+	case "human":
+		return "人类"
+	case "agent":
+		return "AI 员工"
+	default:
+		return "未知主体"
 	}
 }
 
@@ -71,6 +81,10 @@ func CapabilitySourceLabel(source string) string {
 		return "邀请注册预置"
 	case "plan":
 		return "套餐预置"
+	case "template":
+		return "权限模板"
+	case "app":
+		return "应用授权"
 	case "admin":
 		return "管理员直通"
 	case "group":

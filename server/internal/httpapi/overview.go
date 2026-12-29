@@ -103,10 +103,7 @@ func (a *api) overview(ctx context.Context, _ *struct{}) (*overviewOutput, error
 		return nil, internalError(a.logger, "overview resource counts", err)
 	}
 
-	capabilities, err := qtx.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
-		AccountID:       snap.AccountID,
-		ParentAccountID: nullableString(snap.Account.ParentAccountID),
-	})
+	capabilities, err := qtx.ListEffectiveCapabilities(ctx, snap.AccountID)
 	if err != nil {
 		return nil, internalError(a.logger, "overview capabilities", err)
 	}

@@ -62,16 +62,22 @@ func isForeignKeyViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23503"
 }
 
-// seedQueryAccount inserts an account row directly (no credential) and
-// registers its cleanup. Pass parentID for kind='sub'.
+// seedQueryAccount inserts an internal human account row directly (no
+// credential) and registers its cleanup.
 func seedQueryAccount(t *testing.T, pool *pgxpool.Pool, username, role, status, kind string, parentID *string) string {
+	t.Helper()
+	return seedQueryAccountRealm(t, pool, username, role, status, "internal", "human")
+}
+
+// seedQueryAccountRealm inserts an account row with explicit realm/actor_kind.
+func seedQueryAccountRealm(t *testing.T, pool *pgxpool.Pool, username, role, status, realm, actorKind string) string {
 	t.Helper()
 	var id string
 	err := pool.QueryRow(context.Background(),
-		`INSERT INTO accounts (username, display_name, kind, parent_id, role, status, created_via)
-		 VALUES ($1, $2, $3, $4::text::uuid, $5, $6, 'internal')
+		`INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
+		 VALUES ($1, $2, $3, $4, $5, $6, 'internal')
 		 RETURNING id::text`,
-		username, "Test "+username, kind, parentID, role, status,
+		username, "Test "+username, realm, actorKind, role, status,
 	).Scan(&id)
 	if err != nil {
 		t.Fatalf("seed account %s: %v", username, err)
@@ -102,8 +108,8 @@ func seedQueryCapabilityDefinition(t *testing.T, pool *pgxpool.Pool, slug, name,
 		t.Fatalf("seed capability group %s: %v", group, err)
 	}
 	_, err := pool.Exec(context.Background(),
-		`INSERT INTO capability_definitions (slug, name, description, group_key)
-		 VALUES ($1, $2, '测试能力', $3)`,
+		`INSERT INTO capability_definitions (slug, name, description, group_key, realm_scope)
+		 VALUES ($1, $2, '测试能力', $3, 'both')`,
 		slug, name, group,
 	)
 	if err != nil {

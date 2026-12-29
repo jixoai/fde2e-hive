@@ -596,17 +596,15 @@ func (s *Service) DisableOrphanedSubscriptions(ctx context.Context) (int64, erro
 SELECT s.id::text, s.email
 FROM contact_subscriptions s
 JOIN accounts a ON a.id = s.created_by
-LEFT JOIN accounts p ON p.id = a.parent_id
 WHERE s.active
   AND (
     a.status <> 'active'
-    OR (p.id IS NOT NULL AND p.status <> 'active')
     OR (
       a.role <> 'admin'
       AND NOT EXISTS (
         SELECT 1 FROM capability_grants g
         WHERE g.capability_slug = 'contact:manage'
-          AND (g.account_id = a.id OR (a.parent_id IS NOT NULL AND g.account_id = a.parent_id))
+          AND g.account_id = a.id
           AND (g.expires_at IS NULL OR g.expires_at > now())
       )
     )

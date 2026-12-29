@@ -601,8 +601,8 @@ func TestWebAuthnDiscoverableLoginAndUserKind(t *testing.T) {
 	if acct["id"] != accountID {
 		t.Fatalf("discoverable login resolved account=%v want %s", acct["id"], accountID)
 	}
-	if acct["kind"] != "user" {
-		t.Fatalf("discoverable login kind=%v want user", acct["kind"])
+	if acct["realm"] != "external" {
+		t.Fatalf("discoverable login realm=%v want external", acct["realm"])
 	}
 
 	// Bad signature is rejected with 401 (wrong key for the same credential id
