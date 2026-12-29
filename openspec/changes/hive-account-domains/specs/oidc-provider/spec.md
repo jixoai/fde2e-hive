@@ -4,13 +4,15 @@
 
 ### Requirement: 标准 OIDC Provider
 
-Hive SHALL 在统一账户中心 issuer `https://accounts.fde2e.com` 提供服务（Alpha 零兼容下
-从 `https://hive.fde2e.com` 迁移）；同一套 Provider 按 realm 与 client 注册隔离：
-internal 业务 client（如 Echo）与 external 应用 client（Chat、TokenAPI 等）分别注册，
-外部 client MUST 仅允许 `realm=external` 账号授权，内部 client 可允许 internal，
-外部账号 MUST NOT 通过外部 client 取得 internal API 的会话。授权码 MUST 单次、5 分钟过期；
-redirect URI MUST 精确匹配；public client MUST 使用 PKCE S256；confidential client 校验
-secret hash。协议 MUST 由成熟库实现，不得手写签名/状态机。
+Hive SHALL 在统一登录中心 issuer `https://accounts.fde2e.com` 提供 OIDC Core 1.0 +
+OAuth 2.1 + PKCE Provider：Discovery、JWKS、authorize、token、userinfo、revoke、introspect、
+logout（Alpha 零兼容下从 `https://hive.fde2e.com` 一次性切换，不长期保留双 issuer）。
+授权码 MUST 单次、5 分钟过期；redirect URI MUST 精确匹配；public client MUST 使用 PKCE S256；
+confidential client MUST 校验 secret hash。协议 MUST 由成熟库实现，不得手写签名/状态机。
+同一套 Provider MUST 按 client 的 `realm_scope`（internal/external/both）与账号 realm 隔离：
+internal 业务 client（如 Echo）与 external 应用 client（Chat、Dive、TokenAPI 等）分别注册，
+授权 MUST 校验账号 realm 与 client `realm_scope` 匹配，不匹配 MUST 拒绝且不发放 code/token；
+外部账号 MUST NOT 通过任何 client 获得 internal API 的会话或权限。
 
 #### Scenario: Authorization Code + PKCE
 
@@ -18,29 +20,42 @@ secret hash。协议 MUST 由成熟库实现，不得手写签名/状态机。
 - **THEN** 返回 code；client 以 code+verifier 换得 access/refresh/ID token；userinfo 返回 `sub/email/email_verified`
 - **AND** code 再次兑换失败；错误 verifier 失败
 
-#### Scenario: 外部账号与内部 client 隔离
-
-- **WHEN** external 账号试图通过 internal 业务 client 授权
-- **THEN** 拒绝并发错误，不发放 code/token；写审计
-
 #### Scenario: 非法 redirect/state/nonce
 
 - **WHEN** redirect URI 不在注册列表、state/nonce 不匹配或缺失
 - **THEN** 请求被拒；不发放 code/token；写审计
 
+#### Scenario: 外部账号与内部 client 隔离
+
+- **WHEN** external 账号试图通过 `realm_scope=internal` 的业务 client 授权
+- **THEN** 拒绝并发错误，不发放 code/token；写审计
+
+#### Scenario: 内部账号与外部 client 隔离
+
+- **WHEN** internal 账号试图通过 `realm_scope=external` 的应用 client 授权（该 client 非 both）
+- **THEN** 拒绝并发错误，不发放 code/token；写审计
+
 ### Requirement: 客户端管理与 CLI 平价
 
 admin SHALL 能注册/查看/更新/停用/轮换 OIDC client；client secret 只显示一次。
-client 管理操作 MUST 默认暴露 CLI（`hive oauth clients ...`）；authorize/consent 是
-browser-only 例外并写 `hive-cli:ignore` 理由。client 注册 SHALL 声明允许 realm（internal/external），
-`oidc_clients` 迁移新增 realm 列并回填存量 client；管理 API/CLI 校验 realm 与授权时账号 realm 的匹配。
+client 管理操作 MUST 默认暴露 CLI（`hive oauth clients ...`）并保留 CLI/API 平价；
+authorize/consent 是 browser-only 例外并写 `hive-cli:ignore` 理由。client 注册 SHALL 声明
+`realm_scope`（`internal | external | both`）；`oidc_clients` 迁移 MUST 新增 `realm_scope`
+并回填存量 client（内部业务默认 internal、外部应用默认 external，按清单回填）；
+管理 API/CLI MUST 校验 `realm_scope` 合法取值并写入审计，授权/换票时 MUST 校验账号 realm
+与 client `realm_scope` 匹配（不匹配拒绝）。
 
 #### Scenario: 注册 Echo client
 
-- **WHEN** 管理员创建 public client `echo-web`，redirect 精确为 Echo callback，scopes `openid profile email`
+- **WHEN** 管理员创建 public client `echo-web`（`realm_scope=internal`），redirect 精确为 Echo callback，scopes `openid profile email`
 - **THEN** 返回 client_id（public 无 secret）；CLI/API 均可管理；authorize 只接受该 redirect
 
 #### Scenario: 外部 client 拒绝 internal 账号
 
-- **WHEN** admin 为 external 应用注册 client 并选择 realm=external 后，internal 账号尝试授权
+- **WHEN** admin 为 external 应用注册 client 并选择 `realm_scope=external` 后，internal 账号尝试授权
 - **THEN** 授权被拒或不发放 token，写审计
+
+#### Scenario: realm_scope 声明与回填校验
+
+- **WHEN** 迁移执行或管理员创建/更新 client 时提交 `realm_scope`
+- **THEN** 只接受 `internal|external|both`，非法值返回 400；存量 client 均完成回填且可被授权校验读取
