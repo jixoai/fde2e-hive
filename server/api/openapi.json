@@ -7238,7 +7238,7 @@
             "type": "string"
           },
           "ttl": {
-            "description": "TTL 秒（缺省 600）",
+            "description": "TTL 秒（600–86400，缺省 600）",
             "format": "int64",
             "type": "integer"
           },
@@ -7292,7 +7292,7 @@
             "type": "string"
           },
           "ttl": {
-            "description": "TTL 秒（缺省 600）",
+            "description": "TTL 秒（600–86400，缺省 600）",
             "format": "int64",
             "type": "integer"
           },
@@ -39249,7 +39249,7 @@
         "x-hive-name": "hive domains records delete"
       },
       "put": {
-        "description": "需要 domains:write 能力与作用域；实时调用 AliDNS UpdateDomainRecord（rr/type/value 必填；省略 ttl/priority/line 时保持原记录值）。写 domain.record.update 审计（meta 含 domainName/rr/type，无密钥）。",
+        "description": "需要 domains:write 能力与作用域；实时调用 AliDNS UpdateDomainRecord（rr/type/value 必填；显式 ttl 须 600–86400，省略 ttl/priority/line 时保持原记录值）。写 domain.record.update 审计（meta 含 domainName/rr/type，无密钥）。",
         "operationId": "domains-records-update",
         "parameters": [
           {
@@ -39581,7 +39581,7 @@
         "x-hive-name": "hive domains records list"
       },
       "post": {
-        "description": "需要 domains:write 能力与作用域；实时调用 AliDNS AddDomainRecord（rr/type/value 必填，TTL 默认 600、line 默认 default、priority 默认 0）。写 domain.record.create 审计（meta 含 domainName/rr/type，无密钥）。",
+        "description": "需要 domains:write 能力与作用域；实时调用 AliDNS AddDomainRecord（rr/type/value 必填，TTL 600–86400 缺省 600、line 默认 default、priority 默认 0）。写 domain.record.create 审计（meta 含 domainName/rr/type，无密钥）。",
         "operationId": "domains-records-create",
         "parameters": [
           {

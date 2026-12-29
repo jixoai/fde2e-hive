@@ -150,7 +150,7 @@ RAM 账户名/状态/掩码。审计记 `aliyun.ram.account.create|update|delete
 | `domains ram-accounts list`、`domains channels list/get`、`domains list`、`domains records list` | GET | `domains:read` | 只读；通道只回掩码/账户名/状态；`domains list` 缺省选最高优先级 active 通道；无可用通道 409 |
 | `domains channels create/update/delete` | POST/PUT/DELETE | `domains:write` | 创建/更新/删除域名通道；绑定账户须 active；endpoint 空＝默认 `https://alidns.aliyuncs.com/`（生产仅允许 https `alidns.*.aliyuncs.com`）；写 `domain.channel.*` 审计 |
 | `domains channels test` | POST | `domains:write` | DescribeDomains 探针，返回 `provider:"aliyun-dns"`；失败 502 `E_ALIYUN_PROVIDER`；写 `domain.channel.test` 审计 |
-| `domains records create/update/delete` | POST/PUT/DELETE | `domains:write` | 解析记录写操作（rr/type/value 必填；创建默认 TTL 600、priority 0、line `default`，更新省略 ttl/priority/line 时保持原记录值）；写 `domain.record.*` 审计（meta 含 domainName/rr/type，不含密钥/上游原文） |
+| `domains records create/update/delete` | POST/PUT/DELETE | `domains:write` | 解析记录写操作（rr/type/value 必填；创建默认 TTL 600、priority 0、line `default`；显式 TTL 须 600–86400，CLI/HTTP 越界报 400 `E_VALIDATION`；更新省略 ttl/priority/line 时保持原记录值）；写 `domain.record.*` 审计（meta 含 domainName/rr/type，不含密钥/上游原文） |
 
 绑定 RAM 账户 disabled 或凭据缺失返回 409 `E_CONFLICT`/503；所有响应 `Cache-Control: no-store`；
 上游错误固定文案不回显原文。CLI 写操作（通道/记录的 create/update/delete）需 `--yes`。

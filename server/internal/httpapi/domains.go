@@ -36,6 +36,8 @@ const (
 	domainAuditRecordKind  = "domain_record"
 
 	domainRecordDefaultTTL      = 600
+	domainRecordMinTTL          = 600
+	domainRecordMaxTTL          = 86400
 	domainRecordDefaultLine     = "default"
 	domainRecordDefaultPriority = 0
 )
@@ -344,7 +346,7 @@ type domainRecordCreateInput struct {
 		RR        string `json:"rr" doc:"主机记录（必填）"`
 		Type      string `json:"type" doc:"记录类型（必填，如 A/AAAA/CNAME/TXT/MX）"`
 		Value     string `json:"value" doc:"记录值（必填）"`
-		TTL       *int   `json:"ttl,omitempty" doc:"TTL 秒（缺省 600）"`
+		TTL       *int   `json:"ttl,omitempty" doc:"TTL 秒（600–86400，缺省 600）"`
 		Priority  *int   `json:"priority,omitempty" doc:"MX 优先级（缺省 0）"`
 		Line      string `json:"line,omitempty" doc:"解析线路（缺省 default）"`
 	}
@@ -357,7 +359,7 @@ type domainRecordUpdateInput struct {
 		RR        string `json:"rr" doc:"主机记录（必填）"`
 		Type      string `json:"type" doc:"记录类型（必填）"`
 		Value     string `json:"value" doc:"记录值（必填）"`
-		TTL       *int   `json:"ttl,omitempty" doc:"TTL 秒（缺省 600）"`
+		TTL       *int   `json:"ttl,omitempty" doc:"TTL 秒（600–86400，缺省 600）"`
 		Priority  *int   `json:"priority,omitempty" doc:"MX 优先级（缺省 0）"`
 		Line      string `json:"line,omitempty" doc:"解析线路（缺省 default）"`
 	}
@@ -485,7 +487,7 @@ func registerDomains(humaAPI huma.API, a *api) {
 		Method:        http.MethodPost,
 		Path:          "/api/domains/{domainName}/records",
 		Summary:       "新增域名解析记录",
-		Description:   "需要 domains:write 能力与作用域；实时调用 AliDNS AddDomainRecord（rr/type/value 必填，TTL 默认 600、line 默认 default、priority 默认 0）。写 domain.record.create 审计（meta 含 domainName/rr/type，无密钥）。",
+		Description:   "需要 domains:write 能力与作用域；实时调用 AliDNS AddDomainRecord（rr/type/value 必填，TTL 600–86400 缺省 600、line 默认 default、priority 默认 0）。写 domain.record.create 审计（meta 含 domainName/rr/type，无密钥）。",
 		Tags:          []string{"domains", "records"},
 		DefaultStatus: http.StatusCreated,
 		Middlewares:   noStore,
@@ -497,7 +499,7 @@ func registerDomains(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/domains/records/{recordId}",
 		Summary:     "更新域名解析记录",
-		Description: "需要 domains:write 能力与作用域；实时调用 AliDNS UpdateDomainRecord（rr/type/value 必填；省略 ttl/priority/line 时保持原记录值）。写 domain.record.update 审计（meta 含 domainName/rr/type，无密钥）。",
+		Description: "需要 domains:write 能力与作用域；实时调用 AliDNS UpdateDomainRecord（rr/type/value 必填；显式 ttl 须 600–86400，省略 ttl/priority/line 时保持原记录值）。写 domain.record.update 审计（meta 含 domainName/rr/type，无密钥）。",
 		Tags:        []string{"domains", "records"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 502, 503},
@@ -988,6 +990,17 @@ func domainKeywordValid(value, field string) *apierr.Error {
 	return nil
 }
 
+// domainRecordTTLValid enforces the AliDNS provider TTL range (600–86400).
+// Only explicit client-supplied values are validated: an update that omits ttl
+// keeps the existing record value, even for legacy rows below the range (the
+// provider rejects those and the fixed error mapping surfaces it).
+func domainRecordTTLValid(ttl int) *apierr.Error {
+	if ttl < domainRecordMinTTL || ttl > domainRecordMaxTTL {
+		return smsValidationError("ttl 须在 600–86400 秒", "body.ttl")
+	}
+	return nil
+}
+
 func (a *api) domainRecordCreate(ctx context.Context, in *domainRecordCreateInput) (*domainRecordOutput, error) {
 	snap, apiErr := a.domainsAccess(ctx, domainsScopeWrite)
 	if apiErr != nil {
@@ -1023,9 +1036,9 @@ func (a *api) domainRecordCreate(ctx context.Context, in *domainRecordCreateInpu
 	ttl := domainRecordDefaultTTL
 	if body.TTL != nil {
 		ttl = *body.TTL
-	}
-	if ttl < 1 || ttl > 86400 {
-		return nil, smsValidationError("ttl 须在 1–86400 秒", "body.ttl")
+		if validErr := domainRecordTTLValid(ttl); validErr != nil {
+			return nil, validErr
+		}
 	}
 	priority := domainRecordDefaultPriority
 	if body.Priority != nil {
@@ -1101,11 +1114,13 @@ func (a *api) domainRecordUpdate(ctx context.Context, in *domainRecordUpdateInpu
 	ttl := domainRecordDefaultTTL
 	if body.TTL != nil {
 		ttl = *body.TTL
+		if validErr := domainRecordTTLValid(ttl); validErr != nil {
+			return nil, validErr
+		}
 	} else if existing.TTL >= 1 {
+		// Omitted ttl keeps the existing record value (including legacy rows
+		// below 600: the provider decides and maps any rejection to fixed text).
 		ttl = existing.TTL
-	}
-	if ttl < 1 || ttl > 86400 {
-		return nil, smsValidationError("ttl 须在 1–86400 秒", "body.ttl")
 	}
 	priority := existing.Priority
 	if body.Priority != nil {

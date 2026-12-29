@@ -85,12 +85,12 @@ func TestDomainAliDNSSigningAndActions(t *testing.T) {
 		t.Errorf("gotRec = %+v", gotRec)
 	}
 	updated, err := p.UpdateRecord(context.Background(), UpdateRecordInput{
-		RecordID: "r-1", RR: "www", Type: "A", Value: "5.6.7.8", TTL: 300, Line: "telecom",
+		RecordID: "r-1", RR: "www", Type: "A", Value: "5.6.7.8", TTL: 900, Line: "telecom",
 	}, cfg)
 	if err != nil {
 		t.Fatalf("UpdateRecord error: %v", err)
 	}
-	if updated.RecordID != "r-1" || updated.Value != "5.6.7.8" || updated.TTL != 300 || updated.Line != "telecom" {
+	if updated.RecordID != "r-1" || updated.Value != "5.6.7.8" || updated.TTL != 900 || updated.Line != "telecom" {
 		t.Errorf("updated = %+v", updated)
 	}
 	if err := p.DeleteRecord(context.Background(), "r-1", cfg); err != nil {
@@ -106,6 +106,36 @@ func TestDomainAliDNSSigningAndActions(t *testing.T) {
 	}
 	if lastMethod != http.MethodPost {
 		t.Errorf("method = %q, want POST", lastMethod)
+	}
+}
+
+func TestDomainAliDNSTTLRejectionCodesAreFixedText(t *testing.T) {
+	const raw = "RAW-UPSTREAM-TTL-MSG"
+	for _, code := range []string{"QuotaExceeded.TTL", "InvalidTTL"} {
+		t.Run(code, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"Code":"` + code + `","Message":"` + raw + `"}`))
+			}))
+			defer srv.Close()
+			p := &AliDNSProvider{}
+			cfg := Config{Endpoint: srv.URL, AccessKeyID: "ak", AccessKeySecret: "sk", HTTPClient: srv.Client()}
+			_, err := p.CreateRecord(context.Background(), CreateRecordInput{
+				DomainName: "a.com", RR: "www", Type: "A", Value: "1.2.3.4", TTL: 600,
+			}, cfg)
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			var pe *ErrProviderError
+			if !errors.As(err, &pe) {
+				t.Fatalf("error type = %T", err)
+			}
+			if pe.Code != code || pe.Message != "TTL 取值不合法（600–86400 秒）" {
+				t.Errorf("error = %+v", pe)
+			}
+			if strings.Contains(err.Error(), raw) {
+				t.Errorf("error echoed upstream Message: %v", err)
+			}
+		})
 	}
 }
 

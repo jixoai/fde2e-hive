@@ -214,8 +214,9 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   回环/内网/其他公网域名（含阿里云其它服务域名）写入即拒）。
 - 域名与解析记录**实时**经阿里云 AliDNS 读写（`server/internal/dns`：DescribeDomains /
   DescribeDomainRecords / DescribeDomainRecordInfo / AddDomainRecord / UpdateDomainRecord /
-  DeleteDomainRecord，Version `2015-01-09`），不落 Hive 数据库；记录默认 TTL 600、line `default`、
-  priority 0，更新省略 ttl/priority/line 保持原值；上游错误映射固定文案，不回显上游原文；
+  DeleteDomainRecord，Version `2015-01-09`），不落 Hive 数据库；记录 TTL 600–86400、缺省 600（显式越界 400
+  `E_VALIDATION`）、line `default`、priority 0，更新省略 ttl/priority/line 保持原值；上游错误映射固定文案，
+  不回显上游原文（`QuotaExceeded.TTL`/`InvalidTTL` → 「TTL 取值不合法（600–86400 秒）」）；
   成功响应须含服务形状（DescribeDomains/DescribeDomainRecords 的 TotalCount，空结果允许省略集合；
   DescribeDomainRecordInfo 的 RecordId+DomainName、更新/删除的 RequestId），`{}` 视为 invalid_response；
   非 JSON/302 不跟随。
