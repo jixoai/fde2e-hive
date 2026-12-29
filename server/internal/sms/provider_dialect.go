@@ -67,6 +67,31 @@ func ConvertTemplateContent(content, signName string) string {
 	})
 }
 
+// ProviderSignNameMaxRunes is Aliyun's signature name ceiling enforced before
+// submitting a signature application. Local registration keeps its historical
+// 2–25 range; the tighter provider rule is only checked at submit time.
+const ProviderSignNameMaxRunes = 18
+
+var (
+	signNameForbiddenChars = "【】()[]"
+	providerSignNameBad    = regexp.MustCompile(`[【】()\[\]\s]`)
+)
+
+// ValidateProviderSignName enforces Aliyun's signature name rule at submit
+// time: 2–18 characters and no 【】()[] brackets or whitespace.
+func ValidateProviderSignName(name string) *ValidationError {
+	trimmed := strings.TrimSpace(name)
+	if n := utf8.RuneCountInString(trimmed); n < 2 || n > ProviderSignNameMaxRunes {
+		return &ValidationError{Location: "body.name",
+			Message: fmt.Sprintf("签名名称须 2–18 字且不含%s或空格（阿里云签名规范）", signNameForbiddenChars)}
+	}
+	if providerSignNameBad.MatchString(trimmed) {
+		return &ValidationError{Location: "body.name",
+			Message: fmt.Sprintf("签名名称须 2–18 字且不含%s或空格（阿里云签名规范）", signNameForbiddenChars)}
+	}
+	return nil
+}
+
 // ValidateProviderTemplateName enforces the Aliyun TemplateName ceiling (≤30
 // runes, non-empty).
 func ValidateProviderTemplateName(name string) *ValidationError {
@@ -77,6 +102,43 @@ func ValidateProviderTemplateName(name string) *ValidationError {
 	if utf8.RuneCountInString(trimmed) > ProviderTemplateNameMaxRunes {
 		return &ValidationError{Location: "body.name",
 			Message: fmt.Sprintf("模板名称不能超过 %d 字（阿里云模板名上限）", ProviderTemplateNameMaxRunes)}
+	}
+	return nil
+}
+
+// validateProviderContent applies the provider-dialect content rules after
+// conversion: no leftover 【】 signature brackets (the related sign is carried
+// by RelatedSignName), every `${...}` placeholder must be well-formed and
+// non-empty, and a `}` outside a placeholder is rejected.
+func validateProviderContent(content string) *ValidationError {
+	if strings.ContainsAny(content, "【】") {
+		return &ValidationError{Location: "body.content",
+			Message: "模板内容不能包含【】签名括号（关联签名由签名配置提供）"}
+	}
+	for i := 0; i < len(content); {
+		if strings.HasPrefix(content[i:], "${") {
+			end := strings.IndexByte(content[i+2:], '}')
+			if end < 0 {
+				return &ValidationError{Location: "body.content",
+					Message: "模板内容包含未闭合的 ${ 变量占位；变量请使用 {{var}} 方言"}
+			}
+			name := content[i+2 : i+2+end]
+			if name == "" {
+				return &ValidationError{Location: "body.content",
+					Message: "模板内容不能包含空变量占位 ${}；变量请使用 {{var}} 方言"}
+			}
+			if !templateVarName.MatchString(name) {
+				return &ValidationError{Location: "body.content",
+					Message: "模板变量占位不合法；变量请使用 {{var}} 方言"}
+			}
+			i += 2 + end + 1
+			continue
+		}
+		if content[i] == '}' {
+			return &ValidationError{Location: "body.content",
+				Message: "模板内容不能包含孤立的 }；变量请使用 {{var}} 方言"}
+		}
+		i++
 	}
 	return nil
 }
@@ -151,12 +213,19 @@ func BuildProviderDialect(in TemplateInput, templateName, signName, explicitRule
 	if verr != nil {
 		return ProviderDialect{}, verr
 	}
+	if strings.Contains(in.Content, "${") {
+		return ProviderDialect{}, &ValidationError{Location: "body.content",
+			Message: "模板内容不能包含 ${；变量请使用 {{var}} 方言"}
+	}
 	content := ConvertTemplateContent(in.Content, signName)
 	if content == "" {
 		return ProviderDialect{}, &ValidationError{Location: "body.content", Message: "模板内容不能为空"}
 	}
 	if utf8.RuneCountInString(content) > 500 {
 		return ProviderDialect{}, &ValidationError{Location: "body.content", Message: "模板内容不能超过 500 字"}
+	}
+	if verr := validateProviderContent(content); verr != nil {
+		return ProviderDialect{}, verr
 	}
 	variables := extractPlaceholderVariables(content)
 	if len(markersAdjacent(content)) > 0 {

@@ -25,7 +25,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"github.com/jixoai/fde2e-hive/server/internal/aliyunrpc"
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
 	"github.com/jixoai/fde2e-hive/server/internal/netguard"
@@ -144,16 +143,12 @@ func smsProviderError(code, message string) *apierr.Error {
 }
 
 // smsProviderPublicCode reports whether an upstream provider code may be echoed
-// in API error hints. The code is re-normalized here as defense in depth (the
-// RPC transport already normalizes, but a future caller passing a raw value
-// must not be able to reflect upstream text); the generic "provider_error"
-// placeholder carries no diagnostic value and is omitted from hints.
+// in API error hints: only codes in the adapter's known mapping whitelist
+// (sms.PublicProviderCode) are published. Unknown identifiers and the generic
+// "provider_error" placeholder are omitted so unreviewed upstream text can
+// never reach the response body.
 func smsProviderPublicCode(code string) (string, bool) {
-	v := aliyunrpc.NormalizeCode(code)
-	if v == "" || v == "provider_error" {
-		return "", false
-	}
-	return v, true
+	return sms.PublicProviderCode(code)
 }
 
 func smsActorFrom(ctx context.Context, snap session.Snapshot) sms.Actor {
@@ -725,6 +720,14 @@ type smsTemplateOutput struct {
 	}
 }
 
+type smsTemplateSubmitOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Template sms.Template `json:"template" doc:"短信模板"`
+		Note     string       `json:"note,omitempty" doc:"提交提示（如推广短信仅企业认证账号可申请）"`
+	}
+}
+
 type smsTemplateIDInput struct {
 	ID string `path:"id" doc:"模板 id"`
 }
@@ -766,7 +769,7 @@ type smsSignatureSubmitInput struct {
 		QualificationID int     `json:"qualificationId" minimum:"1" doc:"阿里云资质 id（正整数，必填）"`
 		SignSource      int     `json:"signSource" minimum:"0" maximum:"5" doc:"签名来源（0–5，必填）"`
 		SignType        *int    `json:"signType,omitempty" minimum:"0" maximum:"1" doc:"签名类型（0 验证码 / 1 通用，可选）"`
-		Remark          *string `json:"remark,omitempty" maxLength:"200" doc:"备注（≤200，可选）"`
+		Remark          *string `json:"remark,omitempty" maxLength:"200" doc:"备注（≤200，可选；rejected 重提时可修改后由 UpdateSmsSign 送审）"`
 	}
 }
 
@@ -781,7 +784,7 @@ type smsSignatureSyncOutput struct {
 type smsTemplateSubmitInput struct {
 	ID   string `path:"id" doc:"模板 id"`
 	Body struct {
-		SignName     *string `json:"signName,omitempty" doc:"关联的已审核签名名称（缺省按 providerRefs.aliyun.signName → 通道默认签名解析）"`
+		SignName     *string `json:"signName,omitempty" maxLength:"25" doc:"关联的已审核签名名称（缺省按 providerRefs.aliyun.signName → 通道默认签名 → 分组最早 approved 签名解析）"`
 		Remark       *string `json:"remark,omitempty" maxLength:"200" doc:"备注（≤200，可选）"`
 		TemplateRule *string `json:"templateRule,omitempty" doc:"变量规则 JSON 字符串（缺省自动生成）"`
 	}
@@ -1087,7 +1090,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/sms/signatures/{id}/submit",
 		Summary:     "提交短信签名审核",
-		Description: "需要分组 manager、sms:write+ 或 admin；用分组 active 通道绑定的 RAM 凭据调用阿里云 CreateSmsSign（SignName/SignSource/QualificationId/SignType/Remark）。仅 draft/rejected 签名可提交；成功后状态置 submitted 并写 sms.signature.submit 审计。无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案。",
+		Description: "需要分组 manager、sms:write+ 或 admin；用分组 active 通道绑定的 RAM 凭据调用阿里云 CreateSmsSign（SignName/SignSource/QualificationId/SignType/Remark）；rejected 签名重提走 UpdateSmsSign（同名 Create 会被上游判重），body 可带更新后的 Remark。签名名须 2–18 字且不含【】()[] 或空格（阿里云签名规范，提交前预检）。仅 draft/rejected 签名可提交；成功后状态置 submitted 并写 sms.signature.submit 审计（上游已接受后的本地落库/审计脱离请求取消并重试一次，客户端断开不会丢失）。分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案（不回显上游原文）。",
 		Tags:        []string{"sms", "signatures"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 422, 500, 502, 503},
@@ -1098,7 +1101,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/sms/signatures/{id}/sync",
 		Summary:     "同步短信签名审核状态",
-		Description: "需要分组 manager、sms:write+ 或 admin；调用阿里云 GetSmsSign 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态（已 approved 且上游仍 approved 保持不变），写 sms.signature.sync 审计。上游拒绝原因原文不落库不回显。",
+		Description: "需要分组 manager、sms:write+ 或 admin；调用阿里云 GetSmsSign 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态。sync 以上游审核状态为准，可覆盖本地 approved（含降级为 rejected/disabled/submitted），降级后发送门拒绝直到重新 approved；上游仍为 approved 时保持。写 sms.signature.sync 审计（仅状态变化时），上游已接受后的本地落库/审计脱离请求取消并重试一次。上游拒绝原因原文不落库不回显。",
 		Tags:        []string{"sms", "signatures"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 502, 503},
@@ -1176,7 +1179,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/sms/templates/{id}/submit",
 		Summary:     "提交短信模板审核",
-		Description: "需要分组 manager、sms:write+ 或 admin；调用阿里云 CreateSmsTemplate。内容 {{var}} 转 ${var} 并剥离开头【关联签名】前缀，按 category 映射 TemplateType（otp=0/notification=1/marketing=2），生成或接受 templateRule；模板名须 ≤30 字、关联签名须为该分组已 approved 签名（body.signName → providerRefs.aliyun.signName → 分组/通道默认签名）。仅 draft/rejected 模板可提交；成功后保存 providerRefs.aliyun.templateCode 与 signName、状态置 submitted 并写 sms.template.submit 审计。无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案。",
+		Description: "需要分组 manager、sms:write+ 或 admin；调用阿里云 CreateSmsTemplate；rejected 模板重提走 UpdateSmsTemplate（带已存的 providerRefs.aliyun.templateCode；被拒绝模板缺 templateCode 返回 409，需新建模板）。内容 {{var}} 转 ${var} 并剥离匹配关联签名的开头【签名】前缀（内容含【】或 ${ 等非 Hive 方言写法返回 400），按 category 映射 TemplateType（otp=0/notification=1/marketing=2；推广短信（marketing）仅企业认证账号可申请），生成或接受 templateRule；模板名须 ≤30 字、关联签名须为该分组已 approved 签名（body.signName → providerRefs.aliyun.signName → 通道默认签名 → 分组最早 approved 签名）；响应 note 字段对 marketing 模板给出企业认证提示。仅 draft/rejected 模板可提交；成功后保存 providerRefs.aliyun.templateCode 与 signName、状态置 submitted 并写 sms.template.submit 审计（上游已接受后的本地落库/审计脱离请求取消并重试一次）。内容编辑会清空旧 templateCode 并重置 draft。分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案。",
 		Tags:        []string{"sms", "templates"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 422, 500, 502, 503},
@@ -1187,7 +1190,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/sms/templates/{id}/sync",
 		Summary:     "同步短信模板审核状态",
-		Description: "需要分组 manager、sms:write+ 或 admin；要求模板已有 providerRefs.aliyun.templateCode（否则 409）。调用阿里云 GetSmsTemplate 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态，写 sms.template.sync 审计。上游拒绝原因原文不落库不回显。",
+		Description: "需要分组 manager、sms:write+ 或 admin；仅 submitted/approved/rejected/disabled 模板可同步（draft 返回 409「模板未提交审核，无法同步审核状态」），且要求模板已有 providerRefs.aliyun.templateCode（否则 409）。调用阿里云 GetSmsTemplate 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态；sync 以上游审核状态为准，可覆盖本地 approved（含降级为 rejected/disabled/submitted），降级后发送门拒绝直到重新 approved。写 sms.template.sync 审计（仅状态变化时），上游已接受后的本地落库/审计脱离请求取消并重试一次。上游拒绝原因原文不落库不回显。",
 		Tags:        []string{"sms", "templates"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 502, 503},
@@ -1864,10 +1867,18 @@ func (a *api) smsSignatureDelete(ctx context.Context, in *smsSignatureIDInput) (
 }
 
 // smsGroupActiveProvider resolves the group's active channel + runtime config
-// + provider adapter for upstream selector operations (submit/sync). Missing
-// active channel, disabled bound RAM account and missing credentials reuse the
-// same 409/409/503 semantics as send.
+// + provider adapter for upstream selector operations (submit/sync). A
+// disabled group, missing active channel, disabled bound RAM account and
+// missing credentials reuse the same 409/409/503 semantics as send.
 func (a *api) smsGroupActiveProvider(ctx context.Context, groupID string) (sms.Channel, sms.Config, sms.Provider, *apierr.Error) {
+	group, err := a.sms.GetGroup(ctx, groupID)
+	if err != nil {
+		return sms.Channel{}, sms.Config{}, nil, smsMapError(a, "get group", err)
+	}
+	if group.Status != "active" {
+		return sms.Channel{}, sms.Config{}, nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "短信分组已停用").
+			WithAction("请先启用该分组")
+	}
 	channel, err := a.sms.ActiveChannel(ctx, groupID)
 	if errors.Is(err, sms.ErrNotFound) {
 		return sms.Channel{}, sms.Config{}, nil, apierr.New(http.StatusConflict, apierr.CodeConflict,
@@ -1885,10 +1896,38 @@ func (a *api) smsGroupActiveProvider(ctx context.Context, groupID string) (sms.C
 		return sms.Channel{}, sms.Config{}, nil, cfgErr
 	}
 	provider, newErr := sms.New(channel.Provider)
+	if a.smsProviderFactory != nil {
+		// Test hook: lets in-package tests inject a provider stub (e.g. one that
+		// cancels the request context right after the upstream call succeeds).
+		provider, newErr = a.smsProviderFactory(channel.Provider)
+	}
 	if newErr != nil {
 		return sms.Channel{}, sms.Config{}, nil, smsMapError(a, "provider", newErr)
 	}
 	return channel, cfg, provider, nil
+}
+
+// smsDurableAfterProvider runs a local state/audit write after the provider
+// already accepted the remote change. The client request context may already
+// be cancelled (client disconnect), which would otherwise roll back the
+// local status update and audit while the provider-side change sticks. It
+// detaches from request cancellation, bounds the write to 5s and retries once
+// (same contract as domainRecordAudit).
+func (a *api) smsDurableAfterProvider(ctx context.Context, op string, fn func(context.Context) error) *apierr.Error {
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			time.Sleep(100 * time.Millisecond)
+		}
+		if err := fn(writeCtx); err != nil {
+			lastErr = err
+			continue
+		}
+		return nil
+	}
+	return smsMapError(a, op, lastErr)
 }
 
 // smsProviderFailure converts a provider adapter error into the fixed 502
@@ -1914,6 +1953,11 @@ func (a *api) smsSignatureSubmit(ctx context.Context, in *smsSignatureSubmitInpu
 			WithHint("当前签名状态：" + sig.Status).
 			WithAction("已提交/已通过的签名无需再次提交，可调用 sync 同步审核状态")
 	}
+	// Provider-side signature name precheck (local registration keeps its
+	// historical 2–25 range; Aliyun requires 2–18 and no brackets/spaces).
+	if verr := sms.ValidateProviderSignName(sig.Name); verr != nil {
+		return nil, smsValidationError(verr.Message, verr.Location)
+	}
 	if body.QualificationID <= 0 {
 		return nil, smsValidationError("qualificationId 必须为正整数", "body.qualificationId")
 	}
@@ -1934,21 +1978,46 @@ func (a *api) smsSignatureSubmit(ctx context.Context, in *smsSignatureSubmitInpu
 	if cfgErr != nil {
 		return nil, cfgErr
 	}
-	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	_, err := provider.SubmitSignature(callCtx, sms.SignatureSubmitRequest{
+	req := sms.SignatureSubmitRequest{
 		SignName: sig.Name, SignSource: body.SignSource, QualificationID: body.QualificationID,
 		SignType: body.SignType, Remark: remark,
-	}, cfg)
+	}
+	resubmit := sig.Status == sms.SignatureRejected
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var err error
+	if resubmit {
+		// Rejected signatures are resubmitted through UpdateSmsSign: creating
+		// the same SignName again is rejected as a duplicate upstream.
+		_, err = provider.ResubmitSignature(callCtx, req, cfg)
+	} else {
+		_, err = provider.SubmitSignature(callCtx, req, cfg)
+	}
 	if err != nil {
 		return nil, smsProviderFailure(err)
 	}
-	updated, err := a.sms.MarkSignatureSubmitted(ctx, sig.ID, sms.SignatureSubmission{
-		SignSource: body.SignSource, QualificationID: body.QualificationID,
-		SignType: body.SignType, Remark: remark,
-	}, smsActorFrom(ctx, acc.snap))
-	if err != nil {
-		return nil, smsMapError(a, "submit signature", err)
+	var updated sms.Signature
+	writeErr := a.smsDurableAfterProvider(ctx, "submit signature", func(writeCtx context.Context) error {
+		s, markErr := a.sms.MarkSignatureSubmitted(writeCtx, sig.ID, sms.SignatureSubmission{
+			SignSource: body.SignSource, QualificationID: body.QualificationID,
+			SignType: body.SignType, Remark: remark, Resubmit: resubmit,
+		}, smsActorFrom(writeCtx, acc.snap))
+		if markErr != nil {
+			// A retry after an ambiguous commit sees the row already submitted:
+			// treat that as success instead of surfacing a false conflict.
+			if errors.Is(markErr, sms.ErrConflict) {
+				if fresh, getErr := a.sms.GetSignature(writeCtx, sig.ID); getErr == nil && fresh.Status == sms.SignatureSubmitted {
+					updated = fresh
+					return nil
+				}
+			}
+			return markErr
+		}
+		updated = s
+		return nil
+	})
+	if writeErr != nil {
+		return nil, writeErr
 	}
 	return &smsSignatureOutput{CacheControl: "no-store", Body: struct {
 		Signature sms.Signature `json:"signature" doc:"短信签名"`
@@ -1970,9 +2039,17 @@ func (a *api) smsSignatureSync(ctx context.Context, in *smsSignatureIDInput) (*s
 	if err != nil {
 		return nil, smsProviderFailure(err)
 	}
-	updated, changed, syncErr := a.sms.ApplySignatureSyncStatus(ctx, sig.ID, result.Status, smsActorFrom(ctx, acc.snap))
-	if syncErr != nil {
-		return nil, smsMapError(a, "sync signature", syncErr)
+	var (
+		updated sms.Signature
+		changed bool
+	)
+	writeErr := a.smsDurableAfterProvider(ctx, "sync signature", func(writeCtx context.Context) error {
+		var syncErr error
+		updated, changed, syncErr = a.sms.ApplySignatureSyncStatus(writeCtx, sig.ID, result.Status, smsActorFrom(writeCtx, acc.snap))
+		return syncErr
+	})
+	if writeErr != nil {
+		return nil, writeErr
 	}
 	out := &smsSignatureSyncOutput{CacheControl: "no-store"}
 	out.Body.Signature = updated
@@ -2126,15 +2203,24 @@ func (a *api) resolveSubmitSignName(ctx context.Context, tpl sms.Template, reque
 		signName = strings.TrimSpace(tpl.ProviderRefs.Aliyun.SignName)
 	}
 	if signName == "" {
-		if ch, err := a.sms.ActiveChannel(ctx, tpl.GroupID); err == nil {
+		ch, err := a.sms.ActiveChannel(ctx, tpl.GroupID)
+		switch {
+		case err == nil:
 			signName = strings.TrimSpace(ch.Config.DefaultSignName)
+		case errors.Is(err, sms.ErrNotFound):
+			// No active channel yet: fall through to the earliest approved signature
+			// (the caller resolves the channel separately and reports 409).
+		default:
+			return "", smsMapError(a, "resolve signature channel", err)
 		}
 	}
 	sig, err := a.sms.FindApprovedSignature(ctx, tpl.GroupID, signName)
 	if errors.Is(err, sms.ErrNotFound) {
 		if signName != "" {
+			// Do not echo the caller-supplied name in the conflict message.
 			return "", apierr.New(http.StatusConflict, apierr.CodeConflict,
-				"关联签名不是该分组已审核通过的签名："+signName).
+				"关联签名不是该分组已审核通过的签名").
+				WithHint("请选择该分组内已 approved 的签名").
 				WithAction("请先提交并审核通过该签名，或改用已 approved 的签名")
 		}
 		return "", apierr.New(http.StatusConflict, apierr.CodeConflict, "该分组没有已审核通过的签名").
@@ -2146,7 +2232,7 @@ func (a *api) resolveSubmitSignName(ctx context.Context, tpl sms.Template, reque
 	return sig.Name, nil
 }
 
-func (a *api) smsTemplateSubmit(ctx context.Context, in *smsTemplateSubmitInput) (*smsTemplateOutput, error) {
+func (a *api) smsTemplateSubmit(ctx context.Context, in *smsTemplateSubmitInput) (*smsTemplateSubmitOutput, error) {
 	acc, tpl, apiErr := a.smsTemplateLoadWritable(ctx, in.ID)
 	if apiErr != nil {
 		return nil, apiErr
@@ -2184,6 +2270,18 @@ func (a *api) smsTemplateSubmit(ctx context.Context, in *smsTemplateSubmitInput)
 			return nil, smsValidationError(verr.Message, verr.Location)
 		}
 	}
+	resubmit := tpl.Status == sms.TemplateRejected
+	existingCode := ""
+	if tpl.ProviderRefs.Aliyun != nil {
+		existingCode = strings.TrimSpace(tpl.ProviderRefs.Aliyun.TemplateCode)
+	}
+	if resubmit && existingCode == "" {
+		// A rejected template without its upstream code cannot be updated in
+		// place; creating a new application would need a different template.
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict,
+			"被拒绝的模板缺少上游 templateCode，无法通过 UpdateSmsTemplate 重新提交").
+			WithAction("请新建一个模板并重新提交审核")
+	}
 	signName, sigErr := a.resolveSubmitSignName(ctx, tpl, strings.TrimSpace(derefString(body.SignName)))
 	if sigErr != nil {
 		return nil, sigErr
@@ -2198,32 +2296,77 @@ func (a *api) smsTemplateSubmit(ctx context.Context, in *smsTemplateSubmitInput)
 	if cfgErr != nil {
 		return nil, cfgErr
 	}
-	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	result, err := provider.SubmitTemplate(callCtx, sms.TemplateSubmitRequest{
+	req := sms.TemplateSubmitRequest{
 		TemplateName: dialect.TemplateName, TemplateContent: dialect.TemplateContent,
 		TemplateType: dialect.TemplateType, RelatedSignName: signName,
 		Remark: remark, TemplateRule: dialect.TemplateRule,
-	}, cfg)
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var result sms.TemplateSubmitResult
+	var err error
+	if resubmit {
+		// Rejected templates are resubmitted through UpdateSmsTemplate located
+		// by the stored provider templateCode (CreateSmsTemplate would be
+		// rejected as a duplicate name).
+		req.TemplateCode = existingCode
+		result, err = provider.ResubmitTemplate(callCtx, req, cfg)
+	} else {
+		result, err = provider.SubmitTemplate(callCtx, req, cfg)
+	}
 	if err != nil {
 		return nil, smsProviderFailure(err)
 	}
-	if strings.TrimSpace(result.TemplateCode) == "" {
-		return nil, smsProviderFailure(&sms.ErrProviderError{Provider: sms.ProviderAliyun, Code: "invalid_response"})
+	templateCode := strings.TrimSpace(result.TemplateCode)
+	if templateCode == "" {
+		if resubmit {
+			// UpdateSmsTemplate may only echo RequestId; the stored code stays
+			// authoritative for the updated application.
+			templateCode = existingCode
+		} else {
+			return nil, smsProviderFailure(&sms.ErrProviderError{Provider: sms.ProviderAliyun, Code: "invalid_response"})
+		}
 	}
-	updated, markErr := a.sms.MarkTemplateSubmitted(ctx, tpl.ID, result.TemplateCode, signName, smsActorFrom(ctx, acc.snap))
-	if markErr != nil {
-		return nil, smsMapError(a, "submit template", markErr)
+	var updated sms.Template
+	writeErr := a.smsDurableAfterProvider(ctx, "submit template", func(writeCtx context.Context) error {
+		t, markErr := a.sms.MarkTemplateSubmitted(writeCtx, tpl.ID, templateCode, signName, smsActorFrom(writeCtx, acc.snap))
+		if markErr != nil {
+			// Retry after an ambiguous commit: the row already carries the
+			// submitted state and the same templateCode → success.
+			if errors.Is(markErr, sms.ErrConflict) {
+				if fresh, getErr := a.sms.GetTemplate(writeCtx, tpl.ID); getErr == nil && fresh.Status == sms.TemplateSubmitted &&
+					fresh.ProviderRefs.Aliyun != nil && fresh.ProviderRefs.Aliyun.TemplateCode == templateCode {
+					updated = fresh
+					return nil
+				}
+			}
+			return markErr
+		}
+		updated = t
+		return nil
+	})
+	if writeErr != nil {
+		return nil, writeErr
 	}
-	return &smsTemplateOutput{CacheControl: "no-store", Body: struct {
-		Template sms.Template `json:"template" doc:"短信模板"`
-	}{Template: updated}}, nil
+	out := &smsTemplateSubmitOutput{CacheControl: "no-store"}
+	out.Body.Template = updated
+	if tpl.Category == sms.CategoryMarketing {
+		out.Body.Note = "推广短信（marketing）仅企业认证账号可申请，审核可能被阿里云拒绝"
+	}
+	return out, nil
 }
 
 func (a *api) smsTemplateSync(ctx context.Context, in *smsTemplateIDInput) (*smsTemplateSyncOutput, error) {
 	acc, tpl, apiErr := a.smsTemplateLoadWritable(ctx, in.ID)
 	if apiErr != nil {
 		return nil, apiErr
+	}
+	if tpl.Status != sms.TemplateSubmitted && tpl.Status != sms.TemplateApproved &&
+		tpl.Status != sms.TemplateRejected && tpl.Status != sms.TemplateDisabled {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict,
+			"模板未提交审核，无法同步审核状态").
+			WithHint("当前模板状态：" + tpl.Status).
+			WithAction("请先提交模板申请（submit）获得上游 templateCode")
 	}
 	templateCode := ""
 	if tpl.ProviderRefs.Aliyun != nil {
@@ -2244,9 +2387,17 @@ func (a *api) smsTemplateSync(ctx context.Context, in *smsTemplateIDInput) (*sms
 	if err != nil {
 		return nil, smsProviderFailure(err)
 	}
-	updated, changed, syncErr := a.sms.ApplyTemplateSyncStatus(ctx, tpl.ID, result.Status, smsActorFrom(ctx, acc.snap))
-	if syncErr != nil {
-		return nil, smsMapError(a, "sync template", syncErr)
+	var (
+		updated sms.Template
+		changed bool
+	)
+	writeErr := a.smsDurableAfterProvider(ctx, "sync template", func(writeCtx context.Context) error {
+		var syncErr error
+		updated, changed, syncErr = a.sms.ApplyTemplateSyncStatus(writeCtx, tpl.ID, result.Status, smsActorFrom(writeCtx, acc.snap))
+		return syncErr
+	})
+	if writeErr != nil {
+		return nil, writeErr
 	}
 	out := &smsTemplateSyncOutput{CacheControl: "no-store"}
 	out.Body.Template = updated

@@ -468,3 +468,16 @@ func TestSMSTemplateSubmitAndSync(t *testing.T) {
 	}
 	mustContain(t, stdout, "approved", "synced template status")
 }
+
+func TestSMSTemplateSubmitMarketingNote(t *testing.T) {
+	fixture := `{"template":{"id":"t-2","groupId":"g-1","name":"推广","category":"marketing","status":"submitted","version":1,"providerRefs":{"aliyun":{"templateCode":"SMS_MKT","signName":"FDE2E"}}},"note":"推广短信（marketing）仅企业认证账号可申请，审核可能被阿里云拒绝"}`
+	app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, fixture
+	})
+	code, stdout, stderr := runCLI(t, app, "", "sms", "templates", "submit", "t-2", "--sign-name", "FDE2E", "--yes")
+	if code != 0 {
+		t.Fatalf("marketing template submit exit = %d\nstderr=%s", code, stderr)
+	}
+	mustContain(t, stdout, "企业认证", "marketing note")
+	mustContain(t, stdout, "SMS_MKT", "template code")
+}

@@ -140,6 +140,9 @@ type TemplateSubmitRequest struct {
 	RelatedSignName string
 	Remark          string
 	TemplateRule    string // JSON object: variable name → rule type
+	// TemplateCode is set only on resubmission: the existing provider template
+	// code (from a rejected application) that UpdateSmsTemplate rewrites.
+	TemplateCode string
 }
 
 // TemplateSubmitResult is the provider's acceptance of a template application.
@@ -166,12 +169,18 @@ type Provider interface {
 	// Check performs a read-only authenticated call to verify credentials and
 	// connectivity (used by the channel test endpoint).
 	Check(ctx context.Context, cfg Config) error
-	// SubmitSignature applies for provider review of a signature.
+	// SubmitSignature applies for provider review of a signature (CreateSmsSign).
 	SubmitSignature(ctx context.Context, req SignatureSubmitRequest, cfg Config) (SignatureSubmitResult, error)
+	// ResubmitSignature updates a previously rejected signature application
+	// (UpdateSmsSign) and sends it back for review.
+	ResubmitSignature(ctx context.Context, req SignatureSubmitRequest, cfg Config) (SignatureSubmitResult, error)
 	// QuerySignature fetches the provider review status of a signature.
 	QuerySignature(ctx context.Context, signName string, cfg Config) (SignatureStatusResult, error)
-	// SubmitTemplate applies for provider review of a template.
+	// SubmitTemplate applies for provider review of a template (CreateSmsTemplate).
 	SubmitTemplate(ctx context.Context, req TemplateSubmitRequest, cfg Config) (TemplateSubmitResult, error)
+	// ResubmitTemplate updates a previously rejected template application
+	// (UpdateSmsTemplate, located by req.TemplateCode) and sends it back.
+	ResubmitTemplate(ctx context.Context, req TemplateSubmitRequest, cfg Config) (TemplateSubmitResult, error)
 	// QueryTemplate fetches the provider review status of a template.
 	QueryTemplate(ctx context.Context, templateCode string, cfg Config) (TemplateStatusResult, error)
 }

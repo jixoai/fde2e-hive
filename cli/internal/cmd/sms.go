@@ -866,7 +866,7 @@ func newSMSSignaturesSubmitCommand(a *App) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
 		Use:   "submit <id>",
-		Short: "提交短信签名审核（POST /api/sms/signatures/{id}/submit；调用阿里云 CreateSmsSign）",
+		Short: "提交短信签名审核（POST /api/sms/signatures/{id}/submit；draft 走 CreateSmsSign，rejected 重提走 UpdateSmsSign）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if qualificationID <= 0 {
@@ -893,7 +893,7 @@ func newSMSSignaturesSubmitCommand(a *App) *cobra.Command {
 					body["remark"] = strings.TrimSpace(remark)
 				}
 			}
-			plan := fmt.Sprintf("提交短信签名 %s 审核（阿里云 CreateSmsSign，QualificationId=%d，SignSource=%d）",
+			plan := fmt.Sprintf("提交短信签名 %s 审核（draft 走阿里云 CreateSmsSign，rejected 重提走 UpdateSmsSign；QualificationId=%d，SignSource=%d）",
 				args[0], qualificationID, signSource)
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
@@ -918,7 +918,7 @@ func newSMSSignaturesSubmitCommand(a *App) *cobra.Command {
 	command.Flags().IntVar(&qualificationID, "qualification-id", 0, "阿里云资质 id（正整数，必填）")
 	command.Flags().IntVar(&signSource, "sign-source", 0, "签名来源（0–5，必填）")
 	command.Flags().IntVar(&signType, "sign-type", 0, "签名类型（0 验证码 / 1 通用，可选）")
-	command.Flags().StringVar(&remark, "remark", "", "备注（≤200，可选）")
+	command.Flags().StringVar(&remark, "remark", "", "备注（≤200，可选；rejected 重提时可修改后由 UpdateSmsSign 送审）")
 	addYesFlag(command, &yes)
 	return command
 }
@@ -1283,7 +1283,7 @@ func newSMSTemplatesSubmitCommand(a *App) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
 		Use:   "submit <id>",
-		Short: "提交短信模板审核（POST /api/sms/templates/{id}/submit；调用阿里云 CreateSmsTemplate）",
+		Short: "提交短信模板审核（POST /api/sms/templates/{id}/submit；draft 走 CreateSmsTemplate，rejected 重提走 UpdateSmsTemplate）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			body := map[string]any{}
@@ -1296,7 +1296,7 @@ func newSMSTemplatesSubmitCommand(a *App) *cobra.Command {
 			if strings.TrimSpace(templateRule) != "" {
 				body["templateRule"] = strings.TrimSpace(templateRule)
 			}
-			plan := "提交短信模板 " + args[0] + " 审核（阿里云 CreateSmsTemplate，内容 {{var}} 转 ${var} 并剥离【签名】前缀）"
+			plan := "提交短信模板 " + args[0] + " 审核（draft 走阿里云 CreateSmsTemplate，rejected 重提走 UpdateSmsTemplate；内容 {{var}} 转 ${var} 并剥离匹配关联签名的【签名】前缀；推广短信（marketing）仅企业认证账号可申请）"
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
 			}
@@ -1313,14 +1313,17 @@ func newSMSTemplatesSubmitCommand(a *App) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return writeDetailTable(a.Out, tokenAPIRows(tpl,
-					"id", "groupId", "name", "category", "status", "version", "providerRefs"))
+				rows := tokenAPIRows(tpl, "id", "groupId", "name", "category", "status", "version", "providerRefs")
+				if note := tokenAPIField(objectOf(value), "note"); note != "" {
+					rows = append(rows, [2]string{"NOTE", note})
+				}
+				return writeDetailTable(a.Out, rows)
 			})
 		},
 	}
-	command.Flags().StringVar(&signName, "sign-name", "", "关联的已审核签名名称（缺省按模板映射/通道默认签名解析）")
+	command.Flags().StringVar(&signName, "sign-name", "", "关联的已审核签名名称（缺省按模板映射 → 通道默认签名 → 分组最早 approved 签名解析）")
 	command.Flags().StringVar(&remark, "remark", "", "备注（≤200，可选）")
-	command.Flags().StringVar(&templateRule, "template-rule", "", "变量规则 JSON 字符串（缺省自动生成，如 {\"code\":\"numberCaptcha\"}）")
+	command.Flags().StringVar(&templateRule, "template-rule", "", "变量规则 JSON 字符串（缺省自动生成，如 {\"code\":\"numberCaptcha\"}）；推广短信（marketing）仅企业认证账号可申请")
 	addYesFlag(command, &yes)
 	return command
 }

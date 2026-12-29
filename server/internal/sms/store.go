@@ -1079,6 +1079,9 @@ type SignatureSubmission struct {
 	QualificationID int
 	SignType        *int
 	Remark          string
+	// Resubmit marks a rejected → submitted transition (provider UpdateSmsSign
+	// path) in the audit metadata.
+	Resubmit bool
 }
 
 // MarkSignatureSubmitted records that the provider accepted the signature
@@ -1119,6 +1122,9 @@ UPDATE sms_signatures SET status = 'submitted', updated_at = now() WHERE id = $1
 		}
 		if remark != "" {
 			meta["remark"] = remark
+		}
+		if sub.Resubmit {
+			meta["resubmit"] = true
 		}
 		if err := smsAudit(ctx, tx, actor, "sms.signature.submit", "提交短信签名审核", "sms_signature", id, meta); err != nil {
 			return err
@@ -1395,15 +1401,21 @@ func (s *Store) UpdateTemplate(ctx context.Context, id string, patch TemplatePat
 		}
 		refs = next
 	}
-	varsJSON, _ := json.Marshal(variables)
-	refsJSON, _ := json.Marshal(refs)
 	status := current.Status
 	version := current.Version
 	if contentChanged {
-		// Content edits always bump version and require re-approval.
+		// Content edits always bump version and require re-approval. The old
+		// upstream templateCode describes the previous content, so it is
+		// cleared (signName is kept) — otherwise a stale mapping could be
+		// synced/sent against the edited content and bypass review.
 		version++
 		status = TemplateDraft
+		if refs.Aliyun != nil {
+			refs.Aliyun.TemplateCode = ""
+		}
 	}
+	varsJSON, _ := json.Marshal(variables)
+	refsJSON, _ := json.Marshal(refs)
 	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
 UPDATE sms_templates
@@ -1478,7 +1490,11 @@ func (s *Store) DeleteTemplate(ctx context.Context, id string, actor Actor) erro
 
 // MarkTemplateSubmitted records that the provider accepted the template
 // application: draft/rejected → submitted, provider_refs.aliyun gains the
-// provider TemplateCode and SignName, plus audit sms.template.submit.
+// provider TemplateCode (and SignName when supplied), plus audit
+// sms.template.submit. The provider code may be the Create result or the
+// existing code of a rejected template updated via UpdateSmsTemplate; the
+// handler passes the stored code back when Update echoes an empty code. A
+// rejected → submitted transition is flagged `resubmit: true` in the audit.
 func (s *Store) MarkTemplateSubmitted(ctx context.Context, id, templateCode, signName string, actor Actor) (Template, error) {
 	templateCode = strings.TrimSpace(templateCode)
 	signName = strings.TrimSpace(signName)
@@ -1514,10 +1530,14 @@ UPDATE sms_templates SET status = 'submitted', provider_refs = $2::jsonb, update
 WHERE id = $1::uuid`, id, string(refsJSON)); err != nil {
 			return err
 		}
-		if err := smsAudit(ctx, tx, actor, "sms.template.submit", "提交短信模板审核", "sms_template", id, map[string]any{
+		meta := map[string]any{
 			"groupId": cur.GroupID, "name": cur.Name, "category": cur.Category,
 			"from": cur.Status, "status": TemplateSubmitted, "templateCode": templateCode, "signName": refs.Aliyun.SignName,
-		}); err != nil {
+		}
+		if cur.Status == TemplateRejected {
+			meta["resubmit"] = true
+		}
+		if err := smsAudit(ctx, tx, actor, "sms.template.submit", "提交短信模板审核", "sms_template", id, meta); err != nil {
 			return err
 		}
 		out, err = scanTemplate(tx.QueryRow(ctx, templateSelect+` WHERE id = $1::uuid`, id))

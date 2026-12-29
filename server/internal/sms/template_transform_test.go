@@ -194,3 +194,46 @@ func TestBuildProviderDialect(t *testing.T) {
 		t.Error("adjacent variables accepted")
 	}
 }
+
+func TestBuildProviderDialectRejectsNonHiveDialectAndBrackets(t *testing.T) {
+	// A non-matching signature prefix leaves 【】 in the converted content.
+	if _, verr := BuildProviderDialect(TemplateInput{
+		Category: CategoryNotification, Content: "【Hive】您好{{name}}",
+	}, "通知", "FDE2E", ""); verr == nil || !strings.Contains(verr.Message, "【】") {
+		t.Errorf("mismatched prefix error = %v, want 【】 rejection", verr)
+	}
+	// Literal ${price} is not Hive dialect and is rejected before conversion.
+	if _, verr := BuildProviderDialect(TemplateInput{
+		Category: CategoryNotification, Content: "价格 ${price} 元",
+	}, "通知", "FDE2E", ""); verr == nil {
+		t.Error("literal ${price} accepted")
+	}
+	// ${} / stray } in the Hive content: local ParseTemplate does not forbid
+	// them, but the provider dialect must.
+	for _, content := range []string{"价格 ${} 元", "总计 {{x}} 元}"} {
+		if _, verr := BuildProviderDialect(TemplateInput{
+			Category: CategoryNotification, Content: content,
+		}, "通知", "FDE2E", ""); verr == nil {
+			t.Errorf("content %q accepted", content)
+		}
+	}
+	// A literal dollar sign without brace stays allowed.
+	if _, verr := BuildProviderDialect(TemplateInput{
+		Category: CategoryNotification, Content: "余额 $ {{x}} 元",
+	}, "通知", "FDE2E", ""); verr != nil {
+		t.Errorf("literal $ rejected: %v", verr)
+	}
+}
+
+func TestValidateProviderSignName(t *testing.T) {
+	for _, valid := range []string{"Hive", "FDE2E", "ab", "签名名称", "A12345678901234567"} {
+		if verr := ValidateProviderSignName(valid); verr != nil {
+			t.Errorf("ValidateProviderSignName(%q) = %v", valid, verr)
+		}
+	}
+	for _, invalid := range []string{"", "a", "A1234567890123456789", "【Hive】", "Hive(测试)", "Hive 测试", "Hive[1]"} {
+		if verr := ValidateProviderSignName(invalid); verr == nil {
+			t.Errorf("ValidateProviderSignName(%q) accepted", invalid)
+		}
+	}
+}

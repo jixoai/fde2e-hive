@@ -203,16 +203,29 @@ func TestSMSProviderApplicationSignatureSubmitAndSync(t *testing.T) {
 			if tc.resub {
 				fx.fake.mu.Lock()
 				fx.fake.rejectCode = ""
-				fx.fake.mu.Unlock()
-				fx.fake.mu.Lock()
 				fx.fake.signStatus = "0"
 				fx.fake.mu.Unlock()
+				createsBefore := len(fx.appCallsWithAction("CreateSmsSign"))
 				re := assertStatus(t, fx.adminEnv.do(t, http.MethodPost,
 					"/api/sms/signatures/"+id+"/submit", mustJSON(t, map[string]any{
-						"qualificationId": 1, "signSource": 0,
+						"qualificationId": 1, "signSource": 0, "remark": "重新提交说明",
 					}), nil), http.StatusOK)
 				if stringField(t, objectField(t, re, "signature"), "status") != "submitted" {
 					t.Errorf("resubmit rejected signature = %v", re)
+				}
+				// Rejected resubmission uses UpdateSmsSign, never CreateSmsSign.
+				if len(fx.appCallsWithAction("CreateSmsSign")) != createsBefore {
+					t.Errorf("rejected resubmit called CreateSmsSign")
+				}
+				updates := fx.appCallsWithAction("UpdateSmsSign")
+				if len(updates) != 1 || updates[0]["SignName"] != "Hive"+tc.status ||
+					updates[0]["QualificationId"] != "1" || updates[0]["SignSource"] != "0" ||
+					updates[0]["Remark"] != "重新提交说明" {
+					t.Errorf("UpdateSmsSign calls = %v", updates)
+				}
+				if nf, meta := lastAuditMeta(t, pool, "sms.signature.submit", id); nf != 1 ||
+					!strings.Contains(meta, `"resubmit": true`) || !strings.Contains(meta, `"from": "rejected"`) {
+					t.Errorf("resubmit audit n=%d meta=%s", nf, meta)
 				}
 			}
 		})
@@ -287,6 +300,10 @@ func TestSMSProviderApplicationTemplateSubmitAndSync(t *testing.T) {
 	if strings.Contains(string(syncRes.body), "RAW-REJECT-SECRET") {
 		t.Errorf("template sync leaked reject info: %s", syncRes.body)
 	}
+	if nf, meta := lastAuditMeta(t, pool, "sms.template.sync", tplID); nf != 1 ||
+		!strings.Contains(meta, `"to": "approved"`) || !strings.Contains(meta, `"from": "submitted"`) {
+		t.Errorf("template sync audit n=%d meta=%s", nf, meta)
+	}
 	sendBody := assertStatus(t, fx.adminEnv.do(t, http.MethodPost, "/api/sms/send", mustJSON(t, map[string]any{
 		"groupId": fx.groupID, "templateId": tplID, "to": "13800138000",
 		"params": map[string]string{"code": "123456"},
@@ -313,6 +330,24 @@ func TestSMSProviderApplicationTemplateSubmitAndSync(t *testing.T) {
 	if notifCall["TemplateType"] != "1" || notifCall["TemplateContent"] != "您好${name}，订单已发货。" ||
 		notifCall["TemplateRule"] != `{"name":"others"}` || notifCall["Remark"] != "通知模板" {
 		t.Errorf("notification CreateSmsTemplate params = %v", notifCall)
+	}
+
+	// Marketing template: TemplateType=2 and the response carries the
+	// enterprise-certification note (does not block submission).
+	fx.fake.mu.Lock()
+	fx.fake.templateCode = "SMS_MKT"
+	fx.fake.mu.Unlock()
+	mktID := fx.createTemplate(t, "推广", "marketing", "【FDE2E】会员{{name}}专享优惠，拒收请回复R")
+	mktRes := assertStatus(t, fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+mktID+"/submit",
+		mustJSON(t, map[string]any{"signName": "FDE2E"}), nil), http.StatusOK)
+	if note := stringField(t, mktRes, "note"); !strings.Contains(note, "企业认证") {
+		t.Errorf("marketing submit note = %q, want enterprise-cert note", note)
+	}
+	mktCalls := fx.appCallsWithAction("CreateSmsTemplate")
+	mktCall := mktCalls[len(mktCalls)-1]
+	if mktCall["TemplateType"] != "2" || mktCall["TemplateContent"] != "会员${name}专享优惠，拒收请回复R" ||
+		mktCall["TemplateRule"] != `{"name":"others"}` {
+		t.Errorf("marketing CreateSmsTemplate params = %v", mktCall)
 	}
 
 	// Template sync rejected/disabled/submitted mappings.
@@ -346,29 +381,63 @@ func TestSMSProviderApplicationValidation(t *testing.T) {
 		t.Errorf("long name message = %s", longRes.body)
 	}
 
-	// Related sign not approved → 409 and no upstream call.
+	// Related sign not approved → 409 and no upstream call; the conflict
+	// message must not echo the caller-supplied sign name.
 	draftSigID := fx.createSignature(t, "未过签")
 	_ = draftSigID
 	unapprovedTpl := fx.createTemplate(t, "通知", "notification", "您好{{name}}。")
 	unapprovedRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+unapprovedTpl+"/submit",
 		mustJSON(t, map[string]any{"signName": "未过签"}), nil)
 	assertErrorCode(t, assertStatus(t, unapprovedRes, http.StatusConflict), "E_CONFLICT")
-	if !strings.Contains(string(unapprovedRes.body), "未过签") {
-		t.Errorf("unapproved sign message = %s", unapprovedRes.body)
+	if strings.Contains(string(unapprovedRes.body), "未过签") {
+		t.Errorf("unapproved sign 409 echoed caller input: %s", unapprovedRes.body)
 	}
 	// Explicit unknown signName is also 409 (never silently uses another sign).
 	unknownRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+unapprovedTpl+"/submit",
 		mustJSON(t, map[string]any{"signName": "不存在签名"}), nil)
 	assertErrorCode(t, assertStatus(t, unknownRes, http.StatusConflict), "E_CONFLICT")
+	if strings.Contains(string(unknownRes.body), "不存在签名") {
+		t.Errorf("unknown sign 409 echoed caller input: %s", unknownRes.body)
+	}
+	// signName longer than 25 characters violates the schema (422) and the
+	// rejected value is not reflected in the error body.
+	tooLongSign := strings.Repeat("签", 26)
+	maxLenRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+unapprovedTpl+"/submit",
+		mustJSON(t, map[string]any{"signName": tooLongSign}), nil)
+	assertErrorCode(t, assertStatus(t, maxLenRes, http.StatusUnprocessableEntity), "E_VALIDATION")
+	if strings.Contains(string(maxLenRes.body), tooLongSign) {
+		t.Errorf("signName maxLength error echoed input: %s", maxLenRes.body)
+	}
+
+	// Dialect: a mismatched prefix leaves 【】 in the converted content → 400.
+	mismatchTpl := fx.createTemplate(t, "通知前缀", "notification", "【Hive】您好{{name}}。")
+	mismatchRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+mismatchTpl+"/submit",
+		mustJSON(t, map[string]any{"signName": "FDE2E"}), nil)
+	assertErrorCode(t, assertStatus(t, mismatchRes, http.StatusBadRequest), "E_VALIDATION")
+	if !strings.Contains(string(mismatchRes.body), "【】") {
+		t.Errorf("mismatched prefix message = %s", mismatchRes.body)
+	}
+	// Literal ${price} is not Hive dialect → 400.
+	literalTpl := fx.createTemplate(t, "价格", "notification", "价格 ${price} 元，{{name}} 下单。")
+	literalRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+literalTpl+"/submit",
+		mustJSON(t, map[string]any{"signName": "FDE2E"}), nil)
+	assertErrorCode(t, assertStatus(t, literalRes, http.StatusBadRequest), "E_VALIDATION")
+	if !strings.Contains(string(literalRes.body), "${") {
+		t.Errorf("literal ${ message = %s", literalRes.body)
+	}
 	if len(fx.appCallsWithAction("CreateSmsTemplate")) != 0 {
 		t.Fatal("validation failure still called provider")
 	}
 
-	// No templateCode → sync 409, without an upstream call.
-	noCodeRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+unapprovedTpl+"/sync", "", nil)
-	assertErrorCode(t, assertStatus(t, noCodeRes, http.StatusConflict), "E_CONFLICT")
+	// Draft template cannot be synced: the state gate fires before the code
+	// check, without an upstream call.
+	draftSyncRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+unapprovedTpl+"/sync", "", nil)
+	assertErrorCode(t, assertStatus(t, draftSyncRes, http.StatusConflict), "E_CONFLICT")
+	if !strings.Contains(string(draftSyncRes.body), "模板未提交审核，无法同步审核状态") {
+		t.Errorf("draft sync message = %s", draftSyncRes.body)
+	}
 	if len(fx.appCallsWithAction("GetSmsTemplate")) != 0 {
-		t.Fatal("sync without templateCode called provider")
+		t.Fatal("draft sync called provider")
 	}
 
 	// Signature submit body validation: qualificationId must be positive
@@ -379,6 +448,27 @@ func TestSMSProviderApplicationValidation(t *testing.T) {
 	badSource := fx.adminEnv.do(t, http.MethodPost, "/api/sms/signatures/"+sigID+"/submit",
 		mustJSON(t, map[string]any{"qualificationId": 12345, "signSource": 9}), nil)
 	assertErrorCode(t, assertStatus(t, badSource, http.StatusUnprocessableEntity), "E_VALIDATION")
+
+	// Signature name provider precheck (2–18 runes, no brackets/spaces) runs
+	// before any upstream or channel work; local registration still allows
+	// 2–25 so the precheck is what rejects these names.
+	spaceSig := fx.createSignature(t, "Hive 名")
+	spaceRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/signatures/"+spaceSig+"/submit",
+		mustJSON(t, map[string]any{"qualificationId": 12345, "signSource": 1}), nil)
+	assertErrorCode(t, assertStatus(t, spaceRes, http.StatusBadRequest), "E_VALIDATION")
+	if !strings.Contains(string(spaceRes.body), "2–18") {
+		t.Errorf("sign name precheck message = %s", spaceRes.body)
+	}
+	longSig := fx.createSignature(t, strings.Repeat("签", 20))
+	longSigRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/signatures/"+longSig+"/submit",
+		mustJSON(t, map[string]any{"qualificationId": 12345, "signSource": 1}), nil)
+	assertErrorCode(t, assertStatus(t, longSigRes, http.StatusBadRequest), "E_VALIDATION")
+	// The precheck runs before the signature/active-channel/credential work
+	// and before any upstream call. No upstream call happened in this test yet,
+	// so the disabled-account case below is what must be reached next instead.
+	if n := len(fx.appCallsWithAction("CreateSmsSign")); n != 0 {
+		t.Errorf("precheck failure called provider: %d", n)
+	}
 
 	// Disabled bound RAM account → 409 on submit (same semantics as send),
 	// checked before any upstream call.
@@ -484,6 +574,61 @@ func TestSMSProviderApplicationChannelAndErrors(t *testing.T) {
 		t.Errorf("sms:read token still called provider (%d → %d)", before, after)
 	}
 
+	// Group manager (non-admin member) may submit and sync; every response
+	// carries Cache-Control: no-store.
+	mgrID, mgrName := smsSeed(t, pool, "appm", false)
+	assertStatus(t, fx.adminEnv.do(t, http.MethodPut, "/api/sms/groups/"+fx.groupID+"/members/"+mgrID,
+		mustJSON(t, map[string]any{"role": "manager"}), nil), http.StatusOK)
+	mgrEnv := smsEnv(t, pool)
+	loginOK(t, mgrEnv, mgrName, "sms test password 123")
+	mgrSigID := fx.createSignature(t, "经管理理")
+	mgrSubmit := mgrEnv.do(t, http.MethodPost, "/api/sms/signatures/"+mgrSigID+"/submit",
+		mustJSON(t, map[string]any{"qualificationId": 12345, "signSource": 1}), nil)
+	mgrBody := assertStatus(t, mgrSubmit, http.StatusOK)
+	if mgrSubmit.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("manager submit Cache-Control = %q, want no-store", mgrSubmit.header.Get("Cache-Control"))
+	}
+	if stringField(t, objectField(t, mgrBody, "signature"), "status") != "submitted" {
+		t.Errorf("manager submit = %v", mgrBody)
+	}
+	mgrSync := mgrEnv.do(t, http.MethodPost, "/api/sms/signatures/"+mgrSigID+"/sync", "", nil)
+	assertStatus(t, mgrSync, http.StatusOK)
+	if mgrSync.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("manager sync Cache-Control = %q, want no-store", mgrSync.header.Get("Cache-Control"))
+	}
+	fx.approveSignature(t, mgrSigID)
+	mgrTplID := fx.createTemplate(t, "管理模板", "notification", "您好{{name}}。")
+	mgrTplSubmit := mgrEnv.do(t, http.MethodPost, "/api/sms/templates/"+mgrTplID+"/submit",
+		mustJSON(t, map[string]any{"signName": "经管理理"}), nil)
+	assertStatus(t, mgrTplSubmit, http.StatusOK)
+	if mgrTplSubmit.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("manager template submit Cache-Control = %q, want no-store", mgrTplSubmit.header.Get("Cache-Control"))
+	}
+
+	// Disabled group: submit/sync return 409 (same as send).
+	disabledGroup := objectField(t, assertStatus(t, fx.adminEnv.do(t, http.MethodPost,
+		"/api/sms/groups", mustJSON(t, map[string]any{"slug": "dis" + fx.suffix, "name": "停用组"}), nil),
+		http.StatusCreated), "group")
+	disabledGroupID := stringField(t, disabledGroup, "id")
+	disabledRamID := smsCreateRamAccount(t, fx.adminEnv, "停用组账户-"+fx.suffix, "AKID-DIS-1234567890", "SECRET-DIS-XYZ")
+	assertStatus(t, fx.adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+disabledGroupID+"/channels",
+		mustJSON(t, map[string]any{
+			"name": "停用组通道", "provider": "aliyun", "status": "active",
+			"ramAccountId": disabledRamID, "endpoint": fx.fake.server.URL,
+		}), nil), http.StatusCreated)
+	disabledSig := objectField(t, assertStatus(t, fx.adminEnv.do(t, http.MethodPost,
+		"/api/sms/groups/"+disabledGroupID+"/signatures", mustJSON(t, map[string]any{"name": "停铭"}), nil),
+		http.StatusCreated), "signature")
+	assertStatus(t, fx.adminEnv.do(t, http.MethodPatch, "/api/sms/groups/"+disabledGroupID,
+		mustJSON(t, map[string]any{"status": "disabled"}), nil), http.StatusOK)
+	disabledGroupSubmit := fx.adminEnv.do(t, http.MethodPost,
+		"/api/sms/signatures/"+stringField(t, disabledSig, "id")+"/submit",
+		mustJSON(t, map[string]any{"qualificationId": 12345, "signSource": 1}), nil)
+	assertErrorCode(t, assertStatus(t, disabledGroupSubmit, http.StatusConflict), "E_CONFLICT")
+	if !strings.Contains(string(disabledGroupSubmit.body), "分组已停用") {
+		t.Errorf("disabled group message = %s", disabledGroupSubmit.body)
+	}
+
 	// Group viewer (read-only role) is also 403.
 	memberID, memberName := smsSeed(t, pool, "appv", false)
 	memberEnv := newTestEnv(t, pool, nil)
@@ -494,4 +639,177 @@ func TestSMSProviderApplicationChannelAndErrors(t *testing.T) {
 	viewerRes := memberEnv.do(t, http.MethodPost, "/api/sms/signatures/"+viewerSigID+"/submit",
 		mustJSON(t, map[string]any{"qualificationId": 12345, "signSource": 1}), nil)
 	assertErrorCode(t, assertStatus(t, viewerRes, http.StatusForbidden), "E_FORBIDDEN")
+}
+
+func TestSMSProviderApplicationEditResetsCodeAndRejectedResubmit(t *testing.T) {
+	pool := requireDatabase(t)
+	fx := seedSMSAppFixture(t, pool, "er")
+	sigID := fx.createSignature(t, "FDE2E")
+	fx.approveSignature(t, sigID)
+
+	tplID := fx.createTemplate(t, "验证码", "otp", "【FDE2E】您的验证码是{{code}}，5分钟内有效。")
+	submitRes := assertStatus(t, fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+tplID+"/submit",
+		mustJSON(t, map[string]any{"signName": "FDE2E"}), nil), http.StatusOK)
+	aliyunRef := objectField(t, objectField(t, objectField(t, submitRes, "template"), "providerRefs"), "aliyun")
+	if stringField(t, aliyunRef, "templateCode") != "SMS_NEW" {
+		t.Fatalf("submit providerRefs = %v", aliyunRef)
+	}
+	fx.fake.mu.Lock()
+	fx.fake.templateStatus = "1"
+	fx.fake.mu.Unlock()
+	assertStatus(t, fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+tplID+"/sync", "", nil), http.StatusOK)
+
+	// P1-2: editing content of an approved template resets draft and clears the
+	// stale templateCode (signName kept) so the old code cannot be synced/sent.
+	editRes := assertStatus(t, fx.adminEnv.do(t, http.MethodPut, "/api/sms/templates/"+tplID,
+		mustJSON(t, map[string]any{"content": "【FDE2E】您的验证码是{{code}}，10分钟内有效。"}), nil), http.StatusOK)
+	edited := objectField(t, editRes, "template")
+	editedRef := objectField(t, objectField(t, edited, "providerRefs"), "aliyun")
+	if stringField(t, edited, "status") != "draft" || numberField(t, edited, "version") != 2 {
+		t.Errorf("edited template = %v", edited)
+	}
+	if _, present := editedRef["templateCode"]; present || stringField(t, editedRef, "signName") != "FDE2E" {
+		t.Errorf("edited providerRefs = %v, want templateCode cleared + signName kept", editedRef)
+	}
+	// draft + no code: /sync is a 409 and never calls GetSmsTemplate.
+	syncDraft := fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+tplID+"/sync", "", nil)
+	assertErrorCode(t, assertStatus(t, syncDraft, http.StatusConflict), "E_CONFLICT")
+	// draft: /send is refused (not approved), even with a request that used to work.
+	sendDraft := fx.adminEnv.do(t, http.MethodPost, "/api/sms/send", mustJSON(t, map[string]any{
+		"groupId": fx.groupID, "templateId": tplID, "to": "13800138000",
+		"params": map[string]string{"code": "123456"},
+	}), nil)
+	assertErrorCode(t, assertStatus(t, sendDraft, http.StatusConflict), "E_CONFLICT")
+	// A direct providerRefs patch without content change cannot resurrect send either
+	// (status stays draft).
+	assertStatus(t, fx.adminEnv.do(t, http.MethodPut, "/api/sms/templates/"+tplID,
+		mustJSON(t, map[string]any{"providerRefs": map[string]any{"aliyun": map[string]any{"templateCode": "SMS_OLD"}}}), nil), http.StatusOK)
+	if sendRow := fx.adminEnv.do(t, http.MethodPost, "/api/sms/send", mustJSON(t, map[string]any{
+		"groupId": fx.groupID, "templateId": tplID, "to": "13800138000",
+		"params": map[string]string{"code": "123456"},
+	}), nil); sendRow.status != http.StatusConflict {
+		t.Errorf("draft send with direct code patch status = %d, want 409", sendRow.status)
+	}
+	// Back to draft without code for the resubmit path.
+	assertStatus(t, fx.adminEnv.do(t, http.MethodPut, "/api/sms/templates/"+tplID,
+		mustJSON(t, map[string]any{"content": "【FDE2E】您的验证码是{{code}}，15分钟内有效。"}), nil), http.StatusOK)
+
+	// Draft → submit creates a new application (CreateSmsTemplate) with a new code.
+	fx.fake.mu.Lock()
+	fx.fake.templateCode = "SMS_V3"
+	fx.fake.mu.Unlock()
+	resubmitDraft := assertStatus(t, fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+tplID+"/submit",
+		mustJSON(t, map[string]any{"signName": "FDE2E"}), nil), http.StatusOK)
+	draftRef := objectField(t, objectField(t, objectField(t, resubmitDraft, "template"), "providerRefs"), "aliyun")
+	if stringField(t, draftRef, "templateCode") != "SMS_V3" || len(fx.appCallsWithAction("CreateSmsTemplate")) != 2 {
+		t.Errorf("resubmit after edit = %v, creates=%d", draftRef, len(fx.appCallsWithAction("CreateSmsTemplate")))
+	}
+
+	// P1-3: template rejected upstream → sync → submit goes through
+	// UpdateSmsTemplate with the stored templateCode (never CreateSmsTemplate).
+	fx.fake.mu.Lock()
+	fx.fake.templateStatus = "2"
+	fx.fake.templateCode = "" // UpdateSmsTemplate echoes RequestId only
+	fx.fake.mu.Unlock()
+	rejSync := assertStatus(t, fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+tplID+"/sync", "", nil), http.StatusOK)
+	if stringField(t, objectField(t, rejSync, "template"), "status") != "rejected" {
+		t.Fatalf("template rejected sync = %v", rejSync)
+	}
+	createsBefore := len(fx.appCallsWithAction("CreateSmsTemplate"))
+	rejSubmit := assertStatus(t, fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+tplID+"/submit",
+		mustJSON(t, map[string]any{"signName": "FDE2E", "remark": "已按反馈修改"}), nil), http.StatusOK)
+	rejTpl := objectField(t, rejSubmit, "template")
+	rejRef := objectField(t, objectField(t, rejTpl, "providerRefs"), "aliyun")
+	if stringField(t, rejTpl, "status") != "submitted" || stringField(t, rejRef, "templateCode") != "SMS_V3" {
+		t.Errorf("rejected resubmit template = %v refs=%v", rejTpl, rejRef)
+	}
+	if len(fx.appCallsWithAction("CreateSmsTemplate")) != createsBefore {
+		t.Errorf("rejected template resubmit called CreateSmsTemplate")
+	}
+	updates := fx.appCallsWithAction("UpdateSmsTemplate")
+	if len(updates) != 1 || updates[0]["TemplateCode"] != "SMS_V3" ||
+		updates[0]["TemplateName"] != "验证码" || updates[0]["Remark"] != "已按反馈修改" ||
+		updates[0]["TemplateContent"] != "您的验证码是${code}，15分钟内有效。" ||
+		updates[0]["TemplateType"] != "0" || updates[0]["RelatedSignName"] != "FDE2E" ||
+		updates[0]["TemplateRule"] != `{"code":"numberCaptcha"}` {
+		t.Errorf("UpdateSmsTemplate params = %v", updates)
+	}
+	if nf, meta := lastAuditMeta(t, pool, "sms.template.submit", tplID); nf != 3 ||
+		!strings.Contains(meta, `"from": "rejected"`) || !strings.Contains(meta, `"resubmit": true`) {
+		t.Errorf("resubmit audit n=%d meta=%s", nf, meta)
+	}
+
+	// Rejected template whose providerRefs lost its templateCode cannot be
+	// resubmitted in place → 409, no upstream call.
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE sms_templates SET status = 'rejected', provider_refs = '{"aliyun":{"signName":"FDE2E"}}'::jsonb WHERE id = $1::uuid`, tplID); err != nil {
+		t.Fatalf("strip template code: %v", err)
+	}
+	noCodeResubmit := fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+tplID+"/submit",
+		mustJSON(t, map[string]any{"signName": "FDE2E"}), nil)
+	assertErrorCode(t, assertStatus(t, noCodeResubmit, http.StatusConflict), "E_CONFLICT")
+	if !strings.Contains(string(noCodeResubmit.body), "templateCode") {
+		t.Errorf("rejected without code message = %s", noCodeResubmit.body)
+	}
+	if len(fx.appCallsWithAction("UpdateSmsTemplate")) != 1 {
+		t.Errorf("409 resubmit still called provider")
+	}
+}
+
+// P2-1: an unknown but identifier-shaped upstream Code must not be reflected in
+// the HTTP error body (only the known whitelist may appear in hints/details).
+func TestSMSProviderUnknownCodeNotReflected(t *testing.T) {
+	pool := requireDatabase(t)
+	fx := seedSMSAppFixture(t, pool, "uc")
+	sigID := fx.createSignature(t, "Hive")
+	fx.setReject("isv.UNKNOWN_X")
+	res := fx.adminEnv.do(t, http.MethodPost, "/api/sms/signatures/"+sigID+"/submit",
+		mustJSON(t, map[string]any{"qualificationId": 12345, "signSource": 1}), nil)
+	assertErrorCode(t, assertStatus(t, res, http.StatusBadGateway), "E_SMS_PROVIDER")
+	if strings.Contains(string(res.body), "isv.UNKNOWN_X") {
+		t.Errorf("unknown provider code reflected in response: %s", res.body)
+	}
+	// A known code may still appear in hint/detail.
+	fx.approveSignature(t, sigID)
+	fx.setReject("TemplateNameExist")
+	tplID := fx.createTemplate(t, "通知", "notification", "您好{{name}}。")
+	tplRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+tplID+"/submit",
+		mustJSON(t, map[string]any{}), nil)
+	assertErrorCode(t, assertStatus(t, tplRes, http.StatusBadGateway), "E_SMS_PROVIDER")
+	if !strings.Contains(string(tplRes.body), "模板名称已存在") {
+		t.Errorf("known TemplateNameExist mapping missing: %s", tplRes.body)
+	}
+	if strings.Contains(string(tplRes.body), "RAW-UPSTREAM-SECRET") || strings.Contains(string(tplRes.body), "RAW-REJECT-SECRET") {
+		t.Errorf("known code response echoed raw upstream text: %s", tplRes.body)
+	}
+}
+
+// P2-9: bound RAM account without sealed credentials → 503 on submit/sync.
+func TestSMSProviderApplicationMissingCredentials503(t *testing.T) {
+	pool := requireDatabase(t)
+	fx := seedSMSAppFixture(t, pool, "nc")
+	sigID := fx.createSignature(t, "Hive")
+	if _, err := pool.Exec(context.Background(), `
+UPDATE aliyun_ram_accounts SET access_key_id_sealed = NULL, access_key_secret_sealed = NULL
+WHERE id = $1::uuid`, fx.ramAccountID); err != nil {
+		t.Fatalf("clear ram sealed columns: %v", err)
+	}
+	submitRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/signatures/"+sigID+"/submit",
+		mustJSON(t, map[string]any{"qualificationId": 12345, "signSource": 1}), nil)
+	assertErrorCode(t, assertStatus(t, submitRes, http.StatusServiceUnavailable), "E_UNAVAILABLE")
+
+	// Template submit/sync hit the same config path (template sync needs a code
+	// first, so seed one directly).
+	tplID := fx.createTemplate(t, "通知", "notification", "您好{{name}}。")
+	if _, err := pool.Exec(context.Background(), `
+UPDATE sms_templates SET status = 'submitted',
+       provider_refs = '{"aliyun":{"templateCode":"SMS_NC","signName":"Hive"}}'::jsonb
+WHERE id = $1::uuid`, tplID); err != nil {
+		t.Fatalf("seed submitted template: %v", err)
+	}
+	syncRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+tplID+"/sync", "", nil)
+	assertErrorCode(t, assertStatus(t, syncRes, http.StatusServiceUnavailable), "E_UNAVAILABLE")
+	if len(fx.appCallsWithAction("CreateSmsSign")) != 0 || len(fx.appCallsWithAction("GetSmsTemplate")) != 0 {
+		t.Errorf("missing credentials still called provider")
+	}
 }

@@ -22,8 +22,8 @@ type fakeAliyunSMS struct {
 	rejectCode string
 	delivered  bool
 	sendStatus int // when >0, overrides QueryStatus SendStatus (e.g. 1 in-flight)
-	// Provider application actions (CreateSmsSign/GetSmsSign/CreateSmsTemplate/
-	// GetSmsTemplate): every call's Action + params is recorded in appCalls.
+	// Provider application actions (Create/Update SmsSign/Template, Get
+	// SmsSign/Template): every call's Action + params is recorded in appCalls.
 	appCalls       []map[string]string
 	signStatus     string // GetSmsSign SignStatus (numeric string: 0/1/2/10; "" → "0")
 	templateStatus string // GetSmsTemplate TemplateStatus (string: 0/1/2/10; "" → "0")
@@ -81,7 +81,7 @@ func newFakeAliyunSMS(t *testing.T) *fakeAliyunSMS {
 			_, _ = w.Write([]byte(`{"Code":"OK","SmsSignList":{"SmsSign":[]}}`))
 		case "GetCallerIdentity":
 			_, _ = w.Write([]byte(`{"AccountId":"1234567890","UserId":"u-1","Arn":"acs:ram::1234567890:user/hive","IdentityType":"RAMUser","PrincipalId":"p-1","RequestId":"req-sts"}`))
-		case "CreateSmsSign", "GetSmsSign", "CreateSmsTemplate", "GetSmsTemplate":
+		case "CreateSmsSign", "UpdateSmsSign", "GetSmsSign", "CreateSmsTemplate", "UpdateSmsTemplate", "GetSmsTemplate":
 			params := map[string]string{}
 			for k := range q {
 				params[k] = q.Get(k)
@@ -103,7 +103,7 @@ func newFakeAliyunSMS(t *testing.T) *fakeAliyunSMS {
 				return
 			}
 			switch q.Get("Action") {
-			case "CreateSmsSign":
+			case "CreateSmsSign", "UpdateSmsSign":
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"Code": "OK", "Message": "OK", "SignName": q.Get("SignName"), "RequestId": "r-cs",
 				})
@@ -125,6 +125,14 @@ func newFakeAliyunSMS(t *testing.T) *fakeAliyunSMS {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"Code": "OK", "Message": "OK", "TemplateCode": code, "RequestId": "r-ct",
 				})
+			case "UpdateSmsTemplate":
+				// UpdateSmsTemplate may echo only RequestId; with templateCode
+				// empty the handler must keep the stored code instead.
+				resp := map[string]any{"Code": "OK", "Message": "OK", "RequestId": "r-ut"}
+				if f.templateCode != "" {
+					resp["TemplateCode"] = f.templateCode
+				}
+				_ = json.NewEncoder(w).Encode(resp)
 			case "GetSmsTemplate":
 				status := f.templateStatus
 				if status == "" {

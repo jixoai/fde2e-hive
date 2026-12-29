@@ -208,37 +208,66 @@ func isRetryableAliyun(code string, status int) bool {
 	return status >= 500
 }
 
-// aliyunErrorMessage maps provider codes to stable user-facing text. The raw
-// upstream Message is never returned or stored: it can echo PhoneNumbers or
-// TemplateParam and would put PII back into API responses and the database.
+// aliyunProviderMessages maps known provider codes to stable user-facing text.
+// The raw upstream Message is never returned or stored: it can echo
+// PhoneNumbers or TemplateParam and would put PII back into API responses and
+// the database. It is also the single whitelist of codes that may be echoed in
+// API hints (see PublicProviderCode): unknown identifiers are never reflected.
+var aliyunProviderMessages = map[string]string{
+	"isv.SMS_SIGN_NAME_ILLEGAL":       "签名不可用或未审核通过",
+	"isv.SMS_SIGNATURE_ILLEGAL":       "签名不可用或未审核通过",
+	"isv.SMS_SIGN_ILLEGAL":            "签名不可用或未审核通过",
+	"isv.SIGN_STATE_ILLEGAL":          "签名不可用或未审核通过",
+	"isv.SMS_TEMPLATE_ILLEGAL":        "模板不可用、未审核或参数不匹配",
+	"isv.TEMPLATE_MISSING_PARAMETERS": "模板不可用、未审核或参数不匹配",
+	"isv.SMS_SIGNATURE_SCENE_ILLEGAL": "签名与模板场景不匹配",
+	"isv.MOBILE_NUMBER_ILLEGAL":       "手机号格式不正确",
+	"isv.MOBILE_COUNT_OVER_LIMIT":     "单次号码数超过上限",
+	"isv.BUSINESS_LIMIT_CONTROL":      "触发流控或额度限制",
+	"isv.DAY_LIMIT_CONTROL":           "触发流控或额度限制",
+	"isv.MONTH_LIMIT_CONTROL":         "触发流控或额度限制",
+	"isv.OUT_OF_SERVICE":              "短信额度不足或服务未开通",
+	"isv.AMOUNT_NOT_ENOUGH":           "短信额度不足或服务未开通",
+	"isv.BLACK_KEY_CONTROL_LIMIT":     "号码在黑名单中",
+	"isp.RAM_PERMISSION_DENY":         "AccessKey 权限不足",
+	"NoPermission":                    "AccessKey 权限不足",
+	"isv.RAM_PERMISSION_DENY":         "AccessKey 权限不足",
+	"UnsupportedHTTPMethod":           "阿里云接口不支持该请求方法",
+	"invalid_response":                "阿里云短信服务响应异常",
+	"transport_error":                 "无法连接阿里云短信服务",
+	// Signature / template application review errors (create/update).
+	"InvalidSignName.Duplicate": "签名名称已存在",
+	"SignNameExist":             "签名名称已存在",
+	"TemplateNameExist":         "模板名称已存在",
+	"TemplateName.Duplicate":    "模板名称已存在",
+	"SmsContent.Illegal":        "模板内容不符合阿里云规范",
+	"TemplateContent.Illegal":   "模板内容不符合阿里云规范",
+	"InvalidSignName":           "签名名称不符合阿里云规范",
+	"SignName.Illegal":          "签名名称不符合阿里云规范",
+}
+
+// aliyunErrorMessage maps known provider codes to fixed user-facing text; any
+// unknown code falls through to the generic sentence.
 func aliyunErrorMessage(code string) string {
-	switch code {
-	case "isv.SMS_SIGN_NAME_ILLEGAL", "isv.SMS_SIGNATURE_ILLEGAL", "isv.SMS_SIGN_ILLEGAL", "isv.SIGN_STATE_ILLEGAL":
-		return "签名不可用或未审核通过"
-	case "isv.SMS_TEMPLATE_ILLEGAL", "isv.TEMPLATE_MISSING_PARAMETERS":
-		return "模板不可用、未审核或参数不匹配"
-	case "isv.SMS_SIGNATURE_SCENE_ILLEGAL":
-		return "签名与模板场景不匹配"
-	case "isv.MOBILE_NUMBER_ILLEGAL":
-		return "手机号格式不正确"
-	case "isv.MOBILE_COUNT_OVER_LIMIT":
-		return "单次号码数超过上限"
-	case "isv.BUSINESS_LIMIT_CONTROL", "isv.DAY_LIMIT_CONTROL", "isv.MONTH_LIMIT_CONTROL":
-		return "触发流控或额度限制"
-	case "isv.OUT_OF_SERVICE", "isv.AMOUNT_NOT_ENOUGH":
-		return "短信额度不足或服务未开通"
-	case "isv.BLACK_KEY_CONTROL_LIMIT":
-		return "号码在黑名单中"
-	case "isp.RAM_PERMISSION_DENY", "NoPermission", "isv.RAM_PERMISSION_DENY":
-		return "AccessKey 权限不足"
-	case "UnsupportedHTTPMethod":
-		return "阿里云接口不支持该请求方法"
-	case "invalid_response":
-		return "阿里云短信服务响应异常"
-	case "transport_error":
-		return "无法连接阿里云短信服务"
+	if text, ok := aliyunProviderMessages[code]; ok {
+		return text
 	}
 	return "阿里云短信服务拒绝请求"
+}
+
+// PublicProviderCode reports whether code is a known provider code that may be
+// echoed in API hints/diagnostics. The code is normalized first as defense in
+// depth; unknown identifiers and the generic "provider_error" placeholder are
+// omitted so unreviewed upstream text can never be reflected.
+func PublicProviderCode(code string) (string, bool) {
+	v := aliyunrpc.NormalizeCode(code)
+	if v == "" || v == "provider_error" {
+		return "", false
+	}
+	if _, ok := aliyunProviderMessages[v]; !ok {
+		return "", false
+	}
+	return v, true
 }
 
 // Send calls SendSms for one phone number with one set of template params.
@@ -358,8 +387,10 @@ func invalidResponseError() *ErrProviderError {
 	}
 }
 
-// SubmitSignature calls CreateSmsSign for one signature application.
-func (p *AliyunProvider) SubmitSignature(ctx context.Context, req SignatureSubmitRequest, cfg Config) (SignatureSubmitResult, error) {
+// signatureParams builds the shared create/update parameter set for a
+// signature application (CreateSmsSign / UpdateSmsSign both address the sign
+// by SignName; UpdateSmsSign is used when resubmitting a rejected signature).
+func signatureParams(req SignatureSubmitRequest) map[string]string {
 	extra := map[string]string{
 		"SignName":        req.SignName,
 		"SignSource":      fmt.Sprintf("%d", req.SignSource),
@@ -371,7 +402,47 @@ func (p *AliyunProvider) SubmitSignature(ctx context.Context, req SignatureSubmi
 	if strings.TrimSpace(req.Remark) != "" {
 		extra["Remark"] = strings.TrimSpace(req.Remark)
 	}
-	env, callErr := p.call(ctx, "CreateSmsSign", extra, cfg)
+	return extra
+}
+
+// templateParams builds the shared create/update parameter set for a template
+// application (CreateSmsTemplate / UpdateSmsTemplate).
+func templateParams(req TemplateSubmitRequest) map[string]string {
+	extra := map[string]string{
+		"TemplateName":    req.TemplateName,
+		"TemplateContent": req.TemplateContent,
+		"TemplateType":    fmt.Sprintf("%d", req.TemplateType),
+		"RelatedSignName": req.RelatedSignName,
+	}
+	if strings.TrimSpace(req.Remark) != "" {
+		extra["Remark"] = strings.TrimSpace(req.Remark)
+	}
+	if strings.TrimSpace(req.TemplateRule) != "" {
+		extra["TemplateRule"] = req.TemplateRule
+	}
+	return extra
+}
+
+// SubmitSignature calls CreateSmsSign for one signature application.
+func (p *AliyunProvider) SubmitSignature(ctx context.Context, req SignatureSubmitRequest, cfg Config) (SignatureSubmitResult, error) {
+	env, callErr := p.call(ctx, "CreateSmsSign", signatureParams(req), cfg)
+	if callErr != nil {
+		return SignatureSubmitResult{}, providerCallError(callErr)
+	}
+	if env == nil || (strings.TrimSpace(env.SignName) == "" && strings.TrimSpace(env.RequestID) == "") {
+		return SignatureSubmitResult{}, invalidResponseError()
+	}
+	signName := strings.TrimSpace(env.SignName)
+	if signName == "" {
+		signName = req.SignName
+	}
+	return SignatureSubmitResult{SignName: signName, RequestID: env.RequestID}, nil
+}
+
+// ResubmitSignature calls UpdateSmsSign for a previously rejected signature
+// application (CreateSmsSign would be rejected as a duplicate name).
+func (p *AliyunProvider) ResubmitSignature(ctx context.Context, req SignatureSubmitRequest, cfg Config) (SignatureSubmitResult, error) {
+	env, callErr := p.call(ctx, "UpdateSmsSign", signatureParams(req), cfg)
 	if callErr != nil {
 		return SignatureSubmitResult{}, providerCallError(callErr)
 	}
@@ -408,23 +479,32 @@ func (p *AliyunProvider) QuerySignature(ctx context.Context, signName string, cf
 
 // SubmitTemplate calls CreateSmsTemplate for one template application.
 func (p *AliyunProvider) SubmitTemplate(ctx context.Context, req TemplateSubmitRequest, cfg Config) (TemplateSubmitResult, error) {
-	extra := map[string]string{
-		"TemplateName":    req.TemplateName,
-		"TemplateContent": req.TemplateContent,
-		"TemplateType":    fmt.Sprintf("%d", req.TemplateType),
-		"RelatedSignName": req.RelatedSignName,
-	}
-	if strings.TrimSpace(req.Remark) != "" {
-		extra["Remark"] = strings.TrimSpace(req.Remark)
-	}
-	if strings.TrimSpace(req.TemplateRule) != "" {
-		extra["TemplateRule"] = req.TemplateRule
-	}
-	env, callErr := p.call(ctx, "CreateSmsTemplate", extra, cfg)
+	env, callErr := p.call(ctx, "CreateSmsTemplate", templateParams(req), cfg)
 	if callErr != nil {
 		return TemplateSubmitResult{}, providerCallError(callErr)
 	}
 	if env == nil || strings.TrimSpace(env.TemplateCode) == "" {
+		return TemplateSubmitResult{}, invalidResponseError()
+	}
+	return TemplateSubmitResult{TemplateCode: strings.TrimSpace(env.TemplateCode)}, nil
+}
+
+// ResubmitTemplate calls UpdateSmsTemplate for a previously rejected template
+// application, addressed by the stored provider template code.
+func (p *AliyunProvider) ResubmitTemplate(ctx context.Context, req TemplateSubmitRequest, cfg Config) (TemplateSubmitResult, error) {
+	code := strings.TrimSpace(req.TemplateCode)
+	if code == "" {
+		return TemplateSubmitResult{}, &ErrProviderError{
+			Provider: ProviderAliyun, Code: "invalid_request", Message: "缺少待更新模板的上游 templateCode",
+		}
+	}
+	extra := templateParams(req)
+	extra["TemplateCode"] = code
+	env, callErr := p.call(ctx, "UpdateSmsTemplate", extra, cfg)
+	if callErr != nil {
+		return TemplateSubmitResult{}, providerCallError(callErr)
+	}
+	if env == nil || (strings.TrimSpace(env.TemplateCode) == "" && strings.TrimSpace(env.RequestID) == "") {
 		return TemplateSubmitResult{}, invalidResponseError()
 	}
 	return TemplateSubmitResult{TemplateCode: strings.TrimSpace(env.TemplateCode)}, nil
