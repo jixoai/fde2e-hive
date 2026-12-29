@@ -960,6 +960,14 @@ func validSignatureStatus(status string) bool {
 	return false
 }
 
+func validTemplateStatus(status string) bool {
+	switch status {
+	case TemplateDraft, TemplateSubmitted, TemplateApproved, TemplateRejected, TemplateDisabled:
+		return true
+	}
+	return false
+}
+
 func (s *Store) CreateSignature(ctx context.Context, groupID, name, provider, notes string, actor Actor) (Signature, error) {
 	if _, err := s.GetGroup(ctx, groupID); err != nil {
 		return Signature{}, err
@@ -1062,6 +1070,122 @@ func (s *Store) DeleteSignature(ctx context.Context, id string, actor Actor) err
 		}
 		return smsAudit(ctx, tx, actor, "sms.signature.delete", "删除短信签名", "sms_signature", id, nil)
 	})
+}
+
+// SignatureSubmission is the local transition recorded after a provider
+// accepted a signature application (status → submitted).
+type SignatureSubmission struct {
+	SignSource      int
+	QualificationID int
+	SignType        *int
+	Remark          string
+}
+
+// MarkSignatureSubmitted records that the provider accepted the signature
+// application: draft/rejected → submitted, plus audit sms.signature.submit.
+func (s *Store) MarkSignatureSubmitted(ctx context.Context, id string, sub SignatureSubmission, actor Actor) (Signature, error) {
+	remark := strings.TrimSpace(sub.Remark)
+	if len([]rune(remark)) > 200 {
+		return Signature{}, fmt.Errorf("%w: 备注不能超过 200 字", ErrInvalid)
+	}
+	if sub.SignSource < 0 || sub.SignSource > 5 {
+		return Signature{}, fmt.Errorf("%w: signSource 须在 0–5", ErrInvalid)
+	}
+	if sub.QualificationID <= 0 {
+		return Signature{}, fmt.Errorf("%w: qualificationId 必须为正整数", ErrInvalid)
+	}
+	var out Signature
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		cur, err := scanSignature(tx.QueryRow(ctx, signatureSelect+` WHERE id = $1::uuid FOR UPDATE`, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if cur.Status != SignatureDraft && cur.Status != SignatureRejected {
+			return fmt.Errorf("%w: 只有 draft 或 rejected 状态的签名可以提交审核（当前 %s）", ErrConflict, cur.Status)
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE sms_signatures SET status = 'submitted', updated_at = now() WHERE id = $1::uuid`, id); err != nil {
+			return err
+		}
+		meta := map[string]any{
+			"groupId": cur.GroupID, "name": cur.Name, "from": cur.Status, "status": SignatureSubmitted,
+			"signSource": sub.SignSource, "qualificationId": sub.QualificationID,
+		}
+		if sub.SignType != nil {
+			meta["signType"] = *sub.SignType
+		}
+		if remark != "" {
+			meta["remark"] = remark
+		}
+		if err := smsAudit(ctx, tx, actor, "sms.signature.submit", "提交短信签名审核", "sms_signature", id, meta); err != nil {
+			return err
+		}
+		out, err = scanSignature(tx.QueryRow(ctx, signatureSelect+` WHERE id = $1::uuid`, id))
+		return err
+	})
+	if err != nil {
+		return Signature{}, wrapStoreError("mark signature submitted", err)
+	}
+	return out, nil
+}
+
+// ApplySignatureSyncStatus updates the local signature status with the
+// provider-reported review state and writes sms.signature.sync audit. An
+// already-approved signature stays approved when the provider still reports
+// approved (no change, no audit rewrite of status). Returns the updated row
+// and whether it changed.
+func (s *Store) ApplySignatureSyncStatus(ctx context.Context, id, status string, actor Actor) (Signature, bool, error) {
+	if !validSignatureStatus(status) {
+		return Signature{}, false, fmt.Errorf("%w: 签名状态不合法", ErrInvalid)
+	}
+	var (
+		out     Signature
+		changed bool
+	)
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		cur, err := scanSignature(tx.QueryRow(ctx, signatureSelect+` WHERE id = $1::uuid FOR UPDATE`, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if cur.Status == SignatureApproved && status == SignatureApproved {
+			out = cur
+			return nil
+		}
+		if cur.Status == status {
+			out = cur
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE sms_signatures SET status = $2, updated_at = now() WHERE id = $1::uuid`, id, status); err != nil {
+			return err
+		}
+		if err := smsAudit(ctx, tx, actor, "sms.signature.sync", "同步短信签名审核状态", "sms_signature", id, map[string]any{
+			"groupId": cur.GroupID, "name": cur.Name, "from": cur.Status, "to": status,
+		}); err != nil {
+			return err
+		}
+		out, err = scanSignature(tx.QueryRow(ctx, signatureSelect+` WHERE id = $1::uuid`, id))
+		changed = true
+		return err
+	})
+	if err != nil {
+		return Signature{}, false, wrapStoreError("apply signature sync status", err)
+	}
+	return out, changed, nil
+}
+
+func wrapStoreError(op string, err error) error {
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalid) ||
+		errors.Is(err, ErrUnsupportedProvider) || errors.Is(err, ErrNotConfigured) {
+		return err
+	}
+	return fmt.Errorf("sms: %s: %w", op, err)
 }
 
 // ---------------------------------------------------------------------------
@@ -1350,6 +1474,105 @@ func (s *Store) DeleteTemplate(ctx context.Context, id string, actor Actor) erro
 		}
 		return smsAudit(ctx, tx, actor, "sms.template.delete", "删除短信模板", "sms_template", id, nil)
 	})
+}
+
+// MarkTemplateSubmitted records that the provider accepted the template
+// application: draft/rejected → submitted, provider_refs.aliyun gains the
+// provider TemplateCode and SignName, plus audit sms.template.submit.
+func (s *Store) MarkTemplateSubmitted(ctx context.Context, id, templateCode, signName string, actor Actor) (Template, error) {
+	templateCode = strings.TrimSpace(templateCode)
+	signName = strings.TrimSpace(signName)
+	if templateCode == "" {
+		return Template{}, fmt.Errorf("%w: 上游未返回 templateCode", ErrInvalid)
+	}
+	if len([]rune(templateCode)) > 128 {
+		return Template{}, fmt.Errorf("%w: templateCode 过长", ErrInvalid)
+	}
+	var out Template
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		cur, err := scanTemplate(tx.QueryRow(ctx, templateSelect+` WHERE id = $1::uuid FOR UPDATE`, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if cur.Status != TemplateDraft && cur.Status != TemplateRejected {
+			return fmt.Errorf("%w: 只有 draft 或 rejected 状态的模板可以提交审核（当前 %s）", ErrConflict, cur.Status)
+		}
+		refs := cur.ProviderRefs
+		if refs.Aliyun == nil {
+			refs.Aliyun = &ProviderRef{}
+		}
+		refs.Aliyun.TemplateCode = templateCode
+		if signName != "" {
+			refs.Aliyun.SignName = signName
+		}
+		refsJSON, _ := json.Marshal(refs)
+		if _, err := tx.Exec(ctx, `
+UPDATE sms_templates SET status = 'submitted', provider_refs = $2::jsonb, updated_at = now()
+WHERE id = $1::uuid`, id, string(refsJSON)); err != nil {
+			return err
+		}
+		if err := smsAudit(ctx, tx, actor, "sms.template.submit", "提交短信模板审核", "sms_template", id, map[string]any{
+			"groupId": cur.GroupID, "name": cur.Name, "category": cur.Category,
+			"from": cur.Status, "status": TemplateSubmitted, "templateCode": templateCode, "signName": refs.Aliyun.SignName,
+		}); err != nil {
+			return err
+		}
+		out, err = scanTemplate(tx.QueryRow(ctx, templateSelect+` WHERE id = $1::uuid`, id))
+		return err
+	})
+	if err != nil {
+		return Template{}, wrapStoreError("mark template submitted", err)
+	}
+	return out, nil
+}
+
+// ApplyTemplateSyncStatus updates the local template status with the
+// provider-reported review state and writes sms.template.sync audit. Returns
+// the updated row and whether it changed.
+func (s *Store) ApplyTemplateSyncStatus(ctx context.Context, id, status string, actor Actor) (Template, bool, error) {
+	if !validTemplateStatus(status) {
+		return Template{}, false, fmt.Errorf("%w: 模板状态不合法", ErrInvalid)
+	}
+	var (
+		out     Template
+		changed bool
+	)
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		cur, err := scanTemplate(tx.QueryRow(ctx, templateSelect+` WHERE id = $1::uuid FOR UPDATE`, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if cur.Status == TemplateApproved && status == TemplateApproved {
+			out = cur
+			return nil
+		}
+		if cur.Status == status {
+			out = cur
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE sms_templates SET status = $2, updated_at = now() WHERE id = $1::uuid`, id, status); err != nil {
+			return err
+		}
+		if err := smsAudit(ctx, tx, actor, "sms.template.sync", "同步短信模板审核状态", "sms_template", id, map[string]any{
+			"groupId": cur.GroupID, "name": cur.Name, "from": cur.Status, "to": status,
+		}); err != nil {
+			return err
+		}
+		out, err = scanTemplate(tx.QueryRow(ctx, templateSelect+` WHERE id = $1::uuid`, id))
+		changed = true
+		return err
+	})
+	if err != nil {
+		return Template{}, false, wrapStoreError("apply template sync status", err)
+	}
+	return out, changed, nil
 }
 
 // ---------------------------------------------------------------------------

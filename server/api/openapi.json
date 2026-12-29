@@ -14034,6 +14034,59 @@
         ],
         "type": "object"
       },
+      "SmsSignatureSubmitInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "qualificationId": {
+            "description": "阿里云资质 id（正整数，必填）",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "remark": {
+            "description": "备注（≤200，可选）",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "signSource": {
+            "description": "签名来源（0–5，必填）",
+            "format": "int64",
+            "maximum": 5,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "signType": {
+            "description": "签名类型（0 验证码 / 1 通用，可选）",
+            "format": "int64",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "qualificationId",
+          "signSource"
+        ],
+        "type": "object"
+      },
+      "SmsSignatureSyncOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "description": "本次是否改变了状态",
+            "type": "boolean"
+          },
+          "signature": {
+            "$ref": "#/components/schemas/Signature",
+            "description": "同步后的短信签名"
+          }
+        },
+        "required": [
+          "signature",
+          "changed"
+        ],
+        "type": "object"
+      },
       "SmsSignatureUpdateInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -14143,6 +14196,43 @@
         },
         "required": [
           "template"
+        ],
+        "type": "object"
+      },
+      "SmsTemplateSubmitInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "remark": {
+            "description": "备注（≤200，可选）",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "signName": {
+            "description": "关联的已审核签名名称（缺省按 providerRefs.aliyun.signName → 通道默认签名解析）",
+            "type": "string"
+          },
+          "templateRule": {
+            "description": "变量规则 JSON 字符串（缺省自动生成）",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SmsTemplateSyncOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "description": "本次是否改变了状态",
+            "type": "boolean"
+          },
+          "template": {
+            "$ref": "#/components/schemas/Template",
+            "description": "同步后的短信模板"
+          }
+        },
+        "required": [
+          "template",
+          "changed"
         ],
         "type": "object"
       },
@@ -52026,12 +52116,12 @@
             }
           },
           {
-            "description": "状态过滤：draft|approved|disabled",
+            "description": "状态过滤：draft|submitted|approved|rejected|disabled",
             "explode": false,
             "in": "query",
             "name": "status",
             "schema": {
-              "description": "状态过滤：draft|approved|disabled",
+              "description": "状态过滤：draft|submitted|approved|rejected|disabled",
               "type": "string"
             }
           }
@@ -53709,6 +53799,286 @@
         "x-hive-name": "hive sms signatures update"
       }
     },
+    "/api/sms/signatures/{id}/submit": {
+      "post": {
+        "description": "需要分组 manager、sms:write+ 或 admin；用分组 active 通道绑定的 RAM 凭据调用阿里云 CreateSmsSign（SignName/SignSource/QualificationId/SignType/Remark）。仅 draft/rejected 签名可提交；成功后状态置 submitted 并写 sms.signature.submit 审计。无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案。",
+        "operationId": "sms-signatures-submit",
+        "parameters": [
+          {
+            "description": "签名 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "签名 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsSignatureSubmitInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsSignatureOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "提交短信签名审核",
+        "tags": [
+          "sms",
+          "signatures"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms signatures submit"
+      }
+    },
+    "/api/sms/signatures/{id}/sync": {
+      "post": {
+        "description": "需要分组 manager、sms:write+ 或 admin；调用阿里云 GetSmsSign 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态（已 approved 且上游仍 approved 保持不变），写 sms.signature.sync 审计。上游拒绝原因原文不落库不回显。",
+        "operationId": "sms-signatures-sync",
+        "parameters": [
+          {
+            "description": "签名 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "签名 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsSignatureSyncOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "同步短信签名审核状态",
+        "tags": [
+          "sms",
+          "signatures"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms signatures sync"
+      }
+    },
     "/api/sms/templates/{id}": {
       "delete": {
         "description": "需要分组 manager、sms:write+ 或 admin。",
@@ -54173,6 +54543,286 @@
         "x-hive-audience": "user",
         "x-hive-destructive": true,
         "x-hive-name": "hive sms templates approve"
+      }
+    },
+    "/api/sms/templates/{id}/submit": {
+      "post": {
+        "description": "需要分组 manager、sms:write+ 或 admin；调用阿里云 CreateSmsTemplate。内容 {{var}} 转 ${var} 并剥离开头【关联签名】前缀，按 category 映射 TemplateType（otp=0/notification=1/marketing=2），生成或接受 templateRule；模板名须 ≤30 字、关联签名须为该分组已 approved 签名（body.signName → providerRefs.aliyun.signName → 分组/通道默认签名）。仅 draft/rejected 模板可提交；成功后保存 providerRefs.aliyun.templateCode 与 signName、状态置 submitted 并写 sms.template.submit 审计。无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案。",
+        "operationId": "sms-templates-submit",
+        "parameters": [
+          {
+            "description": "模板 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "模板 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsTemplateSubmitInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsTemplateOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "提交短信模板审核",
+        "tags": [
+          "sms",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms templates submit"
+      }
+    },
+    "/api/sms/templates/{id}/sync": {
+      "post": {
+        "description": "需要分组 manager、sms:write+ 或 admin；要求模板已有 providerRefs.aliyun.templateCode（否则 409）。调用阿里云 GetSmsTemplate 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态，写 sms.template.sync 审计。上游拒绝原因原文不落库不回显。",
+        "operationId": "sms-templates-sync",
+        "parameters": [
+          {
+            "description": "模板 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "模板 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsTemplateSyncOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "同步短信模板审核状态",
+        "tags": [
+          "sms",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms templates sync"
       }
     },
     "/api/sms/usage": {

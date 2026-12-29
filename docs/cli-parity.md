@@ -102,6 +102,7 @@ meta 含 method/path/scope/issuedVia），发信另有 `mail.webmail.send`；读
 | groups 创建/删除 | POST/DELETE | `sms:write` | 需 admin 或 `sms:admin` 能力 |
 | groups 更新、members/channels 写操作、`POST /api/sms/channels/{id}/test` | PUT/PATCH/DELETE/POST | `sms:write` | 需分组 manager、`sms:admin` 或 admin；通道密钥走绑定 RAM 账户（`ramAccountId` 必填、须 active）；通道自带 `region`/`endpoint`（默认 `cn-hangzhou` / `https://dysmsapi.aliyuncs.com/`；生产仅允许 https `dysmsapi.*.aliyuncs.com`） |
 | signatures/templates 创建/更新/删除/审核 | POST/PUT/DELETE | `sms:write` | 需分组 manager 或全局 `sms:write`+（`sms:admin` 蕴含） |
+| `POST /api/sms/signatures/{id}/submit`、`/sync`、`POST /api/sms/templates/{id}/submit`、`/sync` | POST | `sms:write` | 签名/模板上游申请与审核同步（阿里云 CreateSmsSign/GetSmsSign/CreateSmsTemplate/GetSmsTemplate，用分组 active 通道绑定的 RAM 凭据）；权限需分组 manager 或全局 `sms:write`+（`sms:admin` 蕴含）；写审计 `sms.signature.submit\|sync`、`sms.template.submit\|sync`；状态 `draft\|submitted\|approved\|rejected\|disabled`（映射 0/1/2/10）；上游错误 502 `E_SMS_PROVIDER` 固定文案不回显 RejectInfo/Message；无 active 通道 409、绑定账户停用 409、缺凭据 503。CLI：`hive sms signatures submit\|sync`、`hive sms templates submit\|sync`（submit 需 `--yes`，sync 非破坏） |
 
 访问默认范围由 `sms_group_members` 决定；`/api/auth/me` 为分组成员派生 `sms:read|send|write`
 （source=group），并为已存储的全局 `sms:send|write|admin` 补齐蕴含条目的 `/me` 发布

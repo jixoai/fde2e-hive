@@ -40,11 +40,31 @@ const (
 	StatusDeliveryFailed = "delivery_failed"
 )
 
-// Template statuses.
+// Provider review statuses shared by signatures and templates (the neutral
+// vocabulary mapped from each vendor's numeric review states).
 const (
-	TemplateDraft    = "draft"
-	TemplateApproved = "approved"
-	TemplateDisabled = "disabled"
+	StatusSubmitted = "submitted"
+	StatusApproved  = "approved"
+	StatusRejected  = "rejected"
+	StatusDisabled  = "disabled"
+)
+
+// Signature statuses (sms_signatures.status).
+const (
+	SignatureDraft     = "draft"
+	SignatureSubmitted = "submitted"
+	SignatureApproved  = "approved"
+	SignatureRejected  = "rejected"
+	SignatureDisabled  = "disabled"
+)
+
+// Template statuses (sms_templates.status).
+const (
+	TemplateDraft     = "draft"
+	TemplateSubmitted = "submitted"
+	TemplateApproved  = "approved"
+	TemplateRejected  = "rejected"
+	TemplateDisabled  = "disabled"
 )
 
 // SendRequest is one provider-neutral send instruction.
@@ -86,6 +106,57 @@ type QueryStatusResult struct {
 	Found        bool
 }
 
+// SignatureSubmitRequest is one provider-neutral signature application.
+type SignatureSubmitRequest struct {
+	SignName        string
+	SignSource      int
+	QualificationID int
+	SignType        *int // optional: 0 verification code, 1 general
+	Remark          string
+}
+
+// SignatureSubmitResult is the provider's acceptance of a signature
+// application (no review outcome yet; poll with QuerySignature).
+type SignatureSubmitResult struct {
+	SignName  string
+	RequestID string
+}
+
+// SignatureStatusResult is the provider's current review state for a
+// signature. Status is one of submitted/approved/rejected/disabled. Upstream
+// audit detail (reject reason text) is deliberately never carried here.
+type SignatureStatusResult struct {
+	SignName string
+	Status   string
+}
+
+// TemplateSubmitRequest is one provider-neutral template application. Content
+// is already in the provider dialect (the HTTP layer converts {{var}} to
+// ${var} and strips the leading 【sign】 prefix before calling).
+type TemplateSubmitRequest struct {
+	TemplateName    string
+	TemplateContent string
+	TemplateType    int // 0 otp, 1 notification, 2 marketing
+	RelatedSignName string
+	Remark          string
+	TemplateRule    string // JSON object: variable name → rule type
+}
+
+// TemplateSubmitResult is the provider's acceptance of a template application.
+type TemplateSubmitResult struct {
+	TemplateCode string
+}
+
+// TemplateStatusResult is the provider's current review state for a template.
+// Status is one of submitted/approved/rejected/disabled. Upstream audit
+// detail (reject reason text) is deliberately never carried here.
+type TemplateStatusResult struct {
+	TemplateCode    string
+	TemplateName    string
+	RelatedSignName string
+	Status          string
+}
+
 // Provider is a thin vendor adapter. Implementations must never invent
 // success on transport errors, and must keep secrets out of error messages.
 type Provider interface {
@@ -95,6 +166,14 @@ type Provider interface {
 	// Check performs a read-only authenticated call to verify credentials and
 	// connectivity (used by the channel test endpoint).
 	Check(ctx context.Context, cfg Config) error
+	// SubmitSignature applies for provider review of a signature.
+	SubmitSignature(ctx context.Context, req SignatureSubmitRequest, cfg Config) (SignatureSubmitResult, error)
+	// QuerySignature fetches the provider review status of a signature.
+	QuerySignature(ctx context.Context, signName string, cfg Config) (SignatureStatusResult, error)
+	// SubmitTemplate applies for provider review of a template.
+	SubmitTemplate(ctx context.Context, req TemplateSubmitRequest, cfg Config) (TemplateSubmitResult, error)
+	// QueryTemplate fetches the provider review status of a template.
+	QueryTemplate(ctx context.Context, templateCode string, cfg Config) (TemplateStatusResult, error)
 }
 
 // Config is the full runtime provider configuration (public config + secrets

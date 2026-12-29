@@ -715,7 +715,7 @@ type smsTemplateListOutput struct {
 type smsTemplateListInput struct {
 	GroupID  string `path:"groupId" doc:"短信分组 id"`
 	Category string `query:"category" doc:"分类过滤：otp|notification|marketing"`
-	Status   string `query:"status" doc:"状态过滤：draft|approved|disabled"`
+	Status   string `query:"status" doc:"状态过滤：draft|submitted|approved|rejected|disabled"`
 }
 
 type smsTemplateOutput struct {
@@ -757,6 +757,41 @@ type smsTemplateApproveInput struct {
 	ID   string `path:"id" doc:"模板 id"`
 	Body struct {
 		ProviderRefs sms.ProviderRefs `json:"providerRefs,omitempty" doc:"厂商映射（须含 aliyun.templateCode）"`
+	}
+}
+
+type smsSignatureSubmitInput struct {
+	ID   string `path:"id" doc:"签名 id"`
+	Body struct {
+		QualificationID int     `json:"qualificationId" minimum:"1" doc:"阿里云资质 id（正整数，必填）"`
+		SignSource      int     `json:"signSource" minimum:"0" maximum:"5" doc:"签名来源（0–5，必填）"`
+		SignType        *int    `json:"signType,omitempty" minimum:"0" maximum:"1" doc:"签名类型（0 验证码 / 1 通用，可选）"`
+		Remark          *string `json:"remark,omitempty" maxLength:"200" doc:"备注（≤200，可选）"`
+	}
+}
+
+type smsSignatureSyncOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Signature sms.Signature `json:"signature" doc:"同步后的短信签名"`
+		Changed   bool          `json:"changed" doc:"本次是否改变了状态"`
+	}
+}
+
+type smsTemplateSubmitInput struct {
+	ID   string `path:"id" doc:"模板 id"`
+	Body struct {
+		SignName     *string `json:"signName,omitempty" doc:"关联的已审核签名名称（缺省按 providerRefs.aliyun.signName → 通道默认签名解析）"`
+		Remark       *string `json:"remark,omitempty" maxLength:"200" doc:"备注（≤200，可选）"`
+		TemplateRule *string `json:"templateRule,omitempty" doc:"变量规则 JSON 字符串（缺省自动生成）"`
+	}
+}
+
+type smsTemplateSyncOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Template sms.Template `json:"template" doc:"同步后的短信模板"`
+		Changed  bool         `json:"changed" doc:"本次是否改变了状态"`
 	}
 }
 
@@ -1048,6 +1083,28 @@ func registerSMS(humaAPI huma.API, a *api) {
 	}, a.smsSignatureDelete)
 
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-signatures-submit",
+		Method:      http.MethodPost,
+		Path:        "/api/sms/signatures/{id}/submit",
+		Summary:     "提交短信签名审核",
+		Description: "需要分组 manager、sms:write+ 或 admin；用分组 active 通道绑定的 RAM 凭据调用阿里云 CreateSmsSign（SignName/SignSource/QualificationId/SignType/Remark）。仅 draft/rejected 签名可提交；成功后状态置 submitted 并写 sms.signature.submit 审计。无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案。",
+		Tags:        []string{"sms", "signatures"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 422, 500, 502, 503},
+	}, a.smsSignatureSubmit)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-signatures-sync",
+		Method:      http.MethodPost,
+		Path:        "/api/sms/signatures/{id}/sync",
+		Summary:     "同步短信签名审核状态",
+		Description: "需要分组 manager、sms:write+ 或 admin；调用阿里云 GetSmsSign 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态（已 approved 且上游仍 approved 保持不变），写 sms.signature.sync 审计。上游拒绝原因原文不落库不回显。",
+		Tags:        []string{"sms", "signatures"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 500, 502, 503},
+	}, a.smsSignatureSync)
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID: "sms-templates-list",
 		Method:      http.MethodGet,
 		Path:        "/api/sms/groups/{groupId}/templates",
@@ -1113,6 +1170,28 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
 	}, a.smsTemplateDelete)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-templates-submit",
+		Method:      http.MethodPost,
+		Path:        "/api/sms/templates/{id}/submit",
+		Summary:     "提交短信模板审核",
+		Description: "需要分组 manager、sms:write+ 或 admin；调用阿里云 CreateSmsTemplate。内容 {{var}} 转 ${var} 并剥离开头【关联签名】前缀，按 category 映射 TemplateType（otp=0/notification=1/marketing=2），生成或接受 templateRule；模板名须 ≤30 字、关联签名须为该分组已 approved 签名（body.signName → providerRefs.aliyun.signName → 分组/通道默认签名）。仅 draft/rejected 模板可提交；成功后保存 providerRefs.aliyun.templateCode 与 signName、状态置 submitted 并写 sms.template.submit 审计。无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案。",
+		Tags:        []string{"sms", "templates"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 422, 500, 502, 503},
+	}, a.smsTemplateSubmit)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-templates-sync",
+		Method:      http.MethodPost,
+		Path:        "/api/sms/templates/{id}/sync",
+		Summary:     "同步短信模板审核状态",
+		Description: "需要分组 manager、sms:write+ 或 admin；要求模板已有 providerRefs.aliyun.templateCode（否则 409）。调用阿里云 GetSmsTemplate 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态，写 sms.template.sync 审计。上游拒绝原因原文不落库不回显。",
+		Tags:        []string{"sms", "templates"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 500, 502, 503},
+	}, a.smsTemplateSync)
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "sms-send",
@@ -1784,6 +1863,123 @@ func (a *api) smsSignatureDelete(ctx context.Context, in *smsSignatureIDInput) (
 	}{OK: true}}, nil
 }
 
+// smsGroupActiveProvider resolves the group's active channel + runtime config
+// + provider adapter for upstream selector operations (submit/sync). Missing
+// active channel, disabled bound RAM account and missing credentials reuse the
+// same 409/409/503 semantics as send.
+func (a *api) smsGroupActiveProvider(ctx context.Context, groupID string) (sms.Channel, sms.Config, sms.Provider, *apierr.Error) {
+	channel, err := a.sms.ActiveChannel(ctx, groupID)
+	if errors.Is(err, sms.ErrNotFound) {
+		return sms.Channel{}, sms.Config{}, nil, apierr.New(http.StatusConflict, apierr.CodeConflict,
+			"该分组没有已启用的短信通道").
+			WithAction("请在通道管理中创建并启用通道")
+	}
+	if err != nil {
+		return sms.Channel{}, sms.Config{}, nil, smsMapError(a, "active channel", err)
+	}
+	if channel.Provider != sms.ProviderAliyun {
+		return sms.Channel{}, sms.Config{}, nil, smsMapError(a, "provider", fmtUnsupportedProvider(channel.Provider))
+	}
+	cfg, cfgErr := a.smsChannelConfig(ctx, channel)
+	if cfgErr != nil {
+		return sms.Channel{}, sms.Config{}, nil, cfgErr
+	}
+	provider, newErr := sms.New(channel.Provider)
+	if newErr != nil {
+		return sms.Channel{}, sms.Config{}, nil, smsMapError(a, "provider", newErr)
+	}
+	return channel, cfg, provider, nil
+}
+
+// smsProviderFailure converts a provider adapter error into the fixed 502
+// E_SMS_PROVIDER response (upstream Message/RejectInfo never echoed).
+func smsProviderFailure(err error) *apierr.Error {
+	var pe *sms.ErrProviderError
+	if errors.As(err, &pe) {
+		return smsProviderError(pe.Code, pe.Message)
+	}
+	return apierr.New(http.StatusBadGateway, apierr.CodeSmsProvider, "短信上游调用失败").
+		WithAction("请检查通道凭据、签名/模板审核状态与额度后重试")
+}
+
+func (a *api) smsSignatureSubmit(ctx context.Context, in *smsSignatureSubmitInput) (*smsSignatureOutput, error) {
+	acc, sig, apiErr := a.smsSignatureLoadWritable(ctx, in.ID, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	body := in.Body
+	if sig.Status != sms.SignatureDraft && sig.Status != sms.SignatureRejected {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict,
+			"只有 draft 或 rejected 状态的签名可以提交审核").
+			WithHint("当前签名状态：" + sig.Status).
+			WithAction("已提交/已通过的签名无需再次提交，可调用 sync 同步审核状态")
+	}
+	if body.QualificationID <= 0 {
+		return nil, smsValidationError("qualificationId 必须为正整数", "body.qualificationId")
+	}
+	if body.SignSource < 0 || body.SignSource > 5 {
+		return nil, smsValidationError("signSource 须在 0–5", "body.signSource")
+	}
+	if body.SignType != nil && (*body.SignType != 0 && *body.SignType != 1) {
+		return nil, smsValidationError("signType 只能是 0 或 1", "body.signType")
+	}
+	remark := ""
+	if body.Remark != nil {
+		remark = strings.TrimSpace(*body.Remark)
+		if utf8.RuneCountInString(remark) > 200 {
+			return nil, smsValidationError("remark 不能超过 200 字", "body.remark")
+		}
+	}
+	_, cfg, provider, cfgErr := a.smsGroupActiveProvider(ctx, sig.GroupID)
+	if cfgErr != nil {
+		return nil, cfgErr
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err := provider.SubmitSignature(callCtx, sms.SignatureSubmitRequest{
+		SignName: sig.Name, SignSource: body.SignSource, QualificationID: body.QualificationID,
+		SignType: body.SignType, Remark: remark,
+	}, cfg)
+	if err != nil {
+		return nil, smsProviderFailure(err)
+	}
+	updated, err := a.sms.MarkSignatureSubmitted(ctx, sig.ID, sms.SignatureSubmission{
+		SignSource: body.SignSource, QualificationID: body.QualificationID,
+		SignType: body.SignType, Remark: remark,
+	}, smsActorFrom(ctx, acc.snap))
+	if err != nil {
+		return nil, smsMapError(a, "submit signature", err)
+	}
+	return &smsSignatureOutput{CacheControl: "no-store", Body: struct {
+		Signature sms.Signature `json:"signature" doc:"短信签名"`
+	}{Signature: updated}}, nil
+}
+
+func (a *api) smsSignatureSync(ctx context.Context, in *smsSignatureIDInput) (*smsSignatureSyncOutput, error) {
+	acc, sig, apiErr := a.smsSignatureLoadWritable(ctx, in.ID, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	_, cfg, provider, cfgErr := a.smsGroupActiveProvider(ctx, sig.GroupID)
+	if cfgErr != nil {
+		return nil, cfgErr
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	result, err := provider.QuerySignature(callCtx, sig.Name, cfg)
+	if err != nil {
+		return nil, smsProviderFailure(err)
+	}
+	updated, changed, syncErr := a.sms.ApplySignatureSyncStatus(ctx, sig.ID, result.Status, smsActorFrom(ctx, acc.snap))
+	if syncErr != nil {
+		return nil, smsMapError(a, "sync signature", syncErr)
+	}
+	out := &smsSignatureSyncOutput{CacheControl: "no-store"}
+	out.Body.Signature = updated
+	out.Body.Changed = changed
+	return out, nil
+}
+
 // ---------------------------------------------------------------------------
 // template handlers
 // ---------------------------------------------------------------------------
@@ -1917,6 +2113,145 @@ func (a *api) smsTemplateDelete(ctx context.Context, in *smsTemplateIDInput) (*s
 	return &smsOKOutput{CacheControl: "no-store", Body: struct {
 		OK bool `json:"ok" doc:"是否成功"`
 	}{OK: true}}, nil
+}
+
+// resolveSubmitSignName resolves the related approved signature for a template
+// submission: body.signName → providerRefs.aliyun.signName → the active
+// channel's default signName → the group's earliest approved signature. The
+// resolved signature MUST be in the template's group and approved (409
+// otherwise) so an unapproved sign name is never sent to the provider.
+func (a *api) resolveSubmitSignName(ctx context.Context, tpl sms.Template, requested string) (string, *apierr.Error) {
+	signName := strings.TrimSpace(requested)
+	if signName == "" && tpl.ProviderRefs.Aliyun != nil {
+		signName = strings.TrimSpace(tpl.ProviderRefs.Aliyun.SignName)
+	}
+	if signName == "" {
+		if ch, err := a.sms.ActiveChannel(ctx, tpl.GroupID); err == nil {
+			signName = strings.TrimSpace(ch.Config.DefaultSignName)
+		}
+	}
+	sig, err := a.sms.FindApprovedSignature(ctx, tpl.GroupID, signName)
+	if errors.Is(err, sms.ErrNotFound) {
+		if signName != "" {
+			return "", apierr.New(http.StatusConflict, apierr.CodeConflict,
+				"关联签名不是该分组已审核通过的签名："+signName).
+				WithAction("请先提交并审核通过该签名，或改用已 approved 的签名")
+		}
+		return "", apierr.New(http.StatusConflict, apierr.CodeConflict, "该分组没有已审核通过的签名").
+			WithAction("请在签名管理中登记签名并提交审核通过")
+	}
+	if err != nil {
+		return "", smsMapError(a, "resolve signature", err)
+	}
+	return sig.Name, nil
+}
+
+func (a *api) smsTemplateSubmit(ctx context.Context, in *smsTemplateSubmitInput) (*smsTemplateOutput, error) {
+	acc, tpl, apiErr := a.smsTemplateLoadWritable(ctx, in.ID)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if tpl.Status != sms.TemplateDraft && tpl.Status != sms.TemplateRejected {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict,
+			"只有 draft 或 rejected 状态的模板可以提交审核").
+			WithHint("当前模板状态：" + tpl.Status).
+			WithAction("已提交/已通过的模板无需再次提交，可调用 sync 同步审核状态")
+	}
+	body := in.Body
+	remark := ""
+	if body.Remark != nil {
+		remark = strings.TrimSpace(*body.Remark)
+		if utf8.RuneCountInString(remark) > 200 {
+			return nil, smsValidationError("remark 不能超过 200 字", "body.remark")
+		}
+	}
+	explicitRule := ""
+	if body.TemplateRule != nil {
+		explicitRule = strings.TrimSpace(*body.TemplateRule)
+	}
+	// Local validation runs before signature/channel resolution so an
+	// over-long template name or malformed templateRule is a 400 regardless of
+	// the group's signature/channel state.
+	if verr := sms.ValidateProviderTemplateName(tpl.Name); verr != nil {
+		return nil, smsValidationError(verr.Message, verr.Location)
+	}
+	if explicitRule != "" {
+		variables := make([]string, 0, len(tpl.Variables))
+		for _, spec := range tpl.Variables {
+			variables = append(variables, spec.Key)
+		}
+		if _, verr := sms.ParseTemplateRule(explicitRule, variables); verr != nil {
+			return nil, smsValidationError(verr.Message, verr.Location)
+		}
+	}
+	signName, sigErr := a.resolveSubmitSignName(ctx, tpl, strings.TrimSpace(derefString(body.SignName)))
+	if sigErr != nil {
+		return nil, sigErr
+	}
+	dialect, verr := sms.BuildProviderDialect(sms.TemplateInput{
+		Category: tpl.Category, Content: tpl.Content, Variables: tpl.Variables,
+	}, tpl.Name, signName, explicitRule)
+	if verr != nil {
+		return nil, smsValidationError(verr.Message, verr.Location)
+	}
+	_, cfg, provider, cfgErr := a.smsGroupActiveProvider(ctx, tpl.GroupID)
+	if cfgErr != nil {
+		return nil, cfgErr
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	result, err := provider.SubmitTemplate(callCtx, sms.TemplateSubmitRequest{
+		TemplateName: dialect.TemplateName, TemplateContent: dialect.TemplateContent,
+		TemplateType: dialect.TemplateType, RelatedSignName: signName,
+		Remark: remark, TemplateRule: dialect.TemplateRule,
+	}, cfg)
+	if err != nil {
+		return nil, smsProviderFailure(err)
+	}
+	if strings.TrimSpace(result.TemplateCode) == "" {
+		return nil, smsProviderFailure(&sms.ErrProviderError{Provider: sms.ProviderAliyun, Code: "invalid_response"})
+	}
+	updated, markErr := a.sms.MarkTemplateSubmitted(ctx, tpl.ID, result.TemplateCode, signName, smsActorFrom(ctx, acc.snap))
+	if markErr != nil {
+		return nil, smsMapError(a, "submit template", markErr)
+	}
+	return &smsTemplateOutput{CacheControl: "no-store", Body: struct {
+		Template sms.Template `json:"template" doc:"短信模板"`
+	}{Template: updated}}, nil
+}
+
+func (a *api) smsTemplateSync(ctx context.Context, in *smsTemplateIDInput) (*smsTemplateSyncOutput, error) {
+	acc, tpl, apiErr := a.smsTemplateLoadWritable(ctx, in.ID)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	templateCode := ""
+	if tpl.ProviderRefs.Aliyun != nil {
+		templateCode = strings.TrimSpace(tpl.ProviderRefs.Aliyun.TemplateCode)
+	}
+	if templateCode == "" {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict,
+			"模板缺少上游 templateCode 映射，无法同步审核状态").
+			WithAction("请先提交模板申请（submit）或填写 providerRefs.aliyun.templateCode")
+	}
+	_, cfg, provider, cfgErr := a.smsGroupActiveProvider(ctx, tpl.GroupID)
+	if cfgErr != nil {
+		return nil, cfgErr
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	result, err := provider.QueryTemplate(callCtx, templateCode, cfg)
+	if err != nil {
+		return nil, smsProviderFailure(err)
+	}
+	updated, changed, syncErr := a.sms.ApplyTemplateSyncStatus(ctx, tpl.ID, result.Status, smsActorFrom(ctx, acc.snap))
+	if syncErr != nil {
+		return nil, smsMapError(a, "sync template", syncErr)
+	}
+	out := &smsTemplateSyncOutput{CacheControl: "no-store"}
+	out.Body.Template = updated
+	out.Body.Changed = changed
+	return out, nil
 }
 
 // ---------------------------------------------------------------------------

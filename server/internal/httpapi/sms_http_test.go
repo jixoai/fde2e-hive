@@ -22,7 +22,17 @@ type fakeAliyunSMS struct {
 	rejectCode string
 	delivered  bool
 	sendStatus int // when >0, overrides QueryStatus SendStatus (e.g. 1 in-flight)
-	server     *httptest.Server
+	// Provider application actions (CreateSmsSign/GetSmsSign/CreateSmsTemplate/
+	// GetSmsTemplate): every call's Action + params is recorded in appCalls.
+	appCalls       []map[string]string
+	signStatus     string // GetSmsSign SignStatus (numeric string: 0/1/2/10; "" → "0")
+	templateStatus string // GetSmsTemplate TemplateStatus (string: 0/1/2/10; "" → "0")
+	templateCode   string // CreateSmsTemplate TemplateCode ("" → "SMS_NEW")
+	// Raw upstream audit/error text that must never leak into responses,
+	// database rows or audits.
+	rawRejectInfo   string
+	rawErrorMessage string
+	server          *httptest.Server
 }
 
 func newFakeAliyunSMS(t *testing.T) *fakeAliyunSMS {
@@ -71,6 +81,62 @@ func newFakeAliyunSMS(t *testing.T) *fakeAliyunSMS {
 			_, _ = w.Write([]byte(`{"Code":"OK","SmsSignList":{"SmsSign":[]}}`))
 		case "GetCallerIdentity":
 			_, _ = w.Write([]byte(`{"AccountId":"1234567890","UserId":"u-1","Arn":"acs:ram::1234567890:user/hive","IdentityType":"RAMUser","PrincipalId":"p-1","RequestId":"req-sts"}`))
+		case "CreateSmsSign", "GetSmsSign", "CreateSmsTemplate", "GetSmsTemplate":
+			params := map[string]string{}
+			for k := range q {
+				params[k] = q.Get(k)
+			}
+			f.appCalls = append(f.appCalls, params)
+			if f.rejectCode != "" {
+				rejectInfo := f.rawRejectInfo
+				if rejectInfo == "" {
+					rejectInfo = "RAW-REJECT-SECRET"
+				}
+				rawMessage := f.rawErrorMessage
+				if rawMessage == "" {
+					rawMessage = "RAW-UPSTREAM-SECRET"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Code": f.rejectCode, "Message": rawMessage, "RequestId": "r-app-rej",
+					"AuditInfo": map[string]any{"RejectInfo": rejectInfo, "AuditDate": "2026-01-02"},
+				})
+				return
+			}
+			switch q.Get("Action") {
+			case "CreateSmsSign":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Code": "OK", "Message": "OK", "SignName": q.Get("SignName"), "RequestId": "r-cs",
+				})
+			case "GetSmsSign":
+				status := f.signStatus
+				if status == "" {
+					status = "0"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Code": "OK", "SignName": q.Get("SignName"), "SignStatus": json.RawMessage(status),
+					"AuditInfo": map[string]any{"RejectInfo": "RAW-REJECT-SECRET", "AuditDate": "2026-01-02"},
+					"RequestId": "r-gs",
+				})
+			case "CreateSmsTemplate":
+				code := f.templateCode
+				if code == "" {
+					code = "SMS_NEW"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Code": "OK", "Message": "OK", "TemplateCode": code, "RequestId": "r-ct",
+				})
+			case "GetSmsTemplate":
+				status := f.templateStatus
+				if status == "" {
+					status = "0"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Code": "OK", "TemplateCode": q.Get("TemplateCode"), "TemplateName": "验证码",
+					"TemplateStatus": status, "RelatedSignName": "Hive",
+					"AuditInfo": map[string]any{"RejectInfo": "RAW-REJECT-SECRET", "AuditDate": "2026-01-02"},
+					"RequestId": "r-gt",
+				})
+			}
 		default:
 			t.Errorf("unexpected action %q", q.Get("Action"))
 			http.Error(w, "bad", 400)

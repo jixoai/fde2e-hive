@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -75,6 +76,62 @@ type aliyunEnvelope struct {
 	SmsSignList *struct {
 		SmsSign []map[string]any `json:"SmsSign"`
 	} `json:"SmsSignList"`
+	// CreateSmsSign / GetSmsSign / CreateSmsTemplate / GetSmsTemplate fields.
+	// AuditInfo (upstream reject reason text) is deliberately NOT decoded:
+	// the adapter only maps the numeric review status and never stores,
+	// logs or returns upstream audit text.
+	SignName        string              `json:"SignName"`
+	SignStatus      *aliyunStatusNumber `json:"SignStatus"`
+	TemplateCode    string              `json:"TemplateCode"`
+	TemplateName    string              `json:"TemplateName"`
+	TemplateStatus  *aliyunStatusNumber `json:"TemplateStatus"`
+	RelatedSignName string              `json:"RelatedSignName"`
+}
+
+// aliyunStatusNumber accepts the Dysmsapi review status encoded either as a
+// JSON number (GetSmsSign SignStatus) or as a JSON string (GetSmsTemplate
+// TemplateStatus), normalizing both to a decimal string.
+type aliyunStatusNumber string
+
+func (s *aliyunStatusNumber) UnmarshalJSON(data []byte) error {
+	var raw any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	switch v := raw.(type) {
+	case nil:
+		*s = ""
+	case float64:
+		*s = aliyunStatusNumber(jsonNumberString(v))
+	case string:
+		*s = aliyunStatusNumber(strings.TrimSpace(v))
+	default:
+		return errors.New("aliyun status: unexpected JSON type")
+	}
+	return nil
+}
+
+func jsonNumberString(v float64) string {
+	if v == float64(int64(v)) {
+		return fmt.Sprintf("%d", int64(v))
+	}
+	return fmt.Sprintf("%v", v)
+}
+
+// MapAuditStatus maps an Aliyun Dysmsapi review status code onto the neutral
+// Hive status vocabulary: 0→submitted, 1→approved, 2→rejected, 10→disabled.
+func MapAuditStatus(raw string) (string, bool) {
+	switch strings.TrimSpace(raw) {
+	case "0":
+		return StatusSubmitted, true
+	case "1":
+		return StatusApproved, true
+	case "2":
+		return StatusRejected, true
+	case "10":
+		return StatusDisabled, true
+	}
+	return "", false
 }
 
 type aliyunSendDetail struct {
@@ -172,7 +229,7 @@ func aliyunErrorMessage(code string) string {
 		return "短信额度不足或服务未开通"
 	case "isv.BLACK_KEY_CONTROL_LIMIT":
 		return "号码在黑名单中"
-	case "isp.RAM_PERMISSION_DENY":
+	case "isp.RAM_PERMISSION_DENY", "NoPermission", "isv.RAM_PERMISSION_DENY":
 		return "AccessKey 权限不足"
 	case "UnsupportedHTTPMethod":
 		return "阿里云接口不支持该请求方法"
@@ -281,4 +338,120 @@ func (p *AliyunProvider) Check(ctx context.Context, cfg Config) error {
 		return err
 	}
 	return nil
+}
+
+// providerCallError converts an adapter call failure into the fixed provider
+// error contract (never upstream Message text).
+func providerCallError(err error) error {
+	var pe *ErrProviderError
+	if errors.As(err, &pe) {
+		return pe
+	}
+	return err
+}
+
+func invalidResponseError() *ErrProviderError {
+	return &ErrProviderError{
+		Provider: ProviderAliyun,
+		Code:     "invalid_response",
+		Message:  aliyunErrorMessage("invalid_response"),
+	}
+}
+
+// SubmitSignature calls CreateSmsSign for one signature application.
+func (p *AliyunProvider) SubmitSignature(ctx context.Context, req SignatureSubmitRequest, cfg Config) (SignatureSubmitResult, error) {
+	extra := map[string]string{
+		"SignName":        req.SignName,
+		"SignSource":      fmt.Sprintf("%d", req.SignSource),
+		"QualificationId": fmt.Sprintf("%d", req.QualificationID),
+	}
+	if req.SignType != nil {
+		extra["SignType"] = fmt.Sprintf("%d", *req.SignType)
+	}
+	if strings.TrimSpace(req.Remark) != "" {
+		extra["Remark"] = strings.TrimSpace(req.Remark)
+	}
+	env, callErr := p.call(ctx, "CreateSmsSign", extra, cfg)
+	if callErr != nil {
+		return SignatureSubmitResult{}, providerCallError(callErr)
+	}
+	if env == nil || (strings.TrimSpace(env.SignName) == "" && strings.TrimSpace(env.RequestID) == "") {
+		return SignatureSubmitResult{}, invalidResponseError()
+	}
+	signName := strings.TrimSpace(env.SignName)
+	if signName == "" {
+		signName = req.SignName
+	}
+	return SignatureSubmitResult{SignName: signName, RequestID: env.RequestID}, nil
+}
+
+// QuerySignature calls GetSmsSign and maps the numeric review status. Upstream
+// AuditInfo (reject reason text) is never decoded, stored, logged or returned.
+func (p *AliyunProvider) QuerySignature(ctx context.Context, signName string, cfg Config) (SignatureStatusResult, error) {
+	env, callErr := p.call(ctx, "GetSmsSign", map[string]string{"SignName": signName}, cfg)
+	if callErr != nil {
+		return SignatureStatusResult{}, providerCallError(callErr)
+	}
+	if env == nil || env.SignStatus == nil {
+		return SignatureStatusResult{}, invalidResponseError()
+	}
+	status, ok := MapAuditStatus(string(*env.SignStatus))
+	if !ok {
+		return SignatureStatusResult{}, invalidResponseError()
+	}
+	name := strings.TrimSpace(env.SignName)
+	if name == "" {
+		name = signName
+	}
+	return SignatureStatusResult{SignName: name, Status: status}, nil
+}
+
+// SubmitTemplate calls CreateSmsTemplate for one template application.
+func (p *AliyunProvider) SubmitTemplate(ctx context.Context, req TemplateSubmitRequest, cfg Config) (TemplateSubmitResult, error) {
+	extra := map[string]string{
+		"TemplateName":    req.TemplateName,
+		"TemplateContent": req.TemplateContent,
+		"TemplateType":    fmt.Sprintf("%d", req.TemplateType),
+		"RelatedSignName": req.RelatedSignName,
+	}
+	if strings.TrimSpace(req.Remark) != "" {
+		extra["Remark"] = strings.TrimSpace(req.Remark)
+	}
+	if strings.TrimSpace(req.TemplateRule) != "" {
+		extra["TemplateRule"] = req.TemplateRule
+	}
+	env, callErr := p.call(ctx, "CreateSmsTemplate", extra, cfg)
+	if callErr != nil {
+		return TemplateSubmitResult{}, providerCallError(callErr)
+	}
+	if env == nil || strings.TrimSpace(env.TemplateCode) == "" {
+		return TemplateSubmitResult{}, invalidResponseError()
+	}
+	return TemplateSubmitResult{TemplateCode: strings.TrimSpace(env.TemplateCode)}, nil
+}
+
+// QueryTemplate calls GetSmsTemplate and maps the review status. Upstream
+// AuditInfo (reject reason text) is never decoded, stored, logged or returned.
+func (p *AliyunProvider) QueryTemplate(ctx context.Context, templateCode string, cfg Config) (TemplateStatusResult, error) {
+	env, callErr := p.call(ctx, "GetSmsTemplate", map[string]string{"TemplateCode": templateCode}, cfg)
+	if callErr != nil {
+		return TemplateStatusResult{}, providerCallError(callErr)
+	}
+	if env == nil || env.TemplateStatus == nil {
+		return TemplateStatusResult{}, invalidResponseError()
+	}
+	status, ok := MapAuditStatus(string(*env.TemplateStatus))
+	if !ok {
+		return TemplateStatusResult{}, invalidResponseError()
+	}
+	code := strings.TrimSpace(env.TemplateCode)
+	if code == "" {
+		code = templateCode
+	}
+	return TemplateStatusResult{
+		TemplateCode:    code,
+		TemplateName:    strings.TrimSpace(env.TemplateName),
+		RelatedSignName: strings.TrimSpace(env.RelatedSignName),
+		Status:          status,
+	}, nil
 }

@@ -184,11 +184,26 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   `sms:admin` 建通道时选择。
 - 通用 RPC：`server/internal/aliyunrpc`（PercentEncode/Sign/Call/GetCallerIdentity；固定错误文案、
   10s 超时、不跟随重定向），供短信、RAM 测试与域名共用；首个适配器 `server/internal/sms` 的 Aliyun
-  （SendSms、QuerySendDetails 状态同步、QuerySmsSignList 通道自检，保留 `AliyunSign` 薄包装），
+  （SendSms、QuerySendDetails 状态同步、QuerySmsSignList 通道自检、CreateSmsSign/GetSmsSign/
+  CreateSmsTemplate/GetSmsTemplate 签名/模板申请与审核查询，保留 `AliyunSign` 薄包装），
   零额外依赖；号码/正文/参数密文落库，读接口只回掩码，审计/日志不含明文。状态同步单调
   （delivered/failed 终态，sent 不回退、不重复计量，用量按消息最新事件去重）；同分组 requestId
   幂等重放在所有前置校验之前解析；号码去重键为部署密钥派生 HMAC-SHA256；上游错误文本只映射固定
-  文案不原样回显/落库。
+  文案不原样回显/落库（`NoPermission`/`isp.RAM_PERMISSION_DENY` →「AccessKey 权限不足」）。
+- 签名/模板上游申请与审核同步（change `feat-hive-sms-provider-application`，迁移
+  `0040_sms_provider_application.sql` 把 `sms_templates.status` 扩展为
+  `draft|submitted|approved|rejected|disabled`）：`POST /api/sms/signatures/{id}/submit`（阿里云
+  CreateSmsSign，body `qualificationId`/`signSource`/可选 `signType`/`remark`）、`/sync`（GetSmsSign）、
+  `POST /api/sms/templates/{id}/submit`（CreateSmsTemplate，内容 `{{var}}`→`${var}` 并剥离开头
+  `【关联签名】`前缀，按 category 映射 TemplateType otp=0/notification=1/marketing=2，自动生成或接受
+  `templateRule`；模板名 ≤30 字、关联签名须为该分组 approved 签名，否则 400/409）、`/sync`
+  （GetSmsTemplate，缺 `providerRefs.aliyun.templateCode` 409）。审核状态映射
+  0→submitted/1→approved/2→rejected/10→disabled；提交成功置 submitted（模板保存
+  `providerRefs.aliyun.templateCode` 与 `signName`），写审计 `sms.signature.submit|sync`、
+  `sms.template.submit|sync`；上游 RejectInfo/Message 原文不落库、不回显、不进审计，错误统一 502
+  `E_SMS_PROVIDER` 固定文案；权限同 signatures/templates 写操作（分组 manager / `sms:write`+ /
+  admin + `sms:write` scope），无 active 通道 409、绑定账户停用 409、缺凭据 503；`ApproveTemplate`
+  手工审核保留，只有 approved 可发送（现状保持）。
 - 短信通道自有 `region`/`endpoint`（默认 `cn-hangzhou` / `https://dysmsapi.aliyuncs.com/`，update 空串
   保持原值）；endpoint 走 SSRF 守卫（生产仅 https 短信服务阿里云官方域名 `dysmsapi.*.aliyuncs.com`，回环/内网/保留 IP
   与其他公网域名（含阿里云其它服务域名）写入即拒，避免绑定 RAM 凭据与签名请求发往任意主机；拨号层 netguard 二次校验，
@@ -201,7 +216,9 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   `hive sms groups|members|ram-accounts|channels|signatures|templates|send|messages|usage`、
   `hive aliyun-ram accounts list|get|create|update|delete|test`（RAM 账户无 `--region/--endpoint`，
   list 列 ID/NAME/STATUS/ACCESSKEY/USAGE/CONFIGURED/LASTCHECK；短信通道 create/update 用
-  `--region/--endpoint/--ram-account-id`，list/get 输出 REGION/ENDPOINT）。
+  `--region/--endpoint/--ram-account-id`，list/get 输出 REGION/ENDPOINT）；签名/模板申请
+  `hive sms signatures submit|sync`、`hive sms templates submit|sync`（submit 破坏性确认 `--yes`、
+  sync 非破坏；状态枚举含 submitted/rejected，`templates list --status` 同）。
 - 导航与页面能力门同步（`fix-hive-nav-capability-gating`：tunnels/webrtc/dive/models/tokenapi 补能力定义
   `0035_nav_capabilities.sql` 与 `CapabilityGate`，新建账号默认授予 plan 能力）。
 
