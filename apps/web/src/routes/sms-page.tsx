@@ -978,7 +978,13 @@ function ChannelPanel({ group }: { group: SmsGroup }) {
               id: editTarget.id,
               input: {
                 name: input.name,
-                ramAccountId: input.ramAccountId,
+                // Only send ramAccountId when the binding actually changed: the
+                // API requires an active account for rebinding, but editing
+                // other fields of a channel bound to a disabled account must work.
+                ramAccountId:
+                  input.ramAccountId !== editTarget.ramAccountId
+                    ? input.ramAccountId
+                    : undefined,
                 config: input.defaultSignName
                   ? { defaultSignName: input.defaultSignName }
                   : undefined,

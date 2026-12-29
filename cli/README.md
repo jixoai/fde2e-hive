@@ -541,7 +541,7 @@ hive token-api me --api-key <magpie-key>   # 官方 /v1/magpie/me 服务信息�
 
 | 命令 | API | 说明 |
 |---|---|---|
-| `aliyun-ram accounts list` | `GET /api/aliyun-ram/accounts` | 表格列：ID/NAME/REGION/STATUS/ACCESSKEY/CHANNELS/LASTCHECK；密钥只显示掩码 |
+| `aliyun-ram accounts list` | `GET /api/aliyun-ram/accounts` | 表格列：ID/NAME/REGION/STATUS/ACCESSKEY/CHANNELS/CONFIGURED/LASTCHECK；密钥只显示掩码 |
 | `aliyun-ram accounts get <id>` | `GET /api/aliyun-ram/accounts/{id}` | 详情（含 endpoint / lastCheckOk） |
 | `aliyun-ram accounts create` | `POST /api/aliyun-ram/accounts` | `--name --access-key-id --access-key-secret`（或 `--access-key-id-file`/`--access-key-secret-file`）必填；`--region --endpoint --description --status active\|disabled`；**需要 `--yes`** |
 | `aliyun-ram accounts update <id>` | `PUT /api/aliyun-ram/accounts/{id}` | 部分字段 `--name/--description/--region/--endpoint/--status/--access-key-id/--access-key-secret(+file)`，至少一项；**需要 `--yes`** |

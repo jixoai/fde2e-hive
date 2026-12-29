@@ -924,7 +924,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Description: "使用绑定阿里云 RAM 账户的凭据调用上游只读接口（阿里云 QuerySmsSignList）验证连通与鉴权；绑定账户已停用返回 409 E_CONFLICT。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
-		Errors:      []int{401, 403, 404, 502, 503},
+		Errors:      []int{401, 403, 404, 409, 502, 503},
 	}, a.smsChannelTest)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -1473,7 +1473,7 @@ func (a *api) smsChannelUpdate(ctx context.Context, in *smsChannelUpdateInput) (
 	}
 	if body.RamAccountID != nil {
 		ramAccountID := strings.TrimSpace(*body.RamAccountID)
-		if ramAccountID == "" {
+		if ramAccountID == "" || !magpieUUIDPattern.MatchString(ramAccountID) {
 			return nil, smsValidationError("阿里云 RAM 账户不存在或已停用", "body.ramAccountId")
 		}
 		acct, acctErr := a.ramAccounts().Get(ctx, ramAccountID)

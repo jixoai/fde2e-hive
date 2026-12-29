@@ -5,7 +5,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { RequireAdmin } from "@/routes/guards";
 import { AliyunRamPage } from "@/routes/aliyun-ram-page";
 import type { AliyunRamAccount } from "@/lib/aliyun-ram-api";
-import { json, makeMe, mountApi, renderPage } from "@/test/list-harness";
+import { json, makeMe, mountApi, mountMobileViewport, renderPage, resetViewport } from "@/test/list-harness";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -129,6 +129,59 @@ describe("AliyunRamPage", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.body.textContent ?? "").not.toContain("super-secret-value-0001");
     expect(document.body.textContent ?? "").not.toContain("LTAI5tPlainAccessKeyId");
+  });
+
+  it("加载态显示骨架、错误态可重试", async () => {
+    let calls = 0;
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      if (url === "/api/aliyun-ram/accounts") {
+        calls += 1;
+        if (calls === 1) return json({ code: "E_INTERNAL", message: "服务暂时不可用" }, 500);
+        return json({ items: [ACCOUNT] });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<AliyunRamPage />);
+    expect(await screen.findByText("阿里云 RAM 账户列表暂时无法加载")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /重试/ }));
+    expect(await screen.findByText("短信主账号")).toBeInTheDocument();
+  });
+
+  it("删除：确认后 DELETE /api/aliyun-ram/accounts/{id}", async () => {
+    let deleted = "";
+    mountApi((url, init) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      if (url === "/api/aliyun-ram/accounts") return json({ items: [ACCOUNT] });
+      if (url === "/api/aliyun-ram/accounts/ram-1" && init.method === "DELETE") {
+        deleted = url;
+        return json({ ok: true });
+      }
+      throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
+    });
+    renderPage(<AliyunRamPage />);
+    await screen.findByText("短信主账号");
+    fireEvent.click(screen.getByRole("button", { name: /删除/ }));
+    const confirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirm).getByRole("button", { name: /删除账户/ }));
+    await waitFor(() => expect(deleted).toBe("/api/aliyun-ram/accounts/ram-1"));
+  });
+
+  it("移动端（<1024）：渲染卡片列表与新增入口", async () => {
+    mountMobileViewport();
+    try {
+      mountApi((url) => {
+        if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+        if (url === "/api/aliyun-ram/accounts") return json({ items: [ACCOUNT] });
+        throw new Error(`unexpected request: ${url}`);
+      });
+      renderPage(<AliyunRamPage />);
+      expect(await screen.findByText("短信主账号")).toBeInTheDocument();
+      expect(document.querySelector('[role="listitem"]')).toBeTruthy();
+    } finally {
+      resetViewport();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("编辑：留空 AccessKey 保持不变（PATCH 不含密钥字段）；仅填一个则校验失败", async () => {

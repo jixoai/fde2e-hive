@@ -805,10 +805,13 @@ func (s *Store) UpdateChannel(ctx context.Context, id string, patch ChannelPatch
 	}
 	configJSON, _ := json.Marshal(config)
 	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		// Binding/switching requires an active RAM account; activating a
-		// channel also requires its bound account to be active (no secret
-		// check on the channel itself anymore).
-		if patch.RamAccountID != nil || status == "active" {
+		// Switching the binding requires an active RAM account; activating a
+		// channel (draft/disabled → active) also requires its bound account to
+		// be active. Editing other fields of an active channel whose account was
+		// later disabled stays allowed so operators can rename/disable it.
+		bindingChanged := patch.RamAccountID != nil && ramAccountID != current.RamAccountID
+		activating := status == "active" && current.Status != "active"
+		if bindingChanged || activating {
 			if _, err := ramAccountUsable(ctx, tx, ramAccountID); err != nil {
 				return err
 			}

@@ -321,6 +321,49 @@ describe("SmsPage", () => {
     expect(postedChannelBody).not.toHaveProperty("accessKeySecret");
   });
 
+  it("编辑通道：未改绑定时不提交 ramAccountId（绑定账户停用后仍可改名/停用），改绑才带新账户", async () => {
+    const disabledBoundChannel = {
+      ...CHANNEL,
+      ramAccountStatus: "disabled" as const,
+    };
+    const updates: Array<Record<string, unknown>> = [];
+    mountApi((url, init) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [disabledBoundChannel] });
+      if (url === "/api/sms/ram-accounts") return json({ items: RAM_ACCOUNTS });
+      if (url === "/api/sms/channels/c-1" && init.method === "PUT") {
+        updates.push(JSON.parse(String(init.body ?? "{}")));
+        return json({ channel: disabledBoundChannel });
+      }
+      if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "通道" }));
+    fireEvent.click(screen.getByRole("tab", { name: "通道" }));
+    // 通道卡片/表格展示绑定账户已停用徽章
+    expect(await screen.findByText("账户已停用")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /编辑/ }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("通道名称"), { target: { value: "改名通道" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存修改" }));
+    await waitFor(() => expect(updates.length).toBe(1));
+    expect(updates[0]).toMatchObject({ name: "改名通道", status: "active", priority: 100 });
+    expect(updates[0]).not.toHaveProperty("ramAccountId");
+  });
+
   it("无可用 RAM 账户时新建通道提示前往阿里云 RAM 管理（仅 admin 显示链接）", async () => {
     function handler(admin: boolean) {
       return (url: string, init: RequestInit) => {
