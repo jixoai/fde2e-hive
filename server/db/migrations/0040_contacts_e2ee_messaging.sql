@@ -1,4 +1,4 @@
--- 0038_contacts_e2ee_messaging.sql — 联系人与抗量子端到端消息通讯
+-- 0040_contacts_e2ee_messaging.sql — 联系人与抗量子端到端消息通讯
 -- (change chat-contacts-e2ee-messaging)
 --
 -- 归属：
