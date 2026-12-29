@@ -89,6 +89,8 @@
 - 组织生命周期（闭环）：**个人→企业＝创建组织**（不改变账号类型；external human 创建立即成为 owner，`orgs.owner_account_id`+owner 成员行）；**成员退出**（非 owner 可退，释放席位；owner 必须先转移或解散）；**owner 转移**（同事务改 owner_account_id 与 owner 行，原 owner 降 admin/member）；**解散**（owner 键入组织名确认 → status=`dissolved`、记 dissolved_at/by、清成员/邀请、停 grants 继承、回收组织级应用授权与席位、写审计，slug 可复用、不可恢复；成员个人 grants 不受影响）；**管理员停用/恢复**（status=`suspended`：成员保留但组织 grants/应用授权暂停、邀请不可核销、席位冻结；dissolved 不可恢复）。
 - 企业管理页：组织列表/详情（成员、角色、席位、组织授权、组织邀请）、停用/恢复组织；外部客户自己的组织管理入口在 accounts 用户端。
 - 企业管理页与客户列表的「个人/企业」判据：拥有或属于至少一个非 dissolved 组织→企业客户，否则个人客户；组织解散后自动回落；判据仅用于列表筛选与展示，不改变账号模型。
+- **命名决策（Owner 2026-12-29 提议「空间」后评估）**：保留「组织」为唯一术语（schema/API/CLI/管理端/用户端一致），不改「空间」。理由：身份与 B2B 多租户业界（Auth0 Organizations、Okta、Clerk、WorkOS）统一用 Organization；本实体承载企业客户、席位、应用授权与未来计费主体，语义是企业/法人而非"容器"；「空间」易与存储/网盘空间混淆，且偏协作产品（Slack/Notion workspace）术语。若未来出现「一个客户多个工作空间」的产品模型，再在组织下引入 Workspace 作为子容器。
+- **生命周期决策定稿**：解散=软删除（org 行保留 `status='dissolved'` + 审计，不可恢复）；解散后 slug 可复用（审计保留历史）；owner 不可直接退出（先转让 owner 或解散）；管理员不可解散组织（仅停用/恢复；紧急风险走封禁 owner 账号），解散仅 owner 可执行。
 
 ## 7. 应用目录与发布状态
 

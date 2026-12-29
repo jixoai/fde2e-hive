@@ -57,7 +57,7 @@ external 人类账号 SHALL 可创建组织并立即成为 owner（无需改变�
 `dissolved_at/dissolved_by`、移除全部成员、吊销全部组织邀请、停止组织 grants 继承、回收组织级
 `app_authorizations`（释放席位），写审计；slug 可重新使用，dissolved 不可恢复，成员个人 grants 不受影响。
 管理员 SHALL 能停用/恢复 active 组织（`status='suspended'`）：suspended 期间成员保留但组织 grants/应用授权
-暂停生效、邀请不可核销、席位冻结；dissolved 不可恢复。
+暂停生效、邀请不可核销、席位冻结；dissolved 不可恢复。解散 MUST 仅由 owner 执行（管理员不可解散，仅停用/恢复；紧急风险可封禁 owner 账号）。
 
 #### Scenario: owner 解散组织
 
