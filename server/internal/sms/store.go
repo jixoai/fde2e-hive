@@ -1100,6 +1100,7 @@ func validateTemplateCreate(in TemplateCreate) (TemplateCreate, []VariableSpec, 
 	if len([]rune(in.Description)) > 500 {
 		return in, nil, fmt.Errorf("%w: 描述不能超过 500 字", ErrInvalid)
 	}
+	in.Content = strings.TrimSpace(in.Content)
 	in.Category = strings.TrimSpace(in.Category)
 	if in.Category == "" {
 		in.Category = CategoryNotification
@@ -1185,7 +1186,7 @@ func (s *Store) UpdateTemplate(ctx context.Context, id string, patch TemplatePat
 		contentChanged = true
 	}
 	if patch.Content != nil {
-		content = *patch.Content
+		content = strings.TrimSpace(*patch.Content)
 		contentChanged = true
 	}
 	if patch.Variables != nil {
@@ -1204,7 +1205,22 @@ func (s *Store) UpdateTemplate(ctx context.Context, id string, patch TemplatePat
 		}
 	}
 	if patch.ProviderRefs != nil {
-		refs = *patch.ProviderRefs
+		// Patch semantics for provider refs: a provided block only overwrites
+		// the fields it actually sets, so updating templateCode cannot wipe the
+		// saved signName (and vice versa).
+		next := refs
+		if patch.ProviderRefs.Aliyun != nil {
+			if next.Aliyun == nil {
+				next.Aliyun = &ProviderRef{}
+			}
+			if v := strings.TrimSpace(patch.ProviderRefs.Aliyun.TemplateCode); v != "" {
+				next.Aliyun.TemplateCode = v
+			}
+			if v := strings.TrimSpace(patch.ProviderRefs.Aliyun.SignName); v != "" {
+				next.Aliyun.SignName = v
+			}
+		}
+		refs = next
 	}
 	varsJSON, _ := json.Marshal(variables)
 	refsJSON, _ := json.Marshal(refs)
@@ -1592,8 +1608,11 @@ func (s *Store) UpdateMessageStatus(ctx context.Context, id string, status strin
 			out = cur
 			return nil
 		}
-		// Only delivery outcomes may overwrite a sent message.
-		if status == StatusDeliveryFailed && cur.Status == StatusDelivered {
+		// Transitions are monotonic and one-way: only a gateway-accepted `sent`
+		// message can move to delivered or delivery_failed. Delivered/failed are
+		// terminal (never downgraded back to sent or delivery_failed), and `sent`
+		// never rewrites an existing row or appends a duplicate metering event.
+		if cur.Status != StatusSent || (status != StatusDelivered && status != StatusDeliveryFailed) {
 			out = cur
 			return nil
 		}
@@ -1681,8 +1700,13 @@ func (s *Store) Usage(ctx context.Context, groupIDs []string, from, to *time.Tim
 	}
 	clause := " WHERE " + strings.Join(where, " AND ")
 	rows, err := s.pool.Query(ctx, `
+WITH latest_events AS (
+  SELECT DISTINCT ON (COALESCE(message_id::text, id::text)) message_id, provider, group_id, outcome, segments
+  FROM sms_usage_events`+clause+`
+  ORDER BY COALESCE(message_id::text, id::text), created_at DESC, id DESC
+)
 SELECT provider, group_id::text, outcome, count(*)::int, COALESCE(sum(segments), 0)::int
-FROM sms_usage_events`+clause+`
+FROM latest_events
 GROUP BY provider, group_id, outcome
 ORDER BY provider, group_id, outcome`, args...)
 	if err != nil {

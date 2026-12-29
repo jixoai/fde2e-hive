@@ -204,6 +204,7 @@ func newServeCmd() *cobra.Command {
 				// The accounts spec allows plain http in local development only;
 				// every other environment keeps the Secure attribute.
 				CookieSecure:        cfg.Env != "development",
+				SMSAllowLoopback:    cfg.Env == "development",
 				TrustProxy:          cfg.TrustProxy,
 				WebOrigins:          cfg.WebOrigins,
 				ChatClientOrigins:   cfg.ChatOrigins,

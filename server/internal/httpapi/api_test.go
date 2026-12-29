@@ -260,7 +260,7 @@ func seedCapabilityDefinition(t *testing.T, pool *pgxpool.Pool, slug, name, grou
 	})
 }
 
-// defaultModuleCapabilities mirrors migration 0034's backfill of the
+// defaultModuleCapabilities mirrors migration 0035's backfill of the
 // self-service module capabilities for pre-existing accounts.
 var defaultModuleCapabilities = []string{
 	"tunnels:read", "tunnels:write", "tunnels:release",
@@ -283,7 +283,7 @@ func grantDefaultModuleCapabilities(t *testing.T, pool *pgxpool.Pool, accountID 
 	}
 }
 
-// seedAccountWithDefaults seeds an account with the 0034 module capabilities so
+// seedAccountWithDefaults seeds an account with the 0035 module capabilities so
 // module API tests exercise the ordinary pre-upgrade account path.
 func seedAccountWithDefaults(t *testing.T, pool *pgxpool.Pool, seed accountSeed) string {
 	t.Helper()

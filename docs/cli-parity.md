@@ -99,7 +99,11 @@ meta 含 method/path/scope/issuedVia），发信另有 `mail.webmail.send`；读
 |---|---|---|---|
 | groups list/get、members list、channels list/get、signatures list、templates list/get、messages list/get、usage | GET | `sms:read` | 只读；仅返回可访问分组 |
 | `POST /api/sms/send`、`POST /api/sms/messages/{id}/sync` | POST | `sms:send` | 发送/同步（分组 operator+ 或 sms:send+） |
-| groups/members/channels/signatures/templates 写操作、`POST /api/sms/channels/{id}/test` | POST/PUT/PATCH/DELETE | `sms:write` | 管理面（分组 manager/sms:admin 或 sms:write+） |
+| groups 创建/删除 | POST/DELETE | `sms:write` | 需 admin 或 `sms:admin` 能力 |
+| groups 更新、members/channels 写操作、`POST /api/sms/channels/{id}/test` | PUT/PATCH/DELETE/POST | `sms:write` | 需分组 manager、`sms:admin` 或 admin |
+| signatures/templates 创建/更新/删除/审核 | POST/PUT/DELETE | `sms:write` | 需分组 manager 或全局 `sms:write`+（`sms:admin` 蕴含） |
 
 访问默认范围由 `sms_group_members` 决定；`/api/auth/me` 为分组成员派生 `sms:read|send|write`
-（source=group）。审计只记事实行，号码/正文/模板参数/通道密钥永不进审计。
+（source=group），并为已存储的全局 `sms:send|write|admin` 补齐蕴含的 `sms:read` 及下游条目
+（`sms:admin` ⇒ `sms:write` ⇒ `sms:send` ⇒ `sms:read`），使控制台 `can(x)` 与服务端排序一致。
+审计只记事实行，号码/正文/模板参数/通道密钥永不进审计。

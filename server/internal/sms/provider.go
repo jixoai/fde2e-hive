@@ -9,6 +9,7 @@ package sms
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -197,10 +198,22 @@ func MaskPhone(phone string) string {
 	return phone[:2] + strings.Repeat("•", len(phone)-4) + phone[len(phone)-2:]
 }
 
-// HashPhone returns the lowercase sha256 hex used as a lookup/dedup key.
-func HashPhone(phone string) string {
-	sum := sha256.Sum256([]byte(phone))
-	return hex.EncodeToString(sum[:])
+// ErrMissingHashKey means the deployment secret needed for keyed phone hashing
+// is not configured.
+var ErrMissingHashKey = errors.New("sms: phone hash secret not configured")
+
+// HashPhone returns the lowercase HMAC-SHA256 hex of a normalized phone under a
+// deployment key (derived from AUTH_SECRET). A bare sha256(phone) next to a
+// 7-of-11-digit mask is trivially reversible by enumerating 10^4 candidates, so
+// the hash must be keyed and unrecoverable from a database dump alone.
+func HashPhone(secret, phone string) (string, error) {
+	key := strings.TrimSpace(secret)
+	if len(key) < 16 {
+		return "", ErrMissingHashKey
+	}
+	mac := hmac.New(sha256.New, []byte("fde2e-hive/sms-phone/v1:"+key))
+	mac.Write([]byte(phone))
+	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 
 // SegmentCount estimates the SMS billing segments for a rendered body (one

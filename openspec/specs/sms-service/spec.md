@@ -35,7 +35,9 @@ Hive SHALL 提供短信分组（频道）模型与成员角色（viewer < operat
 Hive SHALL 以 `sms_channels` 管理上游适配器实例（首个 provider=aliyun）：公开配置（endpoint、
 默认签名等）存 `config`，AccessKeyId/AccessKeySecret 等敏感字段 MUST 以 AES-256-GCM 加密存
 `sms_secrets_sealed`（AAD 绑定通道 id），响应 MUST 只回掩码/是否已配置，审计/日志 MUST NOT
-含明文。通道 MUST 支持连通性自检（调用 provider 只读接口）。
+含明文。通道 MUST 支持连通性自检（调用 provider 只读接口）。通道 endpoint 属运营者输入：
+生产环境 MUST 仅允许 https 公网地址（回环/内网/保留 IP 在写入与拨号时双拒；仅 `HIVE_ENV=development`
+允许回环联调），出站调用 MUST 禁用环境代理、使用 netguard 拨号校验、不跟随重定向。
 
 #### Scenario: 密钥不回显
 - GIVEN 管理员创建阿里云通道并提交 AK/SK
@@ -60,6 +62,11 @@ MUST 加密落库，接口只回掩码。
 - WHEN 创建/修改模板
 - THEN 返回 400 `E_VALIDATION`，不落库。
 
+#### Scenario: 全局 sms:write 写入内容
+- GIVEN 账号仅持有全局 `sms:write` 能力（不是分组 manager）
+- WHEN 创建/修改该分组模板或签名
+- THEN 允许（与 OpenAPI/CLI 权限说明一致）；通道/成员/分组管理仍需分组 manager 或 `sms:admin`。
+
 #### Scenario: 模板审批门
 - GIVEN 模板状态为 draft 或 disabled
 - WHEN 调用发送接口使用该模板
@@ -69,8 +76,11 @@ MUST 加密落库，接口只回掩码。
 
 `POST /api/sms/send` SHALL 校验号码、模板、参数、已审核签名与启用的通道，选择分组内启用通道
 （按 priority 降序）调用 provider，把消息、尝试与计量事件落库并审计（不含明文）。带 `requestId`
-时 MUST 在 `(group_id, request_id)` 上幂等：重复请求返回既有消息且不重复调用 provider。消息状态
-MUST 可经 provider 查询同步为 delivered/delivery_failed。
+时 MUST 在 `(group_id, request_id)` 上幂等：重复请求 MUST 在任何前置校验（模板状态/通道/签名）之前
+解析并返回既有消息，且不重复调用 provider。号码 MUST 以部署密钥派生 HMAC-SHA256 哈希去重（MUST NOT
+裸 sha256 与掩码并存可枚举）。消息状态 MUST 可经 provider 查询同步为 delivered/delivery_failed，
+且状态转移 MUST 单调：仅 `sent` 可转 delivered/delivery_failed，delivered/failed 为终态，`sent`
+不得覆盖既有状态或追加重复计量；送达不写入错误码/错误文案；上游错误文本 MUST NOT 原样回显或落库。
 
 #### Scenario: 幂等重放
 - GIVEN 同一请求携带相同 groupId 与 requestId 连发两次
@@ -90,12 +100,13 @@ MUST 可经 provider 查询同步为 delivered/delivery_failed。
 ### Requirement: 计量只记客观数据
 
 `sms_usage_events` SHALL 为 append-only 计量事件（provider、segments、outcome），MUST NOT 存储
-任何价格/金额字段。用量汇总 API MUST 只返回条数、分段数与成功/失败计数。
+任何价格/金额字段。用量汇总 API MUST 只返回条数、分段数与成功/失败计数，且按消息去重只计其
+最新生命周期状态（一条消息 sent→delivered 只计 1 条，不重复累计）。
 
 #### Scenario: 用量汇总无价格
 - GIVEN 已发送若干消息
 - WHEN 调用 `GET /api/sms/usage`
-- THEN 返回 total/sent/failed/segments 聚合，响应不含价格字段。
+- THEN 返回 total/sent/failed/segments 聚合，响应不含价格字段；每条消息只计一次当前结果。
 
 ### Requirement: CLI 与控制台平价
 

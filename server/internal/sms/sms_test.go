@@ -2,7 +2,9 @@ package sms
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -38,8 +40,15 @@ func TestNormalizePhoneAndMask(t *testing.T) {
 	if got := MaskPhone("13800138000"); got != "138****8000" {
 		t.Errorf("MaskPhone = %q", got)
 	}
-	if len(HashPhone("13800138000")) != 64 {
-		t.Errorf("HashPhone length != 64")
+	hash, err := HashPhone("test-secret-0123456789abcdef", "13800138000")
+	if err != nil || len(hash) != 64 {
+		t.Errorf("HashPhone = %q, %v (want 64 hex chars)", hash, err)
+	}
+	if _, err := HashPhone("", "13800138000"); err == nil {
+		t.Errorf("HashPhone with empty secret should fail")
+	}
+	if plain, _ := HashPhone("test-secret-0123456789abcdef", "13800138000"); plain == fmt.Sprintf("%x", sha256.Sum256([]byte("13800138000"))) {
+		t.Errorf("HashPhone must be keyed, not bare sha256(phone)")
 	}
 }
 
@@ -175,6 +184,25 @@ func TestAliyunSendAndQueryStatus(t *testing.T) {
 	}
 }
 
+func TestAliyunProviderRejectsMissingOKCode(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"RequestId":"r","BizId":"b"}`))
+	}))
+	defer srv.Close()
+	p := &AliyunProvider{HTTPClient: srv.Client()}
+	cfg := Config{Endpoint: srv.URL, AccessKeyID: "ak", AccessKeySecret: "sk"}
+	if err := p.Check(context.Background(), cfg); err == nil {
+		t.Fatalf("Check accepted HTTP 200 without Code=OK")
+	}
+	res, err := p.Send(context.Background(), SendRequest{To: "13800138000", TemplateCode: "SMS_x"}, cfg)
+	if err != nil {
+		t.Fatalf("Send returned transport-like error: %v", err)
+	}
+	if res.Accepted || res.ErrorCode != "invalid_response" {
+		t.Fatalf("Send result = %+v, want rejected invalid_response", res)
+	}
+}
+
 func TestAliyunProviderErrorMapping(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"Code":"isv.SMS_TEMPLATE_ILLEGAL","Message":"template illegal","RequestId":"r"}`))
@@ -188,5 +216,8 @@ func TestAliyunProviderErrorMapping(t *testing.T) {
 	}
 	if res.Accepted || res.ErrorCode != "isv.SMS_TEMPLATE_ILLEGAL" || res.ErrorMessage == "" {
 		t.Fatalf("failure result = %+v", res)
+	}
+	if strings.Contains(res.ErrorMessage, "template illegal") {
+		t.Errorf("provider error echoed raw upstream Message: %q", res.ErrorMessage)
 	}
 }

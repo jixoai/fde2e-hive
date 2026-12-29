@@ -172,7 +172,11 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   消息 `sms_messages` / 尝试 `sms_message_attempts` / 计量 `sms_usage_events`（append-only，不含价格）。
 - 首个适配器：`server/internal/sms` 的 Aliyun（RPC HMAC-SHA1 签名、SendSms、
   QuerySendDetails 状态同步、QuerySmsSignList 凭据自检），零额外依赖；号码/正文/参数密文落库，
-  读接口只回掩码，审计/日志不含明文。
+  读接口只回掩码，审计/日志不含明文。状态同步单调（delivered/failed 终态，sent 不回退、不重复计量，
+  用量按消息最新事件去重）；同分组 requestId 幂等重放在所有前置校验之前解析；号码去重键为
+  部署密钥派生 HMAC-SHA256；上游错误文本只映射固定文案不原样回显/落库。
+- 通道 endpoint 仅允许 https 公网地址（回环/内网/保留 IP 写入与拨号双拒，`HIVE_ENV=development`
+  才允许回环联调），出站禁用环境代理、netguard 拨号校验、不跟随重定向。
 - API：`/api/sms/groups|members|channels|signatures|templates|send|messages|usage`；权限＝分组成员角色
   + 能力 `sms:read|send|write|admin`（admin 直通）+ 令牌 scope `sms:read|send|write`；
   `/api/auth/me` 为分组成员派生 `sms:read|send|write`（source=group）。

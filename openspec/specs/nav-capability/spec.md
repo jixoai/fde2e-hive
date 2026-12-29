@@ -44,9 +44,14 @@ SHALL 在令牌 scope 之外校验账号能力（admin 直通，`write` 蕴含 `
 
 ### Requirement: 能力目录与作用域口径一致
 
-迁移 0034 SHALL 为 Dive/模型管理/Token API 补齐能力定义；Web 能力目录 MUST 与之一致
+迁移 0035 SHALL 为 Dive/模型管理/Token API 补齐能力定义；Web 能力目录 MUST 与之一致
 （含新增 `dive|models|tokenapi` 组）并保持风险分级/预设派生测试同步。
 
 #### Scenario: 目录完整
 - WHEN 读取能力目录或打开能力分配页
 - THEN 可看到 `dive:*`、`models:*`、`tokenapi:*` 并可按组授予。
+
+#### Scenario: 高阶能力蕴含低阶能力出现在 /me
+- GIVEN 非 admin 账号持有全局 `sms:write`（或 `sms:admin`）能力
+- WHEN 调用 `GET /api/auth/me`
+- THEN capabilities 同时含被蕴含的 `sms:read`/`sms:send` 条目，使控制台 `can(x)` 与服务端排序一致。

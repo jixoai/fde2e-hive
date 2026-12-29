@@ -48,7 +48,14 @@ func (p *AliyunProvider) client(cfg Config) *http.Client {
 	if p.HTTPClient != nil {
 		return p.HTTPClient
 	}
-	c := &http.Client{Timeout: 10 * time.Second}
+	c := &http.Client{
+		Timeout: 10 * time.Second,
+		// Provider RPC endpoints never redirect; refusing redirects also stops a
+		// custom endpoint from bouncing a request onto loopback/metadata hosts.
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	if cfg.Transport != nil {
 		c.Transport = cfg.Transport
 	}
@@ -187,15 +194,20 @@ func (p *AliyunProvider) call(ctx context.Context, action string, extra map[stri
 	if err := json.Unmarshal(body, &env); err != nil {
 		return nil, &ErrProviderError{Provider: ProviderAliyun, Code: "invalid_response", Message: fmt.Sprintf("阿里云响应无法解析（HTTP %d）", resp.StatusCode)}
 	}
-	if resp.StatusCode != http.StatusOK || (env.Code != "" && env.Code != "OK") {
-		code := env.Code
+	if resp.StatusCode != http.StatusOK || env.Code != "OK" {
+		code := strings.TrimSpace(env.Code)
 		if code == "" {
-			code = fmt.Sprintf("http_%d", resp.StatusCode)
+			if resp.StatusCode != http.StatusOK {
+				code = fmt.Sprintf("http_%d", resp.StatusCode)
+			} else {
+				// HTTP 200 without Code=="OK" is not a successful RPC response.
+				code = "invalid_response"
+			}
 		}
 		return &env, &ErrProviderError{
 			Provider:  ProviderAliyun,
 			Code:      code,
-			Message:   aliyunErrorMessage(code, env.Message),
+			Message:   aliyunErrorMessage(code),
 			Retryable: isRetryableAliyun(code, resp.StatusCode),
 		}
 	}
@@ -210,9 +222,10 @@ func isRetryableAliyun(code string, status int) bool {
 	return status >= 500
 }
 
-// aliyunErrorMessage maps common provider codes to stable user-facing text
-// without echoing untrusted upstream strings.
-func aliyunErrorMessage(code, upstream string) string {
+// aliyunErrorMessage maps provider codes to stable user-facing text. The raw
+// upstream Message is never returned or stored: it can echo PhoneNumbers or
+// TemplateParam and would put PII back into API responses and the database.
+func aliyunErrorMessage(code string) string {
 	switch code {
 	case "isv.SMS_SIGN_NAME_ILLEGAL", "isv.SMS_SIGNATURE_ILLEGAL", "isv.SMS_SIGN_ILLEGAL", "isv.SIGN_STATE_ILLEGAL":
 		return "签名不可用或未审核通过"
@@ -232,9 +245,10 @@ func aliyunErrorMessage(code, upstream string) string {
 		return "号码在黑名单中"
 	case "isp.RAM_PERMISSION_DENY":
 		return "AccessKey 权限不足"
-	}
-	if strings.TrimSpace(upstream) != "" && len(upstream) <= 120 {
-		return upstream
+	case "invalid_response":
+		return "阿里云短信服务响应异常"
+	case "transport_error":
+		return "无法连接阿里云短信服务"
 	}
 	return "阿里云短信服务拒绝请求"
 }
@@ -311,14 +325,16 @@ func (p *AliyunProvider) QueryStatus(ctx context.Context, req QueryStatusRequest
 	res := QueryStatusResult{Found: true, ErrorCode: detail.ErrCode}
 	switch detail.SendStatus {
 	case 3:
+		// Delivered is a success, not an error: leave error_code/error_message empty.
 		res.Status = StatusDelivered
-		res.ErrorCode = "DELIVERED"
-		res.ErrorMessage = "已送达"
+		res.ErrorCode = ""
 	case 2:
 		res.Status = StatusDeliveryFailed
-		res.ErrorMessage = aliyunErrorMessage(detail.ErrCode, "")
+		res.ErrorCode = strings.TrimSpace(detail.ErrCode)
+		res.ErrorMessage = aliyunErrorMessage(res.ErrorCode)
 	default:
 		res.Status = StatusSent
+		res.ErrorCode = ""
 	}
 	return res, nil
 }

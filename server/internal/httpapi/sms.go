@@ -15,9 +15,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -25,6 +27,7 @@ import (
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
+	"github.com/jixoai/fde2e-hive/server/internal/netguard"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 	"github.com/jixoai/fde2e-hive/server/internal/sms"
 )
@@ -146,9 +149,22 @@ func smsActorFrom(ctx context.Context, snap session.Snapshot) sms.Actor {
 	return sms.Actor{AccountID: &id, Name: snap.Account.Username, IP: meta.IP, UserAgent: meta.UserAgent}
 }
 
-// smsNormalizeEndpoint validates an operator-supplied provider endpoint (https,
-// loopback http allowed for local testing only), returning "" for default.
-func smsNormalizeEndpoint(raw string) (string, string) {
+// smsEndpointIsLoopback reports whether host is localhost or a loopback IP.
+func smsEndpointIsLoopback(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+// smsNormalizeEndpoint validates an operator-supplied provider endpoint. The
+// default production policy requires https to a public host; a literal private
+// or loopback IP is rejected at write time and again at dial time. Only when
+// allowLoopback is on (HIVE_ENV=development) may loopback hosts use http, for
+// local stubs/tests.
+func smsNormalizeEndpoint(raw string, allowLoopback bool) (string, string) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
 		return "", ""
@@ -163,17 +179,64 @@ func smsNormalizeEndpoint(raw string) (string, string) {
 	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return "", "通道地址不能包含用户信息、查询串或片段"
 	}
+	host := parsed.Hostname()
+	loopback := smsEndpointIsLoopback(host)
+	if !loopback {
+		if ip := net.ParseIP(host); ip != nil && !netguard.IsPublicIP(ip) {
+			return "", "通道地址不能指向内网、回环或保留地址"
+		}
+	}
 	switch strings.ToLower(parsed.Scheme) {
 	case "https":
 	case "http":
-		host := strings.ToLower(parsed.Hostname())
-		if host != "localhost" && host != "127.0.0.1" {
-			return "", "通道地址必须使用 https（仅本机回环允许 http）"
+		if !loopback {
+			return "", "通道地址必须使用 https"
+		}
+		if !allowLoopback {
+			return "", "通道地址必须使用 https（回环明文地址仅本地开发允许）"
 		}
 	default:
 		return "", "通道地址必须使用 https"
 	}
+	if loopback && !allowLoopback {
+		return "", "通道地址不能指向回环地址"
+	}
 	return strings.TrimRight(parsed.String(), "/"), ""
+}
+
+// smsProviderTransport builds the outbound transport for SMS provider calls.
+// The endpoint is operator-supplied, so: no environment proxy (which could
+// bypass dial checks), every non-loopback destination is checked after DNS
+// resolution with netguard.DialControl (private/loopback/link-local refused),
+// and in development loopback mode only loopback addresses are dialable.
+func (a *api) smsProviderTransport(endpoint string) *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	parsed, err := url.Parse(endpoint)
+	host := ""
+	if err == nil {
+		host = parsed.Hostname()
+	}
+	loopbackAllowed := a.cfg.SMSAllowLoopback && smsEndpointIsLoopback(host)
+	if loopbackAllowed {
+		transport.DialContext = (&net.Dialer{
+			Timeout: 10 * time.Second,
+			Control: func(_, address string, _ syscall.RawConn) error {
+				h, _, splitErr := net.SplitHostPort(address)
+				if splitErr != nil {
+					return splitErr
+				}
+				ip := net.ParseIP(h)
+				if ip == nil || !ip.IsLoopback() {
+					return fmt.Errorf("sms: refusing non-loopback address %s in dev mode", h)
+				}
+				return nil
+			},
+		}).DialContext
+		return transport
+	}
+	transport.DialContext = (&net.Dialer{Timeout: 10 * time.Second, Control: netguard.DialControl}).DialContext
+	return transport
 }
 
 func smsMaskAccessKeyID(ak string) string {
@@ -212,7 +275,7 @@ func (a *api) smsChannelConfig(ch sms.Channel) (sms.Config, *apierr.Error) {
 		Endpoint:        ch.Config.Endpoint,
 		AccessKeyID:     secrets.AccessKeyID,
 		AccessKeySecret: secrets.AccessKeySecret,
-		Transport:       chatProbeTransport(ch.Config.Endpoint),
+		Transport:       a.smsProviderTransport(ch.Config.Endpoint),
 	}
 	return cfg, nil
 }
@@ -496,7 +559,7 @@ type smsChannelUpdateInput struct {
 	Body struct {
 		Name            *string            `json:"name,omitempty" doc:"新名称"`
 		Region          *string            `json:"region,omitempty" doc:"新区域"`
-		Config          *sms.ChannelConfig `json:"config,omitempty" doc:"新公开配置"`
+		Config          *sms.ChannelConfig `json:"config,omitempty" doc:"公开配置（只更新提供的字段，其余保留）"`
 		AccessKeyID     string             `json:"accessKeyId,omitempty" doc:"新 AccessKeyId（写只）"`
 		AccessKeySecret string             `json:"accessKeySecret,omitempty" doc:"新 AccessKeySecret（写只）"`
 		ClearSecrets    bool               `json:"clearSecrets,omitempty" doc:"清除已保存凭据（仅停用时允许）"`
@@ -1141,6 +1204,27 @@ func (a *api) smsManagerGroup(ctx context.Context, groupID string, scope string)
 	return acc, group, nil
 }
 
+// smsWritableGroup loads a group for content writes (templates/signatures):
+// allowed for group managers and for global sms:write+ holders (even without
+// group membership), matching canWriteContent.
+func (a *api) smsWritableGroup(ctx context.Context, groupID string, scope string) (smsAccess, sms.Group, *apierr.Error) {
+	acc, apiErr := a.smsAccessFor(ctx, scope)
+	if apiErr != nil {
+		return acc, sms.Group{}, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(groupID) {
+		return acc, sms.Group{}, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信分组不存在")
+	}
+	group, err := a.sms.GetGroup(ctx, groupID)
+	if err != nil {
+		return acc, sms.Group{}, smsMapError(a, "get group", err)
+	}
+	if !acc.canWriteContent(group.ID) {
+		return acc, sms.Group{}, smsForbidden("编辑该分组模板/签名需要分组 manager 或 sms:write 能力", "当前账号没有写入权限")
+	}
+	return acc, group, nil
+}
+
 func (a *api) smsMembersList(ctx context.Context, in *smsGroupIDInput) (*smsMemberListOutput, error) {
 	_, group, apiErr := a.smsManagerGroup(ctx, in.ID, smsScopeRead)
 	if apiErr != nil {
@@ -1228,7 +1312,7 @@ func (a *api) smsChannelCreate(ctx context.Context, in *smsChannelCreateInput) (
 		return nil, apiErr
 	}
 	body := in.Body
-	endpoint, problem := smsNormalizeEndpoint(body.Config.Endpoint)
+	endpoint, problem := smsNormalizeEndpoint(body.Config.Endpoint, a.cfg.SMSAllowLoopback)
 	if problem != "" {
 		return nil, smsValidationError(problem, "body.config.endpoint")
 	}
@@ -1314,12 +1398,22 @@ func (a *api) smsChannelUpdate(ctx context.Context, in *smsChannelUpdateInput) (
 	}
 	config := channel.Config
 	if body.Config != nil {
-		config = *body.Config
-		endpoint, problem := smsNormalizeEndpoint(config.Endpoint)
-		if problem != "" {
-			return nil, smsValidationError(problem, "body.config.endpoint")
+		// Patch semantics: omitted/empty config fields keep the stored value so
+		// a partial update cannot wipe the endpoint or default sign name.
+		config = channel.Config
+		if strings.TrimSpace(body.Config.Endpoint) != "" {
+			endpoint, problem := smsNormalizeEndpoint(body.Config.Endpoint, a.cfg.SMSAllowLoopback)
+			if problem != "" {
+				return nil, smsValidationError(problem, "body.config.endpoint")
+			}
+			config.Endpoint = endpoint
 		}
-		config.Endpoint = endpoint
+		if strings.TrimSpace(body.Config.DefaultSignName) != "" {
+			if utf8.RuneCountInString(strings.TrimSpace(body.Config.DefaultSignName)) > 25 {
+				return nil, smsValidationError("默认签名名称不能超过 25 字", "body.config.defaultSignName")
+			}
+			config.DefaultSignName = strings.TrimSpace(body.Config.DefaultSignName)
+		}
 		if config.AccessKeyIDMask == "" {
 			config.AccessKeyIDMask = channel.Config.AccessKeyIDMask
 		}
@@ -1473,12 +1567,9 @@ func (a *api) smsSignaturesList(ctx context.Context, in *smsGroupIDInput) (*smsS
 }
 
 func (a *api) smsSignatureCreate(ctx context.Context, in *smsSignatureCreateInput) (*smsSignatureOutput, error) {
-	acc, group, apiErr := a.smsManagerGroup(ctx, in.GroupID, smsScopeWrite)
+	acc, group, apiErr := a.smsWritableGroup(ctx, in.GroupID, smsScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
-	}
-	if !acc.canWriteContent(group.ID) {
-		return nil, smsForbidden("创建签名需要分组 manager 或 sms:write 能力", "当前账号没有写入权限")
 	}
 	sig, err := a.sms.CreateSignature(ctx, group.ID, in.Body.Name, in.Body.Provider, in.Body.Notes, smsActorFrom(ctx, acc.snap))
 	if err != nil {
@@ -1588,12 +1679,9 @@ func (a *api) smsTemplateGet(ctx context.Context, in *smsTemplateIDInput) (*smsT
 }
 
 func (a *api) smsTemplateCreate(ctx context.Context, in *smsTemplateCreateInput) (*smsTemplateOutput, error) {
-	acc, group, apiErr := a.smsManagerGroup(ctx, in.GroupID, smsScopeWrite)
+	acc, group, apiErr := a.smsWritableGroup(ctx, in.GroupID, smsScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
-	}
-	if !acc.canWriteContent(group.ID) {
-		return nil, smsForbidden("创建模板需要分组 manager 或 sms:write 能力", "当前账号没有写入权限")
 	}
 	tpl, err := a.sms.CreateTemplate(ctx, group.ID, sms.TemplateCreate{
 		Name: in.Body.Name, Description: in.Body.Description, Category: in.Body.Category,
@@ -1693,6 +1781,23 @@ func (a *api) smsSend(ctx context.Context, in *smsSendInput) (*smsSendOutput, er
 	}
 	if !acc.canSendGroup(group.ID) {
 		return nil, smsForbidden("在该分组发送短信需要分组 operator/manager 或 sms:send 能力", "当前账号没有发送权限")
+	}
+	requestID := strings.TrimSpace(body.RequestID)
+	if len([]rune(requestID)) > 128 {
+		return nil, smsValidationError("requestId 不能超过 128 字符", "body.requestId")
+	}
+	// Idempotent replay is resolved before prerequisite checks: once a request
+	// succeeded, replaying the same (groupId, requestId) must return that
+	// message even if the template/channel/signature changed or was removed.
+	if requestID != "" {
+		if existing, found, findErr := a.sms.FindMessageByRequestID(ctx, group.ID, requestID); findErr != nil {
+			return nil, smsMapError(a, "find replay", findErr)
+		} else if found {
+			out := &smsSendOutput{CacheControl: "no-store", Status: http.StatusOK}
+			out.Body.Message = existing
+			out.Body.Duplicate = true
+			return out, nil
+		}
 	}
 	if group.Status != "active" {
 		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "短信分组已停用").
@@ -1799,6 +1904,10 @@ func (a *api) smsSend(ctx context.Context, in *smsSendInput) (*smsSendOutput, er
 	if normErr != nil {
 		return nil, smsValidationError("接收号码格式不正确", "body.to")
 	}
+	phoneHash, hashErr := sms.HashPhone(a.cfg.AuthSecret, phone)
+	if hashErr != nil {
+		return nil, internalError(a.logger, "sms: hash phone", hashErr)
+	}
 	rendered, renderErr := sms.RenderTemplate(tpl.Content, tpl.Variables, body.Params)
 	if renderErr != nil {
 		return nil, smsValidationError(renderErr.Error(), "body.params")
@@ -1821,10 +1930,6 @@ func (a *api) smsSend(ctx context.Context, in *smsSendInput) (*smsSendOutput, er
 	if sealErr != nil {
 		return nil, sealErr
 	}
-	requestID := strings.TrimSpace(body.RequestID)
-	if len([]rune(requestID)) > 128 {
-		return nil, smsValidationError("requestId 不能超过 128 字符", "body.requestId")
-	}
 	var requestIDPtr *string
 	if requestID != "" {
 		requestIDPtr = &requestID
@@ -1840,7 +1945,7 @@ func (a *api) smsSend(ctx context.Context, in *smsSendInput) (*smsSendOutput, er
 	exec := sms.SendExecution{
 		MessageID: messageID, GroupID: group.ID, ChannelID: channel.ID,
 		SignatureID: signature.ID, TemplateID: tpl.ID, Provider: channel.Provider,
-		To: phone, ToMasked: sms.MaskPhone(phone), ToHash: sms.HashPhone(phone), ToSealed: toSealed,
+		To: phone, ToMasked: sms.MaskPhone(phone), ToHash: phoneHash, ToSealed: toSealed,
 		BodyMasked: sms.MaskBody(rendered, body.Params), BodySealed: bodySealed, ParamsSealed: paramsSealed,
 		RequestID: requestIDPtr, Segments: segments, SegmentsSet: true, CreatedBy: createdBy,
 	}

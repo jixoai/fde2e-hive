@@ -21,6 +21,7 @@ type fakeAliyunSMS struct {
 	sendCalls  []map[string]string
 	rejectCode string
 	delivered  bool
+	sendStatus int // when >0, overrides QueryStatus SendStatus (e.g. 1 in-flight)
 	server     *httptest.Server
 }
 
@@ -54,6 +55,9 @@ func newFakeAliyunSMS(t *testing.T) *fakeAliyunSMS {
 			if f.delivered {
 				status = 3
 			}
+			if f.sendStatus > 0 {
+				status = f.sendStatus
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"Code": "OK", "RequestId": "r-q",
 				"SmsSendDetailDTOs": map[string]any{"SmsSendDetailDTO": []map[string]any{
@@ -74,7 +78,10 @@ func newFakeAliyunSMS(t *testing.T) *fakeAliyunSMS {
 func smsEnv(t *testing.T, pool *pgxpool.Pool) *testEnv {
 	t.Helper()
 	t.Setenv("AUTH_SECRET", testAuthSecret)
-	return newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = testAuthSecret })
+	return newTestEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = testAuthSecret
+		cfg.SMSAllowLoopback = true // tests hit an httptest provider on 127.0.0.1
+	})
 }
 
 func smsSeed(t *testing.T, pool *pgxpool.Pool, name string, admin bool) (string, string) {
@@ -345,6 +352,25 @@ func TestSMSChannelTemplateSendAndIdempotency(t *testing.T) {
 	if fresh["status"] != "delivered" {
 		t.Errorf("synced status = %v, want delivered", fresh["status"])
 	}
+	if fresh["errorCode"] != nil || fresh["errorMessage"] != nil {
+		t.Errorf("delivered message polluted with error fields: code=%v msg=%v", fresh["errorCode"], fresh["errorMessage"])
+	}
+	// A stale in-flight sync must not downgrade delivered back to sent or add
+	// a duplicate usage event (monotonic, one event per message).
+	fake.mu.Lock()
+	fake.sendStatus = 1
+	fake.mu.Unlock()
+	stale := assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/messages/"+msgID+"/sync", "", nil), http.StatusOK)
+	if stale["changed"] != false {
+		t.Errorf("stale sync changed delivered message: %v", stale)
+	}
+	fake.mu.Lock()
+	fake.sendStatus = 0
+	fake.mu.Unlock()
+	if n := countRows(t, pool, `SELECT count(*) FROM sms_usage_events WHERE message_id = $1::uuid`, msgID); n != 2 {
+		// send event + delivered event = 2; the stale sync adds nothing.
+		t.Errorf("usage events for message = %d, want 2", n)
+	}
 
 	// Usage summary has no price fields.
 	usage := assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/sms/usage?groupId="+groupID, "", nil), http.StatusOK)
@@ -355,9 +381,23 @@ func TestSMSChannelTemplateSendAndIdempotency(t *testing.T) {
 		}
 	}
 	summary := objectField(t, usage, "summary")
-	if numberField(t, summary, "sent") != 1 {
-		t.Errorf("usage summary = %v", summary)
+	if numberField(t, summary, "total") != 1 || numberField(t, summary, "delivered") != 1 || numberField(t, summary, "segments") != 1 {
+		t.Errorf("usage summary = %v, want total=1 delivered=1 segments=1 (one message, one lifecycle)", summary)
 	}
+
+	// Idempotent replay resolves before prerequisite checks: edit the template
+	// (which resets it to draft) and replay the same requestId → existing message.
+	assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/sms/templates/"+tplID,
+		mustJSON(t, map[string]any{"content": "【Hive】您的验证码是{{code}}，10分钟内有效。"}), nil), http.StatusOK)
+	replayAfterEdit := assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/send", mustJSON(t, sendBody), nil), http.StatusOK)
+	if replayAfterEdit["duplicate"] != true || stringField(t, objectField(t, replayAfterEdit, "message"), "id") != msgID {
+		t.Errorf("replay after template edit = %v", replayAfterEdit)
+	}
+	// Restore approved state so later cases still send successfully.
+	assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+tplID+"/approve",
+		mustJSON(t, map[string]any{"providerRefs": map[string]any{
+			"aliyun": map[string]any{"templateCode": "SMS_123456", "signName": "Hive"},
+		}}), nil), http.StatusOK)
 
 	// Provider rejection surfaces as 502 E_SMS_PROVIDER and records a failed row.
 	fake.mu.Lock()
@@ -383,6 +423,122 @@ func TestSMSChannelTemplateSendAndIdempotency(t *testing.T) {
 		"groupId": groupID, "templateId": tplID, "to": "13700137000", "params": map[string]string{"code": "222222"},
 	}), nil)
 	assertErrorCode(t, assertStatus(t, forbiddenSend, http.StatusForbidden), "E_FORBIDDEN")
+}
+
+func TestSMSGlobalWriteAndCrossGroupIsolation(t *testing.T) {
+	pool := requireDatabase(t)
+	fake := newFakeAliyunSMS(t)
+	smsEnv(t, pool)
+
+	_, adminName := smsSeed(t, pool, "gw", true)
+	adminEnv := smsEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "sms test password 123")
+	suffix := randomSuffix(t)
+
+	g1 := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/groups",
+		mustJSON(t, map[string]any{"slug": "g1" + suffix, "name": "组一"}), nil), http.StatusCreated), "group")
+	g2 := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/groups",
+		mustJSON(t, map[string]any{"slug": "g2" + suffix, "name": "组二"}), nil), http.StatusCreated), "group")
+	g1ID, g2ID := stringField(t, g1, "id"), stringField(t, g2, "id")
+
+	// Cross-group isolation: manager of g1 cannot read or write g2.
+	managerID, managerName := smsSeed(t, pool, "gwm", false)
+	assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/sms/groups/"+g1ID+"/members/"+managerID,
+		mustJSON(t, map[string]any{"role": "manager"}), nil), http.StatusOK)
+	managerEnv := newTestEnv(t, pool, nil)
+	loginOK(t, managerEnv, managerName, "sms test password 123")
+	if res := managerEnv.do(t, http.MethodGet, "/api/sms/groups/"+g2ID, "", nil); res.status != http.StatusForbidden && res.status != http.StatusNotFound {
+		t.Errorf("g1 manager read g2 status = %d, want 403/404 (body %s)", res.status, res.body)
+	}
+	if res := managerEnv.do(t, http.MethodGet, "/api/sms/groups/"+g2ID+"/templates", "", nil); res.status != http.StatusForbidden {
+		t.Errorf("g1 manager list g2 templates status = %d, want 403", res.status)
+	}
+	if res := managerEnv.do(t, http.MethodPost, "/api/sms/groups/"+g2ID+"/templates",
+		mustJSON(t, map[string]any{"name": "越权", "category": "notification", "content": "您好{{name}}。"}), nil); res.status != http.StatusForbidden {
+		t.Errorf("g1 manager create g2 template status = %d, want 403", res.status)
+	}
+	// The manager list only shows g1.
+	list := assertStatus(t, managerEnv.do(t, http.MethodGet, "/api/sms/groups", "", nil), http.StatusOK)
+	if items := arrayField(t, list, "items"); len(items) != 1 || items[0].(map[string]any)["id"] != g1ID {
+		t.Errorf("g1 manager sees groups = %v", items)
+	}
+
+	// Global sms:write WITHOUT group membership can create templates and
+	// signatures (matching the OpenAPI/CLI/permission promise), but cannot send.
+	writerID, writerName := smsSeed(t, pool, "gww", false)
+	grantCapability(t, pool, writerID, "sms:write", nil)
+	writerEnv := newTestEnv(t, pool, nil)
+	loginOK(t, writerEnv, writerName, "sms test password 123")
+	tpl := objectField(t, assertStatus(t, writerEnv.do(t, http.MethodPost, "/api/sms/groups/"+g1ID+"/templates",
+		mustJSON(t, map[string]any{"name": "全局写", "category": "notification", "content": "您好{{name}}，已发货。"}), nil),
+		http.StatusCreated), "template")
+	tplID := stringField(t, tpl, "id")
+	sig := objectField(t, assertStatus(t, writerEnv.do(t, http.MethodPost, "/api/sms/groups/"+g1ID+"/signatures",
+		mustJSON(t, map[string]any{"name": "全局写签名"}), nil), http.StatusCreated), "signature")
+	if stringField(t, sig, "id") == "" {
+		t.Errorf("signature id empty")
+	}
+	// /me for stored sms:write derives the implied sms:read/sms:send entries so
+	// console can("sms:read") gates agree with the backend ordering.
+	me := assertStatus(t, writerEnv.do(t, http.MethodGet, "/api/auth/me", "", nil), http.StatusOK)
+	gotSlugs := map[string]bool{}
+	for _, raw := range me["capabilities"].([]any) {
+		gotSlugs[raw.(map[string]any)["slug"].(string)] = true
+	}
+	for _, slug := range []string{"sms:read", "sms:send", "sms:write"} {
+		if !gotSlugs[slug] {
+			t.Errorf("/me for sms:write grant missing implied %s: %v", slug, gotSlugs)
+		}
+	}
+	// sms:write implies send/read in the backend ordering; the draft template
+	// yields a conflict (not a permission denial), proving the gate passed.
+	if res := writerEnv.do(t, http.MethodPost, "/api/sms/send", mustJSON(t, map[string]any{
+		"groupId": g1ID, "templateId": tplID, "to": "13800138000",
+	}), nil); res.status != http.StatusConflict {
+		t.Errorf("sms:write draft send status = %d, want 409 (body %s)", res.status, res.body)
+	}
+
+	// Channel endpoint SSRF guard: loopback/private endpoints are rejected at
+	// write time when loopback is not allowed; a public https endpoint is fine.
+	prodEnv := newTestEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = testAuthSecret
+		cfg.SMSAllowLoopback = false
+	})
+	loginOK(t, prodEnv, adminName, "sms test password 123")
+	for _, endpoint := range []string{"http://127.0.0.1:15499", "https://127.0.0.1/x", "http://localhost:8080", "https://10.0.0.5/x", "https://169.254.169.254/latest"} {
+		res := prodEnv.do(t, http.MethodPost, "/api/sms/groups/"+g1ID+"/channels", mustJSON(t, map[string]any{
+			"name": "ssrf-" + endpoint, "provider": "aliyun", "config": map[string]any{"endpoint": endpoint},
+		}), nil)
+		if res.status != http.StatusBadRequest {
+			t.Errorf("endpoint %q status = %d, want 400 (body %s)", endpoint, res.status, res.body)
+		}
+	}
+	// Redirects from a provider are not followed: a 302 pointing at another
+	// host must surface as a provider error, and the redirect target is never hit.
+	redirectHits := 0
+	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		redirectHits++
+		_, _ = w.Write([]byte(`{"Code":"OK"}`))
+	}))
+	defer redirectTarget.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", redirectTarget.URL)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer redirector.Close()
+	redirectChannel := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost,
+		"/api/sms/groups/"+g1ID+"/channels", mustJSON(t, map[string]any{
+			"name": "重定向通道", "provider": "aliyun", "status": "active",
+			"config":          map[string]any{"endpoint": redirector.URL},
+			"accessKeyId":     "AKID-REDIRECT-123456",
+			"accessKeySecret": "SECRET-REDIRECT-XYZ",
+		}), nil), http.StatusCreated), "channel")
+	redirectTest := adminEnv.do(t, http.MethodPost, "/api/sms/channels/"+stringField(t, redirectChannel, "id")+"/test", "", nil)
+	assertErrorCode(t, assertStatus(t, redirectTest, http.StatusBadGateway), "E_SMS_PROVIDER")
+	if redirectHits != 0 {
+		t.Errorf("provider redirect was followed: target hits = %d", redirectHits)
+	}
+	_ = fake
 }
 
 func TestSMSTemplateEditResetsDraftAndDeletesCascade(t *testing.T) {

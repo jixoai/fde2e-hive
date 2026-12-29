@@ -3,7 +3,7 @@
 // 权限门：进入需 sms:read 或任一短信分组成员（/api/auth/me 派生）。写动作按分组能力
 // （canSend/canWrite/canManage）与全局 sms:* 能力显示；服务端仍二次校验。
 // 五态：加载骨架 / 引导式空态 / 错误可重试 / 权限不足 / 成功 toast。
-import { useMemo, useState, type FormEvent } from "react";
+import { useLayoutEffect, useMemo, useState, type FormEvent } from "react";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   ActivityIcon,
@@ -183,6 +183,12 @@ function GroupCreateDialog({
   const [slug, setSlug] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  useLayoutEffect(() => {
+    if (!open) return;
+    setSlug("");
+    setName("");
+    setDescription("");
+  }, [open]);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onSubmit({ slug: slug.trim(), name: name.trim(), description: description.trim() });
@@ -278,6 +284,18 @@ function ChannelCreateDialog({
   const [accessKeySecret, setAccessKeySecret] = useState("");
   const [status, setStatus] = useState("draft");
   const [priority, setPriority] = useState("100");
+  useLayoutEffect(() => {
+    if (!open) return;
+    setName("");
+    setProvider("aliyun");
+    setRegion("cn-hangzhou");
+    setEndpoint("");
+    setDefaultSign("");
+    setAccessKeyId("");
+    setAccessKeySecret("");
+    setStatus("draft");
+    setPriority("100");
+  }, [open]);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onSubmit({
@@ -453,6 +471,13 @@ function SendDialog({
   const [to, setTo] = useState("");
   const [requestId, setRequestId] = useState("");
   const [paramValues, setParamValues] = useState<Record<string, string>>({});
+  useLayoutEffect(() => {
+    if (!open) return;
+    setTemplateId("");
+    setTo("");
+    setRequestId("");
+    setParamValues({});
+  }, [open, group.id]);
   const approved = useMemo(
     () => templates.filter((template) => template.status === "approved"),
     [templates],
@@ -1700,7 +1725,7 @@ export function SmsPage() {
                 </TabsTrigger>
               </TabsList>
 
-              <TabsContent value="templates" className="pt-3">
+              <TabsContent value="templates" className="pt-3" key={`templates-${selectedGroup.id}`}>
                 {selectedGroup.canSend ? (
                   <div className="mb-3 flex justify-end">
                     <Button
@@ -1724,15 +1749,15 @@ export function SmsPage() {
                 />
               </TabsContent>
 
-              <TabsContent value="channels" className="pt-3">
+              <TabsContent value="channels" className="pt-3" key={`channels-${selectedGroup.id}`}>
                 <ChannelPanel group={selectedGroup} />
               </TabsContent>
 
-              <TabsContent value="signatures" className="pt-3">
+              <TabsContent value="signatures" className="pt-3" key={`signatures-${selectedGroup.id}`}>
                 <SignaturePanel group={selectedGroup} />
               </TabsContent>
 
-              <TabsContent value="members" className="pt-3">
+              <TabsContent value="members" className="pt-3" key={`members-${selectedGroup.id}`}>
                 <MemberPanel group={selectedGroup} />
               </TabsContent>
 
@@ -1906,6 +1931,20 @@ export function SmsPage() {
                       title="用量暂时无法加载"
                       message={errorMessage(usageQuery.error)}
                       onRetry={() => void usageQuery.refetch()}
+                    />
+                  ) : (usageQuery.data?.items ?? []).length === 0 ? (
+                    <EmptyState
+                      icon={<ActivityIcon />}
+                      title="还没有用量记录"
+                      description="该分组发送短信后，这里会按上游与结果统计条数、分段与结果，不含价格字段。"
+                      action={
+                        selectedGroup?.canSend ? (
+                          <Button size="sm" onClick={() => setSendOpen(true)}>
+                            <SendIcon data-icon="inline-start" />
+                            发送短信
+                          </Button>
+                        ) : undefined
+                      }
                     />
                   ) : (
                     <>

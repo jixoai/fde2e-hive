@@ -1073,10 +1073,16 @@ func newSMSTemplatesUpdateCommand(a *App) *cobra.Command {
 				body["content"] = text
 			}
 			if flags.Changed("template-code") || flags.Changed("sign-name") {
-				body["providerRefs"] = map[string]any{"aliyun": map[string]any{
-					"templateCode": strings.TrimSpace(templateCode),
-					"signName":     strings.TrimSpace(signName),
-				}}
+				// Send only the fields being changed; the server merges into the
+				// existing mapping so a partial update cannot wipe the other field.
+				aliyun := map[string]any{}
+				if flags.Changed("template-code") {
+					aliyun["templateCode"] = strings.TrimSpace(templateCode)
+				}
+				if flags.Changed("sign-name") {
+					aliyun["signName"] = strings.TrimSpace(signName)
+				}
+				body["providerRefs"] = map[string]any{"aliyun": aliyun}
 			}
 			if len(body) == 0 {
 				return newUsageError("至少提供一个要修改的字段")

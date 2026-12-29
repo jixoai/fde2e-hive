@@ -3085,12 +3085,13 @@
             "type": "string"
           },
           "source": {
-            "description": "授予来源原始值；admin＝管理员直通",
+            "description": "授予来源原始值；admin＝管理员直通；group＝分组成员派生",
             "enum": [
               "manual",
               "invite",
               "plan",
-              "admin"
+              "admin",
+              "group"
             ],
             "type": "string"
           },
@@ -3134,7 +3135,8 @@
               "manual",
               "invite",
               "plan",
-              "admin"
+              "admin",
+              "group"
             ],
             "type": "string"
           }
@@ -8336,7 +8338,7 @@
           },
           "config": {
             "$ref": "#/components/schemas/ChannelConfig",
-            "description": "新公开配置"
+            "description": "公开配置（只更新提供的字段，其余保留）"
           },
           "name": {
             "description": "新名称",

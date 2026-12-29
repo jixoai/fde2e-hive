@@ -53,6 +53,9 @@ type Config struct {
 	// CookieSecure adds the Secure attribute. Local development over plain
 	// http sets this false; every other environment must keep it true.
 	CookieSecure bool
+	// SMSAllowLoopback permits plain-http / loopback SMS provider endpoints.
+	// Set only when HIVE_ENV=development (local stubs); production rejects them.
+	SMSAllowLoopback bool
 	// TrustProxy enables the last X-Forwarded-For segment as the client IP.
 	// Only enable when the process is exclusively reachable through the
 	// trusted OpenResty edge.

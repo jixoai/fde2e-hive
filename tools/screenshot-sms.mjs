@@ -260,7 +260,7 @@ const MESSAGES = [
 const USAGE = {
   summary: { total: 2, sent: 0, delivered: 1, failed: 1, deliveryFailed: 0, segments: 2 },
   items: [
-    { provider: "aliyun", groupId: "g-ops", outcome: "sent", count: 1, segments: 1 },
+    { provider: "aliyun", groupId: "g-ops", outcome: "delivered", count: 1, segments: 1 },
     { provider: "aliyun", groupId: "g-ops", outcome: "failed", count: 1, segments: 1 },
   ],
 };

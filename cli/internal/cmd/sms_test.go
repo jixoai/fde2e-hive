@@ -123,6 +123,45 @@ func TestSMSSendRequiresYesAndMasksPhone(t *testing.T) {
 	mustContain(t, stdout, "138****8000", "masked phone output")
 }
 
+func TestSMSPartialUpdatesSendOnlyChangedFields(t *testing.T) {
+	fixture := `{"channel":{"id":"c-1","groupId":"g-1","name":"阿里云","provider":"aliyun","region":"cn-hangzhou","config":{"endpoint":"https://dysmsapi.aliyuncs.com","defaultSignName":"Hive"},"status":"active","priority":100}}`
+	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, fixture
+	})
+	code, _, stderr := runCLI(t, app, "", "sms", "channels", "update", "c-1",
+		"--endpoint", "https://new.example.com", "--yes")
+	if code != 0 {
+		t.Fatalf("channel update exit = %d\nstderr=%s", code, stderr)
+	}
+	body := decodeCallBody(t, log.snapshot()[0].Body)
+	cfg, _ := body["config"].(map[string]any)
+	if cfg["endpoint"] != "https://new.example.com" {
+		t.Fatalf("config.endpoint = %#v", cfg)
+	}
+	if _, ok := cfg["defaultSignName"]; ok {
+		t.Fatalf("partial --endpoint update must not send defaultSignName: %#v", cfg)
+	}
+
+	tplFixture := `{"template":{"id":"t-1","groupId":"g-1","name":"通知","category":"notification","status":"approved","version":1,"content":"您好{{name}}"}}`
+	app2, log2 := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, tplFixture
+	})
+	code, _, stderr = runCLI(t, app2, "", "sms", "templates", "update", "t-1",
+		"--template-code", "SMS_9", "--yes")
+	if code != 0 {
+		t.Fatalf("template update exit = %d\nstderr=%s", code, stderr)
+	}
+	tplBody := decodeCallBody(t, log2.snapshot()[0].Body)
+	refs, _ := tplBody["providerRefs"].(map[string]any)
+	aliyun, _ := refs["aliyun"].(map[string]any)
+	if aliyun["templateCode"] != "SMS_9" {
+		t.Fatalf("providerRefs = %#v", refs)
+	}
+	if _, ok := aliyun["signName"]; ok {
+		t.Fatalf("partial --template-code update must not send signName: %#v", aliyun)
+	}
+}
+
 func TestSMSMessagesAndUsage(t *testing.T) {
 	app, log := newCallLogApp(t, func(index int, call httpCall) (int, string) {
 		if strings.HasPrefix(call.Path, "/api/sms/usage") {

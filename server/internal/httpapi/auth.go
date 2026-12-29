@@ -412,6 +412,7 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 			return nil, internalError(a.logger, "list effective capabilities", rowsErr)
 		}
 		capabilities = capabilityDTOs(rows)
+		capabilities = appendImpliedSMSCapabilities(capabilities)
 		capabilities = a.appendSMSGroupCapabilities(ctx, snap.AccountID, capabilities)
 	}
 
@@ -513,6 +514,62 @@ func (a *api) logout(ctx context.Context, _ *struct{}) (*logoutOutput, error) {
 		a.oidc.NotifyBackchannelLogout(snap.AccountID, snap.SessionID)
 	}
 	return out, nil
+}
+
+// appendImpliedSMSCapabilities publishes the sms:* capabilities that the
+// backend's ordering rules imply (sms:admin ⇒ write/send/read; sms:write ⇒
+// send/read; sms:send ⇒ read). The console's can(x) is exact-match, so without
+// these entries a stored global grant would be usable by the API yet hide the
+// page/nav gate.
+func appendImpliedSMSCapabilities(capabilities []CapabilityDTO) []CapabilityDTO {
+	type meta struct{ name, description string }
+	metas := map[string]meta{
+		smsCapRead:  {"查看短信", "查看短信分组（频道）的通道、签名、模板、发送记录与用量"},
+		smsCapSend:  {"发送短信", "通过已审核模板向号码发送短信"},
+		smsCapWrite: {"编辑短信模板", "新建/修改/停用短信模板与签名"},
+	}
+	held := make(map[string]CapabilityDTO, len(capabilities))
+	for _, cap := range capabilities {
+		held[cap.Slug] = cap
+	}
+	implied := map[string][]string{
+		smsCapSend:  {smsCapRead},
+		smsCapWrite: {smsCapSend, smsCapRead},
+		smsCapAdmin: {smsCapWrite, smsCapSend, smsCapRead},
+	}
+	// Walk in dependency order so e.g. sms:admin implies write, which then
+	// implies send/read.
+	for _, source := range []string{smsCapAdmin, smsCapWrite, smsCapSend} {
+		grant, ok := held[source]
+		if !ok {
+			continue
+		}
+		for _, slug := range implied[source] {
+			if _, exists := held[slug]; exists {
+				continue
+			}
+			m := metas[slug]
+			dto := CapabilityDTO{
+				Capability:  slug,
+				Slug:        slug,
+				Name:        m.name,
+				Description: m.description,
+				Group:       "sms",
+				Source:      grant.Source,
+				SourceLabel: grant.SourceLabel,
+				Inherited:   grant.Inherited,
+				Technical: CapabilityTechnical{
+					Slug:      slug,
+					Group:     "sms",
+					Source:    grant.Source,
+					Inherited: grant.Inherited,
+				},
+			}
+			capabilities = append(capabilities, dto)
+			held[slug] = dto
+		}
+	}
+	return capabilities
 }
 
 // appendSMSGroupCapabilities derives sms:* capability entries from SMS group

@@ -138,7 +138,7 @@ func tokenAPICapabilityForScope(scope string) string {
 }
 
 // defaultModuleCapabilitySlugs is the plan-default self-service capability set
-// seeded for newly created accounts (mirrors migration 0034's backfill). The
+// seeded for newly created accounts (mirrors migration 0035's backfill). The
 // migration backfills pre-existing accounts; every creation path calls
 // seedDefaultModuleCapabilities inside its account transaction so new accounts
 // behave the same. Admins can revoke any of them later.
