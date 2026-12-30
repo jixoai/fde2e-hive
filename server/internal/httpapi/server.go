@@ -116,6 +116,11 @@ type Config struct {
 	// inject a fake client here).
 	Magpie *magpie.Client
 
+	// PayPublicURL is HIVE_PAY_PUBLIC_URL (default https://pay.fde2e.com):
+	// the public PAY gateway origin used by chat recharge orders to build the
+	// checkout link handed to the chat client.
+	PayPublicURL string
+
 	// TokenAPIUsagePushInterval is how often a WebSocket usage subscription
 	// refreshes Magpie data (default 5s; tests shorten it).
 	TokenAPIUsagePushInterval time.Duration
@@ -438,6 +443,9 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	// 不进入会话门/OpenAPI（与 ws 路由同一 mount-before-huma 规则）。
 	router.Get("/api/chat/public-config", a.chatPublicConfig)
 	router.Options("/api/chat/public-config", a.chatPublicConfigPreflight)
+	// Chat 积分充值 PAY 回调：匿名 + perpay:webhook:v1 验签，必须读取原始
+	// 请求字节并返回逐字节精确的 ACK JSON（不经 huma 封装），因此走 raw 路由。
+	router.Post("/api/chat/recharge/pay-webhook", a.chatRechargePayWebhook)
 
 	// huma derives the OpenAPI document from the real registrations, so the
 	// committed spec cannot describe endpoints that do not exist.

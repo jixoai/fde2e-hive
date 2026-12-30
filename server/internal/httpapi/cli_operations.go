@@ -83,6 +83,9 @@ const (
 	// DM relay is a transient browser-to-browser SSE channel (in-memory only,
 	// no persistence); the CLI has no long-lived consumer to receive frames.
 	reasonChatDMBrowser = "chat.fde2e.com 浏览器站点的临时 DM 中继（仅在线 SSE 直投、不落库）：消息加解密只在浏览器本地持有，CLI 不得代持消息私钥或长连接消费面"
+	// Chat points recharge orders belong to the chat browser session and end in
+	// a PAY checkout redirect; a machine credential must not stand in for it.
+	reasonChatRechargeBrowser = "chat.fde2e.com 浏览器站点的积分充值下单面：订单归属与 PAY 收银台跳转绑定 chat Bearer 会话，CLI 不得代持站点会话或代替用户付款"
 )
 
 func browser(reason string) cliOperation {
@@ -192,6 +195,10 @@ var cliOperations = map[string]cliOperation{
 	"chat-message-keys-get":      browser(reasonChatMessageKeysBrowser),
 	"chat-dm-relay":              browser(reasonChatDMBrowser),
 	"chat-dm-online":             browser(reasonChatDMBrowser),
+	// Chat 积分充值（PAY 联动）：管理配置走管理员命令行；充值与 PAY 回调为站点面
+	"apps-chat-recharge-config-get": {Name: "hive chat recharge get", Audience: cliAudienceAdmin},
+	"apps-chat-recharge-config-put": {Name: "hive chat recharge set", Audience: cliAudienceAdmin, Destructive: true},
+	"chat-recharge-order-create":    browser(reasonChatRechargeBrowser),
 
 	// Hive Magpie 服务管理（实例 / 分组 / 绑定 / 余额分发）
 	"apps-magpie-services-list":   {Name: "hive magpie services list", Audience: cliAudienceAdmin},

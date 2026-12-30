@@ -310,3 +310,35 @@ func (s *Store) CheckoutToken(ctx context.Context, orderID string) (string, erro
 	}
 	return string(plain), nil
 }
+
+// WebhookSigningSecret decrypts one webhook signing key for inbound webhook
+// verification and returns the raw 32-byte HMAC secret plus the owning app row
+// id. Retired keys past their grace window are refused; unknown or malformed
+// key ids are not found. It never audits a secret view (verification only).
+func (s *Store) WebhookSigningSecret(ctx context.Context, keyID string) ([]byte, string, error) {
+	keyID = strings.TrimSpace(keyID)
+	if !isUUID(keyID) {
+		return nil, "", errNotFound("签名密钥")
+	}
+	var appID, status string
+	var sealed []byte
+	var expiresAt pgtype.Timestamptz
+	err := s.pool.QueryRow(ctx, `
+		SELECT app_id::text, sealed_secret, status, expires_at
+		  FROM pay_webhook_signing_keys
+		 WHERE key_id = $1::uuid`, keyID).Scan(&appID, &sealed, &status, &expiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, "", errNotFound("签名密钥")
+	}
+	if err != nil {
+		return nil, "", errInternal("读取签名密钥失败")
+	}
+	if status == "retired" && expiresAt.Valid && !expiresAt.Time.After(s.now()) {
+		return nil, "", errNotFound("签名密钥")
+	}
+	secret, oerr := open(s.key, sealed, aadSigningKey(keyID))
+	if oerr != nil {
+		return nil, "", oerr
+	}
+	return secret, appID, nil
+}

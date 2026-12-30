@@ -246,13 +246,14 @@ type chatKeyEnsureOutput struct {
 }
 
 type chatRuntimeConfigDTO struct {
-	Enabled           bool              `json:"enabled" doc:"是否启用 Hive 托管的 chat 运行时"`
-	BaseURL           string            `json:"baseUrl,omitempty" doc:"默认网关地址（由绑定的 Magpie 服务派生）"`
-	ShowModelSelector bool              `json:"showModelSelector" doc:"聊天页是否显示模型选择器"`
-	Model             string            `json:"model,omitempty" doc:"默认模型（按登录用户分组解析）"`
-	Models            []chatModelConfig `json:"models" nullable:"false" doc:"可选模型列表（按登录用户分组解析；空＝网关全量）"`
-	SystemPrompt      string            `json:"systemPrompt,omitempty" doc:"附加系统提示词"`
-	GroupKey          string            `json:"groupKey" doc:"登录用户的 Magpie 分组标识（未绑定默认 normal）"`
+	Enabled           bool                   `json:"enabled" doc:"是否启用 Hive 托管的 chat 运行时"`
+	BaseURL           string                 `json:"baseUrl,omitempty" doc:"默认网关地址（由绑定的 Magpie 服务派生）"`
+	ShowModelSelector bool                   `json:"showModelSelector" doc:"聊天页是否显示模型选择器"`
+	Model             string                 `json:"model,omitempty" doc:"默认模型（按登录用户分组解析）"`
+	Models            []chatModelConfig      `json:"models" nullable:"false" doc:"可选模型列表（按登录用户分组解析；空＝网关全量）"`
+	SystemPrompt      string                 `json:"systemPrompt,omitempty" doc:"附加系统提示词"`
+	GroupKey          string                 `json:"groupKey" doc:"登录用户的 Magpie 分组标识（未绑定默认 normal）"`
+	Recharge          chatRechargeRuntimeDTO `json:"recharge" doc:"Chat 积分充值配置（是否启用 + 可购买积分包）"`
 }
 
 type chatConfigInput struct {
@@ -431,6 +432,14 @@ func (a *api) chatRuntimeConfig(ctx context.Context, _ *chatConfigInput) (*chatC
 	out.Body.Config.Models = resolvedModels
 	out.Body.Config.SystemPrompt = cfg.SystemPrompt
 	out.Body.Config.GroupKey = groupKey
+	rechargeCfg, rechargeErr := a.chatLoadRechargeConfig(ctx)
+	if rechargeErr != nil {
+		return nil, rechargeErr
+	}
+	out.Body.Config.Recharge = chatRechargeRuntimeDTO{
+		Enabled: rechargeCfg.Enabled && rechargeCfg.PayAppID != "",
+		Packs:   chatRechargePacksDTO(rechargeCfg.Packs),
+	}
 	if cfg.Enabled {
 		// baseUrl is derived from the effective gateway service (configured
 		// magpieServiceId when still enabled, else the default enabled service).

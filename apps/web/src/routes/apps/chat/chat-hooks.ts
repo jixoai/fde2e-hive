@@ -6,10 +6,13 @@ import {
   type ChatAppConfig,
   type ChatAppConfigInput,
   type ChatGatewayTestResult,
+  type ChatRechargeConfig,
+  type ChatRechargeConfigInput,
 } from "@/lib/api";
 
 export const chatQueryKeys = {
   config: ["chat", "config"] as const,
+  recharge: ["chat", "recharge"] as const,
   services: ["magpie", "services"] as const,
 };
 
@@ -42,6 +45,25 @@ export function useSaveChatAppConfig() {
 export function useTestChatGateway() {
   return useMutation({
     mutationFn: (input: { magpieServiceId?: string; apiKey?: string }) => api.testChatGateway(input),
+  });
+}
+
+export function useChatRechargeConfig() {
+  return useQuery({
+    queryKey: chatQueryKeys.recharge,
+    queryFn: () => api.chatRechargeConfig(),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useSaveChatRechargeConfig() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ChatRechargeConfigInput) => api.saveChatRechargeConfig(input),
+    onSuccess: (data: ChatRechargeConfig) => {
+      queryClient.setQueryData(chatQueryKeys.recharge, data);
+    },
   });
 }
 

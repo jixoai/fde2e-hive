@@ -217,6 +217,7 @@ func newServeCmd() *cobra.Command {
 				SystemMailer:        systemMailer,
 				OIDC:                oidcProvider,
 				Magpie:              magpie.New(cfg.Magpie.WebURL, cfg.Magpie.WebKey),
+				PayPublicURL:        cfg.Pay.PublicURL,
 				AliyunSTSEndpoint:   cfg.AliyunSTSEndpoint,
 				WebAuthNRPID:        cfg.WebAuthN.RPID,
 				WebAuthNRPOrigins:   cfg.WebAuthN.RPOrigins,

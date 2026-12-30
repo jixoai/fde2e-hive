@@ -81,6 +81,7 @@ import {
   useSaveChatAppConfig,
   useTestChatGateway,
 } from "@/routes/apps/chat/chat-hooks";
+import { ChatRechargeCard } from "@/routes/apps/chat/chat-recharge-card";
 
 const PAGE_TITLE = "Chat 应用";
 const PAGE_DESC =
@@ -1072,6 +1073,8 @@ export function ChatApp() {
               {formError ? <FieldError>{formError}</FieldError> : null}
             </CardContent>
           </Card>
+
+          <ChatRechargeCard />
         </div>
 
         <Card className="xl:sticky xl:top-[calc(var(--header-height)+1rem)]">

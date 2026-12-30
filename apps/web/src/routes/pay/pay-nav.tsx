@@ -3,10 +3,16 @@
 // 常驻在 PayApp 容器顶部，覆盖七个一级页签（总览/应用/渠道/订单/对账中心/通知投递/交易系统）；
 // 链接走 NavLink 深链，详情页（apps/:id、channels/:id、orders/:id）保持所属页签激活。
 // 对账中心仅对 pay:reconcile 或 pay:admin 显示（与页面能力口径一致），无能力时直接访问仍由页面兜底。
+// 右侧「使用帮助」按钮打开帮助 Modal（feat-pay-help-dialog）：绑定渠道与创建应用后对接的提示词优先教程。
+import { useState } from "react";
 import { NavLink, useLocation } from "react-router";
+import { CircleHelpIcon } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCapabilities } from "@/lib/capability-gate";
+import { PayHelpDialog } from "@/routes/pay/pay-help-dialog";
+import { PAY_TOUCH_BUTTON } from "@/routes/pay/pay-shared";
 
 type PayTab = {
   key: string;
@@ -52,21 +58,36 @@ export function PayNav() {
     return true;
   });
 
+  const [helpOpen, setHelpOpen] = useState(false);
+
   return (
-    <Tabs value={active} className="min-w-0">
-      <TabsList variant="line" aria-label="交易模块视图" className="w-full max-w-full justify-start overflow-x-auto">
-        {tabs.map((tab) => (
-          <TabsTrigger
-            key={tab.key}
-            value={tab.key}
-            className="max-md:h-11 pointer-coarse:h-11"
-            nativeButton={false}
-            render={<NavLink to={tab.to} end={tab.key === "overview"} />}
-          >
-            {tab.label}
-          </TabsTrigger>
-        ))}
-      </TabsList>
-    </Tabs>
+    <div className="flex flex-wrap items-center gap-2">
+      <Tabs value={active} className="min-w-0 flex-1">
+        <TabsList variant="line" aria-label="交易模块视图" className="w-full max-w-full justify-start overflow-x-auto">
+          {tabs.map((tab) => (
+            <TabsTrigger
+              key={tab.key}
+              value={tab.key}
+              className="max-md:h-11 pointer-coarse:h-11"
+              nativeButton={false}
+              render={<NavLink to={tab.to} end={tab.key === "overview"} />}
+            >
+              {tab.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+      <Button
+        variant="ghost"
+        size="sm"
+        className={`shrink-0 ${PAY_TOUCH_BUTTON}`}
+        data-testid="pay-help-open"
+        onClick={() => setHelpOpen(true)}
+      >
+        <CircleHelpIcon data-icon="inline-start" />
+        使用帮助
+      </Button>
+      <PayHelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
+    </div>
   );
 }

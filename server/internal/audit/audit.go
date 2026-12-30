@@ -70,6 +70,19 @@ func Summary(eventType, reason string) string {
 		return "退出登录"
 	case "chat.login.ok":
 		return "Chat 站点登录成功"
+	case "chat.recharge.order.created":
+		return "创建 Chat 积分充值订单"
+	case "chat.recharge.credited":
+		return "Chat 积分充值到账"
+	case "chat.recharge.failed":
+		if label, ok := humanize.ReasonLabel(reason); ok {
+			return "Chat 积分充值失败：" + label
+		}
+		return "Chat 积分充值失败"
+	case "chat.recharge.disputed":
+		return "Chat 积分充值收款争议"
+	case "chat.recharge.config.update":
+		return "更新 Chat 积分充值配置"
 	case "chat.login.fail":
 		if label, ok := humanize.ReasonLabel(reason); ok {
 			return "Chat 站点登录失败：" + label

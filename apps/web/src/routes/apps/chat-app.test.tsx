@@ -90,6 +90,11 @@ const BASE_CONFIG: ChatAppConfig = {
   updatedBy: "admin",
 };
 
+const DEFAULT_RECHARGE_PACKS = [
+  { id: "p100", title: "100 积分", creditsCents: 100, priceCents: 1000 },
+  { id: "p500", title: "500 积分", creditsCents: 500, priceCents: 5000 },
+];
+
 const fetchMock = vi.fn<typeof fetch>();
 
 function renderPage() {
@@ -166,6 +171,35 @@ function mountConfig(
         updatedBy: "admin",
       };
       return Promise.resolve(json(current));
+    }
+    if (url === "/api/apps/chat/recharge-config" && method === "GET") {
+      return Promise.resolve(
+        json({ enabled: false, payAppId: "", packs: DEFAULT_RECHARGE_PACKS, updatedBy: "" }),
+      );
+    }
+    if (url === "/api/pay/apps" && method === "GET") {
+      return Promise.resolve(
+        json({
+          items: [
+            {
+              id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+              appid: "app_ChatPay",
+              name: "FDE2E-Chat",
+              ownerAccountId: "u-self",
+              status: "active",
+              apiSecretPrefix: "pp_api_",
+              apiSecretFingerprint: "fp",
+              webhookKeyFingerprint: "fp",
+              brand: {},
+              revision: 1,
+              createdAt: "2026-12-30T00:00:00.000Z",
+              updatedAt: "2026-12-30T00:00:00.000Z",
+              myRole: "manage",
+            },
+          ],
+          total: 1,
+        }),
+      );
     }
     if (url === "/api/apps/chat/test" && method === "POST") {
       return Promise.resolve(

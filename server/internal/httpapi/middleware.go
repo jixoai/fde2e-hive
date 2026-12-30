@@ -75,6 +75,9 @@ var publicAPIPaths = map[string]bool{
 	"/api/chat/message-keys":         true,
 	"/api/chat/dm/relay":             true,
 	"/api/chat/dm/online":            true,
+	// 积分充值：下单是 chat Bearer 站点面（/api/chat/ 前缀已整体放行 cookie 门）；
+	// 支付回调是匿名 POST（perpay:webhook:v1 验签），必须登记为 public。
+	"/api/chat/recharge/pay-webhook": true,
 }
 
 // routePatterns matches concrete request paths against huma patterns, where a

@@ -1,0 +1,475 @@
+package httpapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jixoai/pay-kit/webhook"
+
+	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
+	"github.com/jixoai/fde2e-hive/server/internal/pay"
+)
+
+// rechargeEnv builds a chat-capable + PAY-capable env (OIDC provider for chat
+// session login, AUTH_SECRET for the PAY store).
+func rechargeEnv(t *testing.T, pool *pgxpool.Pool) *testEnv {
+	t.Helper()
+	t.Setenv("AUTH_SECRET", testAuthSecret)
+	provider := testChatOIDCProvider(t, pool)
+	return newTestEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = testAuthSecret
+		cfg.SMSAllowLoopback = true
+		cfg.ChatClientOrigins = []string{"https://chat.fde2e.com", "http://localhost:8090"}
+		cfg.OIDC = provider
+		cfg.HiveOrigin = "https://hive.fde2e.com"
+		cfg.PayPublicURL = "https://pay.fde2e.com"
+	})
+}
+
+func resetChatRechargeState(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	cleanup := func() {
+		ctx := context.Background()
+		for _, table := range []string{"chat_recharge_orders", "points_ledger", "event_log"} {
+			if _, err := pool.Exec(ctx, "DELETE FROM "+table); err != nil {
+				t.Errorf("reset %s: %v", table, err)
+			}
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM settings WHERE key IN ('chat.recharge_config', 'chat.app_config')`); err != nil {
+			t.Errorf("reset settings: %v", err)
+		}
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+}
+
+type rechargeFixture struct {
+	pool      *pgxpool.Pool
+	env       *testEnv
+	adminEnv  *testEnv
+	adminName string
+	fake      *fakeMagpieAdmin
+	appID     string
+	appKeyID  string
+}
+
+// newRechargeFixture seeds an admin, a PAY app bound to a fresh channel, and
+// a fake Magpie service.
+func newRechargeFixture(t *testing.T, suffix string) *rechargeFixture {
+	t.Helper()
+	pool := requireDatabase(t)
+	resetChatRechargeState(t, pool)
+	resetMagpieTables(t, pool)
+	resetTradeTables(t, pool)
+	env := rechargeEnv(t, pool)
+	adminEnv := rechargeEnv(t, pool)
+	_, adminName := paySeedAccount(t, pool, "radm", true)
+	loginOK(t, adminEnv, adminName, "pay test password 123")
+	fake := newFakeMagpieAdmin(t)
+	_, _ = chatSeedService(t, adminEnv, fake, "rech"+suffix)
+
+	// Create PAY app with origins aligned to Hive + chat site, a channel, and
+	// bind the channel to the app.
+	appRes := assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/pay/apps", mustJSON(t, map[string]any{
+		"name":               "FDE2E-Chat " + suffix,
+		"notificationOrigin": "https://hive.fde2e.com",
+		"returnOrigin":       "https://chat.fde2e.com",
+	}), nil), http.StatusCreated)
+	appObj := objectField(t, appRes, "app")
+	appID := stringField(t, appObj, "id")
+	chID := payCreateChannelViaAPI(t, adminEnv, "recharge-channel-"+suffix)
+	assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/pay/apps/"+appID+"/channels",
+		mustJSON(t, map[string]any{"bindings": []map[string]any{{"channelId": chID, "enabled": true}}}), nil), http.StatusOK)
+
+	// Look up the active webhook signing key id for the app.
+	var keyID string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT key_id::text FROM pay_webhook_signing_keys WHERE app_id = $1::uuid AND status = 'active'`, appID).Scan(&keyID); err != nil {
+		t.Fatalf("lookup webhook key id: %v", err)
+	}
+	return &rechargeFixture{pool: pool, env: env, adminEnv: adminEnv, adminName: adminName, fake: fake, appID: appID, appKeyID: keyID}
+}
+
+func (f *rechargeFixture) putRechargeConfig(t *testing.T, body map[string]any) httpResult {
+	t.Helper()
+	return f.adminEnv.do(t, http.MethodPut, "/api/apps/chat/recharge-config", mustJSON(t, body), nil)
+}
+
+func (f *rechargeFixture) enableRecharge(t *testing.T, packs []map[string]any) {
+	t.Helper()
+	res := f.putRechargeConfig(t, map[string]any{
+		"enabled": true, "payAppId": f.appID, "packs": packs,
+	})
+	if res.status != http.StatusOK {
+		t.Fatalf("enable recharge status = %d (body %s)", res.status, res.body)
+	}
+}
+
+func defaultRechargePacks() []map[string]any {
+	return []map[string]any{
+		{"id": "p100", "title": "100 积分", "creditsCents": 100, "priceCents": 1000},
+		{"id": "p500", "title": "500 积分", "creditsCents": 500, "priceCents": 5000},
+	}
+}
+
+func rechargeSeedBoundUser(t *testing.T, env *testEnv, pool *pgxpool.Pool, fake *fakeMagpieAdmin, username string, balance int) (string, string) {
+	t.Helper()
+	id := seedExternalChatAccount(t, pool, accountSeed{Username: username, Password: "recharge user password 123"})
+	keyID := "mk-" + username
+	cost := float64(balance) / 100
+	if cost <= 0 {
+		cost = 0.0001
+	}
+	if _, err := pool.Exec(context.Background(), `
+INSERT INTO magpie_user_keys (account_id, service_id, magpie_key_id, magpie_key_name, magpie_key_masked, magpie_key_secret_sealed, group_key, balance_cents)
+SELECT $1::uuid, s.id, $2, $2, $3, '\x01', 'normal', $4 FROM magpie_services s LIMIT 1`,
+		id, keyID, "sk-magpie-key-…"+keyID[len(keyID)-4:], balance); err != nil {
+		t.Fatalf("seed magpie binding %s: %v", username, err)
+	}
+	fake.mu.Lock()
+	fake.keys = append(fake.keys, fakeMagpieKey{
+		ID: keyID, Name: keyID, Masked: "sk-magpie-key-…" + keyID[len(keyID)-4:],
+		Off: balance <= 0, Limit: &fakeLimit{Period: "total", Cost: cost}, Quotas: true,
+	})
+	fake.mu.Unlock()
+	token := chatLoginForAccount(t, env, id)
+	return id, token
+}
+
+func TestChatRechargeConfigValidation(t *testing.T) {
+	suffix := randomSuffix(t)
+	f := newRechargeFixture(t, suffix)
+
+	// Anonymous / non-admin rejected.
+	if res := f.env.do(t, http.MethodGet, "/api/apps/chat/recharge-config", "", nil); res.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous GET status = %d, want 401", res.status)
+	}
+	userName := "ruser" + suffix
+	seedAccount(t, f.pool, accountSeed{Username: userName, Password: "recharge user password 123"})
+	loginOK(t, f.env, userName, "recharge user password 123")
+	if res := f.env.do(t, http.MethodGet, "/api/apps/chat/recharge-config", "", nil); res.status != http.StatusForbidden {
+		t.Fatalf("non-admin GET status = %d, want 403 (body %s)", res.status, res.body)
+	}
+
+	// Defaults: disabled, empty payAppId, default packs.
+	got := assertStatus(t, f.adminEnv.do(t, http.MethodGet, "/api/apps/chat/recharge-config", "", nil), http.StatusOK)
+	if got["enabled"] != false || got["payAppId"] != "" {
+		t.Errorf("default recharge config = %v", got)
+	}
+	if packs, _ := got["packs"].([]any); len(packs) == 0 {
+		t.Errorf("default recharge config should carry default packs: %v", got)
+	}
+
+	// Validation failures.
+	expectBad := func(name string, body map[string]any) {
+		t.Helper()
+		res := f.putRechargeConfig(t, body)
+		if res.status != http.StatusBadRequest {
+			t.Errorf("%s status = %d, want 400 (body %s)", name, res.status, res.body)
+			return
+		}
+		if code, _ := decode(t, res.body)["code"].(string); code != "E_VALIDATION" {
+			t.Errorf("%s code = %q, want E_VALIDATION (body %s)", name, code, res.body)
+		}
+	}
+	expectBad("bad pack id", map[string]any{"enabled": false, "packs": []map[string]any{{"id": "BAD ID", "title": "x", "creditsCents": 1, "priceCents": 1}}})
+	expectBad("duplicate pack id", map[string]any{"enabled": false, "packs": []map[string]any{
+		{"id": "a1", "title": "x", "creditsCents": 1, "priceCents": 1},
+		{"id": "a1", "title": "y", "creditsCents": 2, "priceCents": 2},
+	}})
+	expectBad("empty title", map[string]any{"enabled": false, "packs": []map[string]any{{"id": "a1", "title": "  ", "creditsCents": 1, "priceCents": 1}}})
+	expectBad("credits zero", map[string]any{"enabled": false, "packs": []map[string]any{{"id": "a1", "title": "x", "creditsCents": 0, "priceCents": 1}}})
+	expectBad("credits too large", map[string]any{"enabled": false, "packs": []map[string]any{{"id": "a1", "title": "x", "creditsCents": 100000001, "priceCents": 1}}})
+	expectBad("price zero", map[string]any{"enabled": false, "packs": []map[string]any{{"id": "a1", "title": "x", "creditsCents": 1, "priceCents": 0}}})
+	expectBad("bad pay app id", map[string]any{"enabled": true, "payAppId": "not-a-uuid", "packs": defaultRechargePacks()})
+	expectBad("enabled without app", map[string]any{"enabled": true, "payAppId": "", "packs": defaultRechargePacks()})
+	expectBad("enabled without packs", map[string]any{"enabled": true, "payAppId": f.appID, "packs": []map[string]any{}})
+	expectBad("unknown app", map[string]any{"enabled": true, "payAppId": randomUUIDv7Style(t), "packs": defaultRechargePacks()})
+
+	// App status/origin/binding gates.
+	newApp := func(name string, fields map[string]any) string {
+		t.Helper()
+		body := map[string]any{"name": name + "-" + suffix}
+		for k, v := range fields {
+			body[k] = v
+		}
+		res := assertStatus(t, f.adminEnv.do(t, http.MethodPost, "/api/pay/apps", mustJSON(t, body), nil), http.StatusCreated)
+		return stringField(t, objectField(t, res, "app"), "id")
+	}
+	noOriginApp := newApp("no-origins", nil)
+	expectBad("app without notification origin", map[string]any{"enabled": true, "payAppId": noOriginApp, "packs": defaultRechargePacks()})
+
+	badOriginApp := newApp("bad-origin", map[string]any{"notificationOrigin": "https://notify.example.com", "returnOrigin": "https://chat.fde2e.com"})
+	expectBad("app notification origin not hive host", map[string]any{"enabled": true, "payAppId": badOriginApp, "packs": defaultRechargePacks()})
+
+	noReturnApp := newApp("no-return", map[string]any{"notificationOrigin": "https://hive.fde2e.com"})
+	expectBad("app without return origin", map[string]any{"enabled": true, "payAppId": noReturnApp, "packs": defaultRechargePacks()})
+
+	noChannelApp := newApp("no-channel", map[string]any{"notificationOrigin": "https://hive.fde2e.com", "returnOrigin": "https://chat.fde2e.com"})
+	expectBad("app without enabled channel binding", map[string]any{"enabled": true, "payAppId": noChannelApp, "packs": defaultRechargePacks()})
+
+	// Pause the good app: rejected while paused, restored after.
+	assertStatus(t, f.adminEnv.do(t, http.MethodPut, "/api/pay/apps/"+f.appID, mustJSON(t, map[string]any{"status": "paused"}), nil), http.StatusOK)
+	expectBad("paused app", map[string]any{"enabled": true, "payAppId": f.appID, "packs": defaultRechargePacks()})
+	assertStatus(t, f.adminEnv.do(t, http.MethodPut, "/api/pay/apps/"+f.appID, mustJSON(t, map[string]any{"status": "active"}), nil), http.StatusOK)
+
+	// Valid save persists and round-trips.
+	saved := assertStatus(t, f.putRechargeConfig(t, map[string]any{
+		"enabled": true, "payAppId": f.appID, "packs": defaultRechargePacks(),
+	}), http.StatusOK)
+	if saved["enabled"] != true || saved["payAppId"] != f.appID || saved["updatedBy"] != f.adminName {
+		t.Errorf("saved recharge config = %v", saved)
+	}
+	got = assertStatus(t, f.adminEnv.do(t, http.MethodGet, "/api/apps/chat/recharge-config", "", nil), http.StatusOK)
+	if got["enabled"] != true || got["payAppId"] != f.appID {
+		t.Errorf("reloaded recharge config = %v", got)
+	}
+	if len(got["packs"].([]any)) != 2 {
+		t.Errorf("reloaded packs = %v", got["packs"])
+	}
+	if n := countRows(t, f.pool, `SELECT count(*) FROM audit_events WHERE event_type = 'chat.recharge.config.update'`); n != 1 {
+		t.Errorf("chat.recharge.config.update audit rows = %d, want 1", n)
+	}
+}
+
+func TestChatRechargeOrderAndWebhookCredit(t *testing.T) {
+	suffix := randomSuffix(t)
+	f := newRechargeFixture(t, suffix)
+	f.enableRecharge(t, defaultRechargePacks())
+	userName := "rpay" + suffix
+	accountID, token := rechargeSeedBoundUser(t, f.env, f.pool, f.fake, userName, 0)
+	ctx := context.Background()
+
+	// /api/chat/config exposes the recharge packs and enabled flag.
+	cfgRes := f.env.doAnon(t, http.MethodGet, "/api/chat/config", "", tradeAuthHeaders(token))
+	if cfgRes.status != http.StatusOK {
+		t.Fatalf("chat config status = %d (body %s)", cfgRes.status, cfgRes.body)
+	}
+	cfgBody := decode(t, cfgRes.body)
+	rechargeCfg, _ := cfgBody["config"].(map[string]any)["recharge"].(map[string]any)
+	if rechargeCfg["enabled"] != true || len(rechargeCfg["packs"].([]any)) != 2 {
+		t.Errorf("chat config recharge = %v", rechargeCfg)
+	}
+
+	// Anonymous order creation is rejected by chat session gate.
+	if res := f.env.doAnon(t, http.MethodPost, "/api/chat/recharge/orders", mustJSON(t, map[string]any{"packId": "p100"}), nil); res.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous recharge order status = %d, want 401", res.status)
+	}
+	// Unknown pack -> 400 validation.
+	if res := f.env.doAnon(t, http.MethodPost, "/api/chat/recharge/orders", mustJSON(t, map[string]any{"packId": "nope"}), tradeAuthHeaders(token)); res.status != http.StatusBadRequest {
+		t.Fatalf("unknown pack status = %d, want 400 (body %s)", res.status, res.body)
+	}
+
+	// Create a recharge order (with idempotency key).
+	createBody := mustJSON(t, map[string]any{"packId": "p100", "idempotencyKey": "idem-" + suffix})
+	res := f.env.doAnon(t, http.MethodPost, "/api/chat/recharge/orders", createBody, tradeAuthHeaders(token))
+	if res.status != http.StatusCreated {
+		t.Fatalf("create recharge order status = %d (body %s)", res.status, res.body)
+	}
+	order := objectField(t, decode(t, res.body), "order")
+	orderID := stringField(t, order, "id")
+	payOrderID := stringField(t, order, "payOrderId")
+	merchantOrderNo := stringField(t, order, "merchantOrderNo")
+	checkoutURL := stringField(t, order, "checkoutUrl")
+	if !strings.HasPrefix(checkoutURL, "https://pay.fde2e.com/checkout/") {
+		t.Errorf("checkoutUrl = %q", checkoutURL)
+	}
+	if order["status"] != "pending" || order["creditsCents"] != float64(100) || order["priceCents"] != float64(1000) {
+		t.Errorf("recharge order = %v", order)
+	}
+
+	// The PAY order carries the hive webhook target and chat return target.
+	var notifyURL, returnURL pgtype.Text
+	var requested int64
+	if err := f.pool.QueryRow(ctx,
+		`SELECT notify_url, return_url, requested_cents FROM pay_orders WHERE id = $1::uuid`, payOrderID).Scan(&notifyURL, &returnURL, &requested); err != nil {
+		t.Fatalf("load pay order: %v", err)
+	}
+	if notifyURL.String != "https://hive.fde2e.com/api/chat/recharge/pay-webhook" {
+		t.Errorf("pay order notify_url = %q", notifyURL.String)
+	}
+	if returnURL.String != "https://chat.fde2e.com/?recharge=return" {
+		t.Errorf("pay order return_url = %q", returnURL.String)
+	}
+	if requested != 1000 {
+		t.Errorf("pay order requested_cents = %d, want 1000", requested)
+	}
+
+	// Idempotent replay returns the same order (200) and creates no new rows.
+	replay := f.env.doAnon(t, http.MethodPost, "/api/chat/recharge/orders", createBody, tradeAuthHeaders(token))
+	if replay.status != http.StatusOK {
+		t.Fatalf("idempotent recharge order status = %d (body %s)", replay.status, replay.body)
+	}
+	if gotID := stringField(t, objectField(t, decode(t, replay.body), "order"), "id"); gotID != orderID {
+		t.Errorf("idempotent replay order id = %q, want %q", gotID, orderID)
+	}
+	if n := countRows(t, f.pool, `SELECT count(*) FROM chat_recharge_orders WHERE account_id = $1::uuid`, accountID); n != 1 {
+		t.Errorf("chat_recharge_orders rows = %d, want 1", n)
+	}
+	if n := countRows(t, f.pool, `SELECT count(*) FROM pay_orders WHERE id = $1::uuid`, payOrderID); n != 1 {
+		t.Errorf("pay_orders rows = %d, want 1", n)
+	}
+
+	// Confirm the PAY order through the real reconcile path (entry match) so
+	// the PAY order state the webhook handler re-checks is authoritative.
+	store, err := pay.NewStore(f.pool, testAuthSecret)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	store.AllowLocalhostCallbacks = true
+	var channelID string
+	if err := f.pool.QueryRow(ctx, `SELECT channel_id::text FROM pay_orders WHERE id = $1::uuid`, payOrderID).Scan(&channelID); err != nil {
+		t.Fatalf("load pay order channel: %v", err)
+	}
+	var payable int64
+	if err := f.pool.QueryRow(ctx, `SELECT payable_cents FROM pay_orders WHERE id = $1::uuid`, payOrderID).Scan(&payable); err != nil {
+		t.Fatalf("load pay order payable: %v", err)
+	}
+	entries, entryErr := store.UpsertChannelEntries(ctx, channelID, []pay.EntryInput{{
+		ExternalTxnID: "txn-recharge-" + suffix, AmountCents: payable,
+		OccurredAt: time.Now().UTC(), Direction: "income", Payer: "13800138000",
+	}}, time.Now().UTC())
+	if entryErr != nil || len(entries) != 1 {
+		t.Fatalf("UpsertChannelEntries: %v / %d", entryErr, len(entries))
+	}
+	if _, err := store.ReconcileOrder(ctx, pay.ReconcileInput{
+		OrderID: payOrderID, EntryID: entries[0].ID, OperationID: "op-recharge-" + suffix,
+		Actor: pay.Actor{Name: "recharge-test"},
+	}); err != nil {
+		t.Fatalf("ReconcileOrder: %v", err)
+	}
+
+	// Load the PAYMENT_CONFIRMED event + delivery created by reconciliation.
+	var eventID, deliveryID, payload string
+	if err := f.pool.QueryRow(ctx, `
+		SELECT e.id::text, d.id::text, e.payload::text
+		  FROM pay_events e JOIN pay_webhook_deliveries d ON d.event_id = e.id
+		 WHERE e.order_id = $1::uuid AND e.event_type = 'PAYMENT_CONFIRMED'
+		 ORDER BY e.occurred_at DESC, d.created_at DESC LIMIT 1`, payOrderID).Scan(&eventID, &deliveryID, &payload); err != nil {
+		t.Fatalf("load confirmed event/delivery: %v", err)
+	}
+
+	secret, keyAppID, err := store.WebhookSigningSecret(ctx, f.appKeyID)
+	if err != nil {
+		t.Fatalf("WebhookSigningSecret: %v", err)
+	}
+	if keyAppID != f.appID {
+		t.Fatalf("signing key app = %q, want %q", keyAppID, f.appID)
+	}
+	now := time.Now()
+	signAndPost := func(evID, delID string, evBody []byte, secretKey []byte, keyID string) httpResult {
+		t.Helper()
+		sig, sigErr := webhook.Sign(secretKey, keyID, now.UnixMilli(), delID, evID, 1, evBody)
+		if sigErr != nil {
+			t.Fatalf("webhook.Sign: %v", sigErr)
+		}
+		headers := map[string]string{
+			webhook.HeaderVersion:    webhook.ProtocolVersion,
+			webhook.HeaderKeyID:      keyID,
+			webhook.HeaderTimestamp:  itoa64(now.UnixMilli()),
+			webhook.HeaderDeliveryID: delID,
+			webhook.HeaderEventID:    evID,
+			webhook.HeaderAttempt:    "1",
+			webhook.HeaderSignature:  sig,
+			"Content-Type":           "application/json",
+		}
+		return f.env.doAnon(t, http.MethodPost, "/api/chat/recharge/pay-webhook", string(evBody), headers)
+	}
+	assertAck := func(t *testing.T, res httpResult) {
+		t.Helper()
+		if res.status != http.StatusOK {
+			t.Fatalf("webhook status = %d, want 200 (body %s)", res.status, res.body)
+		}
+		ack, ackErr := webhook.DecodeAck(res.body)
+		if ackErr != nil {
+			t.Fatalf("webhook ACK invalid: %v (body %s)", ackErr, res.body)
+		}
+		if ack.EventID != eventID || ack.DeliveryID != deliveryID {
+			t.Errorf("ACK ids = %s/%s, want %s/%s", ack.EventID, ack.DeliveryID, eventID, deliveryID)
+		}
+	}
+
+	// Tampered signature (same body, wrong secret) -> 401, no credit.
+	wrongSecret := append([]byte(nil), secret...)
+	wrongSecret[0] ^= 0xff
+	if res := signAndPost(eventID, deliveryID, []byte(payload), wrongSecret, f.appKeyID); res.status != http.StatusUnauthorized {
+		t.Errorf("wrong-secret webhook status = %d, want 401 (body %s)", res.status, res.body)
+	}
+	// Unknown signing key id -> 401.
+	if res := signAndPost(eventID, deliveryID, []byte(payload), secret, randomUUIDv7Style(t)); res.status != http.StatusUnauthorized {
+		t.Errorf("unknown-key webhook status = %d, want 401 (body %s)", res.status, res.body)
+	}
+	// Amount mismatch (requested amount altered in a re-signed body) -> 422, no credit.
+	var eventDoc map[string]any
+	if err := json.Unmarshal([]byte(payload), &eventDoc); err != nil {
+		t.Fatalf("decode event payload: %v", err)
+	}
+	tamperedDoc := make(map[string]any, len(eventDoc))
+	for k, v := range eventDoc {
+		tamperedDoc[k] = v
+	}
+	tamperedDoc["requested_amount_cents"] = 999
+	tamperedBody, _ := json.Marshal(tamperedDoc)
+	if res := signAndPost(eventID, deliveryID, tamperedBody, secret, f.appKeyID); res.status != http.StatusUnprocessableEntity {
+		t.Errorf("amount-mismatch webhook status = %d, want 422 (body %s)", res.status, res.body)
+	}
+	// No credit happened yet.
+	if balance := tradeBalance(t, f.pool, accountID); balance != 0 {
+		t.Fatalf("balance after rejected webhooks = %d, want 0", balance)
+	}
+
+	// Valid callback credits points once.
+	assertAck(t, signAndPost(eventID, deliveryID, []byte(payload), secret, f.appKeyID))
+	if balance := tradeBalance(t, f.pool, accountID); balance != 100 {
+		t.Errorf("balance after webhook = %d, want 100", balance)
+	}
+	if n := countRows(t, f.pool, `SELECT count(*) FROM points_ledger WHERE account_id = $1::uuid AND reason = 'recharge' AND ref_id = $2 AND delta_cents = 100 AND balance_after_cents = 100`, accountID, orderID); n != 1 {
+		t.Errorf("recharge ledger rows = %d, want 1", n)
+	}
+	if n := countRows(t, f.pool, `SELECT count(*) FROM chat_recharge_orders WHERE id = $1::uuid AND status = 'credited' AND credited_balance_after_cents = 100 AND credited_at IS NOT NULL`, orderID); n != 1 {
+		t.Errorf("credited recharge order row = %d, want 1", n)
+	}
+	if n := countRows(t, f.pool, `SELECT count(*) FROM audit_events WHERE event_type = 'chat.recharge.credited' AND account_id = $1::uuid`, accountID); n != 1 {
+		t.Errorf("chat.recharge.credited audit rows = %d, want 1", n)
+	}
+	if n := countRows(t, f.pool, `SELECT count(*) FROM event_log WHERE topic = $1 AND account_scope = $2::uuid`, "account:"+accountID, accountID); n != 1 {
+		t.Errorf("account recharge event_log rows = %d, want 1", n)
+	}
+	// Magpie gateway was raised to the new cap and the key left on.
+	if key, ok := tradeFakeKey(t, f.fake, "mk-"+userName); !ok {
+		t.Errorf("fake magpie key missing")
+	} else if key.Limit == nil || key.Limit.Cost != 1.0 || key.Off {
+		t.Errorf("fake magpie key after credit = %+v", key)
+	}
+	if n := countRows(t, f.pool, `SELECT count(*) FROM magpie_user_keys WHERE account_id = $1::uuid AND balance_cents = 100`, accountID); n != 1 {
+		t.Errorf("magpie_user_keys balance not updated to 100")
+	}
+
+	// Replay of the same callback is idempotent: ACK, no second credit.
+	assertAck(t, signAndPost(eventID, deliveryID, []byte(payload), secret, f.appKeyID))
+	if balance := tradeBalance(t, f.pool, accountID); balance != 100 {
+		t.Errorf("balance after replay = %d, want 100", balance)
+	}
+	if n := countRows(t, f.pool, `SELECT count(*) FROM points_ledger WHERE account_id = $1::uuid AND reason = 'recharge'`, accountID); n != 1 {
+		t.Errorf("recharge ledger rows after replay = %d, want 1", n)
+	}
+	// Unknown order -> 404.
+	otherDoc := make(map[string]any, len(eventDoc))
+	for k, v := range eventDoc {
+		otherDoc[k] = v
+	}
+	otherDoc["order_id"] = randomUUIDv7Style(t)
+	otherEv := randomUUIDv7Style(t)
+	otherDoc["event_id"] = otherEv
+	otherBody, _ := json.Marshal(otherDoc)
+	if res := signAndPost(otherEv, deliveryID, otherBody, secret, f.appKeyID); res.status != http.StatusNotFound {
+		t.Errorf("unknown order webhook status = %d, want 404 (body %s)", res.status, res.body)
+	}
+	_ = merchantOrderNo
+}

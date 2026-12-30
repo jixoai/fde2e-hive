@@ -284,6 +284,26 @@ export type ChatAppConfigInput = {
   groupOverrides?: Record<string, ChatGroupOverride>;
 };
 
+export type ChatRechargePack = {
+  id: string;
+  title: string;
+  creditsCents: number;
+  priceCents: number;
+};
+
+export type ChatRechargeConfig = {
+  enabled: boolean;
+  payAppId: string;
+  packs: ChatRechargePack[];
+  updatedBy?: string;
+};
+
+export type ChatRechargeConfigInput = {
+  enabled: boolean;
+  payAppId?: string;
+  packs: ChatRechargePack[];
+};
+
 export type ChatGatewayModel = { id: string; displayName: string };
 
 export type ChatGatewayTestResult = {
@@ -2323,6 +2343,14 @@ export const api = {
   testChatGateway: (input: { magpieServiceId?: string; apiKey?: string }) =>
     apiFetch<ChatGatewayTestResult>("/api/apps/chat/test", {
       method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  chatRechargeConfig: () => apiFetch<ChatRechargeConfig>("/api/apps/chat/recharge-config"),
+
+  saveChatRechargeConfig: (input: ChatRechargeConfigInput) =>
+    apiFetch<ChatRechargeConfig>("/api/apps/chat/recharge-config", {
+      method: "PUT",
       body: JSON.stringify(input),
     }),
 
