@@ -53684,7 +53684,7 @@
         "x-hive-name": "hive sms signatures delete"
       },
       "put": {
-        "description": "需要分组 manager、sms:write+ 或 admin；status 反映厂商审核结果。",
+        "description": "需要分组 manager、sms:write+ 或 admin；status 反映厂商审核结果。仅 draft 签名可改名（submitted/rejected/approved/disabled 已绑定上游 SignName，改名返回 409「审核中或已通过的签名不能改名」）。",
         "operationId": "sms-signatures-update",
         "parameters": [
           {
@@ -53964,7 +53964,7 @@
     },
     "/api/sms/signatures/{id}/sync": {
       "post": {
-        "description": "需要分组 manager、sms:write+ 或 admin；调用阿里云 GetSmsSign 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态。sync 以上游审核状态为准，可覆盖本地 approved（含降级为 rejected/disabled/submitted），降级后发送门拒绝直到重新 approved；上游仍为 approved 时保持。写 sms.signature.sync 审计（仅状态变化时），上游已接受后的本地落库/审计脱离请求取消并重试一次。上游拒绝原因原文不落库不回显。",
+        "description": "需要分组 manager、sms:write+ 或 admin；仅 submitted/approved/rejected/disabled 签名可同步（draft 返回 409「签名未提交审核，无法同步审核状态」）；调用阿里云 GetSmsSign 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态。sync 以上游审核状态为准，可覆盖本地 approved（含降级为 rejected/disabled/submitted），降级后发送门拒绝直到重新 approved；上游仍为 approved 时保持。写 sms.signature.sync 审计（仅状态变化时），上游已接受后的本地落库/审计脱离请求取消并重试一次。上游拒绝原因原文不落库不回显。",
         "operationId": "sms-signatures-sync",
         "parameters": [
           {

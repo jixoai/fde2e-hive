@@ -225,6 +225,41 @@ func TestBuildProviderDialectRejectsNonHiveDialectAndBrackets(t *testing.T) {
 	}
 }
 
+func TestValidateProviderContent(t *testing.T) {
+	valid := []struct {
+		content  string
+		signName string
+	}{
+		{"【FDE2E】您的验证码是{{code}}，5分钟内有效。", "FDE2E"},
+		{"您好{{name}}。", ""},
+		{"您好{{name}}。", "FDE2E"},
+		{"余额 $ {{x}} 元", "FDE2E"},
+	}
+	for _, tc := range valid {
+		if verr := ValidateProviderContent(tc.content, tc.signName); verr != nil {
+			t.Errorf("ValidateProviderContent(%q, %q) = %v", tc.content, tc.signName, verr)
+		}
+	}
+	invalid := []struct {
+		name    string
+		content string
+		sign    string
+		want    string
+	}{
+		{"mismatched prefix", "【Hive】您好{{name}}", "FDE2E", "【】"},
+		{"no sign leaves prefix", "【Hive】您好{{name}}", "", "【】"},
+		{"literal dollar brace", "价格 ${price} 元，{{name}} 下单。", "FDE2E", "${"},
+		{"empty placeholder", "价格 ${} 元", "FDE2E", "${"},
+		{"stray brace", "总计 {{x}} 元}", "FDE2E", "孤立"},
+	}
+	for _, tc := range invalid {
+		verr := ValidateProviderContent(tc.content, tc.sign)
+		if verr == nil || !strings.Contains(verr.Message, tc.want) {
+			t.Errorf("%s: ValidateProviderContent(%q, %q) = %v, want %q", tc.name, tc.content, tc.sign, verr, tc.want)
+		}
+	}
+}
+
 func TestValidateProviderSignName(t *testing.T) {
 	for _, valid := range []string{"Hive", "FDE2E", "ab", "签名名称", "A12345678901234567"} {
 		if verr := ValidateProviderSignName(valid); verr != nil {

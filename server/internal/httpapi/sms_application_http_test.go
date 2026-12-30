@@ -784,6 +784,131 @@ func TestSMSProviderUnknownCodeNotReflected(t *testing.T) {
 	}
 }
 
+// P2: signature naming/sync rules. Only draft signatures may be renamed:
+// submitted/rejected/approved signatures already carry an upstream SignName
+// (a rejected resubmit goes through UpdateSmsSign keyed by that name), so a
+// rename must be a 409 and a rejected resubmit must keep the first-submitted
+// name. A draft signature cannot be synced (409, no GetSmsSign call).
+func TestSMSProviderSignatureRenameAndDraftSyncGates(t *testing.T) {
+	pool := requireDatabase(t)
+	fx := seedSMSAppFixture(t, pool, "rn")
+
+	// Draft rename is allowed.
+	draftID := fx.createSignature(t, "草稿签")
+	renameDraftRes := fx.adminEnv.do(t, http.MethodPut,
+		"/api/sms/signatures/"+draftID, mustJSON(t, map[string]any{"name": "改名草稿"}), nil)
+	renameDraft := assertStatus(t, renameDraftRes, http.StatusOK)
+	if stringField(t, objectField(t, renameDraft, "signature"), "name") != "改名草稿" {
+		t.Errorf("draft rename = %s", renameDraftRes.body)
+	}
+
+	// Draft signature sync is a 409 gate before any upstream call.
+	getsBefore := len(fx.appCallsWithAction("GetSmsSign"))
+	draftSync := fx.adminEnv.do(t, http.MethodPost, "/api/sms/signatures/"+draftID+"/sync", "", nil)
+	assertErrorCode(t, assertStatus(t, draftSync, http.StatusConflict), "E_CONFLICT")
+	if !strings.Contains(string(draftSync.body), "签名未提交审核，无法同步审核状态") {
+		t.Errorf("draft signature sync message = %s", draftSync.body)
+	}
+	if len(fx.appCallsWithAction("GetSmsSign")) != getsBefore {
+		t.Fatal("draft signature sync called provider")
+	}
+
+	// Submitted signature cannot be renamed.
+	sigID := fx.createSignature(t, "审核签")
+	assertStatus(t, fx.adminEnv.do(t, http.MethodPost, "/api/sms/signatures/"+sigID+"/submit",
+		mustJSON(t, map[string]any{"qualificationId": 12345, "signSource": 1}), nil), http.StatusOK)
+	renamedSubmitted := fx.adminEnv.do(t, http.MethodPut, "/api/sms/signatures/"+sigID,
+		mustJSON(t, map[string]any{"name": "提交中文"}), nil)
+	assertErrorCode(t, assertStatus(t, renamedSubmitted, http.StatusConflict), "E_CONFLICT")
+	if !strings.Contains(string(renamedSubmitted.body), "审核中或已通过的签名不能改名") {
+		t.Errorf("submitted rename message = %s", renamedSubmitted.body)
+	}
+
+	// Approved signature cannot be renamed.
+	fx.fake.mu.Lock()
+	fx.fake.signStatus = "1"
+	fx.fake.mu.Unlock()
+	assertStatus(t, fx.adminEnv.do(t, http.MethodPost, "/api/sms/signatures/"+sigID+"/sync", "", nil), http.StatusOK)
+	renamedApproved := fx.adminEnv.do(t, http.MethodPut, "/api/sms/signatures/"+sigID,
+		mustJSON(t, map[string]any{"name": "通过中文"}), nil)
+	assertErrorCode(t, assertStatus(t, renamedApproved, http.StatusConflict), "E_CONFLICT")
+
+	// Rejected signature cannot be renamed either; resubmitting must send the
+	// same SignName as the first CreateSmsSign via UpdateSmsSign.
+	fx.fake.mu.Lock()
+	fx.fake.signStatus = "2"
+	fx.fake.mu.Unlock()
+	rejSyncRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/signatures/"+sigID+"/sync", "", nil)
+	rejSync := assertStatus(t, rejSyncRes, http.StatusOK)
+	if stringField(t, objectField(t, rejSync, "signature"), "status") != "rejected" {
+		t.Fatalf("signature rejected sync = %s", rejSyncRes.body)
+	}
+	renamedRejected := fx.adminEnv.do(t, http.MethodPut, "/api/sms/signatures/"+sigID,
+		mustJSON(t, map[string]any{"name": "拒绝中文"}), nil)
+	assertErrorCode(t, assertStatus(t, renamedRejected, http.StatusConflict), "E_CONFLICT")
+	if n := countRows(t, pool, `SELECT count(*) FROM sms_signatures WHERE id = $1::uuid AND name = '审核签'`, sigID); n != 1 {
+		t.Errorf("rejected rename changed the stored name")
+	}
+	createsBefore := len(fx.appCallsWithAction("CreateSmsSign"))
+	resubRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/signatures/"+sigID+"/submit",
+		mustJSON(t, map[string]any{"qualificationId": 12345, "signSource": 1, "remark": "按反馈修改"}), nil)
+	resub := assertStatus(t, resubRes, http.StatusOK)
+	if stringField(t, objectField(t, resub, "signature"), "status") != "submitted" {
+		t.Errorf("resubmit response = %s", resubRes.body)
+	}
+	if len(fx.appCallsWithAction("CreateSmsSign")) != createsBefore {
+		t.Errorf("rejected resubmit called CreateSmsSign")
+	}
+	creates := fx.appCallsWithAction("CreateSmsSign")
+	updates := fx.appCallsWithAction("UpdateSmsSign")
+	if len(creates) != 1 || creates[0]["SignName"] != "审核签" {
+		t.Fatalf("CreateSmsSign calls = %v", creates)
+	}
+	if len(updates) != 1 || updates[0]["SignName"] != creates[0]["SignName"] || updates[0]["Remark"] != "按反馈修改" {
+		t.Errorf("UpdateSmsSign calls = %v, want SignName %q", updates, creates[0]["SignName"])
+	}
+}
+
+// P2-5: provider-dialect content validation runs BEFORE signature resolution,
+// so content with 【】 / literal ${ is a 400 even when the template's group has
+// no approved signature (which would otherwise be a 409).
+func TestSMSProviderTemplateContentValidationPrecedesSignatureResolution(t *testing.T) {
+	pool := requireDatabase(t)
+	fx := seedSMSAppFixture(t, pool, "cv")
+	// fx.groupID has an active channel but no signatures at all.
+	bracketTpl := objectField(t, assertStatus(t, fx.adminEnv.do(t, http.MethodPost,
+		"/api/sms/groups/"+fx.groupID+"/templates", mustJSON(t, map[string]any{
+			"name": "括号模板", "category": "notification", "content": "【Hive】您好{{name}}。",
+		}), nil), http.StatusCreated), "template")
+	bracketRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+stringField(t, bracketTpl, "id")+"/submit",
+		mustJSON(t, map[string]any{"signName": "FDE2E"}), nil)
+	assertErrorCode(t, assertStatus(t, bracketRes, http.StatusBadRequest), "E_VALIDATION")
+	if !strings.Contains(string(bracketRes.body), "【】") {
+		t.Errorf("no-approved-sign content message = %s", bracketRes.body)
+	}
+	dollarTpl := objectField(t, assertStatus(t, fx.adminEnv.do(t, http.MethodPost,
+		"/api/sms/groups/"+fx.groupID+"/templates", mustJSON(t, map[string]any{
+			"name": "美元模板", "category": "notification", "content": "价格 ${price} 元，{{name}} 下单。",
+		}), nil), http.StatusCreated), "template")
+	dollarRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+stringField(t, dollarTpl, "id")+"/submit",
+		mustJSON(t, map[string]any{"signName": "FDE2E"}), nil)
+	assertErrorCode(t, assertStatus(t, dollarRes, http.StatusBadRequest), "E_VALIDATION")
+	if !strings.Contains(string(dollarRes.body), "${") {
+		t.Errorf("no-approved-sign literal ${ message = %s", dollarRes.body)
+	}
+	// Valid content with no approved signature still reports 409.
+	validTpl := objectField(t, assertStatus(t, fx.adminEnv.do(t, http.MethodPost,
+		"/api/sms/groups/"+fx.groupID+"/templates", mustJSON(t, map[string]any{
+			"name": "正常模板", "category": "notification", "content": "您好{{name}}。",
+		}), nil), http.StatusCreated), "template")
+	validRes := fx.adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+stringField(t, validTpl, "id")+"/submit",
+		mustJSON(t, map[string]any{}), nil)
+	assertErrorCode(t, assertStatus(t, validRes, http.StatusConflict), "E_CONFLICT")
+	if len(fx.appCallsWithAction("CreateSmsTemplate")) != 0 {
+		t.Errorf("content validation failure called provider")
+	}
+}
+
 // P2-9: bound RAM account without sealed credentials → 503 on submit/sync.
 func TestSMSProviderApplicationMissingCredentials503(t *testing.T) {
 	pool := requireDatabase(t)

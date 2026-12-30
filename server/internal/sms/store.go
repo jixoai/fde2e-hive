@@ -1023,10 +1023,15 @@ func (s *Store) UpdateSignature(ctx context.Context, id string, patch SignatureP
 		return Signature{}, err
 	}
 	name, status, notes := current.Name, current.Status, current.Notes
+	renamed := false
 	if patch.Name != nil {
-		name = strings.TrimSpace(*patch.Name)
-		if n := len([]rune(name)); n < 2 || n > 25 {
+		candidate := strings.TrimSpace(*patch.Name)
+		if n := len([]rune(candidate)); n < 2 || n > 25 {
 			return Signature{}, fmt.Errorf("%w: 签名名称长度须为 2–25 字", ErrInvalid)
+		}
+		if candidate != current.Name {
+			renamed = true
+			name = candidate
 		}
 	}
 	if patch.Status != nil {
@@ -1034,6 +1039,14 @@ func (s *Store) UpdateSignature(ctx context.Context, id string, patch SignatureP
 		if !validSignatureStatus(status) {
 			return Signature{}, fmt.Errorf("%w: 签名状态不合法", ErrInvalid)
 		}
+	}
+	// A signature name is the provider-side identity (CreateSmsSign /
+	// UpdateSmsSign / GetSmsSign all address it by SignName). Only draft
+	// signatures may be renamed: submitted/rejected/approved/disabled rows
+	// already refer to an upstream SignName, and renaming them would make a
+	// later rejected resubmit (UpdateSmsSign) or sync target a different name.
+	if renamed && (current.Status != SignatureDraft || status != SignatureDraft) {
+		return Signature{}, fmt.Errorf("%w: 审核中或已通过的签名不能改名", ErrConflict)
 	}
 	if patch.Notes != nil {
 		notes = strings.TrimSpace(*patch.Notes)

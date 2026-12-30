@@ -185,16 +185,56 @@ func smsInternalFixture(t *testing.T, a *api, pool *pgxpool.Pool, endpoint, suff
 	if err != nil {
 		t.Fatalf("create internal group: %v", err)
 	}
-	t.Cleanup(func() {
-		c, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		_, _ = pool.Exec(c, `DELETE FROM audit_events WHERE target_id = $1`, group.ID)
-		_, _ = pool.Exec(c, `DELETE FROM sms_groups WHERE id = $1::uuid`, group.ID)
-	})
 	ramID, err := sms.NewID()
 	if err != nil {
 		t.Fatalf("ram id: %v", err)
 	}
+	// One LIFO cleanup handles the FK RESTRICT between sms_channels and
+	// aliyun_ram_accounts: deleting the group cascades its channels/signatures/
+	// templates first, only then can the bound RAM account be removed. Audits
+	// for every child created under the group (channel/signature/template
+	// create/update/submit/sync rows target their own ids) and the RAM account
+	// are removed by id before the rows go.
+	t.Cleanup(func() {
+		c, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if _, err := pool.Exec(c, `
+DELETE FROM audit_events
+WHERE target_id = $1 OR target_id = $2
+   OR target_id IN (SELECT id::text FROM sms_channels WHERE group_id = $1::uuid)
+   OR target_id IN (SELECT id::text FROM sms_signatures WHERE group_id = $1::uuid)
+   OR target_id IN (SELECT id::text FROM sms_templates WHERE group_id = $1::uuid)`,
+			group.ID, ramID); err != nil {
+			t.Errorf("cleanup internal sms audit rows: %v", err)
+		}
+		if _, err := pool.Exec(c, `DELETE FROM sms_groups WHERE id = $1::uuid`, group.ID); err != nil {
+			t.Errorf("cleanup internal sms group: %v", err)
+		}
+		if _, err := pool.Exec(c, `DELETE FROM aliyun_ram_accounts WHERE id = $1::uuid`, ramID); err != nil {
+			t.Errorf("cleanup internal ram account: %v", err)
+		}
+		var leftovers int
+		if err := pool.QueryRow(c, `
+SELECT (SELECT count(*) FROM sms_channels WHERE group_id = $1::uuid)
+     + (SELECT count(*) FROM sms_signatures WHERE group_id = $1::uuid)
+     + (SELECT count(*) FROM sms_templates WHERE group_id = $1::uuid)
+     + (SELECT count(*) FROM sms_groups WHERE id = $1::uuid)
+     + (SELECT count(*) FROM aliyun_ram_accounts WHERE id = $2::uuid)`, group.ID, ramID).Scan(&leftovers); err != nil {
+			t.Errorf("cleanup internal sms residue check: %v", err)
+		} else if leftovers != 0 {
+			t.Errorf("internal sms fixture left %d rows behind", leftovers)
+		}
+		var auditLeftovers int
+		if err := pool.QueryRow(c, `
+SELECT count(*) FROM audit_events
+WHERE target_id = $1 OR target_id = $2
+   OR meta->>'groupId' = $1 OR meta->>'ramAccountId' = $2`, group.ID, ramID).Scan(&auditLeftovers); err != nil {
+			t.Errorf("cleanup internal sms audit residue check: %v", err)
+		} else if auditLeftovers != 0 {
+			t.Errorf("internal sms fixture left %d audit rows behind", auditLeftovers)
+		}
+	})
+
 	sealedAK, apiErr := a.aliyunRAMSeal(ramID, "access-key-id", "AKID-INT-1234567890")
 	if apiErr != nil {
 		t.Fatalf("seal ak: %v", apiErr)
@@ -209,12 +249,6 @@ func smsInternalFixture(t *testing.T, a *api, pool *pgxpool.Pool, endpoint, suff
 	}, sms.Actor{Name: "test"}); err != nil {
 		t.Fatalf("create internal ram account: %v", err)
 	}
-	t.Cleanup(func() {
-		c, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		_, _ = pool.Exec(c, `DELETE FROM audit_events WHERE target_id = $1`, ramID)
-		_, _ = pool.Exec(c, `DELETE FROM aliyun_ram_accounts WHERE id = $1::uuid`, ramID)
-	})
 	if _, err := a.sms.CreateChannel(ctx, group.ID, sms.ChannelInput{
 		Name: "内部通道-" + suffix, Provider: sms.ProviderAliyun, Endpoint: endpoint,
 		RamAccountID: ramID, Status: "active", Priority: 100,

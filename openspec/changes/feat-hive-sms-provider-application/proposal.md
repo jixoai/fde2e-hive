@@ -31,7 +31,7 @@ Owner 要求把「制作模板 → 提交申请 → 审核状态同步 → 发�
 4. **迁移 0047**：`sms_templates.status` CHECK 增加 `submitted`/`rejected`。
 5. **CLI 平价**：新增 `hive sms signatures submit|sync`、`hive sms templates submit|sync`，
    更新 OpenAPI/`cli_operations.go`/生成表。
-6. **测试与文档**：假阿里云 RPC 覆盖 4 个 action 的成功/失败/状态映射/不回显；README、
+6. **测试与文档**：假阿里云 RPC 覆盖 6 个 action（Create/Update/Get × 签名/模板）的成功/失败/状态映射/不回显；README、
    docs/cli-parity、sms-service spec 同步。
 
 ## Impact

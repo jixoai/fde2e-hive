@@ -1068,7 +1068,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/sms/signatures/{id}",
 		Summary:     "更新短信签名",
-		Description: "需要分组 manager、sms:write+ 或 admin；status 反映厂商审核结果。",
+		Description: "需要分组 manager、sms:write+ 或 admin；status 反映厂商审核结果。仅 draft 签名可改名（submitted/rejected/approved/disabled 已绑定上游 SignName，改名返回 409「审核中或已通过的签名不能改名」）。",
 		Tags:        []string{"sms", "signatures"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
@@ -1101,7 +1101,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/sms/signatures/{id}/sync",
 		Summary:     "同步短信签名审核状态",
-		Description: "需要分组 manager、sms:write+ 或 admin；调用阿里云 GetSmsSign 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态。sync 以上游审核状态为准，可覆盖本地 approved（含降级为 rejected/disabled/submitted），降级后发送门拒绝直到重新 approved；上游仍为 approved 时保持。写 sms.signature.sync 审计（仅状态变化时），上游已接受后的本地落库/审计脱离请求取消并重试一次。上游拒绝原因原文不落库不回显。",
+		Description: "需要分组 manager、sms:write+ 或 admin；仅 submitted/approved/rejected/disabled 签名可同步（draft 返回 409「签名未提交审核，无法同步审核状态」）；调用阿里云 GetSmsSign 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态。sync 以上游审核状态为准，可覆盖本地 approved（含降级为 rejected/disabled/submitted），降级后发送门拒绝直到重新 approved；上游仍为 approved 时保持。写 sms.signature.sync 审计（仅状态变化时），上游已接受后的本地落库/审计脱离请求取消并重试一次。上游拒绝原因原文不落库不回显。",
 		Tags:        []string{"sms", "signatures"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 502, 503},
@@ -2029,6 +2029,12 @@ func (a *api) smsSignatureSync(ctx context.Context, in *smsSignatureIDInput) (*s
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	if sig.Status == sms.SignatureDraft {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict,
+			"签名未提交审核，无法同步审核状态").
+			WithHint("当前签名状态：" + sig.Status).
+			WithAction("请先提交签名申请（submit）获得上游审核状态")
+	}
 	_, cfg, provider, cfgErr := a.smsGroupActiveProvider(ctx, sig.GroupID)
 	if cfgErr != nil {
 		return nil, cfgErr
@@ -2192,12 +2198,12 @@ func (a *api) smsTemplateDelete(ctx context.Context, in *smsTemplateIDInput) (*s
 	}{OK: true}}, nil
 }
 
-// resolveSubmitSignName resolves the related approved signature for a template
-// submission: body.signName → providerRefs.aliyun.signName → the active
-// channel's default signName → the group's earliest approved signature. The
-// resolved signature MUST be in the template's group and approved (409
-// otherwise) so an unapproved sign name is never sent to the provider.
-func (a *api) resolveSubmitSignName(ctx context.Context, tpl sms.Template, requested string) (string, *apierr.Error) {
+// smsSubmitSignNameCandidate resolves the related signature name a template
+// submission would use without requiring it to be approved: body.signName →
+// providerRefs.aliyun.signName → the active channel's default signName → the
+// group's earliest approved signature. Returns "" when none exists; the
+// approved-signature 409 is reported afterwards by requireApprovedSignName.
+func (a *api) smsSubmitSignNameCandidate(ctx context.Context, tpl sms.Template, requested string) (string, *apierr.Error) {
 	signName := strings.TrimSpace(requested)
 	if signName == "" && tpl.ProviderRefs.Aliyun != nil {
 		signName = strings.TrimSpace(tpl.ProviderRefs.Aliyun.SignName)
@@ -2208,12 +2214,29 @@ func (a *api) resolveSubmitSignName(ctx context.Context, tpl sms.Template, reque
 		case err == nil:
 			signName = strings.TrimSpace(ch.Config.DefaultSignName)
 		case errors.Is(err, sms.ErrNotFound):
-			// No active channel yet: fall through to the earliest approved signature
-			// (the caller resolves the channel separately and reports 409).
+			// No active channel yet: the approved-signature fallback below and
+			// the caller's channel resolution handle it.
 		default:
 			return "", smsMapError(a, "resolve signature channel", err)
 		}
 	}
+	if signName == "" {
+		sig, err := a.sms.FindApprovedSignature(ctx, tpl.GroupID, "")
+		switch {
+		case err == nil:
+			signName = sig.Name
+		case errors.Is(err, sms.ErrNotFound):
+		default:
+			return "", smsMapError(a, "resolve signature", err)
+		}
+	}
+	return signName, nil
+}
+
+// requireApprovedSignName verifies the resolved related signature exists and
+// is approved in the template's group (409 otherwise). It is the single gate
+// after smsSubmitSignNameCandidate + ValidateProviderContent.
+func (a *api) requireApprovedSignName(ctx context.Context, tpl sms.Template, signName string) (string, *apierr.Error) {
 	sig, err := a.sms.FindApprovedSignature(ctx, tpl.GroupID, signName)
 	if errors.Is(err, sms.ErrNotFound) {
 		if signName != "" {
@@ -2282,7 +2305,19 @@ func (a *api) smsTemplateSubmit(ctx context.Context, in *smsTemplateSubmitInput)
 			"被拒绝的模板缺少上游 templateCode，无法通过 UpdateSmsTemplate 重新提交").
 			WithAction("请新建一个模板并重新提交审核")
 	}
-	signName, sigErr := a.resolveSubmitSignName(ctx, tpl, strings.TrimSpace(derefString(body.SignName)))
+	// Provider-dialect content validation runs before signature resolution so
+	// malformed content (【】 / ${ etc.) is a 400 even when the group has no
+	// approved signature; the full conversion (including the exact related
+	// sign name) runs again after resolution.
+	requestedSign := strings.TrimSpace(derefString(body.SignName))
+	candidateSign, candErr := a.smsSubmitSignNameCandidate(ctx, tpl, requestedSign)
+	if candErr != nil {
+		return nil, candErr
+	}
+	if verr := sms.ValidateProviderContent(tpl.Content, candidateSign); verr != nil {
+		return nil, smsValidationError(verr.Message, verr.Location)
+	}
+	signName, sigErr := a.requireApprovedSignName(ctx, tpl, candidateSign)
 	if sigErr != nil {
 		return nil, sigErr
 	}

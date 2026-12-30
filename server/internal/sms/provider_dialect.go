@@ -201,6 +201,45 @@ type ProviderDialect struct {
 	TemplateRule    string
 }
 
+// ValidateProviderContent validates one raw Hive template content against the
+// provider dialect rules without doing template-name/category/rule work. The
+// related signature name (may be empty) is used to strip a matching leading
+// 【sign】 prefix; it lets callers reject malformed content before resolving
+// the related signature. BuildProviderDialect performs the same checks as part
+// of the full conversion.
+func ValidateProviderContent(inContent, signName string) *ValidationError {
+	_, _, verr := convertAndValidateProviderContent(inContent, signName)
+	return verr
+}
+
+// convertAndValidateProviderContent converts the Hive dialect and applies the
+// provider content rules, returning the converted content and its ordered
+// variable names.
+func convertAndValidateProviderContent(inContent, signName string) (string, []string, *ValidationError) {
+	if strings.Contains(inContent, "${") {
+		return "", nil, &ValidationError{Location: "body.content",
+			Message: "模板内容不能包含 ${；变量请使用 {{var}} 方言"}
+	}
+	content := ConvertTemplateContent(inContent, signName)
+	if content == "" {
+		return "", nil, &ValidationError{Location: "body.content", Message: "模板内容不能为空"}
+	}
+	if utf8.RuneCountInString(content) > 500 {
+		return "", nil, &ValidationError{Location: "body.content", Message: "模板内容不能超过 500 字"}
+	}
+	if verr := validateProviderContent(content); verr != nil {
+		return "", nil, verr
+	}
+	variables := extractPlaceholderVariables(content)
+	if len(markersAdjacent(content)) > 0 {
+		return "", nil, &ValidationError{Location: "body.content", Message: "模板变量不能相邻"}
+	}
+	if len(variables) > 20 {
+		return "", nil, &ValidationError{Location: "body.content", Message: "模板变量数量不能超过 20 个"}
+	}
+	return content, variables, nil
+}
+
 // BuildProviderDialect converts one stored Hive template into the Dysmsapi
 // submission payload. explicitRule, when non-empty, overrides the generated
 // TemplateRule after validation against the content variables.
@@ -213,26 +252,9 @@ func BuildProviderDialect(in TemplateInput, templateName, signName, explicitRule
 	if verr != nil {
 		return ProviderDialect{}, verr
 	}
-	if strings.Contains(in.Content, "${") {
-		return ProviderDialect{}, &ValidationError{Location: "body.content",
-			Message: "模板内容不能包含 ${；变量请使用 {{var}} 方言"}
-	}
-	content := ConvertTemplateContent(in.Content, signName)
-	if content == "" {
-		return ProviderDialect{}, &ValidationError{Location: "body.content", Message: "模板内容不能为空"}
-	}
-	if utf8.RuneCountInString(content) > 500 {
-		return ProviderDialect{}, &ValidationError{Location: "body.content", Message: "模板内容不能超过 500 字"}
-	}
-	if verr := validateProviderContent(content); verr != nil {
+	content, variables, verr := convertAndValidateProviderContent(in.Content, signName)
+	if verr != nil {
 		return ProviderDialect{}, verr
-	}
-	variables := extractPlaceholderVariables(content)
-	if len(markersAdjacent(content)) > 0 {
-		return ProviderDialect{}, &ValidationError{Location: "body.content", Message: "模板变量不能相邻"}
-	}
-	if len(variables) > 20 {
-		return ProviderDialect{}, &ValidationError{Location: "body.content", Message: "模板变量数量不能超过 20 个"}
 	}
 	rule := ""
 	if strings.TrimSpace(explicitRule) != "" {
