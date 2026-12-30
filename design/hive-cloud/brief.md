@@ -15,7 +15,7 @@
 - solid-glass 暗色材质与 `glass.css` 令牌（`--background oklch(0.16 0 0)`、`--card`、`--popover`、`--brand oklch(0.78 0.13 166)`、语义色族）。
 - 领域事实：
   - RAM：只含 名称/描述/AccessKeyId(掩码)/状态/使用情况（`usedBy`）/最近检测；无 region/endpoint；测试 = 阿里云 STS `GetCallerIdentity`；admin-only。
-  - 短信：分组（频道）→ 通道（绑定 RAM + 自有 `region/endpoint/config.defaultSignName`）、签名、模板、成员、发送、记录、用量；五态 + 移动卡片。
+  - 短信：分组（频道）→ 通道（绑定 RAM + 自有 `region/endpoint/config.defaultSignName`）、签名、模板、发送、记录、用量；权限只由能力 `sms:read/send/write/admin` 决定（无分组成员/角色）；模板/签名审核归阿里云（本地草稿 `draft` → 提交 `submitted` → 同步 `approved/rejected/disabled`）；五态 + 移动卡片。
   - 域名：域名通道（绑定 RAM + endpoint/状态/优先级）→ 域名列表 → 解析记录（RR/类型/值/线路/TTL/优先级/状态）；`domains:read/write` 能力门。
 - 五态（加载/空/错误/权限不足/成功）、删除确认与删除保护、移动 390 卡片化。
 
@@ -37,7 +37,7 @@
 单一完整方向「分层作业台」：
 
 - **RAM 凭据池**：凭据池表（名称/描述 · AccessKeyId · 状态 · 使用情况 · 最近检测 · 操作），使用情况单元为 `短信通道 N` / `域名通道 N`；右侧「服务绑定」「最近凭据测试」聚合卡。
-- **短信频道运营台**：频道切换器（含我的角色）+ 同行快照事实行（启用通道 / 待审核，非卡片）→ 可溯源统计卡「近 7 天发送」（汇总 + 7 天迷你堆叠柱状图，点击展开只读详情对话框：完整图表 + 按天明细；数据来自 `GET /api/sms/usage?bucket=day`）→ Tabs（模板/通道/签名/成员/记录/用量）；通道卡片含 RAM 块（名称/掩码/状态/查看 RAM）与区域/Endpoint/默认签名/优先级。
+- **短信频道运营台**：频道切换器（仅频道名）+ 同行快照事实行（启用通道 / 待审核 = draft+submitted，非卡片）→ 可溯源统计卡「近 7 天发送」（汇总 + 7 天迷你堆叠柱状图，点击展开只读详情对话框：完整图表 + 按天明细；数据来自 `GET /api/sms/usage?bucket=day`）→ Tabs（模板/通道/签名/记录/用量）；模板/签名 tab 顶部「从阿里云同步」，行内按状态给「提交审核」/「同步状态」/「删除」；通道卡片含 RAM 块（名称/掩码/状态/查看 RAM）与区域/Endpoint/默认签名/优先级。
 - **域名 DNS 控制台**：通道上下文条（通道选择 + 绑定 RAM 掩码 + 状态 + 测试/编辑/新建）→ 左域名列表（搜索/分页/选中）→ 右解析记录（搜索 + 类型 chips + 表格/卡片 + 新建/编辑/删除）。
 
 ## 状态与宽度
