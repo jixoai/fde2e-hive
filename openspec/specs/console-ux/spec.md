@@ -7,22 +7,32 @@ TBD - created by archiving change hive-console-redesign. Update Purpose after ar
 
 ### Requirement: 统一全局壳层
 
-控制台 SHALL 按 Host 提供两个入口：`account.fde2e.com` 是统一登录中心与用户端（所有人类账号登录、我的账号、已授权应用、按 realm/能力开放的自助面 tunnels/webrtc/tokens 等）；`hive.fde2e.com` 是内部管理端（仅 internal admin 可建立管理会话，承载员工管理/客户管理/企业管理/应用/权限模板/系统）。两入口分别使用各自的一套壳层与导航，但共享同一套基础组件、材质与路由 canonical 表；同一入口内 MUST NOT 存在「用户页一套壳、管理页另一套壳」。管理端侧栏 MUST 为可折叠分组导航，分组为：员工管理（员工列表、能力分配、邮箱管理、邀请注册）、客户管理、企业管理（组织/成员/角色/席位/组织授权/组织邀请）、应用（按产品应用/集成服务/业务模块分类呈现）、权限模板、系统。两入口顶栏 MUST 含作用域切换器、通知、主题切换与账户菜单。
+控制台 SHALL 按 Host 提供两个入口：`account.fde2e.com` 是统一登录中心与用户端（人类账号登录、我的账号、已授权应用等消费级自助面，见「用户端扁平一级导航」）；`hive.fde2e.com` 是内部管理端（仅 internal admin 可建立管理会话，承载员工管理/客户管理/企业管理/应用/权限模板/系统）。两入口各有壳层与导航但共享基础组件、材质与路由 canonical 表；同一入口内 MUST NOT 存在「用户页一套壳、管理页另一套壳」。管理端侧栏 MUST 为可折叠分组导航：员工管理、客户管理、企业管理、应用、权限模板、系统（分组条目见「管理端导航分组」场景）；hive 顶栏 MUST 含作用域切换器、搜索、通知、主题切换与账户菜单；accounts 顶栏 MUST 仅含搜索、通知、主题切换与账户菜单，无作用域切换器。
 
 #### Scenario: 同一壳服务所有登录页
 
 - **WHEN** 已登录用户依次访问同一入口下的 `/`、`/tunnels`、`/webrtc`、`/mail`、`/users`
-- **THEN** 该入口内页面共用同一侧栏与顶栏（品牌标识、导航分组、作用域切换器、账户菜单一致），仅内容区不同
+- **THEN** 该入口内页面共用同一侧栏与顶栏（品牌标识、导航分组、账户菜单一致；作用域切换器仅在 hive 管理端顶栏，accounts 无），仅内容区不同
 
 #### Scenario: 移动端侧栏为抽屉
 
 - **WHEN** 视口宽度 < 768px
-- **THEN** 侧栏以抽屉（Sheet）呈现，顶栏保留抽屉触发钮与作用域切换器，内容区不横向溢出
+- **THEN** 侧栏以抽屉（Sheet）呈现，顶栏保留抽屉触发钮（hive 顶栏另保留作用域切换器；accounts 无），内容区不横向溢出
 
 #### Scenario: 管理端导航分组
 
 - **WHEN** 管理员展开 `hive.fde2e.com` 侧栏
-- **THEN** 可见员工管理（含员工列表、能力分配、邮箱管理、邀请注册）、客户管理、企业管理、应用、权限模板、系统分组；应用分组内的应用目录按产品应用与集成服务分类呈现；不存在「子账号」「账户管理」旧导航名
+- **THEN** 可见员工管理（含员工列表、能力分配、邮箱管理、邀请注册）、客户管理、企业管理、应用、权限模板、系统分组；应用分组内含应用目录、短信服务、阿里云 RAM、域名管理、隧道、WebRTC、工作邮箱、Chat 应用、Magpie 服务、积分管理、交易等；系统分组内含 OIDC 应用、API 令牌、审计日志、注册策略；不存在「子账号」「账户管理」旧导航名
+
+#### Scenario: 用户端账户菜单的 Hive 管理端入口
+
+- **WHEN** internal admin 打开 `account.fde2e.com` 顶栏账户菜单
+- **THEN** 菜单出现「Hive 管理端」入口并可跳转到 hive 管理端；非 internal 或非 admin 账号不出现该入口
+
+#### Scenario: 用户端顶栏无作用域切换器
+
+- **WHEN** 任意账号打开 `account.fde2e.com`
+- **THEN** 顶栏仅有搜索、通知、主题切换与账户菜单，不出现作用域切换器（作用域切换器仅在 hive 管理端顶栏）
 
 ### Requirement: 用户端扁平一级导航
 
@@ -32,6 +42,11 @@ TBD - created by archiving change hive-console-redesign. Update Purpose after ar
 
 - **WHEN** internal admin 访问 `hive.fde2e.com`，或任意人类账号访问 `account.fde2e.com`
 - **THEN** hive 呈现管理端壳层与员工管理/客户管理/企业管理/应用/权限模板/系统导航；accounts 呈现用户端壳层与扁平一级导航（首页/我的应用/账号信息/登录与安全/关联的应用/我的组织），不出现管理导航与作用域切换器
+
+#### Scenario: 用户端导航不含控制台条目
+
+- **WHEN** 任意账号（含 admin）打开 `account.fde2e.com`
+- **THEN** 侧栏/命令面板的一级导航仅含 首页 / 我的应用 / 账号信息 / 登录与安全 / 关联的应用 / 我的组织（我的组织按成员/申请显隐），不出现 交易 / 隧道 / WebRTC / 域名管理 / 工作邮箱 / 访问令牌 等控制台 top-level 条目；相关页面仍可经 我的应用 卡片、登录与安全 卡片或 `/pay` 双入口路由到达
 
 ### Requirement: 用户端边界与内部术语排他
 
@@ -44,16 +59,16 @@ TBD - created by archiving change hive-console-redesign. Update Purpose after ar
 
 ### Requirement: 作用域切换器与真源唯一
 
-控制台 SHALL 提供顶栏**作用域切换器**（`我的资产` / `全站`）；`全站` MUST 仅对 internal admin 可见（仅出现在有全站视图的页面上）。每个对象概念（域名/通道/组织成员/API 令牌/审计日志/员工/客户/组织/应用/权限模板）MUST 只有一个 canonical 页面，其数据随作用域切换；MUST NOT 为同一概念维护「用户页 + 管理页」两套页面。旧「子账号」概念已删除，统一由「组织成员」承载。
+控制台（hive 管理端）SHALL 在顶栏提供**作用域切换器**（`我的资产` / `全站`）；`全站` MUST 仅对 internal admin 可见（仅出现在有全站视图的页面上）；accounts 用户端 MUST NOT 显示作用域切换器。每个对象概念（域名/通道/组织成员/API 令牌/审计日志/员工/客户/组织/应用/权限模板）MUST 只有一个 canonical 页面，其数据随作用域切换；MUST NOT 为同一概念维护「用户页 + 管理页」两套页面。旧「子账号」概念已删除，统一由「组织成员」承载。
 
 #### Scenario: 非 admin 不可见全站作用域
 
-- **WHEN** 普通账号打开控制台
-- **THEN** 作用域切换器不提供 `全站` 选项（或呈现为不可选的静态「我的资产」）
+- **WHEN** 非 admin 账号打开 hive 管理端控制台（账号页）或 accounts 用户端
+- **THEN** hive 管理端不提供 `全站` 选项（或呈现为不可选的静态「我的资产」）；accounts 顶栏完全不出现作用域切换器
 
 #### Scenario: 切换作用域不换页
 
-- **WHEN** admin 在 `/tunnels` 把作用域从「我的资产」切到「全站」
+- **WHEN** admin 在 hive 管理端 `/tunnels` 把作用域从「我的资产」切到「全站」
 - **THEN** 仍在 `/tunnels`（不跳转新路径），列表数据从本人隧道变为全库隧道
 
 #### Scenario: 组织成员取代子账号路径
@@ -295,15 +310,14 @@ MUST 覆盖加载/空/错误/权限不足/成功五态与移动端卡片化，MU
 
 ### Requirement: 云服务导航归组
 
-管理端（hive）侧栏导航 SHALL 将「短信服务」「阿里云 RAM」「域名管理」统一放在「应用」组，
-顺序为短信服务 → 阿里云 RAM → 域名管理，并保持各自能力门（`sms:read` / admin / `domains:read`）；
-用户端（accounts）扁平导航保持按 `domains:read` 显示「域名管理」。
+管理端（hive）侧栏导航 SHALL 将「短信服务」「阿里云 RAM」「域名管理」统一放在「应用」组，顺序为短信服务 → 阿里云 RAM → 域名管理，并保持各自能力门（`sms:read` / admin / `domains:read`）；其后排列隧道、WebRTC、工作邮箱等控制台条目，不得破坏三连相邻。用户端（accounts）扁平导航 MUST NOT 显示「域名管理」等控制台条目。
 
 #### Scenario: 三页同组
+
 - GIVEN admin 账号
 - WHEN 渲染管理端侧栏导航
-- THEN 「应用」组依次相邻出现短信服务、阿里云 RAM、域名管理（域名管理不再位于应用目录之后）；
-  用户端非 admin 按 `domains:read` 显隐域名管理。
+- THEN 「应用」组依次相邻出现短信服务、阿里云 RAM、域名管理（域名管理不再位于应用目录之后），其后为隧道、WebRTC、工作邮箱等条目；
+  用户端（accounts）扁平导航不出现域名管理条目。
 
 ### Requirement: 域名管理 DNS 控制台
 

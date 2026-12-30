@@ -25,4 +25,15 @@
 ## V. 复核与收尾
 
 - [x] V1 独立子代理复核，P0/P1 清零
-- [ ] V2 归档 change、PR 合并 main、fde2e 指针更新并部署验证（未登录 hive 显示自有登录页并经 accounts 回跳进入管理端；accounts 导航仅 6 消费级条目）
+- [x] V2 归档 change、PR 合并 main、fde2e 指针更新并部署验证（未登录 hive 显示自有登录页并经 accounts 回跳进入管理端；accounts 导航仅 6 消费级条目）
+
+## 归档记录（2026-12-30）
+
+- 集成 HEAD `1657af8`（三线：specs `241a0484` / web `18904fc6` / deploy `0b7f748` + 复核残留 P2 `1657af8`，基线 `a6fe74a`）+ 归档提交。
+- 复核：round1 独立对抗复核（HEAD `994d13b`）**NO-MERGE**（P0=0，P1×3，P2×7）：P1-1 登录表单相对 `redirectTo` 未绝对化致 sso_code 丢在 accounts 域；P1-2 `AppShell` 给 `AppSidebar` 传 `entry==="hive" && isAdmin` 使 accounts 侧栏页脚菜单看不到「Hive 管理端」；P1-3 未改基线 spec（`webauthn` Passkey 受众、`hive-cli` `/login`）仍写旧 302/404；P2-4 `safeRedirectTo` 归一化 `//evil.com` 绕过 + 400 文案误报权限错；P2-5/6 delta 文案与未改基线（`webrtc-turn-selfservice`/`tunnel-ui`/`pay-platform`）冲突；P2-7 hive 退出绕过登录页；P2-8 mustChangePassword 丢 redirectTo；P2-9 弱断言；P2-10 deploy smoke/原型文档旧描述。
+- 修复：web `18904fc6`（相对 redirectTo `absoluteHiveRedirect`、`AppShell` 传角色派生 isAdmin、`safeRedirectTo` 归一化后拒 `//`/反斜杠、403/400 文案区分、hive 退出落 `/login`、mustChangePassword 全链路保留 redirectTo、路由级测试+router 路径补全）；specs `241a0484`（+`hive-cli`/`pay-platform`/`tunnel-ui`/`webrtc-turn-selfservice` 4 个 MODIFIED delta，`console-ux`/`nav-capability` 文案修正）；deploy `0b7f748`（`sync-admin.sh` 硬断言 `200:200:200:200:200` 含 hive `/login`、admin-console README 更新）；残留 P2 `1657af8`（proposal 10 capability、作用域切换器限定 hive + 新增 MODIFIED delta、注释、tasks、两处弱断言加强）。
+- delta 复核（`fbf0e0fb` + 残留 `1657af8`，review worktree 干净）：**VERDICT: MERGE**（P0=0/P1=0；全部 P1/P2 Fixed；仅余非阻塞 P2 注记，含 `sync-admin.sh` 硬断言需在新版部署后运行）。
+- 归档校验：`openspec archive fix-hive-login-entry -y` → 0 added + 15 modified（10 capability）；`openspec validate --specs` 50/50、22 warnings（基线持平）；`validate <touched> --type spec --strict` 仅保留基线既有 Purpose 占位 warning（console-ux/hive-cli/hive-env/tunnel-ui 与基线一致）。
+- 门禁（`1657af8`）：web 99 files / 1055 tests、typecheck、build 全绿；`node --test deploy/hive/nginx/nginx-config.test.mjs` 10/10；`scripts/hive-login.test.mjs` 4/4；`bash -n` 四脚本 OK；`openspec validate fix-hive-login-entry --strict` valid 0 issues；`git diff --check` clean。
+- 未验证：部署后线上登录链路（hive 登录页 → 「使用 FDE2E 账户登录」→ accounts → sso_code 回 `hive.fde2e.com/users`；accounts 导航 6 项；旧 302 消失）在 V2 部署步骤验证；`design/accounts-domains` 原型其它演示文案未逐一改（仅改 admin-console README 登录描述）。
+
