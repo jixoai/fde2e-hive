@@ -6,11 +6,13 @@ import (
 	"testing"
 )
 
-// TestDomainsAPIAppStateGate covers the domains app catalog status gate on
-// /api/domains*: external accounts are denied with 403 while the seeded
-// domains app is internal_only or public_off (failed app.access.denied audit),
-// allowed when public_on with capability, and gated by the beta list in beta.
-// Internal accounts keep access regardless of app state.
+// TestDomainsAPIAppStateGate covers the domains API entry gate: domain
+// management is internal-only (Owner decision 2026-12-30). External accounts
+// are denied with 403 + failed capability.denied audit reason=realm_external
+// regardless of the domains application state (internal_only, public_off,
+// public_on, beta), even when holding domains:read. Internal accounts keep
+// access in every app state. The realm check runs before the capability check,
+// so external accounts are refused regardless of grants.
 func TestDomainsAPIAppStateGate(t *testing.T) {
 	pool := requireDatabase(t)
 	domainsEnv(t, pool)
@@ -26,14 +28,14 @@ func TestDomainsAPIAppStateGate(t *testing.T) {
 	t.Cleanup(resetDomainsAppState)
 
 	const domainsAppKey = "domains"
-	deniedAudit := func(accountID, reason string) int {
+	realmExternalAudit := func(accountID string) int {
 		return countRows(t, pool, `
 SELECT count(*) FROM audit_events
-WHERE account_id = $1::uuid AND event_type = 'app.access.denied' AND result = 'failed'
-  AND meta->>'appKey' = 'domains' AND meta->>'reason' = $2`, accountID, reason)
+WHERE account_id = $1::uuid AND event_type = 'capability.denied' AND result = 'failed'
+  AND meta->>'reason' = 'realm_external' AND meta->>'capability' = 'domains:read'`, accountID)
 	}
 
-	// Internal account with domains:read (no admin): internal_only still works.
+	// Internal account with domains:read (no admin): works in every app state.
 	intName := "dmint" + suffix
 	intPass := "domain internal password 123"
 	intID := seedAccount(t, pool, accountSeed{Username: intName, Password: intPass, Realm: "internal"})
@@ -44,7 +46,11 @@ WHERE account_id = $1::uuid AND event_type = 'app.access.denied' AND result = 'f
 		t.Errorf("internal domains:read under internal_only status = %d, want 200 (body %s)", res.status, res.body)
 	}
 
-	// External accounts: one with domains:read, one without any capability.
+	// External account with domains:read. The grant is inserted via SQL
+	// (grantCapability bypasses the admin API) to simulate a legacy row written
+	// before 0049 backfilled domains:* to realm_scope='internal'; the API itself
+	// now rejects granting domains:* to external accounts (see
+	// TestAdminGrantDomainCapabilityToExternalRejected).
 	extName := "dmext" + suffix
 	extPass := "domain external password 123"
 	extID := seedAccount(t, pool, accountSeed{Username: extName, Password: extPass, Realm: "external"})
@@ -52,63 +58,95 @@ WHERE account_id = $1::uuid AND event_type = 'app.access.denied' AND result = 'f
 	extEnv := newTestEnv(t, pool, nil)
 	loginOK(t, extEnv, extName, extPass)
 
+	// External account without any capability.
 	noCapName := "dmnocap" + suffix
 	noCapPass := "domain nocap password 123"
 	noCapID := seedAccount(t, pool, accountSeed{Username: noCapName, Password: noCapPass, Realm: "external"})
 	noCapEnv := newTestEnv(t, pool, nil)
 	loginOK(t, noCapEnv, noCapName, noCapPass)
 
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `
-DELETE FROM app_state_subjects
-WHERE subject_type = 'account'
-  AND app_id = (SELECT id FROM applications WHERE key = 'domains')
-  AND subject_id = ANY($1::uuid[])`, []string{extID, noCapID})
-	})
+	for _, state := range []string{"internal_only", "public_off", "public_on", "beta"} {
+		assertStatus(t, adminEnv.do(t, http.MethodPatch, "/api/admin/apps/"+domainsAppKey,
+			mustJSON(t, map[string]any{"state": state}), nil), http.StatusOK)
 
-	// a. internal_only: external with domains:read is denied 403 and audited.
-	if res := extEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil); res.status != http.StatusForbidden {
-		t.Errorf("external internal_only status = %d, want 403 (body %s)", res.status, res.body)
+		before := realmExternalAudit(extID)
+		res := extEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil)
+		if res.status != http.StatusForbidden {
+			t.Errorf("external domains:read under %s status = %d, want 403 (body %s)", state, res.status, res.body)
+		}
+		if got := realmExternalAudit(extID); got != before+1 {
+			t.Errorf("external domains:read under %s realm_external audit = %d, want %d", state, got, before+1)
+		}
+		if res := extEnv.do(t, http.MethodGet, "/api/domains", "", nil); res.status != http.StatusForbidden {
+			t.Errorf("external domains list under %s status = %d, want 403 (body %s)", state, res.status, res.body)
+		}
+		// Realm is checked before capability, so even an external account with
+		// no domains grant is denied with reason=realm_external (not
+		// missing_capability) on every state.
+		noCapBefore := realmExternalAudit(noCapID)
+		if res := noCapEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil); res.status != http.StatusForbidden {
+			t.Errorf("external without capability under %s status = %d, want 403 (body %s)", state, res.status, res.body)
+		}
+		if got := realmExternalAudit(noCapID); got != noCapBefore+1 {
+			t.Errorf("external without capability under %s realm_external audit = %d, want %d", state, got, noCapBefore+1)
+		}
+		// Internal account keeps access in every state.
+		if res := intEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil); res.status != http.StatusOK {
+			t.Errorf("internal domains:read under %s status = %d, want 200 (body %s)", state, res.status, res.body)
+		}
 	}
-	if n := deniedAudit(extID, "app_status_internal_only"); n != 1 {
-		t.Errorf("internal_only app.access.denied audit = %d, want 1", n)
+}
+
+// TestAdminGrantDomainCapabilityToExternalRejected pins that domains:* is
+// internal-only (realm_scope backfilled by 0049): granting it to an external
+// account via the admin capability API returns 400 E_VALIDATION (both single
+// grant and whole-set replace), and an external account with a stale
+// SQL-inserted grant still gets 403 realm_external from the domain API.
+func TestAdminGrantDomainCapabilityToExternalRejected(t *testing.T) {
+	pool := requireDatabase(t)
+	domainsEnv(t, pool)
+	suffix := randomSuffix(t)
+
+	adminEnv, adminID := adminLoginEnv(t, pool, suffix)
+
+	extName := "dmgrant" + suffix
+	extPass := "domain grant external pass 123"
+	extID := seedAccount(t, pool, accountSeed{Username: extName, Password: extPass, Realm: "external"})
+	base := "/api/admin/accounts/" + extID + "/capabilities"
+
+	// Single grant rejected with failed audit.
+	postRes := adminEnv.do(t, http.MethodPost, base, mustJSON(t, map[string]any{"capability": "domains:read"}), nil)
+	assertErrorCode(t, assertStatus(t, postRes, http.StatusBadRequest), "E_VALIDATION")
+	if n := countRows(t, pool, `SELECT count(*) FROM capability_grants WHERE account_id = $1::uuid AND capability_slug LIKE 'domains:%'`, extID); n != 0 {
+		t.Errorf("rejected grant wrote %d domains grant rows", n)
+	}
+	if n := countRows(t, pool, `
+SELECT count(*) FROM audit_events
+WHERE account_id = $1::uuid AND event_type = 'capability.grant.failed' AND result = 'failed'
+  AND meta->>'reason' = 'internal_only_capability' AND meta->>'capability' = 'domains:read'`, adminID); n == 0 {
+		t.Errorf("rejected grant did not write internal_only_capability failed audit")
 	}
 
-	// b. public_off: same 403 with reason app_status_public_off.
-	assertStatus(t, adminEnv.do(t, http.MethodPatch, "/api/admin/apps/"+domainsAppKey,
-		mustJSON(t, map[string]any{"state": "public_off"}), nil), http.StatusOK)
-	if res := extEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil); res.status != http.StatusForbidden {
-		t.Errorf("external public_off status = %d, want 403 (body %s)", res.status, res.body)
-	}
-	if n := deniedAudit(extID, "app_status_public_off"); n != 1 {
-		t.Errorf("public_off app.access.denied audit = %d, want 1", n)
-	}
-
-	// c. public_on: external with capability 200; external without capability 403.
-	assertStatus(t, adminEnv.do(t, http.MethodPatch, "/api/admin/apps/"+domainsAppKey,
-		mustJSON(t, map[string]any{"state": "public_on"}), nil), http.StatusOK)
-	if res := extEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil); res.status != http.StatusOK {
-		t.Errorf("external domains:read under public_on status = %d, want 200 (body %s)", res.status, res.body)
-	}
-	if res := noCapEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil); res.status != http.StatusForbidden {
-		t.Errorf("external without capability under public_on status = %d, want 403 (body %s)", res.status, res.body)
+	// Whole-set replace rejected too.
+	putRes := adminEnv.do(t, http.MethodPut, base, mustJSON(t, map[string]any{
+		"grants": []map[string]any{{"capability": "domains:write"}},
+	}), nil)
+	assertErrorCode(t, assertStatus(t, putRes, http.StatusBadRequest), "E_VALIDATION")
+	if n := countRows(t, pool, `SELECT count(*) FROM capability_grants WHERE account_id = $1::uuid`, extID); n != 0 {
+		t.Errorf("rejected PUT wrote %d grant rows", n)
 	}
 
-	// d. beta: outside the list 403, added to the list 200.
-	assertStatus(t, adminEnv.do(t, http.MethodPatch, "/api/admin/apps/"+domainsAppKey,
-		mustJSON(t, map[string]any{"state": "beta"}), nil), http.StatusOK)
-	if res := extEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil); res.status != http.StatusForbidden {
-		t.Errorf("beta-not-listed external status = %d, want 403 (body %s)", res.status, res.body)
-	}
-	if n := deniedAudit(extID, "not_in_beta_list"); n != 1 {
-		t.Errorf("beta not-listed app.access.denied audit = %d, want 1", n)
-	}
-	assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/admin/apps/"+domainsAppKey+"/beta-subjects",
-		mustJSON(t, map[string]any{"subjectType": "account", "subjectId": extID}), nil), http.StatusOK)
-	if res := extEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil); res.status != http.StatusOK {
-		t.Errorf("beta-listed external status = %d, want 200 (body %s)", res.status, res.body)
-	}
-	if res := noCapEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil); res.status != http.StatusForbidden {
-		t.Errorf("beta-listed external without capability status = %d, want 403 (body %s)", res.status, res.body)
+	// Legacy stale row simulated via SQL: domain API still refuses with
+	// realm_external (checked before capability).
+	grantCapability(t, pool, extID, "domains:read", nil)
+	extEnv := newTestEnv(t, pool, nil)
+	loginOK(t, extEnv, extName, extPass)
+	res := extEnv.do(t, http.MethodGet, "/api/domains", "", nil)
+	assertErrorCode(t, assertStatus(t, res, http.StatusForbidden), "E_FORBIDDEN")
+	if n := countRows(t, pool, `
+SELECT count(*) FROM audit_events
+WHERE account_id = $1::uuid AND event_type = 'capability.denied' AND result = 'failed'
+  AND meta->>'reason' = 'realm_external' AND meta->>'capability' = 'domains:read'`, extID); n != 1 {
+		t.Errorf("stale external grant realm_external audit = %d, want 1", n)
 	}
 }

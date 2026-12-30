@@ -221,8 +221,16 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   非 JSON/302 不跟随。
 - 权限：能力 `domains:read`/`domains:write`（write 蕴含 read，`domains:release` 蕴含两者；admin 直通）
   与令牌 scope `domains:read|domains:write`（白名单 21→23）；全部 `/api/domains*` 操作 `Cache-Control:
-  no-store` 并校验会话 + scope + 模块能力。审计记 `domain.channel.create|update|delete|test` 与
-  `domain.record.create|update|delete`（meta 不含密钥/上游原文）。
+  no-store` 并校验会话 + scope + realm + 模块能力。**域名管理 internal-only**：迁移 0049 把 `domains:*`
+  的 `realm_scope` 回填为 `internal` 并清理 external 存量授权；外部账号在能力校验前即 403 + failed 审计
+  （`reason=realm_external`，即使持有能力或应用状态为 `public_on/beta` 也不放行）。域名范围授权（`**.`
+  子树，`server/internal/domainscope` + 迁移 `0049_domain_scope_grants.sql` 的
+  `capability_grant_domain_scopes` 关联表，仅直接授权、无组织继承）数据模型与入口强制已支持（无范围行
+  的授权＝全量；有范围行则列表按范围过滤并受单通道 1000 域名扫描上限约束，范围外记录读写 403 +
+  `reason=domain_scope_denied`，审计带 `domainScopes`/`domainScopeCount` 范围摘要；通道/RAM 端点要求
+  无范围限制，`reason=domain_scope_channel_denied`）；`/api/auth/me` 与 admin 能力载荷带只读
+  `domainScopes`，分配 API/UI 暂未开放。审计记
+  `domain.channel.create|update|delete|test` 与 `domain.record.create|update|delete`（meta 不含密钥/上游原文）。
 - API：`/api/domains/ram-accounts`、`/api/domains/channels`（list/get/create/update/delete/test，test
   用 DescribeDomains 探针返回 `provider:"aliyun-dns"`，失败 502 `E_ALIYUN_PROVIDER`）、`/api/domains`
   （域名列表，`channelId` 缺省取最高优先级 active 通道）、`/api/domains/{domainName}/records`、

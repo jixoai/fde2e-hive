@@ -96,24 +96,28 @@ func registerAccountCapabilities(humaAPI huma.API, a *api) {
 // apps/web/src/lib/api.ts `Capability`) and adds the human/technical fields the
 // console renders next to them.
 type AdminCapabilityDTO struct {
-	Capability       string                   `json:"capability" doc:"能力标识（can(x) 使用）"`
-	Name             string                   `json:"name" doc:"能力中文名"`
-	Description      string                   `json:"description" doc:"能力说明"`
-	Group            string                   `json:"group" doc:"能力分组"`
-	Source           string                   `json:"source" enum:"manual,invite,plan,template,app" doc:"授予来源原始值"`
-	SourceLabel      string                   `json:"sourceLabel" doc:"授予来源人话"`
-	GrantedAt        *time.Time               `json:"grantedAt,omitempty" doc:"授予时间（有效集可能没有该字段）"`
-	ExpiresAt        *time.Time               `json:"expiresAt" doc:"授权到期时间（null 表示永久）"`
-	InheritedFromOrg bool                     `json:"inheritedFromOrg" doc:"true＝继承自所属组织"`
-	Technical        AdminCapabilityTechnical `json:"technical" doc:"原始值（技术详情）"`
+	Capability       string     `json:"capability" doc:"能力标识（can(x) 使用）"`
+	Name             string     `json:"name" doc:"能力中文名"`
+	Description      string     `json:"description" doc:"能力说明"`
+	Group            string     `json:"group" doc:"能力分组"`
+	Source           string     `json:"source" enum:"manual,invite,plan,template,app" doc:"授予来源原始值"`
+	SourceLabel      string     `json:"sourceLabel" doc:"授予来源人话"`
+	GrantedAt        *time.Time `json:"grantedAt,omitempty" doc:"授予时间（有效集可能没有该字段）"`
+	ExpiresAt        *time.Time `json:"expiresAt" doc:"授权到期时间（null 表示永久）"`
+	InheritedFromOrg bool       `json:"inheritedFromOrg" doc:"true＝继承自所属组织"`
+	// DomainScopes publishes stored DNS subtree scopes (read-only; no write API
+	// in this change). Omitted when the grant is unrestricted/legacy.
+	DomainScopes []string                 `json:"domainScopes,omitempty" doc:"域名范围授权（仅受限 domains:* 能力出现）"`
+	Technical    AdminCapabilityTechnical `json:"technical" doc:"原始值（技术详情）"`
 }
 
 // AdminCapabilityTechnical repeats the raw capability fields.
 type AdminCapabilityTechnical struct {
-	Slug             string `json:"slug"`
-	Group            string `json:"group"`
-	Source           string `json:"source" enum:"manual,invite,plan,template,app"`
-	InheritedFromOrg bool   `json:"inheritedFromOrg"`
+	Slug             string   `json:"slug"`
+	Group            string   `json:"group"`
+	Source           string   `json:"source" enum:"manual,invite,plan,template,app"`
+	InheritedFromOrg bool     `json:"inheritedFromOrg"`
+	DomainScopes     []string `json:"domainScopes,omitempty"`
 }
 
 // CapabilityAdminResponse is the admin capability editor payload.
@@ -488,6 +492,39 @@ func (a *api) capabilityAdminPayload(ctx context.Context, q *sqlcgen.Queries, ac
 	if err != nil {
 		return nil, internalError(a.logger, "list effective capabilities", err)
 	}
+	directScopes, err := q.ListDirectDomainScopeRows(ctx, account.ID)
+	if err != nil {
+		return nil, internalError(a.logger, "list direct domain scopes", err)
+	}
+	effectiveScopes, err := q.ListEffectiveDomainScopeRows(ctx, account.ID)
+	if err != nil {
+		return nil, internalError(a.logger, "list effective domain scopes", err)
+	}
+	directScopeBySlug := map[string][]string{}
+	for _, row := range directScopes {
+		directScopeBySlug[row.Slug] = append(directScopeBySlug[row.Slug], row.DomainScope)
+	}
+	effectiveMerged := mergeDomainScopeRows(effectiveScopes)
+	directDTOs := directCapabilityDTOs(items)
+	for i := range directDTOs {
+		if scopes := uniqueSortedStrings(directScopeBySlug[directDTOs[i].Capability]); len(scopes) > 0 {
+			directDTOs[i].DomainScopes = scopes
+			directDTOs[i].Technical.DomainScopes = scopes
+		}
+	}
+	effectiveDTOs := effectiveCapabilityDTOs(effective)
+	for i := range effectiveDTOs {
+		slug := effectiveDTOs[i].Capability
+		if !strings.HasPrefix(slug, "domains:") {
+			continue
+		}
+		scopes, unrestricted, present := scopesForCapability(effectiveMerged, slug)
+		if !present || unrestricted || len(scopes) == 0 {
+			continue
+		}
+		effectiveDTOs[i].DomainScopes = scopes
+		effectiveDTOs[i].Technical.DomainScopes = scopes
+	}
 	inherited := false
 	for _, row := range effective {
 		if row.Inherited {
@@ -496,8 +533,8 @@ func (a *api) capabilityAdminPayload(ctx context.Context, q *sqlcgen.Queries, ac
 		}
 	}
 	return &CapabilityAdminResponse{
-		Items:            directCapabilityDTOs(items),
-		Effective:        effectiveCapabilityDTOs(effective),
+		Items:            directDTOs,
+		Effective:        effectiveDTOs,
 		InheritedFromOrg: inherited,
 	}, nil
 }

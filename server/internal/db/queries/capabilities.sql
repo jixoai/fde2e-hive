@@ -47,3 +47,35 @@ SELECT DISTINCT ON (m.capability_slug)
 FROM merged m
 JOIN capability_definitions d ON d.slug = m.capability_slug
 ORDER BY m.capability_slug, m.inherited ASC, d.group_key;
+
+-- name: ListEffectiveDomainScopeRows :many
+-- Direct (account) unexpired domains:* grants with their stored domain scopes.
+-- Domain management is internal-only and org_capability_grants rejects
+-- internal-only capabilities (0041 trigger), so there is no org-inherited scope
+-- resolution: scopes only ever live on direct grants. One row per (grant,
+-- scope); a grant with no scope rows yields domain_scope NULL (legacy
+-- unrestricted grant). inherited stays a constant false column for shape
+-- compatibility. Go callers merge per capability: any NULL row for a slug ->
+-- unrestricted; otherwise union the non-null scopes.
+SELECT
+  g.capability_slug AS slug,
+  false AS inherited,
+  s.domain_scope
+FROM capability_grants g
+LEFT JOIN capability_grant_domain_scopes s ON s.grant_id = g.id
+WHERE g.account_id = sqlc.arg('account_id')::text::uuid
+  AND (g.expires_at IS NULL OR g.expires_at > now())
+  AND g.capability_slug LIKE 'domains:%'
+ORDER BY 1, 2, 3;
+
+-- name: ListDirectDomainScopeRows :many
+-- Direct (account) grant scope rows for the admin capability editor: only
+-- grants that actually carry scope rows appear here; an absent slug means the
+-- direct grant is unrestricted (legacy).
+SELECT
+  g.capability_slug AS slug,
+  s.domain_scope
+FROM capability_grants g
+JOIN capability_grant_domain_scopes s ON s.grant_id = g.id
+WHERE g.account_id = sqlc.arg('account_id')::text::uuid
+ORDER BY g.capability_slug, s.domain_scope;

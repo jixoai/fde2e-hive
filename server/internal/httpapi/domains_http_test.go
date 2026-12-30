@@ -74,8 +74,24 @@ func newFakeAliyunDNS(t *testing.T) *fakeAliyunDNS {
 				}
 				list = append(list, d)
 			}
+			pageNum, _ := strconv.Atoi(q.Get("PageNumber"))
+			if pageNum < 1 {
+				pageNum = 1
+			}
+			pageSize, _ := strconv.Atoi(q.Get("PageSize"))
+			if pageSize < 1 {
+				pageSize = 20
+			}
+			start := (pageNum - 1) * pageSize
+			if start > len(list) {
+				start = len(list)
+			}
+			end := start + pageSize
+			if end > len(list) {
+				end = len(list)
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"TotalCount": len(list), "Domains": map[string]any{"Domain": list},
+				"TotalCount": len(list), "Domains": map[string]any{"Domain": list[start:end]},
 			})
 		case "DescribeDomainRecords":
 			_ = json.NewEncoder(w).Encode(map[string]any{

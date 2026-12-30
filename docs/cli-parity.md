@@ -136,7 +136,14 @@ RAM 账户名/状态/掩码。审计记 `aliyun.ram.account.create|update|delete
 
 域名服务建立自己的 `domain_channels`（绑定通用 RAM 账户），域名与解析记录实时经 AliDNS 读写
 （不落 Hive 数据库）。权限＝能力 `domains:read|domains:write`（write 蕴含 read，`domains:release`
-蕴含两者；admin 直通）+ 令牌 scope `domains:read|domains:write`。
+蕴含两者；admin 直通）+ 令牌 scope `domains:read|domains:write`。域名管理 internal-only：迁移 0049
+把 `domains:*` 的 `realm_scope` 回填为 `internal` 并清理 external 存量授权；外部账号在能力校验前即
+403 + failed 审计 `reason=realm_external`，不受是否持有能力或应用状态影响。域名范围授权（`**.` 子树）
+数据模型（迁移 0049 的 `capability_grant_domain_scopes` 关联表，仅直接授权、无组织继承）与入口强制
+已支持：有范围行的授权仅能读/写授权子树内的域名（列表按范围过滤，单通道扫描上限 1000 域名，范围外
+记录读写 403 + `reason=domain_scope_denied`，审计 meta 含 `domainScopes`/`domainScopeCount`），通道/RAM
+管理端点要求无范围限制的授权（否则 403 + `reason=domain_scope_channel_denied`）；无范围行的授权保持
+全量行为；分配 API/UI 暂未开放。
 
 | 操作 | HTTP | token scope | 说明 |
 |---|---|---|---|
