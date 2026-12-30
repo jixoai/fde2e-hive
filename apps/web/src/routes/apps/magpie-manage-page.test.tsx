@@ -1,4 +1,4 @@
-// FDE2E Hive web —— Hive Magpie 管理页单测（五态 / Web Key 掩码 / 分组并发 / 积分分发）
+// FDE2E Hive web —— Hive Magpie 管理页单测（五态 / Web Key 掩码 / 分组并发 / 余额分发 / 用量缓存）
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -78,7 +78,11 @@ const BINDINGS: MagpieBinding[] = [
     groupKey: "normal",
     groupName: "普通组",
     concurrency: 4,
-    balanceCents: 0,
+    balanceCents: 1000,
+    quotasEnabled: true,
+    usedCents: 123,
+    remainingCents: 877,
+    usageSyncedAt: "2026-12-30T08:15:00.000Z",
     createdAt: "2026-12-28T00:00:00.000Z",
     updatedAt: "2026-12-28T00:00:00.000Z",
   },
@@ -93,7 +97,11 @@ const ACCOUNTS: MagpieAccountOption[] = [
     status: "active",
     bound: true,
     groupKey: "normal",
-    balanceCents: 0,
+    balanceCents: 1000,
+    quotasEnabled: true,
+    usedCents: 123,
+    remainingCents: 877,
+    usageSyncedAt: "2026-12-30T08:15:00.000Z",
   },
   {
     id: "acct-2",
@@ -287,7 +295,7 @@ describe("MagpieManagePage", () => {
     expect(await screen.findByText(/并发批量下发（normal）：成功 2\/2/)).toBeInTheDocument();
   });
 
-  it("用户 Key 页展示掩码与调整积分", async () => {
+  it("用户 Key 页展示掩码与调整余额", async () => {
     mountApi();
     renderPage();
 
@@ -299,7 +307,7 @@ describe("MagpieManagePage", () => {
     expect(screen.queryByText(/sk-magpie-key-0123/)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "调整" }));
-    const balanceInput = screen.getByLabelText("积分上限（USD）") as HTMLInputElement;
+    const balanceInput = screen.getByLabelText("余额上限（USD）") as HTMLInputElement;
     fireEvent.change(balanceInput, { target: { value: "10.00" } });
     fireEvent.click(screen.getByRole("button", { name: "保存并下发" }));
 
@@ -311,15 +319,78 @@ describe("MagpieManagePage", () => {
     });
   });
 
-  it("分发积分页部分失败时逐条展示失败原因", async () => {
+  it("绑定表展示余额上限、已用、余额、配额可见与同步时间；未同步显示 —", async () => {
+    const synced: MagpieBinding = {
+      ...BINDINGS[0],
+      accountId: "acct-1",
+      username: "alice",
+      balanceCents: 1000,
+      usedCents: 123,
+      remainingCents: 377,
+      quotasEnabled: true,
+      usageSyncedAt: "2026-12-30T08:15:00.000Z",
+    };
+    const unsynced: MagpieBinding = {
+      ...BINDINGS[0],
+      accountId: "acct-2",
+      username: "bob",
+      magpieKeyId: "mk-2",
+      magpieKeyName: "hive-bob",
+      balanceCents: 200,
+      quotasEnabled: false,
+      usedCents: undefined,
+      remainingCents: null,
+      usageSyncedAt: null,
+    };
+    mountApi({ bindings: [synced, unsynced] });
+    renderPage();
+
+    await screen.findByText("FDE2E 默认");
+    fireEvent.click(screen.getByRole("tab", { name: "用户 Key" }));
+
+    await screen.findByText("alice");
+    const tables = screen.getAllByRole("table");
+    const table = tables.find((candidate) =>
+      Array.from(candidate.querySelectorAll("thead th")).some((th) => th.textContent === "余额上限"),
+    );
+    expect(table).toBeDefined();
+    if (!table) return;
+    const headers = Array.from(table.querySelectorAll("thead th")).map((th) => th.textContent);
+    expect(headers).toContain("余额上限");
+    expect(headers).toContain("已用");
+    expect(headers).toContain("余额");
+    expect(headers).toContain("配额可见");
+
+    const rowText = Array.from(table.querySelectorAll("tbody tr")).map((tr) => tr.textContent);
+    expect(rowText).toHaveLength(2);
+    const aliceCells = Array.from(table.querySelectorAll("tbody tr")[0].querySelectorAll("td")).map(
+      (td) => td.textContent,
+    );
+    expect(aliceCells[3]).toBe("$10.00");
+    expect(aliceCells[4]).toBe("$1.23");
+    expect(aliceCells[5]).toBe("$3.77");
+    expect(aliceCells[7]).toBe("可看额度");
+    expect(aliceCells[8]).toContain("同步于 2026-12-30");
+
+    const bobCells = Array.from(table.querySelectorAll("tbody tr")[1].querySelectorAll("td")).map(
+      (td) => td.textContent,
+    );
+    expect(bobCells[3]).toBe("$2.00");
+    expect(bobCells[4]).toBe("—"); // 已用（未同步）
+    expect(bobCells[5]).toBe("—"); // 余额（remainingCents=null）
+    expect(bobCells[7]).toBe("不可看额度");
+    expect(bobCells[8]).not.toContain("同步于");
+  });
+
+  it("分发余额页部分失败时逐条展示失败原因", async () => {
     mountApi();
     renderPage();
 
     await screen.findByText("FDE2E 默认");
-    fireEvent.click(screen.getByRole("tab", { name: "分发积分" }));
-    const amountInput = await screen.findByLabelText("累加积分（USD）");
+    fireEvent.click(screen.getByRole("tab", { name: "分发余额" }));
+    const amountInput = await screen.findByLabelText("累加余额（USD）");
     fireEvent.change(amountInput, { target: { value: "5.00" } });
-    fireEvent.click(screen.getByRole("button", { name: /分发积分到分组 普通组/ }));
+    fireEvent.click(screen.getByRole("button", { name: /分发余额到分组 普通组/ }));
     fireEvent.click(screen.getByRole("button", { name: "确认分发" }));
 
     await waitFor(() => {

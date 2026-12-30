@@ -24,9 +24,9 @@
 
 ## W. 前端文案与余额展示
 
-- [ ] W1 `/apps/magpie` 管理页可见「积分」文案全部改回「余额/额度」（默认余额额度、余额上限、批量分发余额、分发余额、累加余额上限、当前余额上限等），导航关键词与 `chat-app` 提示「积分管理」→「余额管理」；`/apps/points` 及 trade 积分文案不动
-- [ ] W2 绑定表新增「已用」「余额」（来自 `usedCents`/`remainingCents`，未同步显示 `—`）并保留「余额上限」（`balanceCents`）；`apps/web/src/lib/api.ts` 类型补可选缓存字段
-- [ ] W3 测试更新：`magpie-manage-page.test.tsx`、`nav-items.test.ts`（及其他引用处），`pnpm --filter @fde2e-hive/web test`、typecheck、build 通过
+- [x] W1 `/apps/magpie` 管理页可见「积分」文案全部改回「余额/额度」（默认余额额度、余额上限、批量分发余额、分发余额、累加余额上限、当前余额上限等），导航关键词与 `chat-app` 提示「积分管理」→「余额管理」；`/apps/points` 及 trade 积分文案不动
+- [x] W2 绑定表新增「已用」「余额」（来自 `usedCents`/`remainingCents`，未同步显示 `—`）并保留「余额上限」（`balanceCents`）；`apps/web/src/lib/api.ts` 类型补可选缓存字段
+- [x] W3 测试更新：`magpie-manage-page.test.tsx`、`nav-items.test.ts`（及其他引用处），`pnpm --filter @fde2e-hive/web test`、typecheck、build 通过
 
 ## V. 复核与收尾
 
