@@ -232,15 +232,13 @@ func TestAliyunRAMAccountsAndChannelBinding(t *testing.T) {
 	if res := memberEnv.do(t, http.MethodGet, "/api/sms/ram-accounts", "", nil); res.status != http.StatusForbidden {
 		t.Errorf("no-access ram-accounts list status = %d, want 403 (body %s)", res.status, res.body)
 	}
-	// Viewer is not a manager → 403.
-	assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/sms/groups/"+groupID+"/members/"+memberID,
-		mustJSON(t, map[string]any{"role": "viewer"}), nil), http.StatusOK)
+	// sms:read / sms:write are not managers → 403; sms:admin is required.
+	grantCapability(t, pool, memberID, "sms:read", nil)
 	if res := memberEnv.do(t, http.MethodGet, "/api/sms/ram-accounts", "", nil); res.status != http.StatusForbidden {
-		t.Errorf("viewer ram-accounts list status = %d, want 403 (body %s)", res.status, res.body)
+		t.Errorf("sms:read ram-accounts list status = %d, want 403 (body %s)", res.status, res.body)
 	}
-	// Manager can list options; payload excludes endpoint and secrets.
-	assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/sms/groups/"+groupID+"/members/"+memberID,
-		mustJSON(t, map[string]any{"role": "manager"}), nil), http.StatusOK)
+	grantCapability(t, pool, memberID, "sms:admin", nil)
+	// sms:admin can list options; payload excludes endpoint and secrets.
 	optRes := memberEnv.do(t, http.MethodGet, "/api/sms/ram-accounts", "", nil)
 	if optRes.header.Get("Cache-Control") != "no-store" {
 		t.Errorf("ram-accounts list Cache-Control = %q, want no-store", optRes.header.Get("Cache-Control"))
@@ -342,17 +340,13 @@ func TestAliyunRAMAccountsAndChannelBinding(t *testing.T) {
 	// the bound account, then disable the account.
 	sig := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/signatures",
 		mustJSON(t, map[string]any{"name": "Hive"}), nil), http.StatusCreated), "signature")
-	assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/sms/signatures/"+stringField(t, sig, "id"),
-		mustJSON(t, map[string]any{"status": "approved"}), nil), http.StatusOK)
+	smsApproveSignatureRow(t, pool, stringField(t, sig, "id"))
 	tpl := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/templates",
 		mustJSON(t, map[string]any{
 			"name": "验证码", "category": "otp", "content": "【Hive】您的验证码是{{code}}，5分钟内有效。",
 		}), nil), http.StatusCreated), "template")
 	tplID := stringField(t, tpl, "id")
-	assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+tplID+"/approve",
-		mustJSON(t, map[string]any{"providerRefs": map[string]any{
-			"aliyun": map[string]any{"templateCode": "SMS_RAM", "signName": "Hive"},
-		}}), nil), http.StatusOK)
+	smsApproveTemplateRow(t, pool, tplID, "SMS_RAM", "Hive")
 	sent := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/send", mustJSON(t, map[string]any{
 		"groupId": groupID, "templateId": tplID, "to": "13800138000", "params": map[string]string{"code": "123456"},
 	}), nil), http.StatusOK), "message")

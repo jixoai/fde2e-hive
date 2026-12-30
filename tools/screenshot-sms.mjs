@@ -3,7 +3,7 @@
  *
  * 四档视口（375×667 / 390×844 / 768×1024 / 1440×900）× 五态
  * （加载 loading / 空 empty / 错误 error / 权限不足 forbidden / 成功 success）。
- * 另加：频道/签名/成员/记录/用量 五个 tab 与发送对话框（1440）。
+ * 另加：通道/模板/签名/记录/用量 五个 tab 与发送对话框（1440）。
  * 所有 API 走 mock（确定性数据，不触真实后端/生产）。
  *
  * 用法：
@@ -66,10 +66,10 @@ const meAccount = {
   createdAt: "2026-10-01T02:00:00.000Z",
 };
 const smsCaps = [
-  { capability: "sms:read", source: "group", expiresAt: null },
-  { capability: "sms:send", source: "group", expiresAt: null },
-  { capability: "sms:write", source: "group", expiresAt: null },
-  { capability: "sms:admin", source: "admin", expiresAt: null },
+  { capability: "sms:read", source: "grant", expiresAt: null },
+  { capability: "sms:send", source: "grant", expiresAt: null },
+  { capability: "sms:write", source: "grant", expiresAt: null },
+  { capability: "sms:admin", source: "grant", expiresAt: null },
 ];
 const ME_WITH_SMS = {
   account: { ...meAccount },
@@ -93,15 +93,9 @@ const GROUPS = [
     name: "运营短信",
     description: "登录验证码与业务通知",
     status: "active",
-    memberCount: 2,
     channelCount: 1,
     signatureCount: 1,
-    templateCount: 2,
-    // admin 的 myRole 恒为空串（服务端只对非 admin 加载分组成员角色）。
-    myRole: "",
-    canSend: true,
-    canWrite: true,
-    canManage: true,
+    templateCount: 3,
     createdAt: "2026-12-20T08:00:00.000Z",
     updatedAt: "2026-12-28T08:00:00.000Z",
   },
@@ -109,16 +103,11 @@ const GROUPS = [
     id: "g-mkt",
     slug: "marketing",
     name: "营销短信",
-    description: "活动触达频道（只读）",
+    description: "活动触达频道",
     status: "active",
-    memberCount: 1,
     channelCount: 1,
     signatureCount: 1,
     templateCount: 1,
-    myRole: "",
-    canSend: true,
-    canWrite: true,
-    canManage: true,
     createdAt: "2026-12-21T08:00:00.000Z",
     updatedAt: "2026-12-28T08:00:00.000Z",
   },
@@ -154,6 +143,20 @@ const TEMPLATES = [
     version: 1,
     createdAt: "2026-12-21T08:00:00.000Z",
     updatedAt: "2026-12-21T08:00:00.000Z",
+  },
+  {
+    id: "t-3",
+    groupId: "g-ops",
+    name: "活动促销通知",
+    description: "",
+    category: "marketing",
+    content: "【Hive】限时优惠{{offer}}，拒收请回复R",
+    variables: [{ key: "offer", required: true, maxLength: 20 }],
+    status: "submitted",
+    providerRefs: { aliyun: { templateCode: "SMS_100003", signName: "Hive" } },
+    version: 1,
+    createdAt: "2026-12-22T08:00:00.000Z",
+    updatedAt: "2026-12-22T08:00:00.000Z",
   },
 ];
 const RAM_ACCOUNTS = [
@@ -210,24 +213,6 @@ const SIGNATURES = [
     provider: "aliyun",
     status: "submitted",
     notes: "审核中",
-    createdAt: "2026-12-21T08:00:00.000Z",
-    updatedAt: "2026-12-21T08:00:00.000Z",
-  },
-];
-const MEMBERS = [
-  {
-    accountId: "u-self",
-    username: "hiveowner",
-    displayName: "Hive Owner",
-    role: "manager",
-    createdAt: "2026-12-20T08:00:00.000Z",
-    updatedAt: "2026-12-20T08:00:00.000Z",
-  },
-  {
-    accountId: "acc-2",
-    username: "zhangsan",
-    displayName: "张三",
-    role: "operator",
     createdAt: "2026-12-21T08:00:00.000Z",
     updatedAt: "2026-12-21T08:00:00.000Z",
   },
@@ -327,8 +312,37 @@ function createMockHandler(state) {
     if (pathname === "/api/sms/groups/g-ops/signatures" && method === "GET") {
       return json(route, { items: SIGNATURES });
     }
-    if (pathname === "/api/sms/groups/g-ops/members" && method === "GET") {
-      return json(route, { items: MEMBERS });
+    if (pathname === "/api/sms/groups/g-ops/templates/sync-remote" && method === "POST") {
+      return json(route, {
+        imported: 1,
+        updated: 1,
+        unchanged: 2,
+        skipped: 0,
+        items: [
+          { key: "SMS_100009", name: "阿里云导入模板", status: "approved", action: "imported" },
+        ],
+      });
+    }
+    if (pathname === "/api/sms/groups/g-ops/signatures/sync-remote" && method === "POST") {
+      return json(route, {
+        imported: 0,
+        updated: 1,
+        unchanged: 1,
+        skipped: 0,
+        items: [{ key: "FDE2E", name: "FDE2E", status: "approved", action: "updated" }],
+      });
+    }
+    if (/^\/api\/sms\/templates\/[^/]+\/submit$/.test(pathname) && method === "POST") {
+      return json(route, { template: { ...TEMPLATES[1], id: "t-2", status: "submitted" } });
+    }
+    if (/^\/api\/sms\/templates\/[^/]+\/sync$/.test(pathname) && method === "POST") {
+      return json(route, { template: { ...TEMPLATES[0], status: "approved" }, changed: false });
+    }
+    if (/^\/api\/sms\/signatures\/[^/]+\/submit$/.test(pathname) && method === "POST") {
+      return json(route, { signature: { ...SIGNATURES[1], status: "submitted" } });
+    }
+    if (/^\/api\/sms\/signatures\/[^/]+\/sync$/.test(pathname) && method === "POST") {
+      return json(route, { signature: { ...SIGNATURES[1], status: "approved" }, changed: true });
     }
     if (pathname === "/api/sms/groups/g-ops/messages" || pathname === "/api/sms/messages") {
       if (method === "GET") {
@@ -419,9 +433,9 @@ try {
 
   // 成功态各 tab + 发送对话框（1440）
   const tabs = [
+    { tab: "模板", state: "templates", readyText: "活动促销通知" },
     { tab: "通道", state: "channels", readyText: "阿里云主力" },
     { tab: "签名", state: "signatures", readyText: "官网与产品通知共用" },
-    { tab: "成员", state: "members", readyText: "zhangsan" },
     { tab: "记录", state: "messages", readyText: "138****8000" },
     { tab: "用量", state: "usage", readyText: "按天用量" },
   ];

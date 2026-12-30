@@ -1,6 +1,7 @@
 // FDE2E Hive web —— 短信服务 `/sms` 页单测（能力门 / 空态 / 分组与发送 / 掩码与权限态）
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
 
 import { EntryProvider } from "@/lib/entry-context";
 import { hiveOrigin } from "@/lib/entry";
@@ -16,14 +17,9 @@ const GROUP: SmsGroup = {
   name: "运营短信",
   description: "运营组",
   status: "active",
-  memberCount: 1,
   channelCount: 1,
   signatureCount: 1,
   templateCount: 1,
-  myRole: "manager",
-  canSend: true,
-  canWrite: true,
-  canManage: true,
   createdAt: "2026-12-28T00:00:00.000Z",
   updatedAt: "2026-12-28T00:00:00.000Z",
 };
@@ -82,13 +78,35 @@ const CHANNEL = {
 function makeMeWithSms() {
   const me = makeMe();
   me.capabilities = [
-    { capability: "sms:read", source: "group", expiresAt: null },
-    { capability: "sms:send", source: "group", expiresAt: null },
-    { capability: "sms:write", source: "group", expiresAt: null },
-    { capability: "sms:admin", source: "admin", expiresAt: null },
+    { capability: "sms:read", source: "manual", expiresAt: null },
+    { capability: "sms:send", source: "manual", expiresAt: null },
+    { capability: "sms:write", source: "manual", expiresAt: null },
+    { capability: "sms:admin", source: "manual", expiresAt: null },
   ];
   return me;
 }
+
+/** 自定义能力集（能力门用 isAdminAccount || can(...) 判定，不再是 group.can*）。 */
+function makeMeWithCaps(capabilities: string[], role = "user") {
+  const me = makeMe({ role });
+  me.capabilities = capabilities.map((capability) => ({
+    capability,
+    source: "manual",
+    expiresAt: null,
+  }));
+  return me;
+}
+
+const SIGNATURE = {
+  id: "s-1",
+  groupId: "g-1",
+  name: "Hive",
+  provider: "aliyun",
+  status: "submitted" as const,
+  notes: "",
+  createdAt: "2026-12-28T00:00:00.000Z",
+  updatedAt: "2026-12-28T00:00:00.000Z",
+};
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -501,8 +519,9 @@ describe("SmsPage", () => {
     renderPage(<SmsPage />);
     await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
 
-    expect(screen.getByText("1 个频道 · ops · 我的角色 管理员")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /运营短信/ })).toHaveTextContent("管理员");
+    expect(screen.getByText("1 个频道 · ops")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /运营短信/ })).not.toHaveTextContent("管理员");
+    expect(screen.queryByRole("tab", { name: /成员/ })).toBeNull();
 
     // 快照计数（启用通道/待审核）不再是统计卡片：作为普通事实行呈现。
     expect(screen.getByText("启用通道")).toBeInTheDocument();
@@ -772,24 +791,16 @@ describe("SmsPage", () => {
     }
   });
 
-  it("P1-2：admin 且 myRole 为空 → 页头与频道 tab 显示「管理员（全局能力）」；全局 sms:read 非 admin →「非成员（全局能力）」", async () => {
-    const GROUP_EMPTY_ROLE: SmsGroup = { ...GROUP, myRole: "" };
-    function handler(admin: boolean) {
+  it("P1-2：权限门按能力（admin 直通）：仅 sms:read 只读，sms:write 才显示新建/同步与行内写操作", async () => {
+    function handler(capabilities: string[], role = "user") {
       return (url: string, init: RequestInit) => {
-        if (url.startsWith("/api/auth/me")) {
-          if (admin) {
-            const me = makeMe({ role: "admin" });
-            me.capabilities = makeMeWithSms().capabilities;
-            return json(me);
-          }
-          const me = makeMe();
-          me.capabilities = [{ capability: "sms:read", source: "manual", expiresAt: null }];
-          return json(me);
+        if (url.startsWith("/api/auth/me")) return json(makeMeWithCaps(capabilities, role));
+        if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+        if (url === "/api/sms/groups/g-1/templates") {
+          return json({ items: [{ ...TEMPLATE, status: "draft" as const, providerRefs: {} }] });
         }
-        if (url === "/api/sms/groups") return json({ items: [GROUP_EMPTY_ROLE], total: 1 });
-        if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
         if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
-        if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+        if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [SIGNATURE] });
         if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
           return json({ items: [], total: 0, page: 1, pageSize: 20 });
         }
@@ -803,18 +814,39 @@ describe("SmsPage", () => {
       };
     }
 
-    mountApi(handler(true));
-    const adminView = renderPage(<SmsPage />);
-    expect(await screen.findByText(/我的角色 管理员（全局能力）/)).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /运营短信/ })).toHaveTextContent("管理员（全局能力）");
-    adminView.unmount();
+    // 仅 sms:read：可查看，不显示写/同步/发送入口
+    mountApi(handler(["sms:read"]));
+    const readOnly = renderPage(<SmsPage />);
+    expect(await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。")).toBeInTheDocument();
+    expect(screen.getByText("1 个频道 · ops")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /新建模板/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /从阿里云同步模板/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /提交审核 登录验证码/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /发送短信/ })).toBeNull();
+    expect(screen.getByRole("tab", { name: /模板/ })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /成员/ })).toBeNull();
+    readOnly.unmount();
 
     vi.unstubAllGlobals();
     window.localStorage.clear();
-    mountApi(handler(false));
+    mountApi(handler(["sms:read", "sms:write"]));
+    const writeView = renderPage(<SmsPage />);
+    expect(await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /新建模板/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /从阿里云同步模板/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /提交审核 登录验证码/ })).toBeInTheDocument();
+    // sms:write 不蕴含发送
+    expect(screen.queryByRole("button", { name: /发送短信/ })).toBeNull();
+    writeView.unmount();
+
+    // admin 直通：即使 /me capabilities 为空也能看到全部入口
+    vi.unstubAllGlobals();
+    window.localStorage.clear();
+    mountApi(handler([], "admin"));
     renderPage(<SmsPage />);
-    expect(await screen.findByText(/我的角色 非成员（全局能力）/)).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /运营短信/ })).toHaveTextContent("非成员（全局能力）");
+    expect(await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /新建模板/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /发送短信/ })).toBeInTheDocument();
   });
 
   it("P1-3：用量 tab 失败 = failed + deliveryFailed，并展示送达构成", async () => {
@@ -1063,6 +1095,227 @@ describe("SmsPage", () => {
     expect(body).not.toContain("t-b");
   });
 
+  it("模板 tab：有 sms:write 显示「从阿里云同步」并调用 sync-remote，toast 显示计数；仅 sms:read 不显示", async () => {
+    const sync = vi.mocked(toast.success);
+    sync.mockClear();
+    const api = mountApi((url, init) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/templates/sync-remote" && init.method === "POST") {
+        return json({
+          imported: 1,
+          updated: 2,
+          unchanged: 3,
+          skipped: 0,
+          items: [{ key: "SMS_1", name: "登录验证码", status: "approved", action: "updated" }],
+        });
+      }
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+      if (url.includes("/api/sms/messages")) return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    const button = screen.getByRole("button", { name: "从阿里云同步模板" });
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(api.calls).toContain("/api/sms/groups/g-1/templates/sync-remote"),
+    );
+    expect(api.initOf("/api/sms/groups/g-1/templates/sync-remote").method).toBe("POST");
+    await waitFor(() =>
+      expect(sync).toHaveBeenCalledWith("已从阿里云同步：新增 1 · 更新 2 · 未变 3 · 跳过 0"),
+    );
+  });
+
+  it("模板行：draft/rejected → 提交审核（POST submit）；submitted/approved → 同步状态（POST sync）；无本地审核通过", async () => {
+    const apis = {
+      draft: { ...TEMPLATE, id: "t-draft", name: "草稿模板", status: "draft" as const, providerRefs: {} },
+      rejected: { ...TEMPLATE, id: "t-rej", name: "被拒模板", status: "rejected" as const },
+      submitted: { ...TEMPLATE, id: "t-sub", name: "审核中模板", status: "submitted" as const },
+    };
+    const api = mountApi((url, init) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") {
+        return json({ items: [apis.draft, apis.rejected, apis.submitted, TEMPLATE] });
+      }
+      if (url === "/api/sms/templates/t-draft/submit" && init.method === "POST") {
+        return json({ template: { ...apis.draft, status: "submitted" }, note: "推广短信仅企业认证账号可申请" });
+      }
+      if (url === "/api/sms/templates/t-rej/submit" && init.method === "POST") {
+        return json({ template: { ...apis.rejected, status: "submitted" } });
+      }
+      if (url === "/api/sms/templates/t-sub/sync" && init.method === "POST") {
+        return json({ template: { ...apis.submitted, status: "approved" }, changed: true });
+      }
+      if (url === "/api/sms/templates/t-1/sync" && init.method === "POST") {
+        return json({ template: TEMPLATE, changed: false });
+      }
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+      if (url.includes("/api/sms/messages")) return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("审核中模板");
+    // draft/rejected 有提交审核，无同步状态；submitted/approved 有同步状态，无提交审核
+    expect(screen.getByRole("button", { name: "提交审核 草稿模板" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "提交审核 被拒模板" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "同步状态 草稿模板" })).toBeNull();
+    expect(screen.getByRole("button", { name: "同步状态 审核中模板" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "同步状态 登录验证码" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "提交审核 审核中模板" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /审核通过/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "提交审核 草稿模板" }));
+    await waitFor(() => expect(api.calls).toContain("/api/sms/templates/t-draft/submit"));
+    expect(api.initOf("/api/sms/templates/t-draft/submit").method).toBe("POST");
+
+    fireEvent.click(screen.getByRole("button", { name: "同步状态 审核中模板" }));
+    await waitFor(() => expect(api.calls).toContain("/api/sms/templates/t-sub/sync"));
+    expect(api.initOf("/api/sms/templates/t-sub/sync").method).toBe("POST");
+  });
+
+  it("签名 tab：从阿里云同步调用 signatures/sync-remote；draft 提交对话框校验并调用 submit；submitted 行可同步状态", async () => {
+    const draftSig = { ...SIGNATURE, id: "s-draft", name: "FDE2E", status: "draft" as const };
+    const api = mountApi((url, init) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url === "/api/sms/groups/g-1/signatures") return json({ items: [SIGNATURE, draftSig] });
+      if (url === "/api/sms/groups/g-1/signatures/sync-remote" && init.method === "POST") {
+        return json({
+          imported: 0,
+          updated: 1,
+          unchanged: 1,
+          skipped: 0,
+          items: [{ key: "Hive", name: "Hive", status: "approved", action: "updated" }],
+        });
+      }
+      if (url === "/api/sms/signatures/s-draft/submit" && init.method === "POST") {
+        return json({ signature: { ...draftSig, status: "submitted" } });
+      }
+      if (url === "/api/sms/signatures/s-1/sync" && init.method === "POST") {
+        return json({ signature: { ...SIGNATURE, status: "approved" }, changed: true });
+      }
+      if (url.includes("/api/sms/messages")) return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "签名" }));
+    fireEvent.click(screen.getByRole("tab", { name: "签名" }));
+    await screen.findByText("FDE2E");
+
+    // 从阿里云同步签名
+    fireEvent.click(screen.getByRole("button", { name: "从阿里云同步签名" }));
+    await waitFor(() => expect(api.calls).toContain("/api/sms/groups/g-1/signatures/sync-remote"));
+
+    // draft 行「提交审核」打开对话框，校验必填
+    fireEvent.click(screen.getByRole("button", { name: "提交审核 FDE2E" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("提交签名审核")).toBeInTheDocument();
+    // 空表单提交不调用接口
+    fireEvent.click(within(dialog).getByRole("button", { name: "提交审核" }));
+    await waitFor(() => expect(within(dialog).getByText("填写阿里云资质 id（正整数）")).toBeInTheDocument());
+    expect(api.calls).not.toContain("/api/sms/signatures/s-draft/submit");
+
+    fireEvent.change(within(dialog).getByLabelText("资质 id"), { target: { value: "12345" } });
+    fireEvent.change(within(dialog).getByLabelText("签名来源（0–5）"), { target: { value: "1" } });
+    fireEvent.change(within(dialog).getByLabelText("备注（可选，≤200 字）"), {
+      target: { value: "官网签名" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "提交审核" }));
+    await waitFor(() => expect(api.calls).toContain("/api/sms/signatures/s-draft/submit"));
+    const body = JSON.parse(String(api.initOf("/api/sms/signatures/s-draft/submit").body ?? "{}"));
+    expect(body).toEqual({ qualificationId: 12345, signSource: 1, remark: "官网签名" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // submitted 行「同步状态」调用 sync
+    expect(screen.getByRole("button", { name: "同步状态 Hive" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "同步状态 FDE2E" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "同步状态 Hive" }));
+    await waitFor(() => expect(api.calls).toContain("/api/sms/signatures/s-1/sync"));
+  });
+
+  it("无 sms:write（仅 sms:read）：模板/签名 tab 不显示从阿里云同步、新建、提交审核、同步状态/删除", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithCaps(["sms:read"]));
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") {
+        return json({ items: [{ ...TEMPLATE, status: "draft" as const }] });
+      }
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url === "/api/sms/groups/g-1/signatures") return json({ items: [{ ...SIGNATURE, status: "draft" as const }] });
+      if (url.includes("/api/sms/messages")) return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    expect(screen.queryByRole("button", { name: /从阿里云同步/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /新建模板/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /提交审核/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /同步状态/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /删除 登录验证码/ })).toBeNull();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "签名" }));
+    fireEvent.click(screen.getByRole("tab", { name: "签名" }));
+    await screen.findByText("Hive");
+    expect(screen.queryByRole("button", { name: /从阿里云同步/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /登记签名/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /提交审核/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /同步状态/ })).toBeNull();
+  });
+
+  it("成员系统已删除：无成员 tab / 我的角色 / 审核通过 dialog 文案", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url === "/api/sms/groups/g-1/signatures") return json({ items: [SIGNATURE] });
+      if (url.includes("/api/sms/messages")) return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    expect(screen.queryByRole("tab", { name: /成员/ })).toBeNull();
+    expect(screen.queryByText(/我的角色/)).toBeNull();
+    expect(screen.queryByText(/审核通过模板/)).toBeNull();
+  });
+
   it("P2-13：行操作带实体名 aria-label（通道/模板/签名）", async () => {
     const DRAFT_TEMPLATE = { ...TEMPLATE, id: "t-draft", name: "草稿模板", status: "draft" as const };
     mountApi((url) => {
@@ -1097,7 +1350,11 @@ describe("SmsPage", () => {
     });
     renderPage(<SmsPage />);
     await screen.findByText("草稿模板");
-    expect(await screen.findByRole("button", { name: "审核通过 草稿模板" })).toBeInTheDocument();
+    // 审核归阿里云：不再存在「审核通过」/「标记通过」；draft 行有「提交审核」，approved 行有「同步状态」
+    expect(screen.queryByRole("button", { name: /审核通过/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /标记通过/ })).toBeNull();
+    expect(await screen.findByRole("button", { name: "提交审核 草稿模板" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "同步状态 登录验证码" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "删除 登录验证码" })).toBeInTheDocument();
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: "通道" }));
@@ -1108,7 +1365,8 @@ describe("SmsPage", () => {
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: "签名" }));
     fireEvent.click(screen.getByRole("tab", { name: "签名" }));
-    expect(await screen.findByRole("button", { name: "标记通过 Hive" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "提交审核 Hive" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /标记通过/ })).toBeNull();
     expect(screen.getByRole("button", { name: "删除 Hive" })).toBeInTheDocument();
   });
 });
