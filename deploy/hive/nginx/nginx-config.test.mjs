@@ -45,7 +45,14 @@ function locationBlock(conf, header) {
 
 test("account conf: 存在且 host/证书/SPA 根与既有 conf 约定一致", () => {
   const conf = read(ACCOUNTS_CONF);
-  assert.match(conf, /server_name\s+account\.fde2e\.com;/);
+  const ac = active(conf);
+  // 80 与 443 两个 server 块都声明新主域 server_name
+  const serverNames = [...ac.matchAll(/server_name\s+account\.fde2e\.com;/g)];
+  assert.equal(serverNames.length, 2, "account conf 应在 80/443 两个 server 块声明 account.fde2e.com");
+  assert.match(ac, /listen 80;[\s\S]*?server_name\s+account\.fde2e\.com;/);
+  assert.match(ac, /listen 443 ssl http2;[\s\S]*?server_name\s+account\.fde2e\.com;/);
+  // 新主域 conf 不得残留旧域 server_name（旧域只允许由 accounts.fde2e.com.conf 做 302）
+  assert.doesNotMatch(ac, /server_name\s+accounts\.fde2e\.com/);
   assert.match(conf, /ssl_certificate\s+\/www\/alpha\/_ssl\/fullchain\.pem;/);
   assert.match(conf, /ssl_certificate_key\s+\/www\/alpha\/_ssl\/privkey\.pem;/);
   assert.match(conf, /root\s+\/www\/hive\/web;/);

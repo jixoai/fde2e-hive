@@ -251,6 +251,9 @@ HIVE_VHOST=\$CONF_DIR/hive.fde2e.com.conf
 ACCOUNT_VHOST=\$CONF_DIR/account.fde2e.com.conf
 ACCOUNTS_LEGACY_VHOST=\$CONF_DIR/accounts.fde2e.com.conf
 VHOST_CHANGED=0
+# 本轮真正改动的 vhost 列表（空格分隔）。回滚只触碰这些目标：未改动的 vhost
+# 不备份、不记录，避免 nginx -t 失败回滚时删掉 live 文件或装回旧的 .pre-deploy。
+CHANGED_VHOSTS=""
 install_vhost() {
   src=\$1; dst=\$2
   if ! sudo -n cmp -s "\$src" "\$dst"; then
@@ -262,6 +265,7 @@ install_vhost() {
     fi
     sudo -n install -m 644 "\$src" "\$dst"
     VHOST_CHANGED=1
+    CHANGED_VHOSTS="\$CHANGED_VHOSTS \$dst"
   fi
 }
 rollback_vhost() {
@@ -277,11 +281,12 @@ install_vhost \$ROOT/src/deploy/hive/nginx/account.fde2e.com.conf "\$ACCOUNT_VHO
 install_vhost \$ROOT/src/deploy/hive/nginx/accounts.fde2e.com.conf "\$ACCOUNTS_LEGACY_VHOST"
 NGINX_CONTAINER=\$(sudo -n docker ps --format '{{.Names}}' | grep '^1Panel-openresty-' | head -1 || true)
 if [ -n "\$NGINX_CONTAINER" ] && [ "\$VHOST_CHANGED" = 1 ]; then
-  # 先 nginx -t：配置语法/模块（auth_request/lua）不通过时回滚本轮替换的三份 vhost 再失败。
+  # 先 nginx -t：配置语法/模块（auth_request/lua）不通过时只回滚本轮实际改动的
+  # vhost（未改动的 live 文件保持原样），再失败。
   if ! sudo -n docker exec "\$NGINX_CONTAINER" nginx -t; then
-    rollback_vhost "\$HIVE_VHOST"
-    rollback_vhost "\$ACCOUNT_VHOST"
-    rollback_vhost "\$ACCOUNTS_LEGACY_VHOST"
+    for v in \$CHANGED_VHOSTS; do
+      rollback_vhost "\$v"
+    done
     exit 1
   fi
   sudo -n docker exec "\$NGINX_CONTAINER" nginx -s reload
