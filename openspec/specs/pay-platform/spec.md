@@ -1,0 +1,233 @@
+# pay-platform Specification
+
+## Purpose
+定义 Hive 交易（PAY）管理平台：应用与渠道模型、归属/能力门与 realm、独立接单网关 pay.fde2e.com、收银台与订单状态、防重放限流、查账/自动匹配/人工对账、签名回调与通知投递、凭据密文与按需明文、控制面实时事件流、审计与单实例调度。
+
+## Requirements
+
+### Requirement: 应用与渠道模型
+
+Hive SHALL 以 `pay_apps`（appid + appsecret、归属账号、回调/回跳域、易支付凭据）和 `pay_channels`
+（交易渠道）为核心资源；应用 SHALL 绑定 1..N 个渠道并支持固定/随机/加权分配；应用 SHALL 可分配给
+Hive 个人账号（read/operate/manage）。渠道 `kind` 枚举预留 `static_qr_alipay` 与 `alipay_merchant`，
+首期仅实现前者；应用 API 密钥格式与熵 MUST 符合 schema 约束（`pp_api_` 前缀 + 32 字节随机）；通知签名密钥由
+`pay_webhook_signing_keys` 表（`key_id` + secret）承载。
+
+#### Scenario: 小满的空间
+
+- **WHEN** 管理员创建渠道（小满、小晴两个个人收款码）并创建应用「小满的空间」绑定两渠道
+- **THEN** 返回 appid + appsecret（明文在创建/轮换响应出现，并可按 `pay:secrets` 经 `POST /api/pay/apps/{id}/secrets/{kind}/view` 短时查看，60 秒后清除、no-store、审计不含值）；应用列表可见渠道与分配关系
+
+#### Scenario: 企业渠道未实现
+
+- **WHEN** 创建 `kind=alipay_merchant` 的渠道
+- **THEN** 首期返回 422 未实现错误；不产生半成品记录
+
+#### Scenario: 跨归属绑定拒绝
+
+- **WHEN** 把他人渠道绑定到自己的应用且调用者无 `pay:admin`
+- **THEN** 返回 422 并记失败审计
+
+### Requirement: 归属隔离与能力门
+
+控制面每条 /api/pay/* 路由 SHALL 默认需要登录会话（fail-closed，hive 与 accounts 双入口会话均可，对应
+主仓 #27 双入口架构）并同时满足：全局能力门
+（`pay:read/operate/secrets/reconcile/admin`）**或**由分配派生的应用级能力 `pay.app:<appid>:<role>`，
+以及资源级角色（owner 视作 manage；分配记录 read/operate/manage）；
+普通账号 MUST NOT 读取他人应用、渠道、订单与密钥。管理员 SHALL 拥有全部能力；`pay:admin` 蕴含
+`pay:operate` 蕴含 `pay:read`；`pay:secrets` 与 `pay:reconcile` 显式授予。
+
+#### Scenario: 越权拒绝
+
+- **WHEN** 账号 A 请求并非自己所有且未分配给 A 的应用详情或订单
+- **THEN** 返回 404 且不泄露资源是否存在；有分配但角色不足的写操作返回 403 并记失败审计
+
+#### Scenario: 应用目录登记与停用门
+
+- **WHEN** 管理员查看应用目录或 external 企业账号查看 `/api/me/apps`
+- **THEN** 目录含 `key=pay`（category=module、status=public_on、visibleRealms=internal+external）；
+  external 仅在持有 `pay:read` 等能力或 active `pay` 应用授权时可见可用；`pay` 应用置 `public_off`
+  后 external 调 `/api/pay/*` 或 SSE 返回 403 并审计 `app.access.denied`
+
+#### Scenario: 内部员工与企业外部账号
+
+- **WHEN** internal 或 external realm 的人类账号（含企业组织成员）被分配应用 read 角色
+- **THEN** 该账号可读该应用与订单，不能管理其他应用或查看未分配资源；`pay:read/operate/reconcile/secrets`
+  可授予 external 账号（realm_scope=both），`pay:admin` 仅 internal 可授予
+
+### Requirement: 能力目录与 /me 派生
+
+迁移 SHALL 注册 `pay` 能力组与 `pay:read/operate/secrets/reconcile/admin` 定义（`pay:secrets`、
+`pay:admin` risk=danger），并在 `/me` 返回派生能力（admin⇒operate⇒read；被分配应用的账号可获得
+应用级能力摘要 `pay.app:<appid>:read|operate|manage`，仅作 UI 摘要，不作为令牌 scope）；机器令牌 scope
+白名单 MUST 包含全局五项 `pay:read/operate/secrets/reconcile/admin`。
+
+#### Scenario: 导航与接口一致
+
+- **WHEN** 非 admin 账号被授予 `pay:operate` 或 `pay:admin`
+- **THEN** `/me` 同时包含 `pay:read` 与对应页面可见；未被授权时导航隐藏且 API 返回 403
+
+#### Scenario: 应用内写动作按应用角色（分配角色与全局能力等价）
+
+- **WHEN** 非 admin 账号被分配某应用 manage/operate 角色（无全局 `pay:operate`）
+- **THEN** 该账号可在该应用执行对应角色的写操作（编辑配置、绑定渠道、分配账号、关单、重试通知），
+  前端以 `myRole`（或 `pay:admin`）判定；全局 `pay:operate` 不替代应用 read 角色（非 owner 无更高
+  分配时应用内写操作仍 403）；**写路由的全局能力门对浏览器会话同样生效**：仅持 `pay:read` 或
+  `pay:secrets` 的 owner 访问写路由（`PUT/DELETE /api/pay/apps/{id}`、绑定/分配 PUT、关单、通知重试等）
+  返回 403（owner 只读时 `myRole` 投影为 `read`）；`pay:secrets`/`pay:reconcile` 仍额外要求全局显式授予；
+  被分配 manage 的账号调用 `PUT /api/pay/apps/{id}`、渠道绑定/分配替换与 `DELETE` 返回 200 而非 403；
+  被分配 operate+ 的账号可只读归属者渠道详情（渠道变更仍需归属账号且全局 `pay:operate`）
+
+### Requirement: 独立接单网关 pay.fde2e.com
+
+Hive SHALL 以独立进程角色 `hive serve pay`（回环端口 8810）在独立包 `paygateway` 中提供面向应用对接的协议面：原生 API v1、易支付 V1/V2、公开收银台、回调出站。网关 MUST NOT 注册 `/admin`、`/api/admin/*` 或控制面路由；主 API 进程 MUST NOT 注册网关路由；两套 router 不得共享中间件栈。
+
+#### Scenario: 控制面与网关互不可达
+
+- **WHEN** 在 `pay.fde2e.com` 请求控制面路径（`/api/pay/apps*`、`/api/pay/channels*`、`/api/pay/orders*` 等）
+- **THEN** 返回 404；控制面仅存在于 `hive.fde2e.com`
+
+#### Scenario: 应用对接
+
+- **WHEN** `xiaoman2027.com` 用 appid + appsecret 调 `https://pay.fde2e.com/api/v1/orders`
+- **THEN** 创建订单并返回收银台链接；买家付款确认后向应用配置的 notify_url 发签名回调
+
+#### Scenario: 路由隔离负例
+
+- **WHEN** 请求主 API 的 `/checkout/x`、`/submit.php`、`/api/v1/orders`，或请求 pay 网关的
+  `/api/pay/apps`、`/admin`、`/api/admin/v1/sites`
+- **THEN** 均返回 404；vhost 白名单外路径一律 404
+
+### Requirement: 收银台与订单状态
+
+系统 SHALL 为每笔订单生成唯一应付金额（原价加 `0.01..0.99` 尾数，受渠道槽位与冷却约束）并提供
+收银台展示与轮询状态；订单 SHALL 支持幂等键与商户单号去重、关闭、过期；金额字段 MUST 区分下单金额、
+应付金额与实收金额；收银台 token MUST 为 32 字节 base64url 高熵随机、不携带 PII、按 IP 限流，
+订单表 SHALL 保存 `checkout_token_hash`（唯一）以按 token 查单，并以密文列保存 token 本身供幂等重放/查询复用；
+幂等重放与易支付重复查询 MUST 返回同一 `checkout_url`（不得轮换 token 而使买家已打开的收银台链接失效）。
+
+#### Scenario: 尾数防冲突
+
+- **WHEN** 同一渠道在同一时刻存在多个待付订单
+- **THEN** 每个订单的应付金额尾数互不相同；槽位耗尽时下单返回 503 `pay_slots_exhausted` 与 `Retry-After`
+
+#### Scenario: 幂等重放
+
+- **WHEN** 同 (app, idempotency_key) 同载荷重放，或不同载荷重放
+- **THEN** 前者返回原订单 200；后者返回 409 `pay_idempotency_conflict`
+
+#### Scenario: 已确认订单不可关单
+
+- **WHEN** 对 CONFIRMED 或 DISPUTED 订单调用关闭
+- **THEN** 返回 409 且不改变订单
+
+### Requirement: 防重放与限流
+
+原生 API 请求 SHALL 校验 ±5 分钟时间窗口与 nonce 重放（`pay_api_nonces(appid, nonce)` 唯一键，TTL 清理）；
+易支付 V2 请求 SHALL 校验 ±300 秒时间窗口，重放以 `out_trade_no`（= 订单 `merchant_order_no`）幂等唯一键拒绝（复用 `pay_orders(app_id, merchant_order_no)` 唯一约束，不另建已处理表）（易支付 V1
+无协议级时间窗/防重放，依赖 `out_trade_no` 幂等与网关限流）；全部接口按 appid 限流，收银台公开接口
+MUST 按 IP 限流；超限 SHALL 返回 429 且带 `Retry-After`。
+
+#### Scenario: nonce 重放
+
+- **WHEN** 同一 appid 在有效期内重复使用同一 nonce
+- **THEN** 返回 409 且不创建重复订单
+
+### Requirement: 查账、自动匹配与人工对账
+
+系统 SHALL 定时经渠道适配器查询支付宝账务流水（`pay_channel_entries` 按 `(channel_id, external_txn_id)`
+去重）并按「渠道 + 实收金额尾数 + 付款时间」推断匹配；一笔流水 MUST 只能确认一个订单且一笔订单
+只能被一条有效流水确认（部分唯一索引兜底）；冲突与差额 SHALL 进入人工对账，支持人工认款、关联、
+撤销与争议登记。撤销后 MUST NOT 重发已撤销的 `PAYMENT_CONFIRMED`。
+
+#### Scenario: 自动确认
+
+- **WHEN** 买家按收银台显示的完整应付金额付款，账单出现同渠道同金额的入账
+- **THEN** 订单变为已确认并生成 `PAYMENT_CONFIRMED` 事件与首条通知投递；槽位释放并进入冷却
+
+#### Scenario: 秒级付款时间与人工认款金额
+
+- **WHEN** 渠道流水的秒级付款时间与订单创建时间落在同一秒内，或人工认款未显式指定实收金额
+- **THEN** 自动匹配按秒区间重叠命中该订单；人工认款缺省实收金额取所关联流水的金额（支持部分支付），
+  不取订单应付金额
+
+#### Scenario: 撤销与争议
+
+- **WHEN** 管理员撤销一笔已确认订单
+- **THEN** 生成 `PAYMENT_DISPUTED` 事件；原 `PAYMENT_CONFIRMED` 不可重试或补发（DISPUTED→CONFIRMED 的新确认产生新 `order_version` 的新事件，不属于原事件补发）；操作记录审计
+
+### Requirement: 签名回调与通知投递
+
+系统 SHALL 以 outbox 模式在确认/争议事务内写入事件与首条投递，通知格式由订单创建入口固定在
+`pay_orders.notify_format`（原生 API 恒为 `webhook`；易支付网关写 `epay_v1`/`epay_v2`；客户端 metadata
+不能改变投递协议）。失败按退避重试（最大 8 次），4xx 终止，支持后台手动重试与未撤销事件补发（每事件每小时 ≤3 次）。
+
+#### Scenario: 回调送达
+
+- **WHEN** 应用 notify_url 返回 200 与合法 ACK JSON
+- **THEN** 投递标为已送达并记录回执；重复或乱序事件不改变已确认状态
+
+#### Scenario: 原生 API 回调签名
+
+- **WHEN** 原生 API 订单确认后投递通知
+- **THEN** JSON 回调签名 MUST 通过 kit 的 `perpay:webhook:v1` 生成并记录签署 key_id（轮换宽限期 24h，旧 key 在宽限内仍可验签重试），接收端 MUST 返回 4 字段 ACK JSON 才视为送达
+
+#### Scenario: 易支付回调签名
+
+- **WHEN** 易支付订单确认后投递通知
+- **THEN** 按订单记录的 `notify_format` 生成 V1（MD5）或 V2（RSA-SHA256）签名 GET 回调（`pid/trade_no/out_trade_no/type/trade_status/name/money/param[/timestamp/sign_type]/sign`，保留目标 URL 原有查询参数并整体签名），接收端返回 2xx 且正文 trim 后为 `success` 视为送达
+
+#### Scenario: 易支付争议无通知格式
+
+- **WHEN** 易支付订单撤销确认生成 `PAYMENT_DISPUTED` 投递
+- **THEN** 投递直接标为 `dead`（`epay_non_confirmed_unsupported`），不发送 HTTP 请求也不记录成功
+
+#### Scenario: SSRF 与目标约束
+
+- **WHEN** 应用配置的 notify_url 指向私网/回环地址或非 https（非 development）
+- **THEN** 下单/投递被拒绝（422 `pay_webhook_target_invalid` / 网关 netguard 校验）且不发起连接；不跟随重定向
+
+### Requirement: 凭据密文与按需明文
+
+渠道密钥与应用密钥 SHALL 以 AES-256-GCM 密文存储（`DerivePayKey` 独立派生域，AAD 绑定行 id 与用途）；通知签名密钥以 `pay_webhook_signing_keys` 为唯一真源
+（`key_id` + `version` + 状态）；列表/日志/审计 MUST 只出现掩码与指纹；明文 SHALL 仅在 `pay:secrets` 能力下
+按需短时返回（`Cache-Control: no-store`，查看 60s 后清除，`pay.app.secret.viewed` 审计不含值）；API 密钥
+轮换后旧值立即失效，通知密钥轮换后旧 key 按 key_id 宽限 24 小时保留。
+
+#### Scenario: 无权限看不到明文
+
+- **WHEN** 持 `pay:read` 或应用 read 角色的账号调用 `POST /api/pay/apps/{id}/secrets/{kind}/view`
+- **THEN** 返回 403；响应只含密钥指纹/掩码；审计记录失败
+
+#### Scenario: 机器凭据不能查看密钥明文
+
+- **WHEN** 持 `pay:secrets` scope 的 API 令牌（PAT/CLI 令牌）调用 `POST /api/pay/apps/{id}/secrets/{kind}/view`
+- **THEN** 返回 403（browser-only 披露）并记失败审计；响应不含 `pp_api_` 明文
+
+### Requirement: 控制面实时事件流
+
+Hive SHALL 在控制面提供 `GET /api/pay/events/stream`（SSE，需要交易入口能力），以 PostgreSQL
+`LISTEN/NOTIFY`（`pay_events`）为主通道：任何写入业务 `pay_*` 表的进程（控制面、网关、`hive serve pay`
+调度器；不含 `pay_scheduler_leases`/`pay_api_nonces` 心跳表）都在同事务提交后触发通知，流推送 `ready` 与 `change` 帧（250ms 合并突发写入）；浏览器据此失效
+交易查询缓存，SSE 断开或不可用时以 15s 轮询兜底。流每 30s 复核会话与入口能力，撤销后断开。
+
+#### Scenario: 独立进程写入秒级可见
+
+- **WHEN** `hive serve pay` 调度器完成自动匹配或生成通知投递（另一进程写入 `pay_orders`/`pay_webhook_deliveries`）
+- **THEN** 控制面浏览器的 `/pay/orders` 与 `/pay/notifications` 在 1 秒内自动刷新，无需手动刷新或重启
+
+### Requirement: 审计与调度单实例
+
+每个 pay 写操作 SHALL 与业务写同事务写 Hive `audit_events`（`pay.*` 事件类型，fail-closed）；
+查账/匹配/投递调度 MUST 经 `pay_scheduler_leases` 单实例租约执行；手动查账经 `pay_jobs` 落库并
+回写结果；重启后从 PG 状态恢复且不重复确认/重复投递。
+
+#### Scenario: 审计随事务回滚
+
+- **WHEN** 业务写失败
+- **THEN** 不产生成功审计行；失败操作另有失败审计（不含密钥）
+
+#### Scenario: 双进程争租约
+
+- **WHEN** 两个 `hive serve pay` 实例同时启动
+- **THEN** 只有持有租约者执行调度；另一实例不查账不投递

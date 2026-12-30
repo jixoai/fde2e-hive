@@ -48446,7 +48446,7 @@
     },
     "/api/pay/channels/{id}": {
       "delete": {
-        "description": "需要该渠道 owner 或 admin/pay:admin；软停用。",
+        "description": "需要该渠道 owner 且全局 pay:operate，或 admin/pay:admin；软停用。",
         "operationId": "pay-channels-delete",
         "parameters": [
           {
@@ -48774,7 +48774,7 @@
     },
     "/api/pay/channels/{id}/check": {
       "post": {
-        "description": "需要该渠道 owner 或 admin/pay:admin；写 pay.channel.checked 审计。",
+        "description": "需要该渠道 owner 且全局 pay:operate，或 admin/pay:admin；写 pay.channel.checked 审计。",
         "operationId": "pay-channels-check",
         "parameters": [
           {
