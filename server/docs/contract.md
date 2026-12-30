@@ -178,7 +178,7 @@ argon2id 常量时间校验 → loginType 与账号类型匹配（user=kind=user
 **HKDF-SHA3-256** + **AES-256-GCM**。所有公钥/签名/密文跨 HTTP 边界一律 **base64url 无 padding**。
 算法标识：`MLKEM768-MLDSA65-SHA3-AES256GCM`；指纹
 `keyFingerprint = base64url(sha3-256(kemRaw || signRaw))[:16]`（22 字符）。
-旧 P-256 实现已移除（Alpha 零兼容）；迁移 `0047` 重建 `trade_account_keys` 并放宽
+旧 P-256 实现已移除（Alpha 零兼容）；迁移 `0051` 重建 `trade_account_keys` 并放宽
 `trade_products.public_key_enc` CHECK，清除旧商品/订单/pending 意图，保留积分余额与既有账本。
 
 ### 交易协议 v2（破坏性升级）

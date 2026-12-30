@@ -308,11 +308,11 @@ func randomHex(t *testing.T, n int) string {
 	return string(b)
 }
 
-// TestContactsE2EE0047DownExecutable proves migration 0047's Down section is
+// TestContactsE2EE0051DownExecutable proves migration 0051's Down section is
 // executable even after v2 (post-quantum, ~1579-char) trade products exist:
 // it first deletes trade_orders/trade_products, then restores the old 80..120
 // CHECK. Everything runs in a rolled-back transaction so the schema is intact.
-func TestContactsE2EE0047DownExecutable(t *testing.T) {
+func TestContactsE2EE0051DownExecutable(t *testing.T) {
 	pool := requireDatabase(t)
 	ctx := context.Background()
 
@@ -389,17 +389,17 @@ VALUES ($1::uuid, $2::uuid, $2::uuid, 100, '{}'::jsonb)`, productID, accountID);
 	}
 
 	// Execute the actual `-- +goose Down` section from the embedded migration
-	// file (not a hand-copied SQL string) so the test cannot drift from 0047.
-	payload, err := migrations.FS.ReadFile("0047_contacts_e2ee_messaging.sql")
+	// file (not a hand-copied SQL string) so the test cannot drift from 0051.
+	payload, err := migrations.FS.ReadFile("0051_contacts_e2ee_messaging.sql")
 	if err != nil {
-		t.Fatalf("read embedded 0047 migration: %v", err)
+		t.Fatalf("read embedded 0051 migration: %v", err)
 	}
 	_, downSQL, found := strings.Cut(string(payload), "-- +goose Down")
 	if !found {
-		t.Fatal("0047 migration has no -- +goose Down section")
+		t.Fatal("0051 migration has no -- +goose Down section")
 	}
 	if !strings.Contains(downSQL, "DELETE FROM trade_products") {
-		t.Fatal("0047 Down must clear trade_products before restoring the 80..120 CHECK")
+		t.Fatal("0051 Down must clear trade_products before restoring the 80..120 CHECK")
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -407,7 +407,7 @@ VALUES ($1::uuid, $2::uuid, $2::uuid, 100, '{}'::jsonb)`, productID, accountID);
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, downSQL); err != nil {
-		t.Fatalf("0047 Down SQL failed with v2 products present: %v", err)
+		t.Fatalf("0051 Down SQL failed with v2 products present: %v", err)
 	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatalf("rollback: %v", err)
