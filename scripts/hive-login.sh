@@ -3,7 +3,8 @@
 #
 # 统一登录中心迁移到 account.fde2e.com（change hive-account-domains §1/§3）：
 # 登录 URL 指向 <ACCOUNTS_ORIGIN>/login?redirectTo=<HIVE_ORIGIN>/，登录成功后经
-# 一次性 sso_code 回跳换取 hive host-only 管理会话；hive 域不再输出 /login 密码直登页。
+# 一次性 sso_code 回跳换取 hive host-only 管理会话；hive 管理端 /login 是品牌化的
+# 「使用 FDE2E 账户登录」入口页（跳转到 account 登录中心），仍接受本脚本输出直链。
 #
 # Never prints the password: it only reports the username, the env file that
 # holds the credential, and the key name to look up locally.

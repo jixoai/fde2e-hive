@@ -15,7 +15,8 @@ https://account.fde2e.com
 >> **Host 分流**：`account.fde2e.com` 承载 OIDC 协议端点、统一登录/注册/改密/找回/Passkey、
 > `/cli/authorize` 与 `POST /api/cli/token`（`/api/admin/*` 在该域 404）；旧域
 > `accounts.fde2e.com` 在 nginx 302 重定向到 `https://account.fde2e.com`（仅重定向，不服务端点）；
-> `hive.fde2e.com` 是内部管理端（未登录页面 302 到 accounts `?redirectTo=`，`/api/auth/me`、
+> `hive.fde2e.com` 是内部管理端（页面未登录由 SPA 渲染 Hive 登录页，点「使用 FDE2E 账户登录」
+> 跳转 account 统一登录中心，`sso_code` 回跳换取 host-only 管理会话；`/api/auth/me`、
 > `/api/auth/logout`、`/api/auth/password`、`/api/auth/sso/exchange`、`GET /api/oauth/consents`
 > 保留，登录/注册/找回/Passkey 登录端点 404）。两域会话 Cookie 均为 host-only，不设
 > `Domain=.fde2e.com`，管理会话经 accounts 登录后一次性 `sso_code` 换取。
