@@ -89,7 +89,7 @@ describe("RequireAuth", () => {
     renderGuarded({ code: "E_UNAUTHENTICATED", message: "请先登录" }, 401, { entry: "hive" });
     expect(await screen.findByText("正在前往 FDE2E 登录")).toBeInTheDocument();
     expect(externalNav.replace).toHaveBeenCalledWith(
-      `https://accounts.fde2e.com/login?redirectTo=${encodeURIComponent(`${window.location.origin}/secret`)}`,
+      `https://account.fde2e.com/login?redirectTo=${encodeURIComponent(`${window.location.origin}/secret`)}`,
     );
   });
 

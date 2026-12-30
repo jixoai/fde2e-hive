@@ -26,10 +26,10 @@
 
 ## W. Web
 
-- [ ] W1 `apps/web/src/lib/entry.ts`：`ACCOUNTS_DEFAULT_ORIGIN = "https://account.fde2e.com"`；`resolveEntry` 首段 `account`/`alpha-account`/`local-account` → accounts，旧 `accounts`/`*-accounts` 兜底仍 → accounts；注释更新
-- [ ] W2 `app-sidebar.tsx` 主机名标签 `account.fde2e.com`；`router.tsx`/`nav-items.ts` 注释同步
-- [ ] W3 测试：`entry.test.ts`（account/alpha-account、旧域兜底、默认 origin）、`external-redirect.test.tsx`、`guards.test.tsx` 期望 URL 更新
-- [ ] W4 `pnpm --filter @fde2e-hive/web test`（相关文件）、`typecheck`、`build` 通过
+- [x] W1 `apps/web/src/lib/entry.ts`：`ACCOUNTS_DEFAULT_ORIGIN = "https://account.fde2e.com"`；`resolveEntry` 首段 `account`/`alpha-account`/`local-account` → accounts，旧 `accounts`/`*-accounts` 兜底仍 → accounts；注释更新
+- [x] W2 `app-sidebar.tsx` 主机名标签 `account.fde2e.com`；`router.tsx`/`nav-items.ts` 注释同步
+- [x] W3 测试：`entry.test.ts`（account/alpha-account、旧域兜底、默认 origin）、`external-redirect.test.tsx`、`guards.test.tsx` 期望 URL 更新
+- [x] W4 `pnpm --filter @fde2e-hive/web test`（相关文件）、`typecheck`、`build` 通过
 
 ## X. 文档与设计
 

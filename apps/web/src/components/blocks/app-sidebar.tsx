@@ -47,7 +47,7 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
               <span className="grid flex-1 text-left text-sm leading-tight">
                 <span className="truncate font-medium">{brand}</span>
                 <span className="truncate text-xs text-muted-foreground">
-                  {entry === "accounts" ? "accounts.fde2e.com" : "hive.fde2e.com"}
+                  {entry === "accounts" ? "account.fde2e.com" : "hive.fde2e.com"}
                 </span>
               </span>
             </SidebarMenuButton>
