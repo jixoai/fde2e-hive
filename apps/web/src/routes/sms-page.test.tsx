@@ -517,18 +517,34 @@ describe("SmsPage", () => {
     // 统计卡：请求带 bucket=day，卡内嵌迷你柱状图（角色 img），点击展开只读明细与按天表。
     const trigger = await screen.findByRole("button", { name: /近 7 天发送：点击查看统计明细/ });
     expect(calls.calls.some((u) => u.includes("/api/sms/usage") && u.includes("bucket=day"))).toBe(true);
-    // 统计窗口请求带 from 与 to（同一挂载时刻派生）：跨午夜 refetch 汇总与 7 根柱不脱节。
-    // 用量 tab 的请求只带 from（366 日窗口），统计卡请求带 from+to（7 日窗口）。
+    // 两个 usage 请求（统计卡 7 日窗口 + 用量 tab 366 日窗口）都必须带 from 与 to，
+    // 且 from/to 与图表窗口同挂载时刻派生：跨午夜 refetch 汇总与按天表不脱节。
     const usageCalls = calls.calls.filter((u) => u.includes("/api/sms/usage") && u.includes("bucket=day"));
-    const kpiUrl = usageCalls
-      .map((u) => new URL(u, "http://localhost"))
-      .find((url) => url.searchParams.get("to"));
+    const usageUrls = usageCalls.map((u) => new URL(u, "http://localhost"));
+    // 7 日窗口（统计卡）
+    const kpiUrl = usageUrls.find((url) => {
+      const from = url.searchParams.get("from");
+      const to = url.searchParams.get("to");
+      if (!from || !to) return false;
+      const span = Date.parse(to) - Date.parse(from);
+      return span >= 6 * 24 * 60 * 60 * 1000 && span < 7 * 24 * 60 * 60 * 1000;
+    });
     expect(kpiUrl).toBeDefined();
-    expect(kpiUrl!.searchParams.get("from")).toBeTruthy();
+    expect(kpiUrl!.searchParams.get("to")).toBeTruthy();
     const fromMs = Date.parse(kpiUrl!.searchParams.get("from")!);
     const toMs = Date.parse(kpiUrl!.searchParams.get("to")!);
     expect(toMs - fromMs).toBeGreaterThanOrEqual(6 * 24 * 60 * 60 * 1000);
     expect(toMs - fromMs).toBeLessThan(7 * 24 * 60 * 60 * 1000);
+    // 366 日窗口（用量 tab）：同样带 to，跨度 365~366 日，to 与 kpi 同一挂载时刻。
+    const usageTabUrl = usageUrls.find((url) => {
+      const from = url.searchParams.get("from");
+      const to = url.searchParams.get("to");
+      if (!from || !to) return false;
+      const span = Date.parse(to) - Date.parse(from);
+      return span >= 365 * 24 * 60 * 60 * 1000 && span <= 366 * 24 * 60 * 60 * 1000;
+    });
+    expect(usageTabUrl).toBeDefined();
+    expect(usageTabUrl!.searchParams.get("to")).toBe(kpiUrl!.searchParams.get("to"));
     expect(screen.getByRole("img", { name: "近 7 天发送迷你柱状图" })).toBeInTheDocument();
     expect(screen.getAllByText("46").length).toBeGreaterThan(0);
     expect(screen.getAllByText("95.7%").length).toBeGreaterThan(0);

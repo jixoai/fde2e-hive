@@ -2613,31 +2613,32 @@ export function SmsPage() {
     },
     Boolean(groupId),
   );
-  // 用量 tab 同样固定一个 UTC 日窗口（今日 UTC 零点往前 365 天，共 366 日），
-  // 与按天图/表的连续窗口上限一致，summary 合计恒等于按天表合计。
-  const usageFrom = useMemo(
-    () =>
-      new Date(
-        utcDayStartMs(new Date()) - (USAGE_WINDOW_DAYS - 1) * KPI_DAY_MS,
-      ).toISOString(),
-    [],
-  );
-  const usageQuery = useSmsUsage(
-    { groupId: groupId ?? undefined, from: usageFrom, bucket: "day" },
-    Boolean(groupId),
-  );
   // 统计窗口与图表窗口必须同一边界（UTC 日）：同一个挂载时刻 now 同时派生
-  // from（今日 UTC 零点往前 6 天）与 7 日窗口终点，避免跨 UTC 午夜后请求 from 与
-  // 图表窗口脱节导致汇总合计 ≠ 柱子合计。
-  const kpiWindow = useMemo(() => {
+  // KPI 的 7 日窗口（from/end）与用量 tab 的 366 日窗口（from/to），避免跨 UTC
+  // 午夜后 refetch 时请求窗口与图表窗口脱节导致汇总合计 ≠ 柱子合计。
+  const usageWindows = useMemo(() => {
     const now = new Date();
     return {
-      from: new Date(
+      kpiFrom: new Date(
         utcDayStartMs(now) - (KPI_WINDOW_DAYS - 1) * KPI_DAY_MS,
       ).toISOString(),
-      end: now,
+      kpiEnd: now,
+      usageFrom: new Date(
+        utcDayStartMs(now) - (USAGE_WINDOW_DAYS - 1) * KPI_DAY_MS,
+      ).toISOString(),
+      usageTo: now,
     };
   }, []);
+  const kpiWindow = { from: usageWindows.kpiFrom, end: usageWindows.kpiEnd };
+  const usageQuery = useSmsUsage(
+    {
+      groupId: groupId ?? undefined,
+      from: usageWindows.usageFrom,
+      to: usageWindows.usageTo.toISOString(),
+      bucket: "day",
+    },
+    Boolean(groupId),
+  );
   // to = 挂载时刻（不含边界）：后端 summary/series 同受此上界约束，跨 UTC 午夜后
   // refetch 也不会把次日事件算进 summary 却落出 7 日窗口之外。
   const kpiUsageQuery = useSmsUsage(
