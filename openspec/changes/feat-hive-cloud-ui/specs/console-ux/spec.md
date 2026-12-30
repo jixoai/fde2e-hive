@@ -27,11 +27,12 @@ MUST 覆盖加载/空/错误/权限不足/成功五态与移动端卡片化，MU
 
 ### Requirement: 云服务导航归组
 
-控制台侧栏导航 SHALL 将「短信服务」「阿里云 RAM」「域名管理」统一放在「应用」组，顺序为
-短信服务 → 阿里云 RAM → 域名管理，并保持各自能力门（`sms:read` / admin / `domains:read`）。
+管理端（hive）侧栏导航 SHALL 将「短信服务」「阿里云 RAM」「域名管理」统一放在「应用」组，
+顺序为短信服务 → 阿里云 RAM → 域名管理，并保持各自能力门（`sms:read` / admin / `domains:read`）；
+用户端（accounts）扁平导航保持按 `domains:read` 显示「域名管理」。
 
 #### Scenario: 三页同组
 - GIVEN admin 账号
-- WHEN 渲染侧栏导航
-- THEN 「应用」组依次出现短信服务、阿里云 RAM、域名管理（域名管理不再位于「接入」组）；
-  非 admin 按 `sms:read`、`domains:read` 显隐，阿里云 RAM 仅 admin 可见。
+- WHEN 渲染管理端侧栏导航
+- THEN 「应用」组依次相邻出现短信服务、阿里云 RAM、域名管理（域名管理不再位于应用目录之后）；
+  用户端非 admin 按 `domains:read` 显隐域名管理。
