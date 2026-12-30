@@ -1699,8 +1699,14 @@ func (s *Store) ListMessages(ctx context.Context, filter MessageFilter) ([]Messa
 		where = append(where, fmt.Sprintf("group_id = ANY($%d::uuid[])", len(args)))
 	}
 	if filter.Status != "" {
-		args = append(args, filter.Status)
-		where = append(where, fmt.Sprintf("status = $%d", len(args)))
+		if filter.Status == StatusFailed {
+			// "failed" covers both send failures and delivery failures, matching
+			// the KPI/usage "失败" figure (failed + deliveryFailed).
+			where = append(where, "status IN ('failed', 'delivery_failed')")
+		} else {
+			args = append(args, filter.Status)
+			where = append(where, fmt.Sprintf("status = $%d", len(args)))
+		}
 	}
 	if filter.RequestID != "" {
 		args = append(args, filter.RequestID)

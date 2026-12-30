@@ -469,23 +469,46 @@ details.adv > .adv-body { padding-top: 12px; display: flex; flex-direction: colu
 .tab-panel { display: none; }
 .tab-panel.is-active { display: block; }
 
-/* ---------- stats / usage ---------- */
-.stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.stat {
+/* ---------- stats (traceable: history series only) ---------- */
+.trace-stat-grid { display: grid; grid-template-columns: minmax(0, 22rem) minmax(0, 1fr); gap: 12px; }
+.trace-stat {
+  appearance: none; border: 0; color: inherit; text-align: left; width: 100%;
   background: var(--card);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-card);
   padding: 14px 16px;
-  display: flex; flex-direction: column; gap: 4px;
+  display: flex; flex-direction: column; gap: 8px;
+  transition: background-color 140ms ease;
 }
-.stat-label { font-size: 12px; color: var(--muted); }
-.stat-value { font-size: 26px; line-height: 1.2; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.stat-value.ok { color: var(--success); }
-.stat-value.warn { color: var(--warning); }
-.stat-den { font-size: 14px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
-.stat-sub { font-size: 12px; color: var(--muted); line-height: 1.4; }
-.stat { gap: 2px; }
-.stat-value.bad { color: var(--danger); }
+.trace-stat:hover { background: rgba(255, 255, 255, 0.08); }
+.trace-stat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.trace-stat-label { font-size: 12px; color: var(--muted); }
+.trace-stat-link { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: var(--muted); }
+.trace-stat-link svg { width: 13px; height: 13px; }
+.trace-stat-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.trace-stat-value { font-size: 26px; line-height: 1.2; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.trace-stat-sub { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; color: var(--muted); line-height: 1.4; }
+.trace-stat-sub b { font-weight: 500; color: var(--fg); font-variant-numeric: tabular-nums; }
+.trace-stat-sub b.ok { color: var(--success); }
+.trace-mini { width: 100%; height: 40px; display: block; }
+.trace-chart { width: 100%; max-width: 640px; height: auto; display: block; }
+.trace-mini rect.delivered, .trace-chart rect.delivered { fill: var(--success); }
+.trace-mini rect.failed, .trace-chart rect.failed { fill: var(--danger); }
+.trace-chart .grid-line { stroke: var(--border); stroke-width: 1; }
+.trace-chart .axis-text { fill: var(--muted); font-size: 11px; font-family: var(--font-mono); }
+.chart-legend { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.chart-swatch { width: 8px; height: 8px; border-radius: 2px; display: inline-block; margin-right: 6px; }
+.chart-swatch.ok { background: var(--success); }
+.chart-swatch.bad { background: var(--danger); }
+.day-table { display: grid; grid-template-columns: 1fr auto auto auto auto; gap: 8px 16px; align-items: center; font-size: 13px; }
+.day-table .day-head { font-size: 12px; color: var(--muted); }
+.day-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.day-table .mono-day { font-family: var(--font-mono); font-size: 12px; color: var(--fg-2); }
+.channel-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 12px; color: var(--muted); }
+.channel-facts b { font-weight: 500; color: var(--fg); font-variant-numeric: tabular-nums; }
+.channel-facts b.ok { color: var(--success); }
+.channel-facts b.bad { color: var(--danger); }
+.channel-facts b.warn { color: var(--warning); }
 .meter { display: flex; flex-direction: column; gap: 8px; }
 .meter-bar { display: flex; height: 8px; border-radius: var(--r-pill); overflow: hidden; background: rgba(255, 255, 255, 0.07); }
 .meter-bar .seg-ok { background: var(--success); }
@@ -803,7 +826,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
   .desktop-only { display: none !important; }
   .mobile-only { display: block; }
   .pool-grid, .workspace { grid-template-columns: 1fr; }
-  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .trace-stat-grid { grid-template-columns: 1fr; }
   .channel-kv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .form-grid, .form-grid.three { grid-template-columns: 1fr; }
   .context-bar { padding: 10px 12px; gap: 8px; }
@@ -912,14 +935,18 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <button type="button" class="channel-tab" role="tab" aria-selected="true" data-group-btn="g-ops">运营短信<span class="role">· 管理员</span></button>
       <button type="button" class="channel-tab" role="tab" aria-selected="false" data-group-btn="g-mkt">营销短信<span class="role">· 只读</span></button>
     </div>
+    <div class="channel-facts" data-group-facts="g-ops"><span>启用通道 <b>1 / 2</b> <span>1 个停用</span></span><span>待审核 <b class="warn">2</b> 模板 1 · 签名 1</span></div>
+    <div class="channel-facts" data-group-facts="g-mkt" hidden><span>启用通道 <b>1 / 1</b> <span>全部可用</span></span><span>待审核 <b class="warn">1</b> 模板 1 · 签名 0</span></div>
   </div>
 </div>
   <div class="group-panel col" data-group-panel="g-ops"  style="gap:16px">
-    <div class="stat-grid">
-      <div class="stat"><span class="stat-label">启用通道</span><span class="stat-value">1<span class="stat-den"> / 2</span></span><span class="stat-sub">1 个停用</span></div>
-      <div class="stat"><span class="stat-label">待审核</span><span class="stat-value warn">2</span><span class="stat-sub">模板 1 · 签名 1</span></div>
-      <div class="stat"><span class="stat-label">近 7 天发送</span><span class="stat-value">46</span><span class="stat-sub">已送达 44 · 失败 2</span></div>
-      <div class="stat"><span class="stat-label">已送达率</span><span class="stat-value ok">95.7%</span><span class="stat-sub">分段 48</span></div>
+    <div class="trace-stat-grid">
+      <button type="button" class="trace-stat" data-open-dialog="stats-detail-ops" aria-label="近 7 天发送：点击查看统计明细">
+        <span class="trace-stat-head"><span class="trace-stat-label">近 7 天发送</span><span class="trace-stat-link">查看明细<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></span>
+        <span class="trace-stat-main"><span class="trace-stat-value">46</span></span>
+        <span class="trace-stat-sub"><span>已送达率 <b>95.7%</b></span><span>已送达 <b>44</b></span><span>失败 <b>2</b></span><span>分段 <b>48</b></span></span>
+        <svg class="trace-mini" viewBox="0 0 140 40" preserveAspectRatio="none" role="img" aria-label="近 7 天发送迷你柱状图"><rect class="delivered" x="4" y="28" width="12" height="12"/><rect class="delivered" x="24" y="25" width="12" height="15"/><rect class="delivered" x="44" y="31" width="12" height="9"/><rect class="delivered" x="64" y="19" width="12" height="21"/><rect class="failed" x="64" y="16" width="12" height="3"/><rect class="delivered" x="84" y="22" width="12" height="18"/><rect class="delivered" x="104" y="7" width="12" height="33"/><rect class="failed" x="104" y="4" width="12" height="3"/><rect class="delivered" x="124" y="16" width="12" height="24"/></svg>
+      </button>
     </div>
     <div class="panel">
       <div class="panel-head" style="padding-top:10px;padding-bottom:10px">
@@ -1261,8 +1288,14 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
   </div></div></div>
       </div></div>
         <div class="tab-panel" data-tab="usage" role="tabpanel" aria-label="用量"><div class="col" style="gap:14px">
-    <div class="stat-grid">
-      <div class="stat"><span class="stat-label">发送条数</span><span class="stat-value ">46</span></div><div class="stat"><span class="stat-label">已送达</span><span class="stat-value ok">44</span></div><div class="stat"><span class="stat-label">失败</span><span class="stat-value bad">2</span></div><div class="stat"><span class="stat-label">分段数</span><span class="stat-value ">48</span></div>
+        <div class="channel-facts"><span>发送条数 <b>46</b></span><span>已送达 <b class="ok">44</b></span><span>失败 <b class="bad">2</b></span><span>分段 <b>48</b></span></div>
+    <div class="panel" style="background:rgba(255,255,255,0.03);box-shadow:inset 0 0 0 1px var(--border);border-radius:var(--r-lg)">
+      <div class="panel-head" style="min-height:48px;padding:10px 14px"><span class="panel-title" style="font-size:14px">按天用量</span></div>
+      <div class="panel-body" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+        <svg class="trace-chart" viewBox="0 0 520 200" role="img" aria-label="按天用量图表"><line class="grid-line" x1="30" x2="516" y1="135.5" y2="135.5"/><line class="grid-line" x1="30" x2="516" y1="93.0" y2="93.0"/><line class="grid-line" x1="30" x2="516" y1="50.5" y2="50.5"/><line class="grid-line" x1="30" x2="516" y1="8.0" y2="8.0"/><text class="axis-text" x="24" y="182" text-anchor="end">0</text><text class="axis-text" x="24" y="97.0" text-anchor="end">6</text><text class="axis-text" x="24" y="12" text-anchor="end">12</text><rect class="delivered" x="50.4" y="121.3" width="28.0" height="56.7"/><text class="axis-text" x="64.4" y="194" text-anchor="middle">12-24</text><rect class="delivered" x="119.3" y="107.2" width="28.0" height="70.8"/><rect class="failed" x="119.3" y="93.0" width="28.0" height="14.2"/><text class="axis-text" x="133.3" y="194" text-anchor="middle">12-25</text><rect class="delivered" x="188.1" y="135.5" width="28.0" height="42.5"/><text class="axis-text" x="202.1" y="194" text-anchor="middle">12-26</text><rect class="delivered" x="257.0" y="135.5" width="28.0" height="42.5"/><text class="axis-text" x="271.0" y="194" text-anchor="middle">12-27</text><rect class="delivered" x="325.9" y="93.0" width="28.0" height="85.0"/><text class="axis-text" x="339.9" y="194" text-anchor="middle">12-28</text><rect class="delivered" x="394.7" y="22.2" width="28.0" height="155.8"/><rect class="failed" x="394.7" y="8.0" width="28.0" height="14.2"/><text class="axis-text" x="408.7" y="194" text-anchor="middle">12-29</text><rect class="delivered" x="463.6" y="8.0" width="28.0" height="170.0"/><text class="axis-text" x="477.6" y="194" text-anchor="middle">12-30</text></svg>
+        <div class="chart-legend"><span><span class="chart-swatch ok"></span>已送达</span><span><span class="chart-swatch bad"></span>失败</span><span class="grow"></span><span>分段 48</span></div>
+        <div class="day-table" role="table" aria-label="按天明细"><span class="day-head">日期</span><span class="day-head num">发送</span><span class="day-head num">已送达</span><span class="day-head num">失败</span><span class="day-head num">分段</span><span class="mono-day">2026-12-24</span><span class="num">4</span><span class="num">4</span><span class="num">0</span><span class="num">8</span><span class="mono-day">2026-12-25</span><span class="num">6</span><span class="num">5</span><span class="num">1</span><span class="num">10</span><span class="mono-day">2026-12-26</span><span class="num">3</span><span class="num">3</span><span class="num">0</span><span class="num">6</span><span class="mono-day">2026-12-27</span><span class="num">3</span><span class="num">3</span><span class="num">0</span><span class="num">6</span><span class="mono-day">2026-12-28</span><span class="num">6</span><span class="num">6</span><span class="num">0</span><span class="num">12</span><span class="mono-day">2026-12-29</span><span class="num">12</span><span class="num">11</span><span class="num">1</span><span class="num">22</span><span class="mono-day">2026-12-30</span><span class="num">12</span><span class="num">12</span><span class="num">0</span><span class="num">24</span></div>
+      </div>
     </div>
     <div class="panel" style="background:rgba(255,255,255,0.03);box-shadow:inset 0 0 0 1px var(--border);border-radius:var(--r-lg)">
       <div class="panel-head" style="min-height:48px;padding:10px 14px"><span class="panel-title" style="font-size:14px">送达构成</span></div>
@@ -1283,11 +1316,13 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
     </div>
   </div>
   <div class="group-panel col" data-group-panel="g-mkt" hidden style="gap:16px">
-    <div class="stat-grid">
-      <div class="stat"><span class="stat-label">启用通道</span><span class="stat-value">1<span class="stat-den"> / 1</span></span><span class="stat-sub">全部可用</span></div>
-      <div class="stat"><span class="stat-label">待审核</span><span class="stat-value warn">1</span><span class="stat-sub">模板 1 · 签名 0</span></div>
-      <div class="stat"><span class="stat-label">近 7 天发送</span><span class="stat-value">12</span><span class="stat-sub">已送达 11 · 失败 1</span></div>
-      <div class="stat"><span class="stat-label">已送达率</span><span class="stat-value ok">91.7%</span><span class="stat-sub">分段 14</span></div>
+    <div class="trace-stat-grid">
+      <button type="button" class="trace-stat" data-open-dialog="stats-detail-mkt" aria-label="近 7 天发送：点击查看统计明细">
+        <span class="trace-stat-head"><span class="trace-stat-label">近 7 天发送</span><span class="trace-stat-link">查看明细<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></span>
+        <span class="trace-stat-main"><span class="trace-stat-value">12</span></span>
+        <span class="trace-stat-sub"><span>已送达率 <b>91.7%</b></span><span>已送达 <b>11</b></span><span>失败 <b>1</b></span><span>分段 <b>14</b></span></span>
+        <svg class="trace-mini" viewBox="0 0 140 40" preserveAspectRatio="none" role="img" aria-label="近 7 天发送迷你柱状图"><rect class="delivered" x="24" y="22" width="12" height="18"/><rect class="delivered" x="44" y="31" width="12" height="9"/><rect class="delivered" x="84" y="4" width="12" height="36"/><rect class="delivered" x="104" y="13" width="12" height="18"/><rect class="failed" x="104" y="4" width="12" height="9"/><rect class="delivered" x="124" y="22" width="12" height="18"/></svg>
+      </button>
     </div>
     <div class="panel">
       <div class="panel-head" style="padding-top:10px;padding-bottom:10px">
@@ -1428,8 +1463,14 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
         <p class="empty-desc">该频道还没有通过已审核模板发送过短信。</p>
       </div></div>
         <div class="tab-panel" data-tab="usage" role="tabpanel" aria-label="用量"><div class="col" style="gap:14px">
-    <div class="stat-grid">
-      <div class="stat"><span class="stat-label">发送条数</span><span class="stat-value ">12</span></div><div class="stat"><span class="stat-label">已送达</span><span class="stat-value ok">11</span></div><div class="stat"><span class="stat-label">失败</span><span class="stat-value bad">1</span></div><div class="stat"><span class="stat-label">分段数</span><span class="stat-value ">14</span></div>
+        <div class="channel-facts"><span>发送条数 <b>12</b></span><span>已送达 <b class="ok">11</b></span><span>失败 <b class="bad">1</b></span><span>分段 <b>14</b></span></div>
+    <div class="panel" style="background:rgba(255,255,255,0.03);box-shadow:inset 0 0 0 1px var(--border);border-radius:var(--r-lg)">
+      <div class="panel-head" style="min-height:48px;padding:10px 14px"><span class="panel-title" style="font-size:14px">按天用量</span></div>
+      <div class="panel-body" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+        <svg class="trace-chart" viewBox="0 0 520 200" role="img" aria-label="按天用量图表"><line class="grid-line" x1="30" x2="516" y1="135.5" y2="135.5"/><line class="grid-line" x1="30" x2="516" y1="93.0" y2="93.0"/><line class="grid-line" x1="30" x2="516" y1="50.5" y2="50.5"/><line class="grid-line" x1="30" x2="516" y1="8.0" y2="8.0"/><text class="axis-text" x="24" y="182" text-anchor="end">0</text><text class="axis-text" x="24" y="97.0" text-anchor="end">2.5</text><text class="axis-text" x="24" y="12" text-anchor="end">5</text><rect class="delivered" x="50.4" y="178.0" width="28.0" height="0.0"/><text class="axis-text" x="64.4" y="194" text-anchor="middle">12-24</text><rect class="delivered" x="119.3" y="110.0" width="28.0" height="68.0"/><text class="axis-text" x="133.3" y="194" text-anchor="middle">12-25</text><rect class="delivered" x="188.1" y="178.0" width="28.0" height="0.0"/><text class="axis-text" x="202.1" y="194" text-anchor="middle">12-26</text><rect class="delivered" x="257.0" y="144.0" width="28.0" height="34.0"/><text class="axis-text" x="271.0" y="194" text-anchor="middle">12-27</text><rect class="delivered" x="325.9" y="178.0" width="28.0" height="0.0"/><text class="axis-text" x="339.9" y="194" text-anchor="middle">12-28</text><rect class="delivered" x="394.7" y="42.0" width="28.0" height="136.0"/><rect class="failed" x="394.7" y="8.0" width="28.0" height="34.0"/><text class="axis-text" x="408.7" y="194" text-anchor="middle">12-29</text><rect class="delivered" x="463.6" y="76.0" width="28.0" height="102.0"/><text class="axis-text" x="477.6" y="194" text-anchor="middle">12-30</text></svg>
+        <div class="chart-legend"><span><span class="chart-swatch ok"></span>已送达</span><span><span class="chart-swatch bad"></span>失败</span><span class="grow"></span><span>分段 14</span></div>
+        <div class="day-table" role="table" aria-label="按天明细"><span class="day-head">日期</span><span class="day-head num">发送</span><span class="day-head num">已送达</span><span class="day-head num">失败</span><span class="day-head num">分段</span><span class="mono-day">2026-12-24</span><span class="num">0</span><span class="num">0</span><span class="num">0</span><span class="num">0</span><span class="mono-day">2026-12-25</span><span class="num">2</span><span class="num">2</span><span class="num">0</span><span class="num">4</span><span class="mono-day">2026-12-26</span><span class="num">0</span><span class="num">0</span><span class="num">0</span><span class="num">0</span><span class="mono-day">2026-12-27</span><span class="num">1</span><span class="num">1</span><span class="num">0</span><span class="num">2</span><span class="mono-day">2026-12-28</span><span class="num">0</span><span class="num">0</span><span class="num">0</span><span class="num">0</span><span class="mono-day">2026-12-29</span><span class="num">5</span><span class="num">4</span><span class="num">1</span><span class="num">8</span><span class="mono-day">2026-12-30</span><span class="num">3</span><span class="num">3</span><span class="num">0</span><span class="num">6</span></div>
+      </div>
     </div>
     <div class="panel" style="background:rgba(255,255,255,0.03);box-shadow:inset 0 0 0 1px var(--border);border-radius:var(--r-lg)">
       <div class="panel-head" style="min-height:48px;padding:10px 14px"><span class="panel-title" style="font-size:14px">送达构成</span></div>
@@ -1455,8 +1496,8 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <div class="page-head-main"><div class="page-title-row"><h1>短信服务</h1></div><p class="page-meta">加载中…</p></div>
       <div class="page-actions"><button type="button" class="btn btn-primary" disabled><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="spin"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></svg>发送短信</button></div>
     </div>
-    <div class="stat-grid">
-      <div class="stat"><span class="skeleton skel-h10" style="width:72px"></span><span class="skeleton" style="height:24px;width:64px"></span><span class="skeleton skel-h10" style="width:100px"></span></div><div class="stat"><span class="skeleton skel-h10" style="width:72px"></span><span class="skeleton" style="height:24px;width:64px"></span><span class="skeleton skel-h10" style="width:100px"></span></div><div class="stat"><span class="skeleton skel-h10" style="width:72px"></span><span class="skeleton" style="height:24px;width:64px"></span><span class="skeleton skel-h10" style="width:100px"></span></div><div class="stat"><span class="skeleton skel-h10" style="width:72px"></span><span class="skeleton" style="height:24px;width:64px"></span><span class="skeleton skel-h10" style="width:100px"></span></div>
+    <div class="trace-stat-grid">
+      <div class="trace-stat"><span class="skeleton skel-h10" style="width:72px"></span><span class="skeleton" style="height:24px;width:64px"></span><span class="skeleton skel-h10" style="width:140px"></span><span class="skeleton skel-h10" style="width:100%;height:40px"></span></div>
     </div>
     <section class="panel" role="status" aria-busy="true">
       <div class="panel-head"><span class="panel-title">频道内容</span><span class="grow"></span><span class="loading-note">加载频道…</span></div>
@@ -1666,6 +1707,28 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
   </div>
 </dialog>
 
+
+<dialog class="modal" id="stats-detail-ops" aria-label="近 7 天发送">
+  <div class="dialog-card wide">
+    <div class="dialog-head"><div><div class="dialog-title">近 7 天发送</div></div><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="关闭" onclick="closeDialog('stats-detail-ops')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+    <div class="trace-stat-sub"><span>共 <b>46</b> 条</span><span>已送达 <b class="ok">44</b></span><span>失败 <b>2</b></span><span>分段 <b>48</b></span></div>
+    <svg class="trace-chart" viewBox="0 0 520 200" role="img" aria-label="近 7 天发送详细图表"><line class="grid-line" x1="30" x2="516" y1="135.5" y2="135.5"/><line class="grid-line" x1="30" x2="516" y1="93.0" y2="93.0"/><line class="grid-line" x1="30" x2="516" y1="50.5" y2="50.5"/><line class="grid-line" x1="30" x2="516" y1="8.0" y2="8.0"/><text class="axis-text" x="24" y="182" text-anchor="end">0</text><text class="axis-text" x="24" y="97.0" text-anchor="end">6</text><text class="axis-text" x="24" y="12" text-anchor="end">12</text><rect class="delivered" x="50.4" y="121.3" width="28.0" height="56.7"/><text class="axis-text" x="64.4" y="194" text-anchor="middle">12-24</text><rect class="delivered" x="119.3" y="107.2" width="28.0" height="70.8"/><rect class="failed" x="119.3" y="93.0" width="28.0" height="14.2"/><text class="axis-text" x="133.3" y="194" text-anchor="middle">12-25</text><rect class="delivered" x="188.1" y="135.5" width="28.0" height="42.5"/><text class="axis-text" x="202.1" y="194" text-anchor="middle">12-26</text><rect class="delivered" x="257.0" y="135.5" width="28.0" height="42.5"/><text class="axis-text" x="271.0" y="194" text-anchor="middle">12-27</text><rect class="delivered" x="325.9" y="93.0" width="28.0" height="85.0"/><text class="axis-text" x="339.9" y="194" text-anchor="middle">12-28</text><rect class="delivered" x="394.7" y="22.2" width="28.0" height="155.8"/><rect class="failed" x="394.7" y="8.0" width="28.0" height="14.2"/><text class="axis-text" x="408.7" y="194" text-anchor="middle">12-29</text><rect class="delivered" x="463.6" y="8.0" width="28.0" height="170.0"/><text class="axis-text" x="477.6" y="194" text-anchor="middle">12-30</text></svg>
+    <div class="chart-legend"><span><span class="chart-swatch ok"></span>已送达</span><span><span class="chart-swatch bad"></span>失败</span></div>
+    <div class="day-table" role="table" aria-label="按天明细"><span class="day-head">日期</span><span class="day-head num">发送</span><span class="day-head num">已送达</span><span class="day-head num">失败</span><span class="day-head num">分段</span><span class="mono-day">2026-12-24</span><span class="num">4</span><span class="num">4</span><span class="num">0</span><span class="num">8</span><span class="mono-day">2026-12-25</span><span class="num">6</span><span class="num">5</span><span class="num">1</span><span class="num">10</span><span class="mono-day">2026-12-26</span><span class="num">3</span><span class="num">3</span><span class="num">0</span><span class="num">6</span><span class="mono-day">2026-12-27</span><span class="num">3</span><span class="num">3</span><span class="num">0</span><span class="num">6</span><span class="mono-day">2026-12-28</span><span class="num">6</span><span class="num">6</span><span class="num">0</span><span class="num">12</span><span class="mono-day">2026-12-29</span><span class="num">12</span><span class="num">11</span><span class="num">1</span><span class="num">22</span><span class="mono-day">2026-12-30</span><span class="num">12</span><span class="num">12</span><span class="num">0</span><span class="num">24</span></div>
+    <div class="dialog-foot"><button type="button" class="btn btn-outline" onclick="closeDialog('stats-detail-ops')">关闭</button></div>
+  </div>
+</dialog>
+
+<dialog class="modal" id="stats-detail-mkt" aria-label="近 7 天发送">
+  <div class="dialog-card wide">
+    <div class="dialog-head"><div><div class="dialog-title">近 7 天发送</div></div><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="关闭" onclick="closeDialog('stats-detail-mkt')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+    <div class="trace-stat-sub"><span>共 <b>11</b> 条</span><span>已送达 <b class="ok">11</b></span><span>失败 <b>1</b></span><span>分段 <b>14</b></span></div>
+    <svg class="trace-chart" viewBox="0 0 520 200" role="img" aria-label="近 7 天发送详细图表"><line class="grid-line" x1="30" x2="516" y1="135.5" y2="135.5"/><line class="grid-line" x1="30" x2="516" y1="93.0" y2="93.0"/><line class="grid-line" x1="30" x2="516" y1="50.5" y2="50.5"/><line class="grid-line" x1="30" x2="516" y1="8.0" y2="8.0"/><text class="axis-text" x="24" y="182" text-anchor="end">0</text><text class="axis-text" x="24" y="97.0" text-anchor="end">2.5</text><text class="axis-text" x="24" y="12" text-anchor="end">5</text><rect class="delivered" x="50.4" y="178.0" width="28.0" height="0.0"/><text class="axis-text" x="64.4" y="194" text-anchor="middle">12-24</text><rect class="delivered" x="119.3" y="110.0" width="28.0" height="68.0"/><text class="axis-text" x="133.3" y="194" text-anchor="middle">12-25</text><rect class="delivered" x="188.1" y="178.0" width="28.0" height="0.0"/><text class="axis-text" x="202.1" y="194" text-anchor="middle">12-26</text><rect class="delivered" x="257.0" y="144.0" width="28.0" height="34.0"/><text class="axis-text" x="271.0" y="194" text-anchor="middle">12-27</text><rect class="delivered" x="325.9" y="178.0" width="28.0" height="0.0"/><text class="axis-text" x="339.9" y="194" text-anchor="middle">12-28</text><rect class="delivered" x="394.7" y="42.0" width="28.0" height="136.0"/><rect class="failed" x="394.7" y="8.0" width="28.0" height="34.0"/><text class="axis-text" x="408.7" y="194" text-anchor="middle">12-29</text><rect class="delivered" x="463.6" y="76.0" width="28.0" height="102.0"/><text class="axis-text" x="477.6" y="194" text-anchor="middle">12-30</text></svg>
+    <div class="chart-legend"><span><span class="chart-swatch ok"></span>已送达</span><span><span class="chart-swatch bad"></span>失败</span></div>
+    <div class="day-table" role="table" aria-label="按天明细"><span class="day-head">日期</span><span class="day-head num">发送</span><span class="day-head num">已送达</span><span class="day-head num">失败</span><span class="day-head num">分段</span><span class="mono-day">2026-12-24</span><span class="num">0</span><span class="num">0</span><span class="num">0</span><span class="num">0</span><span class="mono-day">2026-12-25</span><span class="num">2</span><span class="num">2</span><span class="num">0</span><span class="num">4</span><span class="mono-day">2026-12-26</span><span class="num">0</span><span class="num">0</span><span class="num">0</span><span class="num">0</span><span class="mono-day">2026-12-27</span><span class="num">1</span><span class="num">1</span><span class="num">0</span><span class="num">2</span><span class="mono-day">2026-12-28</span><span class="num">0</span><span class="num">0</span><span class="num">0</span><span class="num">0</span><span class="mono-day">2026-12-29</span><span class="num">5</span><span class="num">4</span><span class="num">1</span><span class="num">8</span><span class="mono-day">2026-12-30</span><span class="num">3</span><span class="num">3</span><span class="num">0</span><span class="num">6</span></div>
+    <div class="dialog-foot"><button type="button" class="btn btn-outline" onclick="closeDialog('stats-detail-mkt')">关闭</button></div>
+  </div>
+</dialog>
 <dialog class="sheet" id="msg-sheet" aria-label="发送详情">
   <div class="sheet-card">
     <div class="sheet-head"><span class="sheet-title">发送详情</span><span class="grow"></span><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="关闭" onclick="closeDialog('msg-sheet')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
@@ -1758,6 +1821,7 @@ window.showToast = function (id, title, desc, kind) {
   function selectGroup(id) {
     groupButtons.forEach(function (b) { b.setAttribute("aria-selected", String(b.getAttribute("data-group-btn") === id)); });
     document.querySelectorAll("[data-group-panel]").forEach(function (p) { p.hidden = p.getAttribute("data-group-panel") !== id; });
+    document.querySelectorAll("[data-group-facts]").forEach(function (f) { f.hidden = f.getAttribute("data-group-facts") !== id; });
     var info = GROUP_INFO[id];
     var badge = document.querySelector(".page-title-row .badge");
     if (badge) badge.textContent = info.badge;

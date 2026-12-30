@@ -27,3 +27,14 @@
 #### Scenario: 序列不含价格且不泄露明文
 - WHEN 调用 `bucket=day`
 - THEN 响应不出现 price/amount/cost/cents 字段，也不含号码/正文/参数等明文（仅聚合计数与分段）。
+
+## MODIFIED Requirements
+
+### Requirement: 发送记录状态筛选口径
+
+`GET /api/sms/messages?status=failed` SHALL 同时匹配 `failed` 与 `delivery_failed`（与 KPI/用量的「失败」＝`failed + deliveryFailed` 同口径）；其余状态值（`sent`/`delivered`/`delivery_failed`）保持精确匹配。CLI `hive sms messages list --status` 与 OpenAPI 描述 MUST 同步该语义。
+
+#### Scenario: 失败筛选覆盖送达失败
+- GIVEN 分组内有一条 `failed` 记录、一条 `delivery_failed` 记录与一条 `delivered` 记录
+- WHEN 调用 `GET /api/sms/messages?groupId={id}&status=failed`
+- THEN 返回 `failed` 与 `delivery_failed` 两条，不含 `delivered`；`status=delivery_failed` 仍只返回送达失败那一条。

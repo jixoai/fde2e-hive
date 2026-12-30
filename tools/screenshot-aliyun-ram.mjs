@@ -244,7 +244,7 @@ try {
     await page.waitForTimeout(400);
     const fileName = "aliyun-ram-create-dialog__1440.png";
     await page.screenshot({ path: path.join(outDir, fileName), fullPage: true });
-    manifest.push({ state: "create-dialog", path: "/aliyun-ram?new=1", viewport: "1440", theme: "dark", file: fileName });
+    manifest.push({ state: "create-dialog", path: "/aliyun-ram", note: "打开后点击「新增账户」按钮；页面不消费 query", viewport: "1440", theme: "dark", file: fileName });
     console.log(`[shot] ${fileName}`);
     await context.close();
   }

@@ -711,7 +711,7 @@ describe("SmsPage", () => {
       throw new Error(`unexpected request: ${url}`);
     });
     renderPage(<SmsPage />);
-    expect(await screen.findByText("当前账号没有短信服务权限")).toBeInTheDocument();
+    expect(await screen.findByText("无法查看短信服务")).toBeInTheDocument();
     expect(screen.getByText("无权限")).toBeInTheDocument();
     expect(screen.queryByText("加载失败")).toBeNull();
     expect(screen.getByRole("button", { name: "前往阿里云 RAM" })).toHaveAttribute("href", "/aliyun-ram");
@@ -756,6 +756,17 @@ describe("SmsPage", () => {
       if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
       if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
       if (url.includes("/api/sms/messages")) {
+        // 服务端语义：status=failed 同时含 failed 与 delivery_failed（与 KPI/用量「失败」同口径）。
+        if (url.includes("status=failed")) {
+          const failedRow = { ...message, id: "m-failed", status: "failed" as const };
+          const deliveryFailedRow = { ...message, id: "m-df", status: "delivery_failed" as const };
+          return json({
+            items: [failedRow, deliveryFailedRow],
+            total: 2,
+            page: 1,
+            pageSize: 20,
+          });
+        }
         return json({ items: [message], total: 45, page: 1, pageSize: 20 });
       }
       if (url.startsWith("/api/sms/usage")) {
@@ -780,7 +791,7 @@ describe("SmsPage", () => {
       expect(api.calls.some((url) => url.includes("/api/sms/messages") && url.includes("page=2"))).toBe(true),
     );
 
-    // 状态筛选：失败 → status=failed 并回到第 1 页
+    // 状态筛选：失败 → status=failed 并回到第 1 页；结果同时包含 failed 与 delivery_failed，不含 delivered
     fireEvent.click(screen.getByRole("button", { name: "失败" }));
     await waitFor(() =>
       expect(
@@ -792,12 +803,15 @@ describe("SmsPage", () => {
         ),
       ).toBe(true),
     );
+    expect(await screen.findByText("送达失败")).toBeInTheDocument();
+    expect(screen.getAllByText("发送失败").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("已送达").length).toBeGreaterThan(0);
 
     // 搜索接收号码（本地过滤）：不匹配时给出清除入口
     fireEvent.change(screen.getByLabelText("搜索发送记录"), { target: { value: "9999" } });
     expect(await screen.findByText("没有匹配的发送记录")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
-    expect(await screen.findByText("138****8000")).toBeInTheDocument();
+    expect((await screen.findAllByText("138****8000")).length).toBeGreaterThan(0);
   });
 
   it("P2-6：发送对话框切换模板时清空旧模板参数", async () => {

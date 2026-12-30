@@ -805,18 +805,14 @@ function RamAccountSelectField({
           {isAdmin ? (
             <>
               {" "}
-              <Link to="/aliyun-ram" className="underline underline-offset-4">
-                前往阿里云 RAM 管理
-              </Link>
+              <RamFieldLink>前往阿里云 RAM 管理</RamFieldLink>
             </>
           ) : null}
         </FieldDescription>
       ) : null}
       {!loading && activeCount > 0 && isAdmin ? (
         <FieldDescription>
-          <Link to="/aliyun-ram" className="underline underline-offset-4">
-            管理 RAM 账户
-          </Link>
+          <RamFieldLink>管理 RAM 账户</RamFieldLink>
         </FieldDescription>
       ) : null}
     </Field>
@@ -1420,6 +1416,24 @@ function RamGuideLink() {
     >
       前往阿里云 RAM
     </Button>
+  );
+}
+
+/** 表单字段内的 RAM 链接：hive 入口站内路由；accounts 入口指向 hive origin（避免账号域死链）。 */
+function RamFieldLink({ children }: { children: ReactNode }) {
+  const entry = useEntry();
+  const className = "underline underline-offset-4";
+  if (entry === "hive") {
+    return (
+      <Link to="/aliyun-ram" className={className}>
+        {children}
+      </Link>
+    );
+  }
+  return (
+    <a href={`${hiveOrigin()}/aliyun-ram`} className={className}>
+      {children}
+    </a>
   );
 }
 
@@ -2735,7 +2749,7 @@ export function SmsPage() {
       ) : forbidden ? (
         <EmptyState
           icon={<MessageSquareIcon />}
-          title="当前账号没有短信服务权限"
+          title="无法查看短信服务"
           description="短信分组按成员角色与 sms:* 能力授权；请联系管理员把你加入相应分组。"
           action={<RamGuideLink />}
         />

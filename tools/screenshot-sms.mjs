@@ -116,9 +116,9 @@ const GROUPS = [
     signatureCount: 1,
     templateCount: 1,
     myRole: "",
-    canSend: false,
-    canWrite: false,
-    canManage: false,
+    canSend: true,
+    canWrite: true,
+    canManage: true,
     createdAt: "2026-12-21T08:00:00.000Z",
     updatedAt: "2026-12-28T08:00:00.000Z",
   },
@@ -280,6 +280,11 @@ const USAGE = {
     { provider: "aliyun", groupId: "g-ops", outcome: "delivered", count: 1, segments: 1 },
     { provider: "aliyun", groupId: "g-ops", outcome: "failed", count: 1, segments: 1 },
   ],
+  // bucket=day 序列：按 UTC 日聚合，空桶省略；求和等于 summary。
+  series: [
+    { day: "2026-12-27", total: 1, sent: 0, delivered: 1, failed: 0, deliveryFailed: 0, segments: 1 },
+    { day: "2026-12-28", total: 1, sent: 0, delivered: 0, failed: 1, deliveryFailed: 0, segments: 1 },
+  ],
 };
 
 function json(route, body, status = 200) {
@@ -418,7 +423,7 @@ try {
     { tab: "签名", state: "signatures", readyText: "官网与产品通知共用" },
     { tab: "成员", state: "members", readyText: "zhangsan" },
     { tab: "记录", state: "messages", readyText: "138****8000" },
-    { tab: "用量", state: "usage", readyText: "分段数" },
+    { tab: "用量", state: "usage", readyText: "按天用量" },
   ];
   for (const item of tabs) {
     const context = await browser.newContext({
@@ -440,7 +445,33 @@ try {
     await page.waitForTimeout(350);
     const fileName = `sms-${item.state}__1440.png`;
     await page.screenshot({ path: path.join(outDir, fileName), fullPage: true });
-    manifest.push({ state: item.state, path: `/sms?tab=${item.state}`, viewport: "1440", theme: "dark", file: fileName });
+    manifest.push({ state: item.state, path: "/sms", note: `tab=${item.state}（打开后点击「${item.tab}」tab；页面不消费 query）`, viewport: "1440", theme: "dark", file: fileName });
+    console.log(`[shot] ${fileName}`);
+    await context.close();
+  }
+
+  {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      colorScheme: "dark",
+      locale: "zh-CN",
+      deviceScaleFactor: 1,
+    });
+    await context.addInitScript(() => {
+      window.localStorage.setItem("theme", "dark");
+      window.localStorage.setItem("hive.console.scope", "mine");
+    });
+    await context.route("**/api/**", createMockHandler({ mode: "success" }));
+    const page = await context.newPage();
+    await page.goto(`${baseUrl}/sms`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: /近 7 天发送：点击查看统计明细/ }).waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: /近 7 天发送：点击查看统计明细/ }).click();
+    await page.getByRole("dialog").waitFor({ timeout: 5000 });
+    await page.getByRole("table", { name: "按天明细" }).waitFor({ timeout: 5000 });
+    await page.waitForTimeout(400);
+    const fileName = "sms-stats-detail-dialog__1440.png";
+    await page.screenshot({ path: path.join(outDir, fileName), fullPage: true });
+    manifest.push({ state: "stats-detail-dialog", path: "/sms", note: "打开后点击「近 7 天发送」统计卡（点击展开详情对话框）", viewport: "1440", theme: "dark", file: fileName });
     console.log(`[shot] ${fileName}`);
     await context.close();
   }
@@ -467,7 +498,7 @@ try {
     await page.waitForTimeout(400);
     const fileName = "sms-send-dialog__1440.png";
     await page.screenshot({ path: path.join(outDir, fileName), fullPage: true });
-    manifest.push({ state: "send-dialog", path: "/sms?send=1", viewport: "1440", theme: "dark", file: fileName });
+    manifest.push({ state: "send-dialog", path: "/sms", note: "打开后点击「发送短信」按钮；页面不消费 query", viewport: "1440", theme: "dark", file: fileName });
     console.log(`[shot] ${fileName}`);
     await context.close();
   }

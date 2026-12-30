@@ -8,7 +8,8 @@
 - [x] 2.2 新增 `apps/web/src/components/blocks/stat-card-chart.tsx`：可点击统计卡（汇总 + 迷你图）+ 详情 Dialog（完整图表 + 按天明细表），用官方 `Chart`/`Card`/`Dialog`/`Table` 与语义令牌；数据只从后端 series 渲染；无 series 不渲染卡片。
 - [x] 2.3 `/sms` 接入：合并「近 7 天发送 / 已送达率」为一张 `ChartStatCard`（source `/api/sms/usage?bucket=day&from=7d`）；移除「启用通道」「待审核」两张快照 KPI 卡，改为频道切换器旁普通事实行；用量 tab 增按天图表。
 - [x] 2.4 Web 测试：`sms-page.test.tsx` 断言统计卡迷你图存在、点击展开 Dialog 明细、无 `series` 不渲染卡、快照计数非卡片；`tsc --noEmit`、scoped `vp lint` 绿。
-- [ ] 3.1 设计稿：`design/hive-cloud/sms.html` 统计区按新规范重设计（去快照卡、一张统计卡含 7 天迷你柱状图、点击打开详情 Dialog）；README/brief 记录数据来源；重截截图。
+- [x] 1.5 复核 P1-4：`GET /api/sms/messages?status=failed` 同时包含 `failed` 与 `delivery_failed`（与 KPI/用量「失败」同口径）；HTTP 测试断言筛选/总数/精确状态；OpenAPI 与 CLI help 同步。
+- [x] 3.1 设计稿：`design/hive-cloud/sms.html` 统计区按新规范重设计（去快照卡、一张统计卡含 7 天迷你柱状图、点击打开详情 Dialog）；README/brief 记录数据来源；重截截图。
 - [ ] 3.2 通知 NSH-Solid-Glass 巡检会话：新统计卡/迷你图/详情图组件形态与规范，供做原生实现。
 
 ## 审查门禁

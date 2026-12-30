@@ -1520,7 +1520,7 @@ func newSMSMessagesListCommand(a *App) *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&groupID, "group-id", "", "分组 id 过滤")
-	command.Flags().StringVar(&status, "status", "", "状态过滤：sent|delivered|failed|delivery_failed")
+	command.Flags().StringVar(&status, "status", "", "状态过滤：sent|delivered|failed|delivery_failed；failed 含 delivery_failed")
 	command.Flags().StringVar(&requestID, "request-id", "", "requestId 过滤")
 	command.Flags().IntVar(&page, "page", 1, "页码")
 	command.Flags().IntVar(&pageSize, "page-size", 20, "每页数量（≤100）")

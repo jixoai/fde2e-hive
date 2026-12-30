@@ -1008,3 +1008,60 @@ VALUES ($1::uuid, $2::uuid, 'aliyun', $3, $4, $5)`, groupID, messageID, segments
 		_, _ = pool.Exec(context.Background(), `DELETE FROM sms_groups WHERE id = $1::uuid`, groupID)
 	})
 }
+
+func TestSMSMessageListFailedIncludesDeliveryFailed(t *testing.T) {
+	pool := requireDatabase(t)
+	smsEnv(t, pool)
+	suffix := randomSuffix(t)
+	_, adminName := smsSeed(t, pool, "mf", true)
+	adminEnv := smsEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "sms test password 123")
+
+	group := objectField(t, assertStatus(t,
+		adminEnv.do(t, http.MethodPost, "/api/sms/groups",
+			mustJSON(t, map[string]any{"slug": "mfg" + suffix, "name": "筛选组"}), nil),
+		http.StatusCreated), "group")
+	groupID := stringField(t, group, "id")
+
+	insertMsg := func(status, hashChar string) string {
+		var id string
+		if err := pool.QueryRow(context.Background(), `
+INSERT INTO sms_messages (group_id, provider, to_masked, to_hash, status)
+VALUES ($1::uuid, 'aliyun', '138****0000', $2, $3) RETURNING id::text`,
+			groupID, strings.Repeat(hashChar, 64), status).Scan(&id); err != nil {
+			t.Fatalf("insert message: %v", err)
+		}
+		return id
+	}
+	failedID := insertMsg("failed", "a")
+	deliveryFailedID := insertMsg("delivery_failed", "b")
+	deliveredID := insertMsg("delivered", "c")
+	_ = deliveredID
+
+	// status=failed covers both send failures and delivery failures (same "失败"
+	// figure as the KPI/usage aggregation).
+	res := assertStatus(t, adminEnv.do(t, http.MethodGet,
+		"/api/sms/messages?groupId="+groupID+"&status=failed", "", nil), http.StatusOK)
+	items := arrayField(t, res, "items")
+	ids := map[string]bool{}
+	for _, raw := range items {
+		ids[stringField(t, raw.(map[string]any), "id")] = true
+	}
+	if !ids[failedID] || !ids[deliveryFailedID] || ids[deliveredID] {
+		t.Fatalf("status=failed items = %v, want failed+delivery_failed only", ids)
+	}
+	if numberField(t, res, "total") != 2 {
+		t.Fatalf("status=failed total = %v, want 2", res["total"])
+	}
+	// delivery_failed remains an exact single-status filter.
+	exact := assertStatus(t, adminEnv.do(t, http.MethodGet,
+		"/api/sms/messages?groupId="+groupID+"&status=delivery_failed", "", nil), http.StatusOK)
+	exactItems := arrayField(t, exact, "items")
+	if len(exactItems) != 1 || stringField(t, exactItems[0].(map[string]any), "id") != deliveryFailedID {
+		t.Fatalf("status=delivery_failed items = %v, want only %s", exactItems, deliveryFailedID)
+	}
+
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM sms_groups WHERE id = $1::uuid`, groupID)
+	})
+}

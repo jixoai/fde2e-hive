@@ -822,7 +822,7 @@ type smsSendOutput struct {
 
 type smsMessageListInput struct {
 	GroupID   string `query:"groupId" doc:"分组 id 过滤"`
-	Status    string `query:"status" doc:"状态过滤：sent|delivered|failed|delivery_failed"`
+	Status    string `query:"status" doc:"状态过滤：sent|delivered|failed|delivery_failed；failed 同时包含 failed 与 delivery_failed（与 KPI/用量的失败口径一致）"`
 	RequestID string `query:"requestId" doc:"requestId 过滤"`
 	Page      int    `query:"page" default:"1"`
 	PageSize  int    `query:"pageSize" default:"20"`

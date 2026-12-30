@@ -53077,12 +53077,12 @@
             }
           },
           {
-            "description": "状态过滤：sent|delivered|failed|delivery_failed",
+            "description": "状态过滤：sent|delivered|failed|delivery_failed；failed 同时包含 failed 与 delivery_failed（与 KPI/用量的失败口径一致）",
             "explode": false,
             "in": "query",
             "name": "status",
             "schema": {
-              "description": "状态过滤：sent|delivered|failed|delivery_failed",
+              "description": "状态过滤：sent|delivered|failed|delivery_failed；failed 同时包含 failed 与 delivery_failed（与 KPI/用量的失败口径一致）",
               "type": "string"
             }
           },
