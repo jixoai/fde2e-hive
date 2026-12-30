@@ -14,15 +14,19 @@ import (
 
 const capDomainsRelease = "domains:release"
 
+// domainScopeAuditMaxScopes bounds the scope summary written into audit meta
+// so a grant with many scope rows cannot produce an unbounded audit payload.
+const domainScopeAuditMaxScopes = 20
+
 // domainScopeAccess is the caller's effective DNS subtree restriction for one
 // required capability. Unrestricted means legacy full access (no scope rows on
-// any effective considered grant, or admin bypass).
+// any direct grant for the considered slugs, or admin bypass).
 type domainScopeAccess struct {
 	Unrestricted bool
 	Scopes       []string
 }
 
-// domainScopeGrantSet aggregates one effective capability slug's rows.
+// domainScopeGrantSet aggregates one capability slug's direct grant rows.
 type domainScopeGrantSet struct {
 	unrestricted bool
 	scopes       []string
@@ -43,11 +47,11 @@ func domainCapabilityImplicationSlugs(required string) []string {
 	}
 }
 
-// mergeDomainScopeRows folds the effective (grant, scope) rows into per-slug
-// sets. A grant with no scope rows appears as one row with DomainScope == nil
-// and marks its slug unrestricted. A slug may aggregate several effective grant
-// rows (for example multiple organizations): any unrestricted row wins, else
-// the scope rows are unioned.
+// mergeDomainScopeRows folds the direct (grant, scope) rows into per-slug sets.
+// A grant with no scope rows appears as one row with DomainScope == nil and
+// marks its slug unrestricted. A slug may aggregate several direct grant rows
+// only in theory (UNIQUE(account_id, capability_slug) allows one per slug):
+// any unrestricted row wins, else the scope rows are unioned.
 func mergeDomainScopeRows(rows []sqlcgen.ListEffectiveDomainScopeRowsRow) map[string]domainScopeGrantSet {
 	out := make(map[string]domainScopeGrantSet)
 	for _, row := range rows {
@@ -87,8 +91,8 @@ func uniqueSortedStrings(in []string) []string {
 }
 
 // scopesForCapability computes the effective restriction for required. present
-// reports whether any effective domains grant satisfies required. If any
-// considered effective grant row has no scope rows, unrestricted is true and
+// reports whether any direct domains grant satisfies required. If any
+// considered direct grant row has no scope rows, unrestricted is true and
 // scopes is nil (legacy full mode). Otherwise scopes is the union across all
 // considered grants.
 func scopesForCapability(merged map[string]domainScopeGrantSet, required string) (scopes []string, unrestricted, present bool) {
@@ -111,9 +115,11 @@ func scopesForCapability(merged map[string]domainScopeGrantSet, required string)
 }
 
 // domainScopeGrants resolves the caller's restriction for required. Admins
-// bypass (matching requireModuleCapability). Non-admin callers query effective
-// own + inherited org domain grants and scopes; when no considered effective
-// grant is present, the result is fail-closed restricted-to-nothing.
+// bypass (matching requireModuleCapability). Non-admin callers query their own
+// unexpired direct domains:* grants and scope rows (domain management is
+// internal-only and org grants reject internal-only capabilities, so there is
+// no org inheritance); when no considered grant is present, the result is
+// fail-closed restricted-to-nothing.
 func (a *api) domainScopeGrants(ctx context.Context, snap session.Snapshot, required string) (domainScopeAccess, *apierr.Error) {
 	if isInternalAdminSnapshot(snap) {
 		return domainScopeAccess{Unrestricted: true}, nil
@@ -126,16 +132,16 @@ func (a *api) domainScopeGrants(ctx context.Context, snap session.Snapshot, requ
 	scopes, unrestricted, present := scopesForCapability(merged, required)
 	if !present {
 		// The module capability gate already passed, so this can only happen
-		// when an effective grant disappeared mid-request: deny everything.
+		// when a direct grant disappeared mid-request: deny everything.
 		return domainScopeAccess{Unrestricted: false}, nil
 	}
 	return domainScopeAccess{Unrestricted: unrestricted, Scopes: scopes}, nil
 }
 
 // domainsManageAccess gates channel/RAM management surfaces: they require
-// unrestricted domain access (admin or an effective domains grant with no
-// scope rows). Accounts holding only scoped grants are refused with a failed
-// audit reason=domain_scope_channel_denied.
+// unrestricted domain access (admin or a direct domains grant with no scope
+// rows). Accounts holding only scoped grants are refused with a failed audit
+// reason=domain_scope_channel_denied.
 func (a *api) domainsManageAccess(ctx context.Context, scope string) (session.Snapshot, *apierr.Error) {
 	snap, apiErr := a.domainsAccess(ctx, scope)
 	if apiErr != nil {
@@ -158,10 +164,21 @@ func (a *api) domainsManageAccess(ctx context.Context, scope string) (session.Sn
 	return snap, nil
 }
 
+// capScopeSummary returns the first domainScopeAuditMaxScopes scopes for audit
+// meta (bounded) plus the true total count.
+func capScopeSummary(scopes []string) ([]string, int) {
+	total := len(scopes)
+	if total <= domainScopeAuditMaxScopes {
+		return scopes, total
+	}
+	return scopes[:domainScopeAuditMaxScopes], total
+}
+
 // enforceDomainScope rejects access to a domain outside the caller's effective
 // scope with 403 E_FORBIDDEN and a failed capability.denied audit
 // (reason=domain_scope_denied). meta carries only domainName/recordId/
-// capability (no secrets or upstream text).
+// capability and a bounded scope summary (domainScopes first 20 +
+// domainScopeCount; no secrets or upstream text).
 func (a *api) enforceDomainScope(ctx context.Context, snap session.Snapshot, required, domainName, recordID string) *apierr.Error {
 	access, apiErr := a.domainScopeGrants(ctx, snap, required)
 	if apiErr != nil {
@@ -170,7 +187,16 @@ func (a *api) enforceDomainScope(ctx context.Context, snap session.Snapshot, req
 	if access.Unrestricted || domainscope.MatchAny(access.Scopes, domainName) {
 		return nil
 	}
-	meta := map[string]any{"domainName": domainName, "capability": required}
+	summary, scopeCount := capScopeSummary(access.Scopes)
+	if summary == nil {
+		summary = []string{}
+	}
+	meta := map[string]any{
+		"domainName":       domainName,
+		"capability":       required,
+		"domainScopes":     summary,
+		"domainScopeCount": scopeCount,
+	}
 	if recordID != "" {
 		meta["recordId"] = recordID
 	}

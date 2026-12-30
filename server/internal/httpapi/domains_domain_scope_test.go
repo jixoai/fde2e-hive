@@ -3,15 +3,17 @@ package httpapi_test
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// seedScopedDomainGrant inserts a domains capability grant with explicit
-// subtree scopes (no allocation API yet — migration 0049 stores scopes in the
-// join table). Expires may be nil (permanent).
+// seedScopedDomainGrant inserts a direct domains capability grant with
+// explicit subtree scopes (no allocation API yet — migration 0049 stores scopes
+// in capability_grant_domain_scopes; org_capability_grants rejects domains:*
+// because it is internal-only, so scopes only live on direct grants).
 func seedScopedDomainGrant(t *testing.T, pool *pgxpool.Pool, accountID, slug string, scopes ...string) {
 	t.Helper()
 	ctx := context.Background()
@@ -79,6 +81,12 @@ func TestDomainScopeGrantsEnforcement(t *testing.T) {
 	loginOK(t, adminEnv, adminName, "sms test password 123")
 	ramAccountID := domainsCreateRamAccount(t, adminEnv, "范围域名账户-"+suffix)
 	channelID := seedDomainChannel(t, adminEnv, ramAccountID, fake.server.URL, "范围通道-"+suffix)
+	// Cleanups run LIFO: channel first (needed before the RAM account delete),
+	// then the RAM account via the admin API, then a DB-row fallback.
+	t.Cleanup(func() {
+		_ = adminEnv.do(t, http.MethodDelete, "/api/aliyun-ram/accounts/"+ramAccountID, "", nil)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM aliyun_ram_accounts WHERE name = $1`, "范围域名账户-"+suffix)
+	})
 	t.Cleanup(func() {
 		_ = adminEnv.do(t, http.MethodDelete, "/api/domains/channels/"+channelID, "", nil)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM domain_channels WHERE name = $1`, "范围通道-"+suffix)
@@ -126,6 +134,55 @@ func TestDomainScopeGrantsEnforcement(t *testing.T) {
 	if lastCall["KeyWord"] != "alpha" {
 		t.Errorf("scoped list did not forward KeyWord: %v", lastCall)
 	}
+	// Huge page regression (P1-2): (page-1)*pageSize must not overflow and panic;
+	// the overflow guard returns 200 with an empty page and the filtered total.
+	hugePage := assertStatus(t, readEnv.do(t, http.MethodGet, "/api/domains?page=9223372036854775807", "", nil), http.StatusOK)
+	if hugePage["total"] != float64(6) || hugePage["page"] != float64(9223372036854775807) || hugePage["pageSize"] != float64(20) {
+		t.Errorf("huge page meta = %v", hugePage)
+	}
+	if items := arrayField(t, hugePage, "items"); len(items) != 0 {
+		t.Errorf("huge page items = %d, want 0", len(items))
+	}
+
+	// Multi-page scan regression (P2-4): a fake provider with >100 domains
+	// forces the scoped scan to walk provider pages (pageSize 100 -> 2 pages).
+	// 125 domains under example.com + 5 outside; page 2 of a scoped query must
+	// see all 125 filtered items/total and forward Keyword on every page.
+	largeFake := newFakeAliyunDNS(t)
+	largeFake.domains = make([]map[string]any, 0, 130)
+	for i := 0; i < 125; i++ {
+		largeFake.domains = append(largeFake.domains, map[string]any{
+			"DomainName": "d" + strconv.Itoa(i) + ".example.com", "DomainId": "big-" + strconv.Itoa(i),
+		})
+	}
+	for i := 0; i < 5; i++ {
+		largeFake.domains = append(largeFake.domains, map[string]any{
+			"DomainName": "out" + strconv.Itoa(i) + ".com", "DomainId": "out-" + strconv.Itoa(i),
+		})
+	}
+	bigChannelID := seedDomainChannel(t, adminEnv, ramAccountID, largeFake.server.URL, "大范围通道-"+suffix)
+	t.Cleanup(func() {
+		_ = adminEnv.do(t, http.MethodDelete, "/api/domains/channels/"+bigChannelID, "", nil)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM domain_channels WHERE name = $1`, "大范围通道-"+suffix)
+	})
+	bigPage2 := assertStatus(t, readEnv.do(t, http.MethodGet, "/api/domains?channelId="+bigChannelID+"&keyword=example&page=2&pageSize=10", "", nil), http.StatusOK)
+	if bigPage2["total"] != float64(125) || bigPage2["page"] != float64(2) || bigPage2["pageSize"] != float64(10) {
+		t.Errorf("multi-page scoped list meta = %v", bigPage2)
+	}
+	if items := arrayField(t, bigPage2, "items"); len(items) != 10 {
+		t.Errorf("multi-page scoped list page 2 items = %d, want 10", len(items))
+	}
+	largeFake.mu.Lock()
+	bigCalls := append([]map[string]string(nil), largeFake.calls...)
+	largeFake.mu.Unlock()
+	if len(bigCalls) != 2 {
+		t.Errorf("multi-page scoped scan provider calls = %d, want 2", len(bigCalls))
+	}
+	for i, call := range bigCalls {
+		if call["KeyWord"] != "example" || call["PageSize"] != "100" {
+			t.Errorf("multi-page scoped scan call %d = %v, want KeyWord=example PageSize=100", i, call)
+		}
+	}
 
 	// qaq.example.com covers x.qaq.example.com but not example.com; example.com
 	// scope covers qaq.example.com (parent).
@@ -159,8 +216,10 @@ func TestDomainScopeGrantsEnforcement(t *testing.T) {
 SELECT count(*) FROM audit_events
 WHERE account_id = $1::uuid AND event_type = 'capability.denied' AND result = 'failed'
   AND meta->>'reason' = 'domain_scope_denied' AND meta->>'domainName' = 'evil-example.com'
-  AND meta->>'capability' = 'domains:read'`, readID); n != 1 {
-		t.Errorf("domain_scope_denied audit (read) = %d, want 1", n)
+  AND meta->>'capability' = 'domains:read'
+  AND meta->>'domainScopeCount' = '2'
+  AND meta->'domainScopes' ? 'example.com' AND meta->'domainScopes' ? 'qaq.example.com'`, readID); n != 1 {
+		t.Errorf("domain_scope_denied audit (read, with bounded scope summary) = %d, want 1", n)
 	}
 	// No provider call for the denied records list.
 	fake.mu.Lock()
@@ -203,10 +262,12 @@ WHERE account_id = $1::uuid AND event_type = 'capability.denied' AND result = 'f
 		t.Errorf("/me domains:read domainScopes = %v, want [example.com qaq.example.com]", scopes)
 	}
 	adminMe := assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/auth/me", "", nil), http.StatusOK)
-	if adminEntry := findCapabilityEntry(t, adminMe, "domains:read"); adminEntry != nil {
-		if _, present := adminEntry["domainScopes"]; present {
-			t.Errorf("admin /me domains:read should omit domainScopes: %v", adminEntry)
-		}
+	adminEntry := findCapabilityEntry(t, adminMe, "domains:read")
+	if adminEntry == nil {
+		t.Fatalf("admin /me missing domains:read (admin publishes the full catalog): %v", adminMe)
+	}
+	if _, present := adminEntry["domainScopes"]; present {
+		t.Errorf("admin /me domains:read should omit domainScopes: %v", adminEntry)
 	}
 
 	// 2) Restricted write account: write implies read with the same scopes.
@@ -328,10 +389,12 @@ WHERE account_id = $1::uuid AND event_type = 'capability.denied' AND result = 'f
 	assertStatus(t, legacyEnv.do(t, http.MethodGet, "/api/domains/ram-accounts", "", nil), http.StatusOK)
 	assertStatus(t, legacyEnv.do(t, http.MethodGet, "/api/domains/evil-example.com/records", "", nil), http.StatusOK)
 	legacyMe := assertStatus(t, legacyEnv.do(t, http.MethodGet, "/api/auth/me", "", nil), http.StatusOK)
-	if entry := findCapabilityEntry(t, legacyMe, "domains:read"); entry != nil {
-		if _, present := entry["domainScopes"]; present {
-			t.Errorf("legacy unrestricted /me should omit domainScopes: %v", entry)
-		}
+	legacyEntry := findCapabilityEntry(t, legacyMe, "domains:read")
+	if legacyEntry == nil {
+		t.Fatalf("legacy /me missing domains:read: %v", legacyMe)
+	}
+	if _, present := legacyEntry["domainScopes"]; present {
+		t.Errorf("legacy unrestricted /me should omit domainScopes: %v", legacyEntry)
 	}
 
 	// 4) Admin capability payload publishes domainScopes for direct + effective.

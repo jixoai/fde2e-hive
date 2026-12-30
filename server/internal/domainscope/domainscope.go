@@ -6,6 +6,10 @@
 // depth (`*.example.com`, `*.qaq.example.com`, ...), i.e. the `**.example.com`
 // semantics. Matching is label-boundary safe: "notexample.com" never matches
 // "example.com".
+//
+// All matching is ASCII/punycode-only: labels are validated as LDH ASCII, so
+// raw Unicode IDN labels never match and callers must present punycode forms
+// ("xn--...") for both stored scopes and looked-up domain names.
 package domainscope
 
 import (
@@ -77,24 +81,51 @@ func validLabel(label string) bool {
 	return true
 }
 
-// normalizeFQDN lowercases and strips trailing dots from a caller-supplied
-// domain name for matching. It does not validate (validation is the handler's
-// job); invalid names simply won't match valid scopes.
+// validDomainLabels checks a dotted lowercase ASCII/punycode hostname: at
+// least two labels, each a valid LDH label (non-empty, no whitespace, no
+// repeated/leading/trailing dot).
+func validDomainLabels(name string) bool {
+	if name == "" {
+		return false
+	}
+	labels := strings.Split(name, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, label := range labels {
+		if !validLabel(label) {
+			return false
+		}
+	}
+	return true
+}
+
+// normalizeFQDN lowercases and strips one trailing dot from a caller-supplied
+// domain name for matching. Invalid shapes (leading dot, empty/repeated dot
+// labels, whitespace, single label, non-ASCII) return "" so they never match a
+// valid scope; full validation is the handler's job.
 func normalizeFQDN(fqdn string) string {
 	name := strings.ToLower(strings.TrimSpace(fqdn))
-	name = strings.TrimRight(name, ".")
+	name = strings.TrimSuffix(name, ".")
+	if !validDomainLabels(name) {
+		return ""
+	}
 	return name
 }
 
 // normalizeScopeForMatch canonicalizes a scope for matching without rejecting
 // wildcard forms (a `**.example.com` style input is accepted defensively as
 // "example.com"), but the SQL/API layers only store NormalizeScope output.
+// Single-label, leading-dot, repeated-dot, whitespace and non-ASCII inputs are
+// rejected (return "") so e.g. ScopeCovers("com", "example.com") is false.
 func normalizeScopeForMatch(scope string) string {
 	s := strings.ToLower(strings.TrimSpace(scope))
-	s = strings.TrimRight(s, ".")
+	s = strings.TrimSuffix(s, ".")
 	s = strings.TrimPrefix(s, "**.")
 	s = strings.TrimPrefix(s, "*.")
-	s = strings.TrimLeft(s, ".")
+	if !validDomainLabels(s) {
+		return ""
+	}
 	return s
 }
 

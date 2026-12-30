@@ -746,8 +746,10 @@ func TestAccountsCapabilitiesInheritance(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE id = $1::text::uuid`, orgID)
 	})
+	// domains:read is internal-only (0049), so the org inheritance fixture uses
+	// tunnels:read (realm_scope both, grantable to an external org).
 	if _, err := pool.Exec(context.Background(),
-		`INSERT INTO org_capability_grants (org_id, capability_slug, source) VALUES ($1::uuid, 'domains:read', 'manual')`,
+		`INSERT INTO org_capability_grants (org_id, capability_slug, source) VALUES ($1::uuid, 'tunnels:read', 'manual')`,
 		orgID); err != nil {
 		t.Fatalf("grant org capability: %v", err)
 	}
@@ -764,8 +766,8 @@ func TestAccountsCapabilitiesInheritance(t *testing.T) {
 		t.Fatalf("effective = %v, want only the unexpired org grant", effective)
 	}
 	capability := effective[0].(map[string]any)
-	if capability["capability"] != "domains:read" {
-		t.Errorf("effective capability = %v, want domains:read", capability["capability"])
+	if capability["capability"] != "tunnels:read" {
+		t.Errorf("effective capability = %v, want tunnels:read", capability["capability"])
 	}
 	if inherited, _ := capability["inheritedFromOrg"].(bool); !inherited {
 		t.Errorf("inherited = false, want true")

@@ -181,6 +181,8 @@ export type AdminCapability = {
   grantedAt?: string;
   expiresAt: string | null;
   inheritedFromOrg?: boolean;
+  /** 域名范围授权（仅受限 domains:* 能力出现；只读字段） */
+  domainScopes?: string[];
 };
 
 export type AccountsPage = {

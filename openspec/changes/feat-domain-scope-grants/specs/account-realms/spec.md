@@ -4,7 +4,7 @@
 
 ### Requirement: 能力可授予范围
 
-能力定义 SHALL 声明可授予 realm 范围（internal / external / both）。向 external 账号授予 internal-only 能力 MUST 被拒绝；所有管理 API 与资源 API SHALL 按 realm 与能力强制，不得只依赖前端隐藏。能力授权可附带 `domain_scope` 域名范围（见 domain-management）；范围不改变 realm 可授予性。
+能力定义 SHALL 声明可授予 realm 范围（internal / external / both）。向 external 账号授予 internal-only 能力 MUST 被拒绝；所有管理 API 与资源 API SHALL 按 realm 与能力强制，不得只依赖前端隐藏。能力授权可附带 `domain_scope` 域名范围（见 domain-management）；范围不改变 realm 可授予性。迁移 0049 将 `domains:*` 的 `realm_scope` 回填为 internal 并清理 external 存量授权。
 
 #### Scenario: 越界能力授予被拒
 

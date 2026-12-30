@@ -11,9 +11,19 @@ import (
 )
 
 // TestDomainScopeGrantsMigration049 pins migration 0049:
-// two scope join tables keyed by grant row, CHECK constraint on domain_scope,
-// domain-only capability trigger, ON DELETE CASCADE cleanup, unchanged
-// UNIQUE(account_id, capability_slug) behavior and clean reversible Down.
+//   - domains:* capability_definitions are backfilled realm_scope='internal'
+//     (Down restores 'both');
+//   - stale external domains:* capability_grants (and any org domain grants)
+//     are cleaned;
+//   - only the direct capability_grant_domain_scopes table exists (the org
+//     scope table is intentionally absent because org grants reject
+//     internal-only capabilities); CHECK constraint on domain_scope;
+//   - domain-only capability trigger, ON DELETE CASCADE cleanup, unchanged
+//     UNIQUE(account_id, capability_slug) behavior;
+//   - the capability_slug-change defense trigger rejects moving a grant that
+//     carries scope rows to a non-domains capability;
+//   - clean reversible Down (recreates the original org scope table for
+//     symmetry) and re-Up.
 func TestDomainScopeGrantsMigration049(t *testing.T) {
 	dbURL := migrationTestDB(t, 48)
 	pool, err := openPool(dbURL)
@@ -23,15 +33,18 @@ func TestDomainScopeGrantsMigration049(t *testing.T) {
 	defer pool.Close()
 	ctx := context.Background()
 
+	// Before 0049: domains:* is 'both' (0040 seed), scope tables absent.
+	if got := queryString(t, pool, `SELECT realm_scope FROM capability_definitions WHERE slug = 'domains:read'`); got != "both" {
+		t.Fatalf("pre-0049 domains:read realm_scope = %s, want both", got)
+	}
 	if tableExists(t, pool, "capability_grant_domain_scopes") || tableExists(t, pool, "org_capability_grant_domain_scopes") {
 		t.Fatal("domain scope tables exist before 0049")
 	}
-	applyMigrationsAfter(t, dbURL, 49)
-	if !tableExists(t, pool, "capability_grant_domain_scopes") || !tableExists(t, pool, "org_capability_grant_domain_scopes") {
-		t.Fatal("domain scope tables missing after 0049")
-	}
 
-	// Seed an internal human account + a domains:read direct grant.
+	// Seed an internal human account with a domains:read direct grant, an
+	// external human account with a stale domains:read grant, and an external
+	// org with a domains:write org grant (possible before 0049 because 0040
+	// seeded them 'both').
 	var accountID string
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
@@ -39,11 +52,64 @@ func TestDomainScopeGrantsMigration049(t *testing.T) {
 		RETURNING id::text`).Scan(&accountID); err != nil {
 		t.Fatalf("insert account: %v", err)
 	}
+	var externalID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
+		VALUES ('scope049ext', 'scope049ext', 'external', 'human', 'user', 'active', 'open')
+		RETURNING id::text`).Scan(&externalID); err != nil {
+		t.Fatalf("insert external account: %v", err)
+	}
+	mustExec(t, pool, `INSERT INTO capability_grants (account_id, capability_slug, source) VALUES ($1::uuid, 'domains:read', 'manual')`, accountID)
+	mustExec(t, pool, `INSERT INTO capability_grants (account_id, capability_slug, source) VALUES ($1::uuid, 'domains:read', 'manual')`, externalID)
+	var orgID string
+	tx, txErr := pool.Begin(ctx)
+	if txErr != nil {
+		t.Fatalf("begin org tx: %v", txErr)
+	}
+	if err := tx.QueryRow(ctx, `INSERT INTO orgs (name, owner_account_id) VALUES ('ScopeOrg049', $1::uuid) RETURNING id::text`, externalID).Scan(&orgID); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("insert org: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO org_members (org_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'owner')`, orgID, externalID); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("insert owner member: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit org: %v", err)
+	}
+	mustExec(t, pool, `INSERT INTO org_capability_grants (org_id, capability_slug, source) VALUES ($1::uuid, 'domains:write', 'manual')`, orgID)
+
+	applyMigrationsAfter(t, dbURL, 49)
+
+	// domains:* realm_scope backfilled to internal; external and org stale grants
+	// cleaned; internal direct grant preserved.
+	for _, slug := range []string{"domains:read", "domains:write", "domains:release"} {
+		if got := queryString(t, pool, `SELECT realm_scope FROM capability_definitions WHERE slug = $1`, slug); got != "internal" {
+			t.Errorf("after 0049 %s realm_scope = %s, want internal", slug, got)
+		}
+	}
+	if n := queryInt(t, pool, `SELECT count(*) FROM capability_grants WHERE account_id = $1::uuid AND capability_slug LIKE 'domains:%'`, externalID); n != 0 {
+		t.Errorf("external stale domains grants after 0049 = %d, want 0", n)
+	}
+	if n := queryInt(t, pool, `SELECT count(*) FROM org_capability_grants WHERE capability_slug LIKE 'domains:%'`); n != 0 {
+		t.Errorf("org domains grants after 0049 = %d, want 0", n)
+	}
+	if n := queryInt(t, pool, `SELECT count(*) FROM capability_grants WHERE account_id = $1::uuid AND capability_slug = 'domains:read'`, accountID); n != 1 {
+		t.Errorf("internal domains grant after 0049 = %d, want 1 preserved", n)
+	}
+
+	// Direct scope table exists; org scope table is permanently absent.
+	if !tableExists(t, pool, "capability_grant_domain_scopes") {
+		t.Fatal("capability_grant_domain_scopes missing after 0049")
+	}
+	if tableExists(t, pool, "org_capability_grant_domain_scopes") {
+		t.Fatal("org_capability_grant_domain_scopes must not exist after 0049")
+	}
+
 	var grantID string
 	if err := pool.QueryRow(ctx, `
-		INSERT INTO capability_grants (account_id, capability_slug, source)
-		VALUES ($1::uuid, 'domains:read', 'manual') RETURNING id::text`, accountID).Scan(&grantID); err != nil {
-		t.Fatalf("insert grant: %v", err)
+		SELECT id::text FROM capability_grants WHERE account_id = $1::uuid AND capability_slug = 'domains:read'`, accountID).Scan(&grantID); err != nil {
+		t.Fatalf("load grant: %v", err)
 	}
 
 	// CHECK negative cases: wildcard, uppercase, single label, empty label,
@@ -89,6 +155,16 @@ func TestDomainScopeGrantsMigration049(t *testing.T) {
 		t.Error("non-domains capability accepted a domain scope row, want trigger violation")
 	}
 
+	// Defense trigger: a grant carrying scope rows cannot change capability_slug
+	// to a non-domains capability.
+	if _, err := pool.Exec(ctx, `
+		UPDATE capability_grants SET capability_slug = 'tunnels:read' WHERE id = $1::uuid`, grantID); err == nil {
+		t.Error("grant carrying domain scopes changed capability_slug to tunnels:read, want trigger violation")
+	}
+	if got := queryString(t, pool, `SELECT capability_slug FROM capability_grants WHERE id = $1::uuid`, grantID); got != "domains:read" {
+		t.Errorf("capability_slug after rejected update = %s, want domains:read", got)
+	}
+
 	// Existing UNIQUE(account_id, capability_slug) semantics unchanged.
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO capability_grants (account_id, capability_slug, source)
@@ -104,58 +180,15 @@ func TestDomainScopeGrantsMigration049(t *testing.T) {
 		t.Errorf("scope rows after upsert = %d, want 2", n)
 	}
 
-	// Org scope table: cascade + domain-only trigger.
-	var ownerID string
-	if err := pool.QueryRow(ctx, `
-		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
-		VALUES ('scope049owner', 'scope049owner', 'external', 'human', 'user', 'active', 'open')
-		RETURNING id::text`).Scan(&ownerID); err != nil {
-		t.Fatalf("insert owner: %v", err)
-	}
-	var orgID string
-	tx, txErr := pool.Begin(ctx)
-	if txErr != nil {
-		t.Fatalf("begin org tx: %v", txErr)
-	}
-	if err := tx.QueryRow(ctx, `INSERT INTO orgs (name, owner_account_id) VALUES ('ScopeOrg049', $1::uuid) RETURNING id::text`, ownerID).Scan(&orgID); err != nil {
-		_ = tx.Rollback(ctx)
-		t.Fatalf("insert org: %v", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO org_members (org_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'owner')`, orgID, ownerID); err != nil {
-		_ = tx.Rollback(ctx)
-		t.Fatalf("insert owner member: %v", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatalf("commit org: %v", err)
-	}
-	var orgGrantID string
-	if err := pool.QueryRow(ctx, `
-		INSERT INTO org_capability_grants (org_id, capability_slug, source)
-		VALUES ($1::uuid, 'domains:write', 'manual') RETURNING id::text`, orgID).Scan(&orgGrantID); err != nil {
-		t.Fatalf("insert org grant: %v", err)
-	}
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO org_capability_grant_domain_scopes (grant_id, domain_scope)
-		VALUES ($1::uuid, 'bad_scope.com')`, orgGrantID); err == nil {
-		t.Error("org scope accepted invalid domain_scope, want CHECK violation")
-	}
-	mustExec(t, pool, `INSERT INTO org_capability_grant_domain_scopes (grant_id, domain_scope) VALUES ($1::uuid, 'org.example.com')`, orgGrantID)
-	if n := queryInt(t, pool, `SELECT count(*) FROM org_capability_grant_domain_scopes WHERE grant_id = $1::uuid`, orgGrantID); n != 1 {
-		t.Fatalf("org scope rows = %d, want 1", n)
-	}
-	// Deleting the org grant cascades its scope rows.
-	mustExec(t, pool, `DELETE FROM org_capability_grants WHERE id = $1::uuid`, orgGrantID)
-	if n := queryInt(t, pool, `SELECT count(*) FROM org_capability_grant_domain_scopes WHERE grant_id = $1::uuid`, orgGrantID); n != 0 {
-		t.Errorf("org scope rows after grant delete = %d, want 0", n)
-	}
-
 	// Deleting the direct grant cascades its scope rows.
 	mustExec(t, pool, `DELETE FROM capability_grants WHERE id = $1::uuid`, grantID)
 	if n := queryInt(t, pool, `SELECT count(*) FROM capability_grant_domain_scopes WHERE grant_id = $1::uuid`, grantID); n != 0 {
 		t.Errorf("direct scope rows after grant delete = %d, want 0", n)
 	}
 
-	// Down 0049 (0048 remains applied) drops triggers/functions/tables cleanly.
+	// Down 0049 (0048 remains applied) drops triggers/functions/tables cleanly,
+	// restores domains:* realm_scope='both', and recreates the org scope table
+	// for rollback symmetry.
 	conn, err := sql.Open("pgx", dbURL)
 	if err != nil {
 		t.Fatalf("open isolated db: %v", err)
@@ -169,18 +202,33 @@ func TestDomainScopeGrantsMigration049(t *testing.T) {
 	if _, err := provider.DownTo(ctx, 48); err != nil {
 		t.Fatalf("down to 48: %v", err)
 	}
-	if tableExists(t, pool, "capability_grant_domain_scopes") || tableExists(t, pool, "org_capability_grant_domain_scopes") {
-		t.Error("domain scope tables still exist after Down 0049")
+	if tableExists(t, pool, "capability_grant_domain_scopes") {
+		t.Error("capability_grant_domain_scopes still exists after Down 0049")
 	}
-	for _, fn := range []string{"capability_grant_domain_scopes_validate", "org_capability_grant_domain_scopes_validate"} {
+	if !tableExists(t, pool, "org_capability_grant_domain_scopes") {
+		t.Error("org_capability_grant_domain_scopes not recreated by Down 0049")
+	}
+	for _, fn := range []string{"capability_grant_domain_scopes_validate", "capability_grants_guard_domain_scopes"} {
 		if n := queryInt(t, pool, `SELECT count(*) FROM pg_proc WHERE proname = $1`, fn); n != 0 {
 			t.Errorf("function %s still exists after Down 0049", fn)
 		}
+	}
+	if n := queryInt(t, pool, `SELECT count(*) FROM pg_proc WHERE proname = 'org_capability_grant_domain_scopes_validate'`); n != 1 {
+		t.Errorf("org_capability_grant_domain_scopes_validate after Down 0049 = %d, want 1 (recreated)", n)
+	}
+	if got := queryString(t, pool, `SELECT realm_scope FROM capability_definitions WHERE slug = 'domains:read'`); got != "both" {
+		t.Errorf("after Down 0049 domains:read realm_scope = %s, want both", got)
 	}
 	if _, err := provider.UpTo(ctx, 49); err != nil {
 		t.Fatalf("re-apply 0049: %v", err)
 	}
 	if !tableExists(t, pool, "capability_grant_domain_scopes") {
-		t.Error("domain scope tables missing after re-apply 0049")
+		t.Error("capability_grant_domain_scopes missing after re-apply 0049")
+	}
+	if tableExists(t, pool, "org_capability_grant_domain_scopes") {
+		t.Error("org_capability_grant_domain_scopes still exists after re-apply 0049")
+	}
+	if got := queryString(t, pool, `SELECT realm_scope FROM capability_definitions WHERE slug = 'domains:read'`); got != "internal" {
+		t.Errorf("after re-apply 0049 domains:read realm_scope = %s, want internal", got)
 	}
 }

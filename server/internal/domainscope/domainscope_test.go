@@ -74,6 +74,18 @@ func TestScopeCovers(t *testing.T) {
 		{"example.com", "", false},
 		{"", "example.com", false},
 		{"xn--bcher-kva.example.com", "a.xn--bcher-kva.example.com", true},
+		// Hardened shapes: single-label scopes/fqdns, leading dots, repeated dots,
+		// whitespace labels and raw Unicode (non-punycode) never match.
+		{"com", "example.com", false},
+		{"example.com", "com", false},
+		{"localhost", "localhost", false},
+		{"example.com", ".example.com", false},
+		{"example.com", "alpha..example.com", false},
+		{"example.com", "alpha.example.com..", false},
+		{"example.com", "alpha example.com", false},
+		{"example.com", "alpha.example .com", false},
+		{"example.com", "bücher.example.com", false},
+		{"exa mple.com", "exa mple.com", false},
 	}
 	for _, tc := range cases {
 		if got := ScopeCovers(tc.scope, tc.fqdn); got != tc.want {
@@ -95,6 +107,11 @@ func TestScopeContains(t *testing.T) {
 		{"example.com", "evil-example.com", false},
 		{"EXAMPLE.COM", "QaQ.Example.Com", true},
 		{"", "example.com", false},
+		// Hardened shapes reject single-label and malformed dotted inputs.
+		{"com", "example.com", false},
+		{"example.com", "com", false},
+		{"example.com", ".example.com", false},
+		{"example.com", "a..example.com", false},
 	}
 	for _, tc := range cases {
 		if got := ScopeContains(tc.parent, tc.child); got != tc.want {

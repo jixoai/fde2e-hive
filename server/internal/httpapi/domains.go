@@ -48,8 +48,9 @@ func domainsCapabilityForScope(scope string) string {
 }
 
 // domainsAccess enforces the domain module gate: session + token scope +
-// module capability (admin bypass) + app catalog status gate (domains app:
-// internal only, external denied on internal_only/public_off/beta-outside-list).
+// realm (internal-only, checked before capability so ANY external caller is
+// refused regardless of grants or app state) + module capability (admin
+// bypass) + app catalog status gate (domains app internal-only bookkeeping).
 func (a *api) domainsAccess(ctx context.Context, scope string) (session.Snapshot, *apierr.Error) {
 	snap, apiErr := requireSession(ctx)
 	if apiErr != nil {
@@ -58,18 +59,19 @@ func (a *api) domainsAccess(ctx context.Context, scope string) (session.Snapshot
 	if apiErr := requireScope(ctx, scope); apiErr != nil {
 		return snap, apiErr
 	}
-	if apiErr := a.requireModuleCapability(ctx, snap, domainsCapabilityForScope(scope)); apiErr != nil {
-		return snap, apiErr
-	}
 	// Domain management is internal-only (Owner decision 2026-12-30): external
-	// accounts are refused regardless of app state (even if the domains app is
-	// accidentally switched to public_on/beta). The app gate is kept as a
-	// second layer for internal/beta bookkeeping.
+	// accounts are refused regardless of grants or app state (even if the
+	// domains app is accidentally switched to public_on/beta). Checked before
+	// the capability gate so the reason is always realm_external.
 	if snap.Account.Realm != "internal" {
 		a.auditFailedGate(ctx, snap, "capability.denied", "realm_external", map[string]any{"capability": domainsCapabilityForScope(scope)})
 		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该功能仅对内部账号开放").
 			WithHint("外部账号不可访问域名管理")
 	}
+	if apiErr := a.requireModuleCapability(ctx, snap, domainsCapabilityForScope(scope)); apiErr != nil {
+		return snap, apiErr
+	}
+	// The app gate is kept as a second layer for internal/beta bookkeeping.
 	if apiErr := a.enforceAppGate(ctx, snap, "domains"); apiErr != nil {
 		return snap, apiErr
 	}
@@ -769,10 +771,18 @@ const (
 )
 
 // listScopedDomains scans up to scopedDomainScanMaxPages provider pages with
-// the max page size, filters by the caller's subtree scopes and paginates the
-// filtered set with the requested page/pageSize. Page/pageSize in the response
-// describe the filtered result (total is the filtered count observed).
+// the max page size (single-channel scan cap: 1000 domains; when exceeded the
+// result is truncated in upstream page order and total reflects the filtered
+// domains observed so far), filters by the caller's subtree scopes and
+// paginates the filtered set with the requested page/pageSize. Page/pageSize
+// in the response describe the filtered result (total is the filtered count
+// observed). Out-of-range pages return an empty slice without panicking; page
+// overflow is guarded by comparing page-1 against the filtered count instead
+// of multiplying first.
 func listScopedDomains(ctx context.Context, provider dns.Provider, cfg dns.Config, keyword string, page, pageSize int, scopes []string) ([]dns.Domain, int, error) {
+	if pageSize <= 0 {
+		pageSize = defaultPageSize
+	}
 	filtered := make([]dns.Domain, 0)
 	for scanPage := 1; scanPage <= scopedDomainScanMaxPages; scanPage++ {
 		batch, upstreamTotal, err := provider.ListDomains(ctx, dns.ListDomainsQuery{
@@ -790,6 +800,9 @@ func listScopedDomains(ctx context.Context, provider dns.Provider, cfg dns.Confi
 			break
 		}
 	}
+	if page > 1 && page-1 > len(filtered)/pageSize {
+		return []dns.Domain{}, len(filtered), nil
+	}
 	start := (page - 1) * pageSize
 	if start >= len(filtered) {
 		return []dns.Domain{}, len(filtered), nil
@@ -806,6 +819,27 @@ func (a *api) domainsList(ctx context.Context, in *domainsListInput) (*domainsLi
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	keyword := strings.TrimSpace(in.Keyword)
+	if validErr := domainKeywordValid(keyword, "query.keyword"); validErr != nil {
+		return nil, validErr
+	}
+	page, pageSize, _ := normalizePage(in.Page, in.PageSize)
+	scopeAccess, scopeErr := a.domainScopeGrants(ctx, snap, capDomainsRead)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	if !scopeAccess.Unrestricted && len(scopeAccess.Scopes) == 0 {
+		// Restricted to an empty scope set: nothing can match. The capability
+		// gate already passed, so this is only reachable if a direct grant
+		// disappeared between checks; short-circuit empty without calling the
+		// provider or requiring a channel.
+		out := &domainsListOutput{CacheControl: "no-store"}
+		out.Body.Items = []domainListItemDTO{}
+		out.Body.Total = 0
+		out.Body.Page = page
+		out.Body.PageSize = pageSize
+		return out, nil
+	}
 	channel, apiErr := a.resolveDomainChannel(ctx, in.ChannelID)
 	if apiErr != nil {
 		return nil, apiErr
@@ -817,15 +851,6 @@ func (a *api) domainsList(ctx context.Context, in *domainsListInput) (*domainsLi
 	provider, newErr := dns.New(channel.Provider)
 	if newErr != nil {
 		return nil, domainsMapStoreError(a, "provider", newErr)
-	}
-	keyword := strings.TrimSpace(in.Keyword)
-	if validErr := domainKeywordValid(keyword, "query.keyword"); validErr != nil {
-		return nil, validErr
-	}
-	page, pageSize, _ := normalizePage(in.Page, in.PageSize)
-	scopeAccess, scopeErr := a.domainScopeGrants(ctx, snap, capDomainsRead)
-	if scopeErr != nil {
-		return nil, scopeErr
 	}
 	var domains []dns.Domain
 	var total int
@@ -975,6 +1000,10 @@ func (a *api) domainRecordCreate(ctx context.Context, in *domainRecordCreateInpu
 	if scopeErr := a.enforceDomainScope(ctx, snap, capDomainsWrite, domainName, ""); scopeErr != nil {
 		return nil, scopeErr
 	}
+	// Scope check precedes body-field validation: both are pure and read-only,
+	// and keeping the scope gate first ensures a scoped caller learns about
+	// out-of-scope domains before any upstream/provider work. No upstream
+	// mutation happens until provider.CreateRecord below.
 	body := in.Body
 	if validErr := domainRecordFieldsValid(body.RR, body.Type, body.Value); validErr != nil {
 		return nil, validErr
@@ -1059,6 +1088,9 @@ func (a *api) domainRecordUpdate(ctx context.Context, in *domainRecordUpdateInpu
 	}
 	// Read the current record first: its domainName feeds the audit meta and
 	// omitted ttl/priority/line keep the existing values instead of resetting.
+	// Note: this read-only provider lookup precedes the scope check because
+	// the record's DomainName is not in the request; no upstream mutation
+	// happens before enforceDomainScope passes.
 	existing, getErr := provider.GetRecord(ctx, recordID, cfg)
 	if getErr != nil {
 		return nil, domainProviderError(getErr)
@@ -1134,7 +1166,9 @@ func (a *api) domainRecordDelete(ctx context.Context, in *domainRecordDeleteInpu
 		return nil, domainsMapStoreError(a, "provider", newErr)
 	}
 	// Resolve the record's domainName/rr/type before it is deleted so the audit
-	// trail names what was removed.
+	// trail names what was removed. This read-only lookup precedes the scope
+	// check because the record's DomainName is not in the request; no upstream
+	// mutation happens before enforceDomainScope passes.
 	existing, getErr := provider.GetRecord(ctx, recordID, cfg)
 	if getErr != nil {
 		return nil, domainProviderError(getErr)
