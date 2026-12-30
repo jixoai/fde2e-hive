@@ -87,13 +87,14 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:-}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
       SESSION_TTL_HOURS: "${SESSION_TTL_HOURS:-168}"
-      # 双域与统一登录中心（change hive-account-domains）：accounts 是统一登录中心/
-      # 用户端，hive 是内部管理端；两域共用本 API 进程，但会话 Cookie 各自 host-only。
-      ACCOUNTS_ORIGIN: ${ACCOUNTS_ORIGIN:-https://accounts.fde2e.com}
+      # 双域与统一登录中心（change hive-account-domains；change rename-accounts-host 主域改
+      # account.fde2e.com）：account 是统一登录中心/用户端，hive 是内部管理端；两域共用本
+      # API 进程，但会话 Cookie 各自 host-only（旧域 accounts.fde2e.com 仅 nginx 302 重定向）。
+      ACCOUNTS_ORIGIN: ${ACCOUNTS_ORIGIN:-https://account.fde2e.com}
       HIVE_ORIGIN: ${HIVE_ORIGIN:-https://hive.fde2e.com}
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://accounts.fde2e.com}
-      BETTER_AUTH_ALLOWED_HOSTS: ${BETTER_AUTH_ALLOWED_HOSTS:-accounts.fde2e.com,hive.fde2e.com}
-      WEB_ORIGINS: ${WEB_ORIGINS:-https://accounts.fde2e.com,https://hive.fde2e.com}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://account.fde2e.com}
+      BETTER_AUTH_ALLOWED_HOSTS: ${BETTER_AUTH_ALLOWED_HOSTS:-account.fde2e.com,hive.fde2e.com}
+      WEB_ORIGINS: ${WEB_ORIGINS:-https://account.fde2e.com,https://hive.fde2e.com}
       TRUST_PROXY: "true"
       DB_POOL_MAX: "4"
       # 应用 BFF 配置（Bugsink / Skills 上游，openspec hive-app-integrations §4）。
@@ -154,9 +155,9 @@ services:
       CONTACT_POLL_SECONDS: "${CONTACT_POLL_SECONDS:-60}"
       CONTACT_SEED_SUBSCRIBERS: ${CONTACT_SEED_SUBSCRIBERS:-}
       # OIDC Provider（签名密钥由 deploy-go.sh 投递到只读挂载目录）
-      # issuer 固定为 accounts 域（Alpha 零兼容一次性切换，不长期保留双 issuer）；
-      # Passkey RP 默认由 OIDC_ISSUER 派生（RPID=accounts.fde2e.com）。
-      OIDC_ISSUER: ${OIDC_ISSUER:-https://accounts.fde2e.com}
+      # issuer 固定为 account 域（Alpha 零兼容一次性切换，不长期保留双 issuer）；
+      # Passkey RP 默认由 OIDC_ISSUER 派生（RPID=account.fde2e.com）。
+      OIDC_ISSUER: ${OIDC_ISSUER:-https://account.fde2e.com}
       OIDC_SIGNING_KEY_FILE: ${OIDC_SIGNING_KEY_FILE:-}
       OIDC_SIGNING_KEY_NEXT_FILE: ${OIDC_SIGNING_KEY_NEXT_FILE:-}
       OIDC_TOKEN_KEY: ${OIDC_TOKEN_KEY:-}

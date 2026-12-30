@@ -17,12 +17,12 @@
 
 ## D. 部署（nginx / compose / env / 运维脚本）
 
-- [ ] D1 主 vhost：`deploy/hive/nginx/accounts.fde2e.com.conf` 重命名为 `account.fde2e.com.conf`，全部 `server_name`/issuer/注释改 `account.fde2e.com`
-- [ ] D2 旧域 vhost：`deploy/hive/nginx/accounts.fde2e.com.conf` 仅 80/443 `return 302 https://account.fde2e.com$request_uri;`（不代理、不写 cookie）
-- [ ] D3 `hive.fde2e.com.conf` 未登录 302 目标改 `https://account.fde2e.com/?redirectTo=…`，注释同步
-- [ ] D4 `nginx-config.test.mjs` 更新主 vhost 断言并新增旧域 302 断言（路径/查询保留、无 proxy_pass/API 端点）；`node --test deploy/hive/nginx/nginx-config.test.mjs` 通过
-- [ ] D5 `deploy-go.sh`：tar 含两份 vhost；安装主 vhost 与旧域重定向（旧 `accounts.fde2e.com.conf` 若为旧主 vhost 也覆盖成重定向）；smoke 断言 account 200 且旧域 302 到 account
-- [ ] D6 `docker-compose.go.yml` 默认值、`env.example`、`sync-admin.sh`（`ACCOUNTS_HOST`/`ACCOUNTS_ORIGIN`/注释）、`deploy/hive/README.md` 全量主机名更新（含 smoke 命令）
+- [x] D1 主 vhost：`deploy/hive/nginx/accounts.fde2e.com.conf` 重命名为 `account.fde2e.com.conf`，全部 `server_name`/issuer/注释改 `account.fde2e.com`
+- [x] D2 旧域 vhost：`deploy/hive/nginx/accounts.fde2e.com.conf` 仅 80/443 `return 302 https://account.fde2e.com$request_uri;`（不代理、不写 cookie）
+- [x] D3 `hive.fde2e.com.conf` 未登录 302 目标改 `https://account.fde2e.com/?redirectTo=…`，注释同步
+- [x] D4 `nginx-config.test.mjs` 更新主 vhost 断言并新增旧域 302 断言（路径/查询保留、无 proxy_pass/API 端点）；`node --test deploy/hive/nginx/nginx-config.test.mjs` 通过
+- [x] D5 `deploy-go.sh`：tar 含两份 vhost；安装主 vhost 与旧域重定向（旧 `accounts.fde2e.com.conf` 若为旧主 vhost 也覆盖成重定向）；smoke 断言 account 200 且旧域 302 到 account
+- [x] D6 `docker-compose.go.yml` 默认值、`env.example`、`sync-admin.sh`（`ACCOUNTS_HOST`/`ACCOUNTS_ORIGIN`/注释）、`deploy/hive/README.md` 全量主机名更新（含 smoke 命令）
 
 ## W. Web
 
