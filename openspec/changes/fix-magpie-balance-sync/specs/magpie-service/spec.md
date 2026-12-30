@@ -9,7 +9,7 @@ Hive SHALL 记录每个用户唯一的专属 Magpie Key 绑定（加密保存 Ke
 上限（`limit-key`）与 on/off（`off-key`：余额≤0 置 off，>0 置 on），Magpie 调用或 DB 事务失败时
 MUST 回滚到先前网关设置（concurrency/cost/off）。批量分发余额 MUST 按 `groupKey` 或 `accountIds`
 二选一，`mode=add` 累加、`mode=set` 设值并逐用户返回成功/失败；DB 事务失败时 MUST 回滚已改的
-网关上限与 on/off 状态。创建/改绑专属 Key MUST 调 `quotas-key` 开启「可看额度」；`balanceCents` 为 total cost 上限非余额；`/apps/magpie` 文案为「余额/额度」，积分仅指 `/apps/points`。
+网关上限与 on/off 状态。`limit-key` 是绝对值设置，`balanceCents` 为 total cost 上限非余额；创建/改绑 MUST 调 `quotas-key` 开启「可看额度」；`/apps/magpie` 文案用「余额/额度」。
 
 #### Scenario: 向分组分发余额
 - GIVEN 普通组有 2 个用户 Key，当前余额上限 $0 且 Key 为 off
@@ -46,6 +46,11 @@ MUST 回滚到先前网关设置（concurrency/cost/off）。批量分发余额 
 - WHEN `add-key` 新增同名 Key 并返回新 secret
 - THEN 客户端按掩码匹配到新 Key 的 id，而不是按名称返回旧 Key。
 
+#### Scenario: 上限为绝对值与文案口径
+- GIVEN 绑定上限 `balanceCents=500` 且 `limit-key` 提交的是完整绝对值而非增量
+- WHEN 将上限调整为 `mode=add` 100 或 `mode=set` 300
+- THEN Magpie 收到的 total cost 上限分别为 6.00 / 3.00（Hive 持锁计算 `旧上限 ± amount`，不依赖 `reset-limit-key`）；`/apps/magpie` 显示「余额/额度」而非「积分」，`/apps/points` 交易积分不受影响。
+
 ## ADDED Requirements
 
 ### Requirement: Magpie Key 可看额度（quotas）
@@ -71,7 +76,7 @@ Hive 创建专属 Key（首次绑定与改绑）MUST 在 limit-key/off-key 后�
 
 ### Requirement: 余额/用量本地缓存与定时同步
 
-`magpie_user_keys` MUST 增 `quotas_enabled`、`used_cents`、`remaining_cents`（nullable）、`usage_synced_at`（迁移 0050）；定时任务（默认 300s，`MAGPIE_SYNC_INTERVAL_SECONDS` 30–86400，serve 启动即跑一轮）逐启用服务解密 Web Key 拉 `GET /api/caller-keys`，按 `magpie_key_id` 匹配绑定更新 `used_cents`（`used.cost`，缺失用 `spend.total.cost`，USD→分四舍五入）、`remaining_cents`（`used.costLeft`，缺失保持 NULL）与 `usage_synced_at`；单服务/单 Key 失败只 Warn，不影响其它与 API、不写每轮审计；管理面只读透出 `quotasEnabled`/`usedCents`/`remainingCents`/`usageSyncedAt`；`balanceCents` 保持上限语义。
+`magpie_user_keys` MUST 增 `quotas_enabled`、`used_cents`、`remaining_cents`（nullable）与 `usage_synced_at`（迁移 0050）；定时轮询只是兜底（`MAGPIE_SYNC_INTERVAL_SECONDS` 默认 300，范围 30–86400，serve 启动即跑一轮）；写路径（绑定更新/批量分发/trade 结算/首绑改绑）MUST 在既有 per-account advisory lock 内调 Magpie 后即时刷新 `used_cents`/`remaining_cents`/`usage_synced_at`；Magpie `limit-key` 是绝对值设置，无计算型增量，`reset-limit-key` 仅重置已用计数不可当充值，增量由 Hive 持锁自算；管理面只读透出 `quotasEnabled`/`usedCents`/`remainingCents`/`usageSyncedAt`。
 
 #### Scenario: 正常同步换算
 - GIVEN 启用服务上某绑定 Key 的 `used` 含 `cost:1.23`、`costLeft:3.77`
@@ -97,3 +102,13 @@ Hive 创建专属 Key（首次绑定与改绑）MUST 在 limit-key/off-key 后�
 - GIVEN `MAGPIE_SYNC_INTERVAL_SECONDS` 未设置或超出 30–86400
 - WHEN hive serve 启动
 - THEN 未设置取默认 300、越界钳制到合法范围；启动立即执行一轮同步，之后按周期 ticker 执行并在 ctx 取消时退出。
+
+#### Scenario: 持锁写路径即时刷新
+- GIVEN 管理员 `grant` 分发余额、`updateMagpieBinding` 调整分组/上限、trade 结算或首绑/改绑成功
+- WHEN 该写路径在 per-account advisory lock 内调用 Magpie `limit-key`/`off-key` 等并拿到返回的最新 `AdminKey`
+- THEN 同事务写入新的 `used_cents`/`remaining_cents`（来自响应 `used.cost`/`costLeft`）与 `usage_synced_at=now()`，无需等待下一轮定时轮询；新上限由 Hive 持锁以 `旧上限 ± amount` 计算后作绝对值 `limit-key` 下发，不调用 `reset-limit-key`（它只重置已用计数、不可当充值）。
+
+#### Scenario: 写响应缺 used 推算余额且不谎报同步时间
+- GIVEN 持锁写路径的 Magpie 写响应缺失该 Key 的 `used`
+- WHEN 刷新缓存
+- THEN `remaining_cents = max(newCap - used_cents, 0)`，`used_cents` 保持旧值，`usage_synced_at` 不刷新（保留旧值/为空）；定时轮询兜底随后补齐真实 `used`/`costLeft` 与同步时间。
