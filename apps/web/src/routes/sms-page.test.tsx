@@ -814,6 +814,38 @@ describe("SmsPage", () => {
     expect((await screen.findAllByText("138****8000")).length).toBeGreaterThan(0);
   });
 
+  it("记录 tab：状态筛选无结果时给出清除筛选入口（不再是空记录文案）", async () => {
+    const api = mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+      if (url.includes("/api/sms/messages")) {
+        if (url.includes("status=failed")) return json({ items: [], total: 0, page: 1, pageSize: 20 });
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "记录" }));
+    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+    expect(await screen.findByText("还没有发送记录")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "失败" }));
+    expect(await screen.findByText("没有符合条件的发送记录")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+    expect(await screen.findByText("还没有发送记录")).toBeInTheDocument();
+    const last = api.calls.filter((u) => u.includes("/api/sms/messages")).at(-1)!;
+    expect(last).not.toContain("status=failed");
+  });
+
   it("P2-6：发送对话框切换模板时清空旧模板参数", async () => {
     const TEMPLATE_B = {
       ...TEMPLATE,

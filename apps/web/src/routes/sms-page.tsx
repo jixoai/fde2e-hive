@@ -2994,11 +2994,24 @@ export function SmsPage() {
                     ) : (messagesQuery.data?.items ?? []).length === 0 ? (
                       <EmptyState
                         icon={<ActivityIcon />}
-                        title="还没有发送记录"
+                        title={
+                          messagesStatus === "all" ? "还没有发送记录" : "没有符合条件的发送记录"
+                        }
                         description={
                           messagesStatus === "all"
                             ? "该频道还没有通过已审核模板发送过短信。"
-                            : "没有符合筛选条件的发送记录。"
+                            : "换一个状态筛选试试。"
+                        }
+                        action={
+                          messagesStatus === "all" ? undefined : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setMessagesStatus("all")}
+                            >
+                              清除筛选
+                            </Button>
+                          )
                         }
                       />
                     ) : (
