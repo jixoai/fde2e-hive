@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -906,4 +908,103 @@ func TestSMSUnauthenticatedAndTokenScope(t *testing.T) {
 	if res := doBearer(t, adminEnv, http.MethodPost, "/api/sms/messages/"+msgID+"/sync", "", secret); res.status != http.StatusForbidden {
 		t.Fatalf("sms:read token sync status = %d, want 403 (body %s)", res.status, res.body)
 	}
+}
+
+func TestSMSUsageBucketDaySeries(t *testing.T) {
+	pool := requireDatabase(t)
+	smsEnv(t, pool)
+	suffix := randomSuffix(t)
+	_, adminName := smsSeed(t, pool, "us", true)
+	adminEnv := smsEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "sms test password 123")
+
+	group := objectField(t, assertStatus(t,
+		adminEnv.do(t, http.MethodPost, "/api/sms/groups",
+			mustJSON(t, map[string]any{"slug": "usg" + suffix, "name": "用量组"}), nil),
+		http.StatusCreated), "group")
+	groupID := stringField(t, group, "id")
+
+	ctx := context.Background()
+	day1 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	insertMsg := func(created time.Time, hashChar string) string {
+		var id string
+		if err := pool.QueryRow(ctx, `
+INSERT INTO sms_messages (group_id, provider, to_masked, to_hash, status, created_at, updated_at)
+VALUES ($1::uuid, 'aliyun', '138****0000', $2, 'sent', $3, $3) RETURNING id::text`,
+			groupID, strings.Repeat(hashChar, 64), created).Scan(&id); err != nil {
+			t.Fatalf("insert message: %v", err)
+		}
+		return id
+	}
+	insertEv := func(messageID, outcome string, segments int, at time.Time) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `
+INSERT INTO sms_usage_events (group_id, message_id, provider, segments, outcome, created_at)
+VALUES ($1::uuid, $2::uuid, 'aliyun', $3, $4, $5)`, groupID, messageID, segments, outcome, at); err != nil {
+			t.Fatalf("insert event: %v", err)
+		}
+	}
+	m1 := insertMsg(day1, "a")
+	insertEv(m1, "sent", 2, day1)
+	insertEv(m1, "delivered", 2, day1.Add(time.Minute))
+	m2 := insertMsg(day1, "b")
+	insertEv(m2, "failed", 1, day1.Add(2*time.Minute))
+	m3 := insertMsg(day2, "c")
+	insertEv(m3, "sent", 1, day2)
+	insertEv(m3, "delivered", 1, day2.Add(time.Minute))
+
+	from := url.QueryEscape(time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC).Format(time.RFC3339))
+	to := url.QueryEscape(time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC).Format(time.RFC3339))
+	res := assertStatus(t, adminEnv.do(t, http.MethodGet,
+		"/api/sms/usage?groupId="+groupID+"&bucket=day&from="+from+"&to="+to, "", nil), http.StatusOK)
+	series := arrayField(t, res, "series")
+	if len(series) != 2 {
+		t.Fatalf("series = %v, want 2 buckets", series)
+	}
+	first := series[0].(map[string]any)
+	second := series[1].(map[string]any)
+	if first["day"] != "2026-12-20" || second["day"] != "2026-12-21" {
+		t.Fatalf("series days = %v / %v", first["day"], second["day"])
+	}
+	if numberField(t, first, "total") != 2 || numberField(t, first, "delivered") != 1 || numberField(t, first, "failed") != 1 || numberField(t, first, "segments") != 3 {
+		t.Fatalf("day1 bucket = %v", first)
+	}
+	if numberField(t, second, "total") != 1 || numberField(t, second, "delivered") != 1 || numberField(t, second, "segments") != 1 {
+		t.Fatalf("day2 bucket = %v", second)
+	}
+	summary := objectField(t, res, "summary")
+	if numberField(t, summary, "total") != 3 || numberField(t, summary, "delivered") != 2 || numberField(t, summary, "failed") != 1 || numberField(t, summary, "segments") != 4 {
+		t.Fatalf("summary = %v", summary)
+	}
+	// No price / plaintext in series response.
+	text := strings.ToLower(mustJSON(t, res))
+	for _, forbidden := range []string{"price", "amount", "cost", "cents"} {
+		if strings.Contains(text, forbidden) {
+			t.Errorf("series response contains %q", forbidden)
+		}
+	}
+
+	// Omitting bucket keeps the original response shape (no series).
+	plain := assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/sms/usage?groupId="+groupID, "", nil), http.StatusOK)
+	if _, ok := plain["series"]; ok {
+		t.Errorf("usage without bucket returned series: %v", plain)
+	}
+	// Invalid bucket → 400 validation.
+	assertErrorCode(t, assertStatus(t, adminEnv.do(t, http.MethodGet,
+		"/api/sms/usage?groupId="+groupID+"&bucket=week", "", nil), http.StatusBadRequest), "E_VALIDATION")
+
+	// Non-member cannot read series.
+	_, memberName := smsSeed(t, pool, "usm", false)
+	memberEnv := newTestEnv(t, pool, nil)
+	loginOK(t, memberEnv, memberName, "sms test password 123")
+	if res := memberEnv.do(t, http.MethodGet,
+		"/api/sms/usage?groupId="+groupID+"&bucket=day", "", nil); res.status != http.StatusForbidden {
+		t.Fatalf("non-member series status = %d, want 403", res.status)
+	}
+
+	// Cleanup rows created by this test.
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM sms_groups WHERE id = $1::uuid`, groupID)
+	})
 }

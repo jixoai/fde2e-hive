@@ -236,6 +236,18 @@ type UsageBreakdown struct {
 	Segments int    `json:"segments"`
 }
 
+// UsageDayBucket is one UTC day of the usage series. Empty days are omitted
+// (never fabricated as zeros); the series is ordered by Day ascending.
+type UsageDayBucket struct {
+	Day            string `json:"day"`
+	Total          int    `json:"total"`
+	Sent           int    `json:"sent"`
+	Delivered      int    `json:"delivered"`
+	Failed         int    `json:"failed"`
+	DeliveryFailed int    `json:"deliveryFailed"`
+	Segments       int    `json:"segments"`
+}
+
 type MessageFilter struct {
 	GroupID   string
 	Status    string
@@ -2043,6 +2055,91 @@ ORDER BY provider, group_id, outcome`, args...)
 		return UsageSummary{}, nil, err
 	}
 	return summary, items, nil
+}
+
+// UsageSeries returns the per-UTC-day usage series for the accessible groups.
+// Each message in the window is assigned to exactly one bucket — the UTC day of
+// its earliest event in the window (normally the send day) — and classified by
+// its latest outcome in the window (same latest-event semantics as Usage).
+// Because the buckets partition the same message keys and outcomes as the
+// summary, summing every bucket field equals Usage's summary for the same
+// window and group set. Empty days are omitted (no fabricated zeros); buckets
+// are ordered by day ascending.
+func (s *Store) UsageSeries(ctx context.Context, groupIDs []string, from, to *time.Time) ([]UsageDayBucket, error) {
+	where := []string{"1=1"}
+	args := []any{}
+	if groupIDs != nil {
+		if len(groupIDs) == 0 {
+			return []UsageDayBucket{}, nil
+		}
+		args = append(args, groupIDs)
+		where = append(where, fmt.Sprintf("group_id = ANY($%d::uuid[])", len(args)))
+	}
+	if from != nil {
+		args = append(args, *from)
+		where = append(where, fmt.Sprintf("created_at >= $%d", len(args)))
+	}
+	if to != nil {
+		args = append(args, *to)
+		where = append(where, fmt.Sprintf("created_at < $%d", len(args)))
+	}
+	clause := " WHERE " + strings.Join(where, " AND ")
+	rows, err := s.pool.Query(ctx, `
+WITH filtered AS (
+  SELECT COALESCE(message_id::text, id::text) AS message_key, id, created_at, outcome, segments
+  FROM sms_usage_events`+clause+`
+), per_message AS (
+  SELECT message_key,
+         (array_agg(date_trunc('day', created_at AT TIME ZONE 'UTC') ORDER BY created_at ASC, id ASC))[1] AS bucket_day,
+         (array_agg(outcome ORDER BY created_at DESC, id DESC))[1] AS last_outcome,
+         (array_agg(segments ORDER BY created_at DESC, id DESC))[1] AS last_segments
+  FROM filtered
+  GROUP BY message_key
+)
+SELECT to_char(bucket_day, 'YYYY-MM-DD') AS day, last_outcome, count(*)::int, COALESCE(sum(last_segments), 0)::int
+FROM per_message
+GROUP BY bucket_day, last_outcome
+ORDER BY bucket_day ASC, last_outcome ASC`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("sms: usage series: %w", err)
+	}
+	defer rows.Close()
+	series := make([]UsageDayBucket, 0)
+	index := map[string]int{}
+	for rows.Next() {
+		var (
+			day      string
+			outcome  string
+			count    int
+			segments int
+		)
+		if err := rows.Scan(&day, &outcome, &count, &segments); err != nil {
+			return nil, err
+		}
+		idx, ok := index[day]
+		if !ok {
+			series = append(series, UsageDayBucket{Day: day})
+			idx = len(series) - 1
+			index[day] = idx
+		}
+		b := &series[idx]
+		b.Total += count
+		b.Segments += segments
+		switch outcome {
+		case StatusSent:
+			b.Sent += count
+		case StatusDelivered:
+			b.Delivered += count
+		case StatusFailed:
+			b.Failed += count
+		case StatusDeliveryFailed:
+			b.DeliveryFailed += count
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return series, nil
 }
 
 func nullableActorID(actor Actor) any {

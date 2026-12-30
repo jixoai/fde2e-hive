@@ -14305,6 +14305,16 @@
               "null"
             ]
           },
+          "series": {
+            "description": "bucket=day 时返回的按 UTC 日分桶序列（空桶省略，升序；求和等于 summary）",
+            "items": {
+              "$ref": "#/components/schemas/UsageDayBucket"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "summary": {
             "$ref": "#/components/schemas/UsageSummary",
             "description": "用量汇总（仅条数与分段，不含价格）"
@@ -16942,6 +16952,48 @@
           "groupId",
           "outcome",
           "count",
+          "segments"
+        ],
+        "type": "object"
+      },
+      "UsageDayBucket": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "type": "string"
+          },
+          "delivered": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "deliveryFailed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "failed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "segments": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sent": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "total",
+          "sent",
+          "delivered",
+          "failed",
+          "deliveryFailed",
           "segments"
         ],
         "type": "object"
@@ -54845,7 +54897,7 @@
     },
     "/api/sms/usage": {
       "get": {
-        "description": "append-only 计量事件汇总（条数/分段/结果），不含价格字段。",
+        "description": "append-only 计量事件汇总（条数/分段/结果），不含价格字段；bucket=day 时附按 UTC 日分桶序列 series（空桶省略，求和等于 summary）。",
         "operationId": "sms-usage",
         "parameters": [
           {
@@ -54875,6 +54927,16 @@
             "name": "to",
             "schema": {
               "description": "结束时间（RFC3339，不含）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "时间桶粒度（仅支持 day）；day 时返回按 UTC 日分桶序列 series",
+            "explode": false,
+            "in": "query",
+            "name": "bucket",
+            "schema": {
+              "description": "时间桶粒度（仅支持 day）；day 时返回按 UTC 日分桶序列 series",
               "type": "string"
             }
           }

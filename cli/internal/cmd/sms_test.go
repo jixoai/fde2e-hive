@@ -315,6 +315,9 @@ func TestSMSPartialUpdatesSendOnlyChangedFields(t *testing.T) {
 func TestSMSMessagesAndUsage(t *testing.T) {
 	app, log := newCallLogApp(t, func(index int, call httpCall) (int, string) {
 		if strings.HasPrefix(call.Path, "/api/sms/usage") {
+			if call.Query.Get("bucket") == "day" {
+				return http.StatusOK, `{"summary":{"total":3,"sent":0,"delivered":2,"failed":1,"deliveryFailed":0,"segments":4},"items":[{"provider":"aliyun","groupId":"g-1","outcome":"delivered","count":2,"segments":3}],"series":[{"day":"2026-12-20","total":2,"sent":0,"delivered":1,"failed":1,"deliveryFailed":0,"segments":3},{"day":"2026-12-21","total":1,"sent":0,"delivered":1,"failed":0,"deliveryFailed":0,"segments":1}]}`
+			}
 			return http.StatusOK, `{"summary":{"total":1,"sent":1,"delivered":1,"failed":0,"deliveryFailed":0,"segments":1},"items":[{"provider":"aliyun","groupId":"g-1","outcome":"sent","count":1,"segments":1}]}`
 		}
 		if strings.Contains(call.Path, "/messages/m-1") {
@@ -341,6 +344,18 @@ func TestSMSMessagesAndUsage(t *testing.T) {
 		t.Fatalf("usage call = %s?%s", calls[2].Path, calls[2].Query.Encode())
 	}
 	mustNotContain(t, strings.ToLower(stdout), "price", "usage output must not carry price fields")
+
+	// --bucket day forwards the query and prints the per-day rows.
+	code, stdout, stderr = runCLI(t, app, "", "sms", "usage", "--group-id", "g-1", "--bucket", "day")
+	if code != 0 {
+		t.Fatalf("usage --bucket day exit = %d\nstderr=%s", code, stderr)
+	}
+	dayCall := log.snapshot()[3]
+	if dayCall.Path != "/api/sms/usage" || dayCall.Query.Get("bucket") != "day" || dayCall.Query.Get("groupId") != "g-1" {
+		t.Fatalf("usage day call = %s?%s", dayCall.Path, dayCall.Query.Encode())
+	}
+	mustContain(t, stdout, "2026-12-20", "usage --bucket day day row")
+	mustContain(t, stdout, "2026-12-21", "usage --bucket day second day row")
 }
 
 func TestSMSSignatureSubmitAndSync(t *testing.T) {

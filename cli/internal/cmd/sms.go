@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -1583,10 +1584,10 @@ func newSMSMessagesSyncCommand(a *App) *cobra.Command {
 }
 
 func newSMSUsageCommand(a *App) *cobra.Command {
-	var groupID, from, to string
+	var groupID, from, to, bucket string
 	command := &cobra.Command{
 		Use:   "usage",
-		Short: "短信用量汇总（GET /api/sms/usage；只含条数与分段，不含价格）",
+		Short: "短信用量汇总（GET /api/sms/usage；只含条数与分段，不含价格；--bucket day 附按天序列）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			auth, err := a.requireAuth()
@@ -1603,6 +1604,9 @@ func newSMSUsageCommand(a *App) *cobra.Command {
 			if strings.TrimSpace(to) != "" {
 				query.Set("to", strings.TrimSpace(to))
 			}
+			if strings.TrimSpace(bucket) != "" {
+				query.Set("bucket", strings.TrimSpace(bucket))
+			}
 			path := "/api/sms/usage"
 			if encoded := query.Encode(); encoded != "" {
 				path += "?" + encoded
@@ -1617,6 +1621,24 @@ func newSMSUsageCommand(a *App) *cobra.Command {
 				if err := writeDetailTable(a.Out, tokenAPIRows(summary,
 					"total", "sent", "delivered", "failed", "deliveryFailed", "segments")); err != nil {
 					return err
+				}
+				series, _ := body["series"].([]any)
+				if len(series) > 0 {
+					dayRows := make([][]string, 0, len(series))
+					for _, raw := range series {
+						day := objectOf(raw)
+						failed, _ := day["failed"].(float64)
+						deliveryFailed, _ := day["deliveryFailed"].(float64)
+						dayRows = append(dayRows, []string{
+							tokenAPIField(day, "day"), tokenAPIField(day, "total"),
+							tokenAPIField(day, "delivered"),
+							strconv.Itoa(int(failed + deliveryFailed)),
+							tokenAPIField(day, "segments"),
+						})
+					}
+					if err := output.Table(a.Out, []string{"DAY", "TOTAL", "DELIVERED", "FAILED", "SEGMENTS"}, dayRows); err != nil {
+						return err
+					}
 				}
 				items, _ := body["items"].([]any)
 				if len(items) == 0 {
@@ -1638,5 +1660,6 @@ func newSMSUsageCommand(a *App) *cobra.Command {
 	command.Flags().StringVar(&groupID, "group-id", "", "分组 id 过滤")
 	command.Flags().StringVar(&from, "from", "", "开始时间（RFC3339）")
 	command.Flags().StringVar(&to, "to", "", "结束时间（RFC3339，不含）")
+	command.Flags().StringVar(&bucket, "bucket", "", "时间桶粒度（仅 day）：返回按 UTC 日分桶序列")
 	return command
 }

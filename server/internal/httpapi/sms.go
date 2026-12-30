@@ -858,6 +858,7 @@ type smsUsageInput struct {
 	GroupID string `query:"groupId" doc:"分组 id 过滤"`
 	From    string `query:"from" doc:"开始时间（RFC3339）"`
 	To      string `query:"to" doc:"结束时间（RFC3339，不含）"`
+	Bucket  string `query:"bucket" doc:"时间桶粒度（仅支持 day）；day 时返回按 UTC 日分桶序列 series"`
 }
 
 type smsUsageOutput struct {
@@ -865,6 +866,7 @@ type smsUsageOutput struct {
 	Body         struct {
 		Summary sms.UsageSummary     `json:"summary" doc:"用量汇总（仅条数与分段，不含价格）"`
 		Items   []sms.UsageBreakdown `json:"items" doc:"按 provider/group/outcome 分组明细"`
+		Series  []sms.UsageDayBucket `json:"series,omitempty" doc:"bucket=day 时返回的按 UTC 日分桶序列（空桶省略，升序；求和等于 summary）"`
 	}
 }
 
@@ -1245,7 +1247,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/usage",
 		Summary:     "短信用量汇总",
-		Description: "append-only 计量事件汇总（条数/分段/结果），不含价格字段。",
+		Description: "append-only 计量事件汇总（条数/分段/结果），不含价格字段；bucket=day 时附按 UTC 日分桶序列 series（空桶省略，求和等于 summary）。",
 		Tags:        []string{"sms", "usage"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 500, 503},
@@ -2888,6 +2890,10 @@ func (a *api) smsUsage(ctx context.Context, in *smsUsageInput) (*smsUsageOutput,
 		}
 		to = &t
 	}
+	bucket := strings.TrimSpace(in.Bucket)
+	if bucket != "" && bucket != "day" {
+		return nil, smsValidationError("bucket 只支持 day", "query.bucket")
+	}
 	summary, items, err := a.sms.Usage(ctx, groupIDs, from, to)
 	if err != nil {
 		return nil, smsMapError(a, "usage", err)
@@ -2897,6 +2903,16 @@ func (a *api) smsUsage(ctx context.Context, in *smsUsageInput) (*smsUsageOutput,
 	out.Body.Items = items
 	if out.Body.Items == nil {
 		out.Body.Items = []sms.UsageBreakdown{}
+	}
+	if bucket == "day" {
+		series, err := a.sms.UsageSeries(ctx, groupIDs, from, to)
+		if err != nil {
+			return nil, smsMapError(a, "usage series", err)
+		}
+		if series == nil {
+			series = []sms.UsageDayBucket{}
+		}
+		out.Body.Series = series
 	}
 	return out, nil
 }
