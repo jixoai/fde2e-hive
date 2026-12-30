@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -49,9 +50,15 @@ const (
 	chatModelsMax           = 200
 	chatModelDisplayNameMax = 64
 	chatMaxContextTokensMax = 10000000
-	chatSystemPromptMaxRun  = 8000
-	chatTestTimeout         = 10 * time.Second
-	chatTestMaxBody         = 1 << 20
+	// 每模型采样温度（Anthropic Messages API 约定 0..1；0 为合法显式值）。
+	chatTemperatureMin = 0.0
+	chatTemperatureMax = 1.0
+	// 每模型最大思考量（thinking.budget_tokens 推理预算；Anthropic 下限 1024）。
+	chatThinkingBudgetMin  = 1024
+	chatThinkingBudgetMax  = 1000000
+	chatSystemPromptMaxRun = 8000
+	chatTestTimeout        = 10 * time.Second
+	chatTestMaxBody        = 1 << 20
 )
 
 // chatThinkingEfforts is the closed vocabulary of reasoning effort levels a
@@ -81,13 +88,15 @@ var chatDefaultOrigins = []string{
 var chatModelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
 
 // chatModelConfig is one selectable model with optional display metadata.
-// The four fields always serialize (thinkingEffort/maxContextTokens render as
-// JSON null when unset).
+// The six fields always serialize (thinkingEffort/maxContextTokens/
+// temperature/thinkingBudgetTokens render as JSON null when unset).
 type chatModelConfig struct {
-	ID               string  `json:"id" doc:"模型 id（chatModelPattern；同列表唯一）"`
-	DisplayName      string  `json:"displayName" doc:"展示名（未设置时等于 id）"`
-	ThinkingEffort   *string `json:"thinkingEffort" nullable:"true" doc:"推理强度：low/medium/high/xhigh/max 或 null"`
-	MaxContextTokens *int    `json:"maxContextTokens" nullable:"true" doc:"最大上下文 token（正整数 1..10000000 或 null）"`
+	ID                   string   `json:"id" doc:"模型 id（chatModelPattern；同列表唯一）"`
+	DisplayName          string   `json:"displayName" doc:"展示名（未设置时等于 id）"`
+	ThinkingEffort       *string  `json:"thinkingEffort" nullable:"true" doc:"推理强度：low/medium/high/xhigh/max 或 null"`
+	MaxContextTokens     *int     `json:"maxContextTokens" nullable:"true" doc:"最大上下文 token（正整数 1..10000000 或 null）"`
+	Temperature          *float64 `json:"temperature" nullable:"true" doc:"采样温度：0..1 有限数或 null（0 为合法显式值）"`
+	ThinkingBudgetTokens *int     `json:"thinkingBudgetTokens" nullable:"true" doc:"最大思考量（thinking.budget_tokens）：整数 1024..1000000 或 null"`
 }
 
 // chatGroupMode is the inheritance mode of a group override.
@@ -110,8 +119,8 @@ type chatGroupOverride struct {
 //
 // Models is stored as a JSON array. A legacy array of plain id strings is
 // upgraded on read to [{id, displayName:id, thinkingEffort:null,
-// maxContextTokens:null}] by chatUpgradeLegacyModels; no other compatibility
-// layer is kept (alpha stage).
+// maxContextTokens:null, temperature:null, thinkingBudgetTokens:null}] by
+// chatUpgradeLegacyModels; no other compatibility layer is kept (alpha stage).
 type chatStoredConfig struct {
 	Enabled           bool                         `json:"enabled"`
 	MagpieServiceID   string                       `json:"magpieServiceId,omitempty"`
@@ -202,6 +211,12 @@ func chatUpgradeLegacyModels(raw json.RawMessage) ([]chatModelConfig, error) {
 		}
 		if cfg.MaxContextTokens != nil && (*cfg.MaxContextTokens < 1 || *cfg.MaxContextTokens > chatMaxContextTokensMax) {
 			return nil, fmt.Errorf("stored model maxContextTokens is invalid")
+		}
+		if cfg.Temperature != nil && !chatValidTemperature(*cfg.Temperature) {
+			return nil, fmt.Errorf("stored model temperature is invalid")
+		}
+		if cfg.ThinkingBudgetTokens != nil && (*cfg.ThinkingBudgetTokens < chatThinkingBudgetMin || *cfg.ThinkingBudgetTokens > chatThinkingBudgetMax) {
+			return nil, fmt.Errorf("stored model thinkingBudgetTokens is invalid")
 		}
 		out = append(out, cfg)
 	}
@@ -348,14 +363,22 @@ func chatContainsControl(value string) bool {
 	return false
 }
 
+// chatValidTemperature reports whether v is a finite number within the
+// Anthropic Messages API temperature range (0..1 inclusive; NaN/Inf rejected).
+func chatValidTemperature(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= chatTemperatureMin && v <= chatTemperatureMax
+}
+
 // chatModelConfigInput is one entry of a PUT models array. Every field is
 // optional at the wire layer so semantic problems become field-located 400
 // validation errors rather than framework 422s.
 type chatModelConfigInput struct {
-	ID               string  `json:"id,omitempty" doc:"模型 id（chatModelPattern；同列表唯一）"`
-	DisplayName      *string `json:"displayName,omitempty" nullable:"true" doc:"展示名（缺省＝id；1..64 字，trim，无控制字符）"`
-	ThinkingEffort   *string `json:"thinkingEffort,omitempty" nullable:"true" doc:"推理强度：low/medium/high/xhigh/max 或 null"`
-	MaxContextTokens *int    `json:"maxContextTokens,omitempty" nullable:"true" doc:"最大上下文 token（1..10000000；0/null 表示未设置）"`
+	ID                   string   `json:"id,omitempty" doc:"模型 id（chatModelPattern；同列表唯一）"`
+	DisplayName          *string  `json:"displayName,omitempty" nullable:"true" doc:"展示名（缺省＝id；1..64 字，trim，无控制字符）"`
+	ThinkingEffort       *string  `json:"thinkingEffort,omitempty" nullable:"true" doc:"推理强度：low/medium/high/xhigh/max 或 null"`
+	MaxContextTokens     *int     `json:"maxContextTokens,omitempty" nullable:"true" doc:"最大上下文 token（1..10000000；0/null 表示未设置）"`
+	Temperature          *float64 `json:"temperature,omitempty" nullable:"true" doc:"采样温度（0..1；null 表示未设置，0 合法）"`
+	ThinkingBudgetTokens *int     `json:"thinkingBudgetTokens,omitempty" nullable:"true" doc:"最大思考量（1024..1000000 整数；0/null 表示未设置）"`
 }
 
 // chatNormalizeModelConfigs validates and normalizes a models array. prefix is
@@ -413,11 +436,33 @@ func chatNormalizeModelConfigs(raw []chatModelConfigInput, prefix string) ([]cha
 				maxTokens = &copied
 			}
 		}
+		var temperature *float64
+		if item.Temperature != nil {
+			value := *item.Temperature
+			if !chatValidTemperature(value) {
+				return nil, chatValidationError("采样温度必须在 0 到 1 之间", location+".temperature")
+			}
+			copied := value
+			temperature = &copied
+		}
+		var thinkingBudget *int
+		if item.ThinkingBudgetTokens != nil {
+			value := *item.ThinkingBudgetTokens
+			if value != 0 {
+				if value < chatThinkingBudgetMin || value > chatThinkingBudgetMax {
+					return nil, chatValidationError("最大思考量必须在 1024 到 1000000 之间", location+".thinkingBudgetTokens")
+				}
+				copied := value
+				thinkingBudget = &copied
+			}
+		}
 		out = append(out, chatModelConfig{
-			ID:               id,
-			DisplayName:      displayName,
-			ThinkingEffort:   effort,
-			MaxContextTokens: maxTokens,
+			ID:                   id,
+			DisplayName:          displayName,
+			ThinkingEffort:       effort,
+			MaxContextTokens:     maxTokens,
+			Temperature:          temperature,
+			ThinkingBudgetTokens: thinkingBudget,
 		})
 	}
 	return out, nil
@@ -432,6 +477,14 @@ func chatCloneModelConfig(item chatModelConfig) chatModelConfig {
 	if item.MaxContextTokens != nil {
 		value := *item.MaxContextTokens
 		out.MaxContextTokens = &value
+	}
+	if item.Temperature != nil {
+		value := *item.Temperature
+		out.Temperature = &value
+	}
+	if item.ThinkingBudgetTokens != nil {
+		value := *item.ThinkingBudgetTokens
+		out.ThinkingBudgetTokens = &value
 	}
 	return out
 }

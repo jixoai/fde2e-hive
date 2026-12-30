@@ -64,12 +64,16 @@ const BASE_MODELS: ChatModelConfig[] = [
     displayName: "DeepSeek V4.1 Flash",
     thinkingEffort: "high",
     maxContextTokens: 128000,
+    temperature: 0.2,
+    thinkingBudgetTokens: 4096,
   },
   {
     id: "other/model",
     displayName: "other/model",
     thinkingEffort: null,
     maxContextTokens: null,
+    temperature: null,
+    thinkingBudgetTokens: null,
   },
 ];
 
@@ -340,12 +344,16 @@ describe("ChatApp", () => {
             displayName: "DeepSeek 旗舰",
             thinkingEffort: "max",
             maxContextTokens: 64000,
+            temperature: 0.2,
+            thinkingBudgetTokens: 4096,
           },
           {
             id: "other/model",
             displayName: "other/model",
             thinkingEffort: null,
             maxContextTokens: null,
+            temperature: null,
+            thinkingBudgetTokens: null,
           },
         ],
         systemPrompt: "",
@@ -386,12 +394,16 @@ describe("ChatApp", () => {
           displayName: "DeepSeek V4.1 Flash",
           thinkingEffort: "high",
           maxContextTokens: null,
+          temperature: 0.2,
+          thinkingBudgetTokens: 4096,
         },
         {
           id: "new/model",
           displayName: "new/model",
           thinkingEffort: null,
           maxContextTokens: null,
+          temperature: null,
+          thinkingBudgetTokens: null,
         },
       ]);
     });
@@ -432,6 +444,8 @@ describe("ChatApp", () => {
               displayName: "VIP Extra",
               thinkingEffort: "xhigh",
               maxContextTokens: null,
+              temperature: null,
+              thinkingBudgetTokens: null,
             },
           ],
         },
@@ -595,16 +609,65 @@ describe("ChatApp", () => {
             displayName: "DeepSeek V4.1 Flash",
             thinkingEffort: "high",
             maxContextTokens: 128000,
+            temperature: 0.2,
+            thinkingBudgetTokens: 4096,
           },
           {
             id: "openai/gpt-5",
             displayName: "GPT-5",
             thinkingEffort: null,
             maxContextTokens: null,
+            temperature: null,
+            thinkingBudgetTokens: null,
           },
         ],
       });
       expect(put?.body).not.toHaveProperty("apiKey");
+    });
+  });
+
+  it("模型行支持编辑温度与最大思考量（0 温度合法）并就地校验非法值", async () => {
+    mountConfig();
+    renderPage();
+
+    await screen.findByText(/FDE2E 默认（默认）/);
+    expect((screen.getByLabelText("模型 1 温度") as HTMLInputElement).value).toBe("0.2");
+    expect((screen.getByLabelText("模型 1 最大思考量") as HTMLInputElement).value).toBe("4096");
+
+    fireEvent.change(screen.getByLabelText("模型 1 温度"), { target: { value: "1.5" } });
+    expect(await screen.findByText(/第 1 行：采样温度必须是 0 到 1 之间的数值/)).toBeInTheDocument();
+    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+
+    fireEvent.change(screen.getByLabelText("模型 1 温度"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("模型 1 最大思考量"), { target: { value: "512" } });
+    expect(await screen.findByText(/第 1 行：最大思考量必须在 1024 到 1000000 之间/)).toBeInTheDocument();
+    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+
+    fireEvent.change(screen.getByLabelText("模型 1 最大思考量"), { target: { value: "8192" } });
+    fireEvent.change(screen.getByLabelText("模型 2 温度"), { target: { value: "" } });
+    const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+
+    await waitFor(() => {
+      const put = calledRequests().find((item) => item.method === "PUT");
+      const models = (put?.body as Record<string, unknown>)?.models as Array<
+        Record<string, unknown>
+      >;
+      expect(models[0]).toMatchObject({
+        id: "auto/deepseek-v4.1-flash",
+        temperature: 0,
+        thinkingBudgetTokens: 8192,
+      });
+      expect(models[1]).toMatchObject({
+        id: "other/model",
+        temperature: null,
+        thinkingBudgetTokens: null,
+      });
     });
   });
 

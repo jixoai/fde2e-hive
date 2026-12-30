@@ -158,7 +158,7 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 		"showModelSelector": false,
 		"model":             "auto/deepseek-v4.1-flash",
 		"models": []map[string]any{
-			{"id": "auto/deepseek-v4.1-flash", "displayName": "DeepSeek V4.1 Flash", "thinkingEffort": "high", "maxContextTokens": 128000},
+			{"id": "auto/deepseek-v4.1-flash", "displayName": "DeepSeek V4.1 Flash", "thinkingEffort": "high", "maxContextTokens": 128000, "temperature": 0.2, "thinkingBudgetTokens": 4096},
 			{"id": "other/model"},
 		},
 		"systemPrompt": "你是测试助手",
@@ -179,12 +179,15 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 	if firstModel["id"] != "auto/deepseek-v4.1-flash" ||
 		firstModel["displayName"] != "DeepSeek V4.1 Flash" ||
 		firstModel["thinkingEffort"] != "high" ||
-		firstModel["maxContextTokens"] != float64(128000) {
+		firstModel["maxContextTokens"] != float64(128000) ||
+		firstModel["temperature"] != float64(0.2) ||
+		firstModel["thinkingBudgetTokens"] != float64(4096) {
 		t.Errorf("saved model[0] = %v", firstModel)
 	}
 	secondModel := savedBody["models"].([]any)[1].(map[string]any)
 	if secondModel["id"] != "other/model" || secondModel["displayName"] != "other/model" ||
-		secondModel["thinkingEffort"] != nil || secondModel["maxContextTokens"] != nil {
+		secondModel["thinkingEffort"] != nil || secondModel["maxContextTokens"] != nil ||
+		secondModel["temperature"] != nil || secondModel["thinkingBudgetTokens"] != nil {
 		t.Errorf("saved model[1] should fill displayName=id and null metadata: %v", secondModel)
 	}
 	if got, ok := secondModel["thinkingEffort"]; !ok || got != nil {
@@ -192,6 +195,12 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 	}
 	if got, ok := secondModel["maxContextTokens"]; !ok || got != nil {
 		t.Errorf("maxContextTokens key must always be present as null, got %v", secondModel)
+	}
+	if got, ok := secondModel["temperature"]; !ok || got != nil {
+		t.Errorf("temperature key must always be present as null, got %v", secondModel)
+	}
+	if got, ok := secondModel["thinkingBudgetTokens"]; !ok || got != nil {
+		t.Errorf("thinkingBudgetTokens key must always be present as null, got %v", secondModel)
 	}
 	if overrides, ok := savedBody["groupOverrides"].(map[string]any); !ok || len(overrides) != 0 {
 		t.Errorf("saved groupOverrides should be empty object, got %v", savedBody["groupOverrides"])
@@ -266,6 +275,11 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 	publicModels, ok := publicBody["models"].([]any)
 	if !ok || len(publicModels) != 2 {
 		t.Errorf("public config models = %v, want 2 objects", publicBody["models"])
+	} else {
+		publicFirst := publicModels[0].(map[string]any)
+		if publicFirst["temperature"] != float64(0.2) || publicFirst["thinkingBudgetTokens"] != float64(4096) {
+			t.Errorf("public config model[0] must carry temperature/thinkingBudgetTokens: %v", publicFirst)
+		}
 	}
 	if _, has := publicBody["apiKey"]; has {
 		t.Errorf("public config must not include apiKey: %v", publicBody)
@@ -398,7 +412,8 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, `{
 	}
 	upgraded := models[0].(map[string]any)
 	if upgraded["id"] != "auto/deepseek-v4.1-flash" || upgraded["displayName"] != "auto/deepseek-v4.1-flash" ||
-		upgraded["thinkingEffort"] != nil || upgraded["maxContextTokens"] != nil {
+		upgraded["thinkingEffort"] != nil || upgraded["maxContextTokens"] != nil ||
+		upgraded["temperature"] != nil || upgraded["thinkingBudgetTokens"] != nil {
 		t.Errorf("upgraded model[0] = %v", upgraded)
 	}
 
@@ -425,6 +440,29 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, `{
 	}
 	if res := adminEnv.do(t, http.MethodGet, "/api/apps/chat/config", "", nil); res.status != http.StatusInternalServerError {
 		t.Errorf("legacy id beyond displayName bound status = %d, want 500 (body %s)", res.status, res.body)
+	}
+
+	// Corrupt stored temperature / thinkingBudgetTokens are rejected as corrupt
+	// documents rather than silently forwarded to clients.
+	for name, modelsJSON := range map[string]string{
+		"temperature out of range": `[{"id":"m/a","temperature":1.5}]`,
+		"thinkingBudget too small": `[{"id":"m/a","thinkingBudgetTokens":512}]`,
+		"thinkingBudget too large": `[{"id":"m/a","thinkingBudgetTokens":1000001}]`,
+	} {
+		if _, err := pool.Exec(context.Background(), `
+INSERT INTO settings (key, value, updated_at)
+VALUES ('chat.app_config', $1::jsonb, now())
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, `{
+  "enabled": true,
+  "magpieServiceId": "`+serviceID+`",
+  "model": "m/a",
+  "models": `+modelsJSON+`
+}`); err != nil {
+			t.Fatalf("seed corrupt config (%s): %v", name, err)
+		}
+		if res := adminEnv.do(t, http.MethodGet, "/api/apps/chat/config", "", nil); res.status != http.StatusInternalServerError {
+			t.Errorf("corrupt %s status = %d, want 500 (body %s)", name, res.status, res.body)
+		}
 	}
 }
 
@@ -516,6 +554,12 @@ func TestChatConfigGroupInheritance(t *testing.T) {
 	expectValidation("thinkingEffort out of range", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "thinkingEffort": "ultra"}}}), "body.models[0].thinkingEffort")
 	expectValidation("maxContextTokens negative", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "maxContextTokens": -1}}}), "body.models[0].maxContextTokens")
 	expectValidation("maxContextTokens too large", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "maxContextTokens": 10000001}}}), "body.models[0].maxContextTokens")
+	expectValidation("temperature negative", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "temperature": -0.1}}}), "body.models[0].temperature")
+	expectValidation("temperature above one", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "temperature": 1.1}}}), "body.models[0].temperature")
+	expectValidation("thinkingBudgetTokens below minimum", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "thinkingBudgetTokens": 512}}}), "body.models[0].thinkingBudgetTokens")
+	expectValidation("thinkingBudgetTokens above maximum", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "thinkingBudgetTokens": 1000001}}}), "body.models[0].thinkingBudgetTokens")
+	expectValidation("override temperature invalid", withBase(map[string]any{"groupOverrides": map[string]any{"vip": map[string]any{"mode": "append", "models": []map[string]any{{"id": "v/a", "temperature": 2}}}}}), "body.groupOverrides.vip.models[0].temperature")
+	expectValidation("override thinkingBudgetTokens invalid", withBase(map[string]any{"groupOverrides": map[string]any{"vip": map[string]any{"mode": "append", "models": []map[string]any{{"id": "v/a", "thinkingBudgetTokens": 1023}}}}}), "body.groupOverrides.vip.models[0].thinkingBudgetTokens")
 	// groupOverrides
 	expectValidation("unknown group key", withBase(map[string]any{"groupOverrides": map[string]any{"gold": map[string]any{"mode": "inherit"}}}), "body.groupOverrides.gold")
 	expectValidation("invalid mode", withBase(map[string]any{"groupOverrides": map[string]any{"vip": map[string]any{"mode": "merge"}}}), "body.groupOverrides.vip.mode")
@@ -560,15 +604,27 @@ func TestChatConfigGroupInheritance(t *testing.T) {
 	// --- maxContextTokens 0 is stored as null --------------------------------
 	zeroMax := put(withBase(map[string]any{
 		"models": []map[string]any{
-			{"id": "m/a", "displayName": "Model A", "thinkingEffort": "low", "maxContextTokens": 0},
+			{"id": "m/a", "displayName": "Model A", "thinkingEffort": "low", "maxContextTokens": 0, "thinkingBudgetTokens": 0},
 		},
 	}))
 	if zeroMax.status != http.StatusOK {
 		t.Fatalf("zero maxContextTokens status = %d (body %s)", zeroMax.status, zeroMax.body)
 	}
 	zeroSaved := decode(t, zeroMax.body)
-	if m := modelsOf(zeroSaved)[0]; m["maxContextTokens"] != nil {
-		t.Errorf("maxContextTokens 0 should be stored as null, got %v", m["maxContextTokens"])
+	if m := modelsOf(zeroSaved)[0]; m["maxContextTokens"] != nil || m["thinkingBudgetTokens"] != nil || m["temperature"] != nil {
+		t.Errorf("maxContextTokens/thinkingBudgetTokens 0 should be stored as null, got %v", m)
+	}
+	// temperature 0 is an explicit valid value and must round-trip as 0.
+	zeroTemp := put(withBase(map[string]any{
+		"models": []map[string]any{
+			{"id": "m/a", "displayName": "Model A", "temperature": 0},
+		},
+	}))
+	if zeroTemp.status != http.StatusOK {
+		t.Fatalf("zero temperature status = %d (body %s)", zeroTemp.status, zeroTemp.body)
+	}
+	if m := modelsOf(decode(t, zeroTemp.body))[0]; m["temperature"] != float64(0) {
+		t.Errorf("temperature 0 should round-trip as 0, got %v", m["temperature"])
 	}
 
 	// --- full chain: normal base, vip append upsert, svip inherit vip --------
@@ -581,7 +637,7 @@ func TestChatConfigGroupInheritance(t *testing.T) {
 				"model": "vip/extra",
 				"models": []map[string]any{
 					// replace m/b wholesale with richer metadata
-					{"id": "m/b", "displayName": "Model B VIP", "thinkingEffort": "max", "maxContextTokens": 9999},
+					{"id": "m/b", "displayName": "Model B VIP", "thinkingEffort": "max", "maxContextTokens": 9999, "temperature": 0.7, "thinkingBudgetTokens": 8192},
 					// new id appended at the end
 					{"id": "vip/extra", "displayName": "VIP Extra", "thinkingEffort": "high"},
 				},
@@ -679,7 +735,8 @@ func TestChatConfigGroupInheritance(t *testing.T) {
 	if ids := idsOf(vipModels); strings.Join(ids, ",") != "m/a,m/b,vip/extra" {
 		t.Errorf("vip runtime model ids = %v, want m/a,m/b,vip/extra (upsert keeps position, appends new)", ids)
 	}
-	if vipModels[1]["displayName"] != "Model B VIP" || vipModels[1]["thinkingEffort"] != "max" || vipModels[1]["maxContextTokens"] != float64(9999) {
+	if vipModels[1]["displayName"] != "Model B VIP" || vipModels[1]["thinkingEffort"] != "max" || vipModels[1]["maxContextTokens"] != float64(9999) ||
+		vipModels[1]["temperature"] != float64(0.7) || vipModels[1]["thinkingBudgetTokens"] != float64(8192) {
 		t.Errorf("vip replaced m/b entry = %v", vipModels[1])
 	}
 	if vipBody["key"].(map[string]any)["groupKey"] != "vip" {
@@ -719,7 +776,7 @@ func TestChatConfigGroupInheritance(t *testing.T) {
 			"svip": map[string]any{
 				"mode": "append",
 				"models": []map[string]any{
-					{"id": "s/plus", "displayName": "SVIP Plus", "thinkingEffort": "xhigh", "maxContextTokens": 4096},
+					{"id": "s/plus", "displayName": "SVIP Plus", "thinkingEffort": "xhigh", "maxContextTokens": 4096, "temperature": 0.5, "thinkingBudgetTokens": 2048},
 				},
 			},
 		},
@@ -737,7 +794,8 @@ func TestChatConfigGroupInheritance(t *testing.T) {
 	if svipAfterCfg["model"] != "v/only" || strings.Join(idsOf(modelsOf(svipAfterCfg)), ",") != "v/only,s/plus" {
 		t.Errorf("svip append over vip overwrite = %v", svipAfterCfg)
 	}
-	if models := modelsOf(svipAfterCfg); models[1]["thinkingEffort"] != "xhigh" || models[1]["maxContextTokens"] != float64(4096) {
+	if models := modelsOf(svipAfterCfg); models[1]["thinkingEffort"] != "xhigh" || models[1]["maxContextTokens"] != float64(4096) ||
+		models[1]["temperature"] != float64(0.5) || models[1]["thinkingBudgetTokens"] != float64(2048) {
 		t.Errorf("svip appended entry = %v", models[1])
 	}
 

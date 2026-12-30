@@ -5127,6 +5127,22 @@
               "null"
             ]
           },
+          "temperature": {
+            "description": "采样温度：0..1 有限数或 null（0 为合法显式值）",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "thinkingBudgetTokens": {
+            "description": "最大思考量（thinking.budget_tokens）：整数 1024..1000000 或 null",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "thinkingEffort": {
             "description": "推理强度：low/medium/high/xhigh/max 或 null",
             "type": [
@@ -5139,7 +5155,9 @@
           "id",
           "displayName",
           "thinkingEffort",
-          "maxContextTokens"
+          "maxContextTokens",
+          "temperature",
+          "thinkingBudgetTokens"
         ],
         "type": "object"
       },
@@ -5159,6 +5177,22 @@
           },
           "maxContextTokens": {
             "description": "最大上下文 token（1..10000000；0/null 表示未设置）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "temperature": {
+            "description": "采样温度（0..1；null 表示未设置，0 合法）",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "thinkingBudgetTokens": {
+            "description": "最大思考量（1024..1000000 整数；0/null 表示未设置）",
             "format": "int64",
             "type": [
               "integer",

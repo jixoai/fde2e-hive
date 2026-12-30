@@ -15,15 +15,15 @@ const chatConfigFixture = `{
   "showModelSelector": true,
   "model": "auto/deepseek-v4.1-flash",
   "models": [
-    {"id": "auto/deepseek-v4.1-flash", "displayName": "DeepSeek V4.1 Flash", "thinkingEffort": "high", "maxContextTokens": 128000},
-    {"id": "other/model", "displayName": "other/model", "thinkingEffort": null, "maxContextTokens": null}
+    {"id": "auto/deepseek-v4.1-flash", "displayName": "DeepSeek V4.1 Flash", "thinkingEffort": "high", "maxContextTokens": 128000, "temperature": 0.2, "thinkingBudgetTokens": 4096},
+    {"id": "other/model", "displayName": "other/model", "thinkingEffort": null, "maxContextTokens": null, "temperature": null, "thinkingBudgetTokens": null}
   ],
   "groupOverrides": {
     "vip": {
       "mode": "append",
       "model": null,
       "models": [
-        {"id": "vip/extra", "displayName": "VIP Extra", "thinkingEffort": "max", "maxContextTokens": null}
+        {"id": "vip/extra", "displayName": "VIP Extra", "thinkingEffort": "max", "maxContextTokens": null, "temperature": null, "thinkingBudgetTokens": null}
       ]
     },
     "svip": {"mode": "inherit", "model": null, "models": []}
@@ -89,11 +89,13 @@ func TestChatConfigSetModelsAndGroupOverrides(t *testing.T) {
 		t.Fatalf("first model = %#v", got)
 	}
 	if got := objectOf(models[1]); got["id"] != "auto/deepseek-v4.1-flash" || got["displayName"] != "DeepSeek V4.1 Flash" ||
-		got["thinkingEffort"] != "high" || got["maxContextTokens"] != float64(128000) {
+		got["thinkingEffort"] != "high" || got["maxContextTokens"] != float64(128000) ||
+		got["temperature"] != float64(0.2) || got["thinkingBudgetTokens"] != float64(4096) {
 		t.Fatalf("preserved existing metadata = %#v", got)
 	}
 	if got := objectOf(models[2]); got["id"] != "new/model" || got["displayName"] != "new/model" ||
-		got["thinkingEffort"] != nil || got["maxContextTokens"] != nil {
+		got["thinkingEffort"] != nil || got["maxContextTokens"] != nil ||
+		got["temperature"] != nil || got["thinkingBudgetTokens"] != nil {
 		t.Fatalf("new model default metadata = %#v", got)
 	}
 

@@ -107,13 +107,26 @@ const MODE_OPTIONS: { label: string; value: ChatGroupOverrideMode }[] = [
 
 const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 const MAX_CONTEXT_TOKENS_MAX = 10000000;
+const THINKING_BUDGET_MIN = 1024;
+const THINKING_BUDGET_MAX = 1000000;
 
 type ModelRow = {
   id: string;
   displayName: string;
   thinkingEffort: ThinkingEffort | "";
   maxContextTokens: string;
+  temperature: string;
+  thinkingBudgetTokens: string;
 };
+
+const emptyModelRow = (): ModelRow => ({
+  id: "",
+  displayName: "",
+  thinkingEffort: "",
+  maxContextTokens: "",
+  temperature: "",
+  thinkingBudgetTokens: "",
+});
 
 type OverrideRow = {
   mode: ChatGroupOverrideMode;
@@ -132,6 +145,12 @@ function rowsFromModels(models: ChatModelConfig[] | undefined): ModelRow[] {
       item.maxContextTokens === null || item.maxContextTokens === undefined
         ? ""
         : String(item.maxContextTokens),
+    temperature:
+      item.temperature === null || item.temperature === undefined ? "" : String(item.temperature),
+    thinkingBudgetTokens:
+      item.thinkingBudgetTokens === null || item.thinkingBudgetTokens === undefined
+        ? ""
+        : String(item.thinkingBudgetTokens),
   }));
 }
 
@@ -185,6 +204,36 @@ function parseMaxContextTokens(raw: string): { value: number | null; error: stri
   return { value: parsed, error: null };
 }
 
+function parseTemperature(raw: string): { value: number | null; error: string | null } {
+  const value = raw.trim();
+  if (!value) return { value: null, error: null };
+  if (!/^(?:0(?:\.\d+)?|1(?:\.0+)?)$/.test(value)) {
+    return { value: null, error: "采样温度必须是 0 到 1 之间的数值（空＝未设置）" };
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+    return { value: null, error: "采样温度必须是 0 到 1 之间的数值（空＝未设置）" };
+  }
+  return { value: parsed, error: null };
+}
+
+function parseThinkingBudgetTokens(raw: string): { value: number | null; error: string | null } {
+  const value = raw.trim();
+  if (!value) return { value: null, error: null };
+  if (!/^\d+$/.test(value)) {
+    return { value: null, error: "最大思考量必须是整数（空＝未设置）" };
+  }
+  const parsed = Number(value);
+  if (parsed === 0) return { value: null, error: null };
+  if (parsed < THINKING_BUDGET_MIN || parsed > THINKING_BUDGET_MAX) {
+    return {
+      value: null,
+      error: `最大思考量必须在 ${THINKING_BUDGET_MIN} 到 ${THINKING_BUDGET_MAX} 之间`,
+    };
+  }
+  return { value: parsed, error: null };
+}
+
 type ModelsResult = { models: ChatModelConfig[]; error: string | null };
 
 function buildModelsPayload(rows: ModelRow[], scope: string): ModelsResult {
@@ -210,11 +259,21 @@ function buildModelsPayload(rows: ModelRow[], scope: string): ModelsResult {
     if (maxTokens.error) {
       return { models: [], error: `${scope}第 ${index + 1} 行：${maxTokens.error}` };
     }
+    const temperature = parseTemperature(row.temperature);
+    if (temperature.error) {
+      return { models: [], error: `${scope}第 ${index + 1} 行：${temperature.error}` };
+    }
+    const thinkingBudget = parseThinkingBudgetTokens(row.thinkingBudgetTokens);
+    if (thinkingBudget.error) {
+      return { models: [], error: `${scope}第 ${index + 1} 行：${thinkingBudget.error}` };
+    }
     models.push({
       id,
       displayName: name,
       thinkingEffort: row.thinkingEffort === "" ? null : row.thinkingEffort,
       maxContextTokens: maxTokens.value,
+      temperature: temperature.value,
+      thinkingBudgetTokens: thinkingBudget.value,
     });
   }
   return { models, error: null };
@@ -356,7 +415,7 @@ function ModelTable({ scope, rows, onChange }: ModelTableProps) {
     onChange(rows.filter((_, position) => position !== index));
   };
   const add = () => {
-    onChange([...rows, { id: "", displayName: "", thinkingEffort: "", maxContextTokens: "" }]);
+    onChange([...rows, emptyModelRow()]);
   };
 
   return (
@@ -374,6 +433,8 @@ function ModelTable({ scope, rows, onChange }: ModelTableProps) {
                 <TableHead>展示名</TableHead>
                 <TableHead>推理强度</TableHead>
                 <TableHead>最大上下文</TableHead>
+                <TableHead>温度</TableHead>
+                <TableHead>最大思考量</TableHead>
                 <TableHead className="text-right">操作</TableHead>
               </TableRow>
             </TableHeader>
@@ -432,6 +493,28 @@ function ModelTable({ scope, rows, onChange }: ModelTableProps) {
                       autoComplete="off"
                       aria-label={`${rowName(index)} 最大上下文`}
                       onChange={(event) => update(index, { maxContextTokens: event.target.value })}
+                    />
+                  </TableCell>
+                  <TableCell className="min-w-24">
+                    <Input
+                      value={row.temperature}
+                      inputMode="decimal"
+                      placeholder="未设置"
+                      autoComplete="off"
+                      aria-label={`${rowName(index)} 温度`}
+                      onChange={(event) => update(index, { temperature: event.target.value })}
+                    />
+                  </TableCell>
+                  <TableCell className="min-w-32">
+                    <Input
+                      value={row.thinkingBudgetTokens}
+                      inputMode="numeric"
+                      placeholder="未设置"
+                      autoComplete="off"
+                      aria-label={`${rowName(index)} 最大思考量`}
+                      onChange={(event) =>
+                        update(index, { thinkingBudgetTokens: event.target.value })
+                      }
                     />
                   </TableCell>
                   <TableCell className="text-right">
@@ -701,10 +784,9 @@ export function ChatApp() {
       const found = existing.get(item.id);
       if (found) return found;
       return {
+        ...emptyModelRow(),
         id: item.id,
         displayName: item.displayName || item.id,
-        thinkingEffort: "",
-        maxContextTokens: "",
       };
     });
     setModelRows(next);

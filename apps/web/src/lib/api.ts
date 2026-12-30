@@ -252,6 +252,10 @@ export type ChatModelConfig = {
   displayName: string;
   thinkingEffort: ThinkingEffort | null;
   maxContextTokens: number | null;
+  /** 采样温度 0..1（0 为合法显式值）；null 未设置 */
+  temperature: number | null;
+  /** 最大思考量 thinking.budget_tokens（1024..1000000）；null 未设置 */
+  thinkingBudgetTokens: number | null;
 };
 
 export type ChatGroupOverrideMode = "inherit" | "append" | "overwrite";

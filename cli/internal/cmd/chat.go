@@ -19,8 +19,8 @@ import (
 // gateway key from /api/chat/key/ensure, never a shared admin key.
 //
 // Models are model config objects {id, displayName, thinkingEffort,
-// maxContextTokens}; groups vip/svip carry overrides {mode, model, models}
-// resolved along the chain normal <- vip <- svip.
+// maxContextTokens, temperature, thinkingBudgetTokens}; groups vip/svip carry
+// overrides {mode, model, models} resolved along the chain normal <- vip <- svip.
 
 func newChatCommand(a *App) *cobra.Command {
 	command := &cobra.Command{
@@ -136,7 +136,7 @@ func newChatConfigSetCommand(a *App) *cobra.Command {
 
 网关地址由绑定的 Magpie 服务派生，不再接受自定义 baseUrl；用户登录后由 Hive 下发各自专属的 Magpie Key，这里不再保存或公开共享 API Key。
 
-模型列表为对象数组（id/displayName/thinkingEffort/maxContextTokens）：
+模型列表为对象数组（id/displayName/thinkingEffort/maxContextTokens/temperature/thinkingBudgetTokens）：
   --models                  仅调整 id 列表（保留当前同 id 已有的元数据，新 id 用默认元数据）
   --models-json             JSON 数组（字面量、文件路径或 - 读 stdin）完整编辑模型对象
   --group-overrides-json     JSON 对象（字面量、文件路径或 - 读 stdin）编辑 vip/svip 分组覆盖`,
@@ -287,10 +287,12 @@ func chatModelsFromIDs(ids []string, current any) []any {
 			continue
 		}
 		out = append(out, map[string]any{
-			"id":               id,
-			"displayName":      id,
-			"thinkingEffort":   nil,
-			"maxContextTokens": nil,
+			"id":                   id,
+			"displayName":          id,
+			"thinkingEffort":       nil,
+			"maxContextTokens":     nil,
+			"temperature":          nil,
+			"thinkingBudgetTokens": nil,
 		})
 	}
 	return out
