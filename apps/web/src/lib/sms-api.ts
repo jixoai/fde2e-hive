@@ -148,6 +148,17 @@ export type SmsUsageBreakdown = {
   segments: number;
 };
 
+/** bucket=day 时后端返回的按 UTC 日分桶序列（空桶省略，升序；求和等于 summary）。 */
+export type SmsUsageDayBucket = {
+  day: string;
+  total: number;
+  sent: number;
+  delivered: number;
+  failed: number;
+  deliveryFailed: number;
+  segments: number;
+};
+
 export type SmsGroupInput = {
   slug: string;
   name: string;
@@ -307,14 +318,17 @@ export const smsApi = {
       { method: "POST" },
     ),
 
-  usage: (query: { groupId?: string; from?: string; to?: string } = {}) => {
+  usage: (query: { groupId?: string; from?: string; to?: string; bucket?: "day" } = {}) => {
     const params = new URLSearchParams();
     if (query.groupId) params.set("groupId", query.groupId);
     if (query.from) params.set("from", query.from);
     if (query.to) params.set("to", query.to);
+    if (query.bucket) params.set("bucket", query.bucket);
     const qs = params.toString();
-    return apiFetch<{ summary: SmsUsageSummary; items: SmsUsageBreakdown[] }>(
-      `/api/sms/usage${qs ? `?${qs}` : ""}`,
-    );
+    return apiFetch<{
+      summary: SmsUsageSummary;
+      items: SmsUsageBreakdown[];
+      series?: SmsUsageDayBucket[];
+    }>(`/api/sms/usage${qs ? `?${qs}` : ""}`);
   },
 };

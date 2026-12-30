@@ -423,8 +423,10 @@ describe("SmsPage", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("频道运营台：KPI 卡（启用通道/待审核/近7天发送/已送达率）与频道角色展示", async () => {
-    mountApi((url) => {
+  it("频道运营台：快照事实行（启用通道/待审核）非卡片 + 可溯源统计卡（迷你图 + 点击展开明细）", async () => {
+    const today = new Date();
+    const todayKey = `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, "0")}-${String(today.getUTCDate()).padStart(2, "0")}`;
+    const calls = mountApi((url) => {
       if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
       if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
       if (url.startsWith("/api/sms/groups/g-1/templates")) return json({ items: [TEMPLATE] });
@@ -452,6 +454,9 @@ describe("SmsPage", () => {
         return json({
           summary: { total: 46, sent: 0, delivered: 44, failed: 1, deliveryFailed: 1, segments: 48 },
           items: [],
+          series: [
+            { day: todayKey, total: 46, sent: 0, delivered: 44, failed: 1, deliveryFailed: 1, segments: 48 },
+          ],
         });
       }
       throw new Error(`unexpected request: ${url}`);
@@ -462,15 +467,58 @@ describe("SmsPage", () => {
     expect(screen.getByText("1 个频道 · ops · 我的角色 管理员")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /运营短信/ })).toHaveTextContent("管理员");
 
-    for (const label of ["启用通道", "待审核", "近 7 天发送", "已送达率"]) {
-      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
-    }
-    // 启用通道 KPI：active/total = 1 / 1
+    // 快照计数（启用通道/待审核）不再是统计卡片：作为普通事实行呈现。
+    expect(screen.getByText("启用通道")).toBeInTheDocument();
     expect(screen.getByText("全部可用")).toBeInTheDocument();
-    expect(await screen.findByText("46")).toBeInTheDocument();
-    expect(await screen.findByText("95.7%")).toBeInTheDocument();
-    // 待审核：模板 approved 0 + 签名 submitted 1 → 1（模板 0 · 签名 1）
+    expect(screen.getAllByText("待审核").length).toBeGreaterThan(0);
     expect(await screen.findByText("模板 0 · 签名 1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /启用通道：点击查看统计明细/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /待审核：点击查看统计明细/ })).toBeNull();
+    // 快照事实行不是卡片（无 Card 包裹）：它在频道切换器同一行内，不含 data-slot=card。
+    expect(screen.getByText("启用通道").closest('[data-slot="card"]')).toBeNull();
+
+    // 统计卡：请求带 bucket=day，卡内嵌迷你柱状图（角色 img），点击展开只读明细与按天表。
+    const trigger = await screen.findByRole("button", { name: /近 7 天发送：点击查看统计明细/ });
+    expect(calls.calls.some((u) => u.includes("/api/sms/usage") && u.includes("bucket=day"))).toBe(true);
+    expect(screen.getByRole("img", { name: "近 7 天发送迷你柱状图" })).toBeInTheDocument();
+    expect(screen.getAllByText("46").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("95.7%").length).toBeGreaterThan(0);
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("近 7 天发送")).toBeInTheDocument();
+    expect(within(dialog).getByRole("img", { name: "近 7 天发送详细图表" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("table", { name: "按天明细" })).toBeInTheDocument();
+    expect(within(dialog).getByText(todayKey)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+  });
+
+  it("后端无 series（旧接口）→ 不渲染统计卡；用量 tab 也不显示按天图", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url.startsWith("/api/sms/groups/g-1/templates")) return json({ items: [TEMPLATE] });
+      if (url.startsWith("/api/sms/groups/g-1/channels")) return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+      if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 46, sent: 0, delivered: 44, failed: 1, deliveryFailed: 1, segments: 48 },
+          items: [{ provider: "aliyun", groupId: "g-1", outcome: "delivered", count: 44, segments: 46 }],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    expect(screen.queryByRole("button", { name: /近 7 天发送：点击查看统计明细/ })).toBeNull();
+    expect(screen.queryByText("近 7 天发送")).toBeNull();
+    expect(screen.queryByRole("img", { name: "近 7 天发送迷你柱状图" })).toBeNull();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "用量" }));
+    fireEvent.click(screen.getByRole("tab", { name: "用量" }));
+    expect(await screen.findByText("送达构成")).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "按天用量图表" })).toBeNull();
   });
 
   it("通道卡片：admin 显示「查看 RAM 账户」链接指向 /aliyun-ram，非 admin 不显示", async () => {

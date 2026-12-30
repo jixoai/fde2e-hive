@@ -34,17 +34,19 @@ import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { StatusBadge } from "@/components/blocks/status-badge";
+import {
+  ChartStatCard,
+  UsageSeriesChart,
+  UsageSeriesTable,
+  buildUsageSeriesWindow,
+  usagePointsFromSeries,
+  utcDayStartMs,
+} from "@/components/blocks/stat-card-chart";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Collapsible,
   CollapsibleContent,
@@ -138,12 +140,14 @@ import type {
   SmsRamAccount,
   SmsSignature,
   SmsTemplate,
+  SmsUsageDayBucket,
   SmsUsageSummary,
 } from "@/lib/sms-api";
 import { cn } from "@/lib/utils";
 
 const PAGE_TITLE = "短信服务";
-const KPI_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const KPI_WINDOW_DAYS = 7;
+const KPI_DAY_MS = 24 * 60 * 60 * 1000;
 
 const GROUP_STATUS_LABEL: Record<string, { tone: "success" | "neutral"; label: string }> = {
   active: { tone: "success", label: "生效中" },
@@ -2458,54 +2462,89 @@ function MessageDetailSheet({
 // page header meta & KPI
 // ---------------------------------------------------------------------------
 
-function KpiCard({
-  label,
-  value,
-  sub,
-  tone,
+/** 当前快照事实行（启用通道 / 待审核）：无历史时序，不做统计卡片。 */
+function ChannelFacts({
+  activeChannels,
+  channelCount,
+  channelsState,
+  pending,
+  templatesPending,
+  signaturesPending,
 }: {
-  label: string;
-  value: ReactNode;
-  sub: ReactNode;
-  tone?: "ok" | "warn";
+  activeChannels: number | null;
+  channelCount: number;
+  channelsState: "pending" | "error" | "ready";
+  pending: number | null;
+  templatesPending: number | null;
+  signaturesPending: number | null;
 }) {
   return (
-    <Card size="sm">
-      <CardHeader>
-        <CardDescription>{label}</CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-1">
-        <span
-          className={cn(
-            "text-2xl font-semibold tabular-nums",
-            tone === "ok" && "text-success",
-            tone === "warn" && "text-warning",
-          )}
-        >
-          {value}
-        </span>
-        <span className="text-xs text-muted-foreground">{sub}</span>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      <span className="flex items-center gap-1.5">
+        <span>启用通道</span>
+        {channelsState === "pending" ? (
+          <span>加载中…</span>
+        ) : channelsState === "error" ? (
+          <span>加载失败</span>
+        ) : (
+          <span className="font-medium text-foreground tabular-nums">
+            {activeChannels} / {channelCount}
+          </span>
+        )}
+        {channelsState === "ready" ? (
+          <span>
+            {activeChannels === channelCount && channelCount > 0
+              ? "全部可用"
+              : `${channelCount - (activeChannels ?? 0)} 个停用`}
+          </span>
+        ) : null}
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span>待审核</span>
+        {pending !== null ? (
+          <>
+            <span
+              className={cn(
+                "font-medium tabular-nums",
+                pending > 0 ? "text-warning" : "text-foreground",
+              )}
+            >
+              {pending}
+            </span>
+            <span>模板 {templatesPending} · 签名 {signaturesPending}</span>
+          </>
+        ) : (
+          <span>加载失败</span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+function StatCardSkeleton() {
+  return (
+    <Card size="sm" className="h-40 animate-pulse" aria-hidden="true">
+      <CardContent className="flex flex-col gap-3 pt-4">
+        <span className="text-sm text-muted-foreground">加载中…</span>
+        <span className="text-2xl font-semibold tabular-nums text-muted-foreground">—</span>
+        <span className="text-xs text-muted-foreground">—</span>
       </CardContent>
     </Card>
   );
 }
 
-function KpiSkeleton() {
-  return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      {Array.from({ length: 4 }).map((_, index) => (
-        <Card key={index} size="sm">
-          <CardHeader>
-            <CardDescription>加载中…</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-2">
-            <span className="text-2xl font-semibold tabular-nums text-muted-foreground">—</span>
-            <span className="text-xs text-muted-foreground">—</span>
-          </CardContent>
-        </Card>
-      ))}
-    </div>
-  );
+/** 窗口内送达率（分母=发送条数；无发送时为 —）。 */
+function deliveryRateText(summary: SmsUsageSummary | undefined): string {
+  if (!summary || summary.total <= 0) return "—";
+  return `${((summary.delivered / summary.total) * 100).toFixed(1)}%`;
+}
+
+/** 统计卡/用量面板共用的按天窗口（近 7 天，UTC 日；后端无 series → undefined → 不渲染卡）。 */
+function useUsageWindowSeries(
+  series: SmsUsageDayBucket[] | undefined,
+  days: number,
+): ReturnType<typeof buildUsageSeriesWindow> {
+  return useMemo(() => buildUsageSeriesWindow(series, days), [series, days]);
 }
 
 // ---------------------------------------------------------------------------
@@ -2563,12 +2602,24 @@ export function SmsPage() {
     },
     Boolean(groupId),
   );
-  const usageQuery = useSmsUsage({ groupId: groupId ?? undefined }, Boolean(groupId));
-  const kpiFrom = useMemo(() => new Date(Date.now() - KPI_WINDOW_MS).toISOString(), []);
-  const kpiUsageQuery = useSmsUsage(
-    { groupId: groupId ?? undefined, from: kpiFrom },
+  const usageQuery = useSmsUsage(
+    { groupId: groupId ?? undefined, bucket: "day" },
     Boolean(groupId),
   );
+  // 统计窗口与图表窗口必须同一边界（UTC 日）：from = 今日 UTC 零点往前 6 天，
+  // 共 7 个 UTC 日；这样 summary（同 from..now）的合计恒等于 7 根柱子的合计。
+  const kpiFrom = useMemo(
+    () =>
+      new Date(
+        utcDayStartMs(new Date()) - (KPI_WINDOW_DAYS - 1) * KPI_DAY_MS,
+      ).toISOString(),
+    [],
+  );
+  const kpiUsageQuery = useSmsUsage(
+    { groupId: groupId ?? undefined, from: kpiFrom, bucket: "day" },
+    Boolean(groupId),
+  );
+  const kpiSeries = useUsageWindowSeries(kpiUsageQuery.data?.series, KPI_WINDOW_DAYS);
   const send = useSmsSend();
   const syncMessage = useSyncSmsMessage();
 
@@ -2604,7 +2655,7 @@ export function SmsPage() {
         <PageHeader title={PAGE_TITLE} description={headerMeta} />
         <div role="status" aria-label="加载中">
           <div className="flex flex-col gap-4">
-            <KpiSkeleton />
+            <StatCardSkeleton />
             {isMobile ? (
               <MobileCardSkeleton rows={4} />
             ) : (
@@ -2670,7 +2721,7 @@ export function SmsPage() {
 
       {groupsQuery.isPending ? (
         <div role="status" aria-label="加载中" className="flex flex-col gap-4">
-          <KpiSkeleton />
+          <StatCardSkeleton />
           {isMobile ? (
             <MobileCardSkeleton rows={3} />
           ) : (
@@ -2716,108 +2767,96 @@ export function SmsPage() {
             if (typeof value === "string") setSelectedGroupId(value);
           }}
         >
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-xs text-muted-foreground">频道</span>
-            <TabsList
-              aria-label="短信频道"
-              className="h-auto max-w-full flex-wrap justify-start gap-1 data-[variant=default]:h-auto"
-            >
-              {groups.map((group) => {
-                const meta = GROUP_STATUS_LABEL[group.status] ?? {
-                  tone: "neutral" as const,
-                  label: group.status,
-                };
-                return (
-                  <TabsTrigger key={group.id} value={group.id}>
-                    {group.name}
-                    <span className="text-xs font-normal text-muted-foreground">
-                      · {roleLabel(group.myRole, roleCtx)}
-                    </span>
-                    {group.status === "disabled" ? (
-                      <StatusBadge tone={meta.tone} label={meta.label} />
-                    ) : null}
-                  </TabsTrigger>
-                );
-              })}
-            </TabsList>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-xs text-muted-foreground">频道</span>
+              <TabsList
+                aria-label="短信频道"
+                className="h-auto max-w-full flex-wrap justify-start gap-1 data-[variant=default]:h-auto"
+              >
+                {groups.map((group) => {
+                  const meta = GROUP_STATUS_LABEL[group.status] ?? {
+                    tone: "neutral" as const,
+                    label: group.status,
+                  };
+                  return (
+                    <TabsTrigger key={group.id} value={group.id}>
+                      {group.name}
+                      <span className="text-xs font-normal text-muted-foreground">
+                        · {roleLabel(group.myRole, roleCtx)}
+                      </span>
+                      {group.status === "disabled" ? (
+                        <StatusBadge tone={meta.tone} label={meta.label} />
+                      ) : null}
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
+            </div>
+            {selectedGroup ? (
+              <ChannelFacts
+                activeChannels={
+                  channelsQuery.isSuccess
+                    ? channels.filter((channel) => channel.status === "active").length
+                    : null
+                }
+                channelCount={channels.length}
+                channelsState={
+                  channelsQuery.isPending
+                    ? "pending"
+                    : channelsQuery.isError
+                      ? "error"
+                      : "ready"
+                }
+                pending={pendingKpi}
+                templatesPending={templatesPending}
+                signaturesPending={signaturesPending}
+              />
+            ) : null}
           </div>
 
           {selectedGroup ? (
             <>
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <KpiCard
-                  label="启用通道"
-                  value={
-                    channelsQuery.isSuccess ? (
-                      <>
-                        {channels.filter((channel) => channel.status === "active").length}
-                        <span className="text-sm font-medium text-muted-foreground">
-                          {" "}
-                          / {channels.length}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {kpiUsageQuery.isPending ? (
+                  <StatCardSkeleton />
+                ) : kpiUsageQuery.isError ? (
+                  <Card size="sm" className="p-4">
+                    <span className="text-sm text-muted-foreground">近 7 天发送 · 加载失败</span>
+                  </Card>
+                ) : (
+                  <ChartStatCard
+                    label="近 7 天发送"
+                    value={kpiUsageQuery.data.summary.total}
+                    sub={
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="flex items-center gap-1">
+                          已送达率
+                          <span className="font-medium text-foreground tabular-nums">
+                            {deliveryRateText(kpiUsageQuery.data.summary)}
+                          </span>
                         </span>
-                      </>
-                    ) : (
-                      "—"
-                    )
-                  }
-                  sub={
-                    channelsQuery.isPending
-                      ? "加载中…"
-                      : channelsQuery.isError
-                        ? "加载失败"
-                        : channels.length > 0 &&
-                            channels.every((channel) => channel.status === "active")
-                          ? "全部可用"
-                          : `${channels.length - channels.filter((channel) => channel.status === "active").length} 个停用`
-                  }
-                />
-                <KpiCard
-                  label="待审核"
-                  value={pendingKpi ?? "—"}
-                  tone={pendingKpi !== null && pendingKpi > 0 ? "warn" : undefined}
-                  sub={
-                    pendingKpi !== null
-                      ? `模板 ${templatesPending} · 签名 ${signaturesPending}`
-                      : templatesQuery.isPending || signaturesQuery.isPending
-                        ? "加载中…"
-                        : "加载失败"
-                  }
-                />
-                <KpiCard
-                  label="近 7 天发送"
-                  value={kpiUsageQuery.isSuccess ? kpiUsageQuery.data.summary.total : "—"}
-                  sub={
-                    kpiUsageQuery.isSuccess
-                      ? `已送达 ${kpiUsageQuery.data.summary.delivered} · 失败 ${
-                          kpiUsageQuery.data.summary.failed + kpiUsageQuery.data.summary.deliveryFailed
-                        }`
-                      : kpiUsageQuery.isPending
-                        ? "加载中…"
-                        : "加载失败"
-                  }
-                />
-                <KpiCard
-                  label="已送达率"
-                  value={
-                    kpiUsageQuery.isSuccess && kpiUsageQuery.data.summary.total > 0
-                      ? `${((kpiUsageQuery.data.summary.delivered / kpiUsageQuery.data.summary.total) * 100).toFixed(1)}%`
-                      : "—"
-                  }
-                  tone={
-                    kpiUsageQuery.isSuccess &&
-                    kpiUsageQuery.data.summary.total > 0 &&
-                    kpiUsageQuery.data.summary.delivered > 0
-                      ? "ok"
-                      : undefined
-                  }
-                  sub={
-                    kpiUsageQuery.isSuccess
-                      ? `分段 ${kpiUsageQuery.data.summary.segments}`
-                      : kpiUsageQuery.isPending
-                        ? "加载中…"
-                        : "加载失败"
-                  }
-                />
+                        <span>已送达 {kpiUsageQuery.data.summary.delivered}</span>
+                        <span>
+                          失败{" "}
+                          {kpiUsageQuery.data.summary.failed +
+                            kpiUsageQuery.data.summary.deliveryFailed}
+                        </span>
+                        <span>分段 {kpiUsageQuery.data.summary.segments}</span>
+                      </span>
+                    }
+                    points={kpiSeries}
+                    detailSummary={
+                      <span>
+                        共 {kpiUsageQuery.data.summary.total} 条 · 已送达{" "}
+                        {kpiUsageQuery.data.summary.delivered} · 失败{" "}
+                        {kpiUsageQuery.data.summary.failed +
+                          kpiUsageQuery.data.summary.deliveryFailed}{" "}
+                        · 分段 {kpiUsageQuery.data.summary.segments}
+                      </span>
+                    }
+                  />
+                )}
               </div>
 
               <Tabs defaultValue="templates">
@@ -3110,18 +3149,46 @@ export function SmsPage() {
                       />
                     ) : (
                       <>
-                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                          <StatTile label="发送条数" value={usageQuery.data?.summary.total ?? 0} />
-                          <StatTile label="已送达" value={usageQuery.data?.summary.delivered ?? 0} />
-                          <StatTile
-                            label="失败"
-                            value={
-                              (usageQuery.data?.summary.failed ?? 0) +
-                              (usageQuery.data?.summary.deliveryFailed ?? 0)
-                            }
-                          />
-                          <StatTile label="分段数" value={usageQuery.data?.summary.segments ?? 0} />
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                          <span>
+                            发送条数{" "}
+                            <span className="font-medium text-foreground tabular-nums">
+                              {usageQuery.data.summary.total}
+                            </span>
+                          </span>
+                          <span>
+                            已送达{" "}
+                            <span className="font-medium text-success tabular-nums">
+                              {usageQuery.data.summary.delivered}
+                            </span>
+                          </span>
+                          <span>
+                            失败{" "}
+                            <span className="font-medium text-danger tabular-nums">
+                              {usageQuery.data.summary.failed + usageQuery.data.summary.deliveryFailed}
+                            </span>
+                          </span>
+                          <span>
+                            分段{" "}
+                            <span className="font-medium text-foreground tabular-nums">
+                              {usageQuery.data.summary.segments}
+                            </span>
+                          </span>
                         </div>
+                        {usageQuery.data.series !== undefined ? (
+                          <Card size="sm">
+                            <CardHeader>
+                              <CardTitle>按天用量</CardTitle>
+                            </CardHeader>
+                            <CardContent className="flex flex-col gap-3">
+                              <UsageSeriesChart
+                                points={usagePointsFromSeries(usageQuery.data.series)}
+                                ariaLabel="按天用量图表"
+                              />
+                              <UsageSeriesTable points={usagePointsFromSeries(usageQuery.data.series)} />
+                            </CardContent>
+                          </Card>
+                        ) : null}
                         <DeliveryMeter summary={usageQuery.data?.summary} />
                         {(usageQuery.data?.items ?? []).length > 0 ? (
                           <Table>
@@ -3350,13 +3417,3 @@ function DeliveryMeter({
   );
 }
 
-function StatTile({ label, value }: { label: string; value: number }) {
-  return (
-    <Card>
-      <CardContent className="flex flex-col gap-1 pt-4">
-        <span className="text-xs text-muted-foreground">{label}</span>
-        <span className="text-2xl font-semibold tabular-nums">{value}</span>
-      </CardContent>
-    </Card>
-  );
-}
