@@ -132,7 +132,7 @@ scp -q "$REPO_ROOT/deploy/hive/docker-compose.go.yml" "$SSH_ALIAS:/tmp/hive-comp
 scp -q "$REPO_ROOT/deploy/tunnel/frps.toml" "$SSH_ALIAS:/tmp/hive-frps.toml"
 scp -q "$REPO_ROOT/deploy/hive/tcp-dnat.sh" "$SSH_ALIAS:/tmp/hive-tcp-dnat.sh"
 scp -q "$REPO_ROOT/deploy/hive/fde2e-hive-tcp-dnat.service" "$SSH_ALIAS:/tmp/hive-tcp-dnat.service"
-tar -czf "/tmp/hive-mail-src.tgz" -C "$REPO_ROOT/deploy/hive" mail nginx/mail.fde2e.com.conf nginx/hive.fde2e.com.conf nginx/account.fde2e.com.conf nginx/accounts.fde2e.com.conf nginx/pay.fde2e.com.conf nginx/alpha-pay.fde2e.com.conf
+tar -czf "/tmp/hive-mail-src.tgz" -C "$REPO_ROOT/deploy/hive" mail nginx/mail.fde2e.com.conf nginx/hive.fde2e.com.conf nginx/account.fde2e.com.conf nginx/accounts.fde2e.com.conf nginx/pay.fde2e.com.conf
 scp -q "/tmp/hive-mail-src.tgz" "$SSH_ALIAS:/tmp/hive-mail-src.tgz"
 KEY_FILE="${ENV_FILE%/*}/oidc-signing-key.pem"
 [[ -f "$KEY_FILE" ]] && scp -q "$KEY_FILE" "$SSH_ALIAS:/tmp/hive-oidc-key-$TAG"
@@ -279,14 +279,9 @@ rollback_vhost() {
 install_vhost \$ROOT/src/deploy/hive/nginx/hive.fde2e.com.conf "\$HIVE_VHOST"
 install_vhost \$ROOT/src/deploy/hive/nginx/account.fde2e.com.conf "\$ACCOUNT_VHOST"
 install_vhost \$ROOT/src/deploy/hive/nginx/accounts.fde2e.com.conf "\$ACCOUNTS_LEGACY_VHOST"
-# 交易网关 vhost（feat-hive-pay P7）：先 alpha-pay 预交付（每次部署同步）；
-# 正式 pay.fde2e.com 只在服务器已存在时更新（首次切换是人工动作，避免脚本提前
-# 把未验收的网关挂到正式域）。备份与回滚沿用 install_vhost/CHANGED_VHOSTS。
-PAY_ALPHA_SRC=\$ROOT/src/deploy/hive/nginx/alpha-pay.fde2e.com.conf
-PAY_ALPHA_VHOST=\$CONF_DIR/alpha-pay.fde2e.com.conf
-if sudo -n test -f "\$PAY_ALPHA_SRC"; then
-  install_vhost "\$PAY_ALPHA_SRC" "\$PAY_ALPHA_VHOST"
-fi
+# 交易网关 vhost（feat-hive-pay P7）：pay.fde2e.com 只在服务器已存在时更新
+# （首次创建是人工动作，避免脚本提前把未验收的网关挂到正式域）；alpha-pay 预交付
+# vhost 已在正式切换后清理，不再随部署安装。备份与回滚沿用 install_vhost/CHANGED_VHOSTS。
 PAY_SRC=\$ROOT/src/deploy/hive/nginx/pay.fde2e.com.conf
 PAY_VHOST=\$CONF_DIR/pay.fde2e.com.conf
 if sudo -n test -f "\$PAY_VHOST" && sudo -n test -f "\$PAY_SRC"; then

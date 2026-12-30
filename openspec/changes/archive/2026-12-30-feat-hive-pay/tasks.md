@@ -101,7 +101,7 @@
       自助 PAT pay:admin 403）、nonce 重放、时间窗、Webhook 伪造/篡改/撤销后重发、槽位并发、SSRF 目标拒绝、
       路由隔离双向 404（主 API 无网关路由；pay 网关无控制面/`/admin`）、vhost 白名单外 404
       （A 轴红队 + `httpapi`/`paygateway` 测试）
-- [ ] V5 部署演练：alpha-pay.fde2e.com 预交付验收 → 切 pay.fde2e.com；进程/端口回收留证（运维后续）
+- [x] V5 部署演练（2026-12-30）：alpha-pay.fde2e.com 预交付验收（白名单协议面真实网关响应、控制面/`/admin` 404、account/hive/legacy smoke 全绿）→ 切 pay.fde2e.com（服务器人工安装 vhost，`HIVE_PAY_PUBLIC_URL` 切正式域，pay 容器重启日志 `public_url=https://pay.fde2e.com`）→ 清理 alpha vhost（`alpha-pay.fde2e.com` 现 404）；镜像 `go-202612301628`，本次部署应用 migrations 0040–0049（其中 pay 为 0047–0048；0049 为 domains 范围授权），`fde2e-hive-pay` healthy（127.0.0.1:8810，mem 64m），pay.fde2e.com `/healthz` `/readyz` 200、`/` `/api/pay/apps` `/admin` 404
 - [x] V6 change 归档与 issue 收口；pay-kit 先合并推送（main 117d392 / tag v0.1.0）、Hive 依赖版本固定
       `github.com/jixoai/pay-kit v0.1.0`；主仓 fde2e-hive-v0 指针随归档批更新
 

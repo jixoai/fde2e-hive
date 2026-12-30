@@ -8,7 +8,7 @@
 # 运行目录与环境变量沿用 Node 版（/opt/fde2e/hive/.env，600）。
 # 端口（仅回环 + 必要的公网数据面）：
 #   127.0.0.1:8804  API       127.0.0.1:8805  site 网关
-#   127.0.0.1:8810  pay 网关（`hive serve pay`，协议面 pay.fde2e.com/alpha-pay.fde2e.com）
+#   127.0.0.1:8810  pay 网关（`hive serve pay`，协议面 pay.fde2e.com）
 #   3479/tcp+udp    公共 TURN  49310-49510/udp relay（Wave 1b 扩到 201 个）
 #   13790           frps 控制口  127.0.0.1:17001 frps dashboard
 #   18080           frps vhost（仅 compose 网络）
@@ -214,7 +214,6 @@ services:
       HIVE_PAY_HOST: 0.0.0.0
       HIVE_PAY_PORT: "8810"
       # 收银台/二维码/回调地址的公开基址；非 development 必须 https 公网 host。
-      # alpha 预交付期间在 .env 用 https://alpha-pay.fde2e.com 覆盖。
       HIVE_PAY_PUBLIC_URL: ${HIVE_PAY_PUBLIC_URL:-https://pay.fde2e.com}
       # 仅经 OpenResty 暴露（取 XFF 最后一段为客户端 IP，限流按真实 IP）。
       TRUST_PROXY: "true"
