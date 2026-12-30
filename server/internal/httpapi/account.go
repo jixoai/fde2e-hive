@@ -164,7 +164,7 @@ type CapabilityDTO struct {
 	Name        string              `json:"name" doc:"能力中文名"`
 	Description string              `json:"description" doc:"能力说明"`
 	Group       string              `json:"group" doc:"能力分组"`
-	Source      string              `json:"source" enum:"manual,invite,plan,template,app,admin,group" doc:"授予来源原始值"`
+	Source      string              `json:"source" enum:"manual,invite,plan,template,app,admin,group,pay_assignment" doc:"授予来源原始值；admin＝管理员直通；group＝分组成员派生；pay_assignment＝交易应用分配派生"`
 	SourceLabel string              `json:"sourceLabel" doc:"授予来源人话"`
 	ExpiresAt   *time.Time          `json:"expiresAt,omitempty" doc:"授权到期时间（无则表示永久）"`
 	Inherited   bool                `json:"inherited" doc:"true＝继承自所属组织"`
@@ -175,7 +175,7 @@ type CapabilityDTO struct {
 type CapabilityTechnical struct {
 	Slug      string `json:"slug"`
 	Group     string `json:"group"`
-	Source    string `json:"source" enum:"manual,invite,plan,template,app,admin,group"`
+	Source    string `json:"source" enum:"manual,invite,plan,template,app,admin,group,pay_assignment"`
 	Inherited bool   `json:"inherited"`
 }
 

@@ -50,6 +50,7 @@ const (
 	reasonAuthBrowser         = "浏览器安全面：登录/注册/改密/邮箱验证码必须由用户在网页交互完成，CLI 不得代持网页登录态"
 	reasonWebmailSSE          = "SSE 是浏览器实时通道，CLI 无长期连接交互；邮件状态改用列表命令轮询，L5 再评估事件命令"
 	reasonContactSSE          = "SSE 是浏览器实时通道，CLI 无长期连接交互；联系线索状态改用 list/get 命令轮询"
+	reasonPaySSE              = "SSE 是浏览器实时通道，CLI 无长期连接交互；交易数据变化改用 list/get 命令轮询"
 	reasonOAuthConsent        = "OAuth 授权同意是用户本人在浏览器中的安全决定，机器凭据不得代签用户授权"
 	reasonAccountEmailBrowser = "账号邮箱身份是管理员控制台面：写操作直接改变登录标识，CLI 命令与权限边界随邮件控制台 L5 对等阶段统一设计"
 	// Resetting the caller's own mailbox password verifies the current Hive
@@ -65,12 +66,16 @@ const (
 	reasonChatRuntimeConfig   = "chat.fde2e.com 登录会话的运行时模型/提示词与本人专属 Key 状态面，只能由 chat 浏览器站点会话读取；CLI 管理员使用 hive chat config"
 	reasonChatTradeBrowser    = "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
 	reasonChatEventsBrowser   = "chat.fde2e.com 浏览器站点的事件订阅与 SSE 实时通道，需要浏览器会话维持长连接并按订阅注入会话；CLI 无等价长连接消费面"
-	reasonSSOIssue            = "SSO 一次性 code 由 accounts 浏览器会话（Hive 管理员登录态）签发并跳转 hive 管理端，必须绑定浏览器会话与跳转白名单，CLI 不得代持网页登录态"
-	reasonSSOExchange         = "SSO code 兑换 hive 管理会话必须由 hive 浏览器站点匿名调用并写 host-only cookie，CLI 无浏览器 cookie 等价面（CLI 用 hive auth login）"
-	reasonOrgSelfService      = "组织自助面只接受 accounts 浏览器会话，requireAccountsHuman 拒 API 令牌/PAT，CLI 无等价面"
-	reasonAppCatalogConsole   = "应用目录的 beta 名单与应用授权是控制台应用目录页维护面，CLI 仅提供应用列表/show/set-status 与 beta 单主体维护，不暴露名单与授权全量面"
-	reasonMyAppsBrowser       = "用户端我的应用页数据面按应用状态×realm 动态裁剪，CLI 走各自产品应用命令（dive/chat/token-api）"
-	reasonOrgGrantSet         = "PUT 整套替换组织能力是控制台企业管理页的批量治理动作，CLI 提供 grants grant/revoke/apply-template 等价命令"
+	// PAY secret plaintext viewing is a browser-only short-lived disclosure:
+	// the console clears the value after 60 seconds and on tab hide; a machine
+	// credential must not print API secrets into shell history/logs.
+	reasonPaySecretView     = "交易应用密钥明文只允许在浏览器会话中按需短时展示（60 秒后前端清除）；CLI 机器凭据不得打印密钥明文，轮换请用 hive pay apps rotate-secret"
+	reasonSSOIssue          = "SSO 一次性 code 由 accounts 浏览器会话（Hive 管理员登录态）签发并跳转 hive 管理端，必须绑定浏览器会话与跳转白名单，CLI 不得代持网页登录态"
+	reasonSSOExchange       = "SSO code 兑换 hive 管理会话必须由 hive 浏览器站点匿名调用并写 host-only cookie，CLI 无浏览器 cookie 等价面（CLI 用 hive auth login）"
+	reasonOrgSelfService    = "组织自助面只接受 accounts 浏览器会话，requireAccountsHuman 拒 API 令牌/PAT，CLI 无等价面"
+	reasonAppCatalogConsole = "应用目录的 beta 名单与应用授权是控制台应用目录页维护面，CLI 仅提供应用列表/show/set-status 与 beta 单主体维护，不暴露名单与授权全量面"
+	reasonMyAppsBrowser     = "用户端我的应用页数据面按应用状态×realm 动态裁剪，CLI 走各自产品应用命令（dive/chat/token-api）"
+	reasonOrgGrantSet       = "PUT 整套替换组织能力是控制台企业管理页的批量治理动作，CLI 提供 grants grant/revoke/apply-template 等价命令"
 )
 
 func browser(reason string) cliOperation {
@@ -467,6 +472,45 @@ var cliOperations = map[string]cliOperation{
 	"admin-contact-subscriptions-list":  {Name: "hive contact subscriptions list", Audience: cliAudienceAdmin},
 	"admin-contact-subscription-add":    {Name: "hive contact subscriptions add", Audience: cliAudienceAdmin},
 	"admin-contact-subscription-remove": {Name: "hive contact subscriptions remove", Audience: cliAudienceAdmin, Destructive: true},
+
+	// PAY (交易) control plane. Writes that gate on --yes are Destructive.
+	// Secret plaintext viewing stays browser-only: the console shows it for 60s
+	// and clears it; a CLI machine credential must not print API secrets.
+	"pay-apps-list":                 {Name: "hive pay apps list", Audience: cliAudienceUser},
+	"pay-apps-create":               {Name: "hive pay apps create", Audience: cliAudienceUser, Destructive: true},
+	"pay-apps-get":                  {Name: "hive pay apps get", Audience: cliAudienceUser},
+	"pay-apps-update":               {Name: "hive pay apps update", Audience: cliAudienceUser, Destructive: true},
+	"pay-apps-delete":               {Name: "hive pay apps delete", Audience: cliAudienceUser, Destructive: true},
+	"pay-app-secret-view":           browser(reasonPaySecretView),
+	"pay-app-secret-rotate":         {Name: "hive pay apps rotate-secret", Audience: cliAudienceUser, Destructive: true},
+	"pay-app-channels-list":         {Name: "hive pay apps channels list", Audience: cliAudienceUser},
+	"pay-app-channels-put":          {Name: "hive pay apps channels set", Audience: cliAudienceUser, Destructive: true},
+	"pay-app-assignments-list":      {Name: "hive pay apps assignments list", Audience: cliAudienceUser},
+	"pay-app-assignments-put":       {Name: "hive pay apps assignments set", Audience: cliAudienceUser, Destructive: true},
+	"pay-channels-list":             {Name: "hive pay channels list", Audience: cliAudienceUser},
+	"pay-channels-create":           {Name: "hive pay channels create", Audience: cliAudienceUser, Destructive: true},
+	"pay-channels-get":              {Name: "hive pay channels get", Audience: cliAudienceUser},
+	"pay-channels-update":           {Name: "hive pay channels update", Audience: cliAudienceUser, Destructive: true},
+	"pay-channels-delete":           {Name: "hive pay channels delete", Audience: cliAudienceUser, Destructive: true},
+	"pay-channels-check":            {Name: "hive pay channels check", Audience: cliAudienceUser},
+	"pay-orders-list":               {Name: "hive pay orders list", Audience: cliAudienceUser},
+	"pay-orders-export":             {Name: "hive pay orders export", Audience: cliAudienceUser},
+	"pay-orders-get":                {Name: "hive pay orders get", Audience: cliAudienceUser},
+	"pay-orders-close":              {Name: "hive pay orders close", Audience: cliAudienceUser, Destructive: true},
+	"pay-orders-reconcile":          {Name: "hive pay orders reconcile", Audience: cliAudienceUser, Destructive: true},
+	"pay-orders-reverse":            {Name: "hive pay orders reverse", Audience: cliAudienceUser, Destructive: true},
+	"pay-entries-list":              {Name: "hive pay entries list", Audience: cliAudienceUser},
+	"pay-events-list":               {Name: "hive pay events list", Audience: cliAudienceUser},
+	"pay-reconciliation-candidates": {Name: "hive pay reconciliation candidates", Audience: cliAudienceUser},
+	"pay-reconciliation-exceptions": {Name: "hive pay reconciliation exceptions", Audience: cliAudienceUser},
+	"pay-notifications-list":        {Name: "hive pay notifications list", Audience: cliAudienceUser},
+	"pay-notifications-retry":       {Name: "hive pay notifications retry", Audience: cliAudienceUser, Destructive: true},
+	"pay-notifications-resend":      {Name: "hive pay notifications resend", Audience: cliAudienceUser, Destructive: true},
+	"pay-system-status":             {Name: "hive pay system status", Audience: cliAudienceUser},
+	"pay-jobs-create":               {Name: "hive pay jobs create", Audience: cliAudienceAdmin, Destructive: true},
+	"pay-jobs-get":                  {Name: "hive pay jobs get", Audience: cliAudienceAdmin},
+	"pay-audit-list":                {Name: "hive pay audit list", Audience: cliAudienceAdmin},
+	"pay-events-stream":             browser(reasonPaySSE),
 
 	// webmail: self-service mailbox data for the account bound to the credential.
 	// Reads need mail:read; drafts/labels/contacts/attachments need mail:write;

@@ -530,6 +530,86 @@ func TestValidateForServeWebAuthNOrigins(t *testing.T) {
 	}
 }
 
+// TestLoadPayDefaults pins the PAY gateway section defaults.
+func TestLoadPayDefaults(t *testing.T) {
+	cfg := mustLoad(t, minimalEnv())
+	if cfg.Pay.Host != "127.0.0.1" || cfg.Pay.Port != 8810 {
+		t.Errorf("Pay listener defaults = %s:%d, want 127.0.0.1:8810", cfg.Pay.Host, cfg.Pay.Port)
+	}
+	if cfg.PayAddress() != "127.0.0.1:8810" {
+		t.Errorf("PayAddress() = %q", cfg.PayAddress())
+	}
+	if cfg.Pay.PublicURL != "https://pay.fde2e.com" {
+		t.Errorf("Pay.PublicURL = %q, want https://pay.fde2e.com", cfg.Pay.PublicURL)
+	}
+}
+
+// TestLoadPayEnvOverride pins explicit HIVE_PAY_* overrides.
+func TestLoadPayEnvOverride(t *testing.T) {
+	env := minimalEnv()
+	env["HIVE_PAY_HOST"] = "0.0.0.0"
+	env["HIVE_PAY_PORT"] = "18810"
+	env["HIVE_PAY_PUBLIC_URL"] = "https://alpha-pay.fde2e.com/"
+	cfg := mustLoad(t, env)
+	if cfg.Pay.Host != "0.0.0.0" || cfg.Pay.Port != 18810 || cfg.Pay.PublicURL != "https://alpha-pay.fde2e.com" {
+		t.Errorf("Pay override = %+v", cfg.Pay)
+	}
+}
+
+// TestValidateForServePay only requires AUTH_SECRET + DATABASE_URL + valid Pay
+// section; OIDC/mail/WebAuthn are deliberately NOT required.
+func TestValidateForServePay(t *testing.T) {
+	env := minimalEnv()
+	delete(env, "AUTH_SECRET")
+	cfg := mustLoad(t, env)
+	if err := cfg.ValidateForServePay(); err == nil || !strings.Contains(err.Error(), "AUTH_SECRET") {
+		t.Fatalf("ValidateForServePay() error = %v, want AUTH_SECRET error", err)
+	}
+
+	// Non-development: no OIDC signing key is still accepted by serve pay.
+	prodEnv := minimalEnv()
+	prodEnv["HIVE_ENV"] = "production"
+	prod := mustLoad(t, prodEnv)
+	if err := prod.ValidateForServe(); err == nil {
+		t.Fatal("ValidateForServe() should still require OIDC outside development")
+	}
+	if err := prod.ValidateForServePay(); err != nil {
+		t.Fatalf("ValidateForServePay() production error = %v, want nil (no OIDC requirement)", err)
+	}
+
+	// Development allows http + localhost public URL.
+	dev := mustLoad(t, minimalEnv())
+	dev.Pay.PublicURL = "http://127.0.0.1:8810"
+	if err := dev.ValidateForServePay(); err != nil {
+		t.Fatalf("development ValidateForServePay() localhost http error = %v", err)
+	}
+
+	// Non-development refuses http and localhost public URLs.
+	bad := mustLoad(t, prodEnv)
+	bad.Pay.PublicURL = "http://pay.fde2e.com"
+	if err := bad.ValidateForServePay(); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("plain-http public URL error = %v, want https error", err)
+	}
+	bad.Pay.PublicURL = "https://127.0.0.1:8810"
+	if err := bad.ValidateForServePay(); err == nil || !strings.Contains(err.Error(), "public host") {
+		t.Fatalf("loopback public URL error = %v, want public host error", err)
+	}
+	bad.Pay.PublicURL = "https://192.168.1.1"
+	if err := bad.ValidateForServePay(); err == nil || !strings.Contains(err.Error(), "private") {
+		t.Fatalf("private IP public URL error = %v, want private error", err)
+	}
+	bad.Pay.PublicURL = "not-a-url"
+	if err := bad.ValidateForServePay(); err == nil || !strings.Contains(err.Error(), "absolute URL") {
+		t.Fatalf("malformed public URL error = %v, want absolute URL error", err)
+	}
+	// Invalid database URL.
+	badDsn := mustLoad(t, minimalEnv())
+	badDsn.DatabaseURL = "mysql://x/y"
+	if err := badDsn.ValidateForServePay(); err == nil || !strings.Contains(err.Error(), "DATABASE_URL") {
+		t.Fatalf("bad DATABASE_URL error = %v, want DATABASE_URL error", err)
+	}
+}
+
 // A-axis P2-2: HIVE_ORIGIN is parsed with the documented production default and
 // override, and ValidateForServe rejects malformed or plain-http production values.
 func TestLoadHiveOrigin(t *testing.T) {

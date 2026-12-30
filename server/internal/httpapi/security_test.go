@@ -1005,10 +1005,10 @@ func TestSecurityCLIFlow(t *testing.T) {
 	// The CLI exchange issues the whole v1 whitelist. The test package is
 	// black-box, so pin the mail scopes by name rather than importing the
 	// server-internal list.
-	if len(scopes) != 23 {
-		t.Errorf("exchange scopes = %v, want the full 23-scope whitelist", scopes)
+	if len(scopes) != 28 {
+		t.Errorf("exchange scopes = %v, want the full 28-scope whitelist", scopes)
 	}
-	for _, required := range []string{"dive:read", "dive:write", "models:read", "models:write", "tokenapi:read", "tokenapi:write", "tokenapi:reveal", "mail:read", "mail:write", "mail:send", "mail:admin", "sms:read", "sms:send", "sms:write", "domains:read", "domains:write"} {
+	for _, required := range []string{"dive:read", "dive:write", "models:read", "models:write", "tokenapi:read", "tokenapi:write", "tokenapi:reveal", "mail:read", "mail:write", "mail:send", "mail:admin", "sms:read", "sms:send", "sms:write", "domains:read", "domains:write", "pay:read", "pay:operate", "pay:secrets", "pay:reconcile", "pay:admin"} {
 		found := false
 		for _, got := range scopes {
 			if got == required {
@@ -1036,8 +1036,8 @@ func TestSecurityCLIFlow(t *testing.T) {
 	).Scan(&cliTokenHash, &cliTokenScopes); err != nil {
 		t.Fatalf("load CLI token: %v", err)
 	}
-	if cliTokenHash != sha256HexOf(token) || len(cliTokenScopes) != 23 {
-		t.Errorf("stored CLI token = hash ok:%v scopes:%d want:23", cliTokenHash == sha256HexOf(token), len(cliTokenScopes))
+	if cliTokenHash != sha256HexOf(token) || len(cliTokenScopes) != 28 {
+		t.Errorf("stored CLI token = hash ok:%v scopes:%d want:28", cliTokenHash == sha256HexOf(token), len(cliTokenScopes))
 	}
 
 	// Replay -> 401.

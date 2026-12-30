@@ -292,6 +292,7 @@ check_email HIVE_ADMIN_EMAIL
 check_from_address MAIL_SYSTEM_FROM
 check_https_url BETTER_AUTH_URL
 check_https_url MAIL_WEBMAIL_URL
+check_https_url HIVE_PAY_PUBLIC_URL
 # 双域与统一登录中心（change hive-account-domains）：ACCOUNTS_ORIGIN 默认
 # https://account.fde2e.com；HIVE_ORIGIN 默认 https://hive.fde2e.com；两者出现时
 # 必须是同源 scheme+host（无路径/查询）。OIDC_ISSUER 默认已切 accounts，但必须是
@@ -318,6 +319,7 @@ if printf '%s' "$HIVE_ORIGIN_VALUE" | grep -qE '://[^/]+/.+|://[^/]+@'; then
   fail "HIVE_ORIGIN" "must be an origin without path/userinfo"
 fi
 unset ACCOUNTS_ORIGIN_VALUE HIVE_ORIGIN_VALUE OIDC_ISSUER_VALUE
+check_https_url HIVE_PAY_PUBLIC_URL
 check_optional_url BUGSINK_URL
 check_optional_url SKILLS_PUBLIC_URL
 check_optional_url SKILLS_ADMIN_URL
@@ -340,7 +342,7 @@ unset WEB_ORIGINS_VALUE
 
 for key in \
   HIVE_PG_PORT HIVE_API_PORT HIVE_SITE_PORT HIVE_WEBRTC_PORT HIVE_TUNNEL_PORT \
-  HIVE_MAIL_ADMIN_PORT TURN_PORT TURN_RELAY_MIN_PORT TURN_RELAY_MAX_PORT \
+  HIVE_MAIL_ADMIN_PORT HIVE_PAY_PORT TURN_PORT TURN_RELAY_MIN_PORT TURN_RELAY_MAX_PORT \
   TUNNEL_FRPS_SERVER_PORT FRPS_BIND_PORT FRPS_ADMIN_PORT MAIL_RELAY_PORT; do
   check_port "$key"
 done

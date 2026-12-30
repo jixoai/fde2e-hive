@@ -70,6 +70,27 @@ describe("CapabilityGate", () => {
     expect(screen.queryByRole("button", { name: "申请域名" })).not.toBeInTheDocument();
   });
 
+  it("前缀通配：pay.app:* 匹配任一 pay.app:<appid>:<role> 派生能力", async () => {
+    stubMe(meResponse([capability("pay.app:app_AbCdEfGhIjKlMnOpQr:read")]));
+    renderWithQuery(
+      <CapabilityGate need="pay.app:*">
+        <span>可进交易</span>
+      </CapabilityGate>,
+    );
+    expect(await screen.findByText("可进交易")).toBeInTheDocument();
+  });
+
+  it("前缀通配不跨族：pay.app:* 不匹配 pay:read", async () => {
+    stubMe(meResponse([capability("pay:read")]));
+    renderWithQuery(
+      <CapabilityGate need="pay.app:*">
+        <span>可进交易</span>
+      </CapabilityGate>,
+    );
+    expect(await screen.findByText("权限不足")).toBeInTheDocument();
+    expect(screen.queryByText("可进交易")).not.toBeInTheDocument();
+  });
+
   it("数组 need 需全部满足（AND）", async () => {
     stubMe(meResponse([capability("domains:write")]));
     renderWithQuery(

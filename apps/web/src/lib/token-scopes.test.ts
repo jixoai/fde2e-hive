@@ -33,6 +33,11 @@ const BACKEND_WHITELIST = [
   "sms:write",
   "domains:read",
   "domains:write",
+  "pay:read",
+  "pay:operate",
+  "pay:secrets",
+  "pay:reconcile",
+  "pay:admin",
   "tunnels:read",
   "tunnels:write",
   "turn:read",
@@ -62,7 +67,11 @@ describe("令牌 scope 适配层", () => {
         item.slug.endsWith(":write") ||
         item.slug.endsWith(":admin") ||
         item.slug.endsWith(":send") ||
-        item.slug.endsWith(":reveal");
+        item.slug.endsWith(":reveal") ||
+        /* 交易写/危险动作（pay:operate/reconcile/secrets）没有 :write 后缀，按显式清单判定。 */
+        item.slug === "pay:operate" ||
+        item.slug === "pay:reconcile" ||
+        item.slug === "pay:secrets";
       expect(item.risk).toBe(write ? "write" : "read");
     }
     expect(new Set(TOKEN_WRITE_SCOPES)).toEqual(
@@ -77,6 +86,10 @@ describe("令牌 scope 适配层", () => {
         "sms:send",
         "sms:write",
         "domains:write",
+        "pay:operate",
+        "pay:reconcile",
+        "pay:secrets",
+        "pay:admin",
         "tunnels:write",
         "tokens:write",
       ]),
@@ -88,7 +101,10 @@ describe("令牌 scope 适配层", () => {
             !scope.endsWith(":write") &&
             !scope.endsWith(":admin") &&
             !scope.endsWith(":send") &&
-            !scope.endsWith(":reveal"),
+            !scope.endsWith(":reveal") &&
+            scope !== "pay:operate" &&
+            scope !== "pay:reconcile" &&
+            scope !== "pay:secrets",
         ),
       ),
     );
@@ -125,7 +141,10 @@ describe("令牌 scope 适配层", () => {
           !slug.endsWith(":write") &&
           !slug.endsWith(":admin") &&
           !slug.endsWith(":send") &&
-          !slug.endsWith(":reveal"),
+          !slug.endsWith(":reveal") &&
+          slug !== "pay:operate" &&
+          slug !== "pay:reconcile" &&
+          slug !== "pay:secrets",
       ),
     ).toBe(true);
     const full = TOKEN_SCOPE_PRESETS.find((preset) => preset.id === "full");

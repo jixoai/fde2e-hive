@@ -29,6 +29,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/magpie"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/oidc"
+	"github.com/jixoai/fde2e-hive/server/internal/pay"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 	"github.com/jixoai/fde2e-hive/server/internal/sms"
 	"github.com/jixoai/fde2e-hive/server/internal/systemmail"
@@ -133,7 +134,8 @@ type Config struct {
 
 // Server owns the net/http server and its handler graph.
 type Server struct {
-	srv *http.Server
+	srv       *http.Server
+	payEvents *payEventHub
 }
 
 // api bundles the dependencies shared by the huma handlers.
@@ -148,6 +150,9 @@ type api struct {
 	contact  *contact.Service
 	sms      *sms.Store
 	dns      *dns.Store
+	// pay is the PAY domain store (nil when AUTH_SECRET is unset, e.g. spec
+	// emission; PAY control-plane handlers then answer 503 pay_not_configured).
+	pay *payStore
 
 	// mailDomain backs username@domain email identities; systemMailer is nil
 	// when system mail delivery is not configured.
@@ -232,21 +237,35 @@ type api struct {
 	// tradeEvents tracks live /api/chat/events/stream connections per account
 	// (sellerOnline and event dispatch to connected subscribers).
 	tradeEvents *tradeEventHub
+	// payEvents is the shared LISTEN hub for /api/pay/events/stream (one DB
+	// connection per API process, fanned out to all browser streams).
+	payEvents *payEventHub
 }
 
 // New builds the HTTP server. A nil pool is only acceptable for OpenAPI
 // generation (handlers are never invoked); tests and serve always pass one.
 func New(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
-	return &Server{srv: &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           NewHandler(cfg, pool, logger),
-		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
-	}}
+	handler, payEvents := newHandler(cfg, pool, logger)
+	return &Server{
+		srv: &http.Server{
+			Addr:              cfg.Addr,
+			Handler:           handler,
+			ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		},
+		payEvents: payEvents,
+	}
 }
 
 // NewHandler builds the router graph. It is exported for httptest-based
 // integration tests.
 func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handler {
+	handler, _ := newHandler(cfg, pool, logger)
+	return handler
+}
+
+// newHandler also returns the PAY event hub so Server.Shutdown can stop its
+// LISTEN connection and terminate open SSE streams.
+func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handler, *payEventHub) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -263,6 +282,15 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	if webmailSvc == nil && cfg.Mail != nil && cfg.Mail.Enabled() {
 		webmailSvc = webmail.New(pool, cfg.Mail, logger)
 	}
+	var payDomain *pay.Store
+	if pool != nil && cfg.AuthSecret != "" {
+		if store, err := pay.NewStore(pool, cfg.AuthSecret); err == nil {
+			store.AllowLocalhostCallbacks = cfg.SMSAllowLoopback
+			payDomain = store
+		} else {
+			logger.Warn("pay store initialization failed; PAY APIs answer 503", "error", err)
+		}
+	}
 	a := &api{
 		cfg:            cfg,
 		pool:           pool,
@@ -274,6 +302,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		contact:        cfg.Contact,
 		sms:            sms.NewStore(pool),
 		dns:            dns.NewStore(pool),
+		pay:            payDomain,
 		passwordVerify: make(chan struct{}, 1),
 		mailDomain:     cfg.MailDomain,
 		systemMailer:   cfg.SystemMailer,
@@ -281,6 +310,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	}
 	a.tokenAPIHub = newTokenAPIHub()
 	a.tradeEvents = newTradeEventHub()
+	a.payEvents = newPayEventHub()
 	a.tokenAPIUsageLimiter = newOIDCRateLimiter(120, 20)
 	a.tokenAPIMagpieClients = map[string]*magpie.Client{}
 	a.tokenAPIWSLimiter = newOIDCRateLimiter(600, 60)
@@ -403,7 +433,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	// Error schema after every operation has contributed its error responses.
 	apierr.ApplyOpenAPIEnum(humaAPI.OpenAPI())
 
-	return router
+	return router, a.payEvents
 }
 
 func registerHealth(humaAPI huma.API, pool *pgxpool.Pool, logger *slog.Logger) {
@@ -500,5 +530,8 @@ func (s *Server) Start() error {
 
 // Shutdown gracefully stops the server.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s.payEvents != nil {
+		s.payEvents.shutdown()
+	}
 	return s.srv.Shutdown(ctx)
 }

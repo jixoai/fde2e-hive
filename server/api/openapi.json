@@ -2701,6 +2701,40 @@
         ],
         "type": "object"
       },
+      "AppChannel": {
+        "additionalProperties": false,
+        "properties": {
+          "appId": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "weight": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "appId",
+          "channelId",
+          "mode",
+          "weight",
+          "enabled",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "AppCommentInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -3724,6 +3758,34 @@
         ],
         "type": "object"
       },
+      "Assignment": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "appId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "grantedBy": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "accountId",
+          "role",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "Attachment": {
         "additionalProperties": false,
         "properties": {
@@ -4321,7 +4383,7 @@
             "type": "string"
           },
           "source": {
-            "description": "授予来源原始值",
+            "description": "授予来源原始值；admin＝管理员直通；group＝分组成员派生；pay_assignment＝交易应用分配派生",
             "enum": [
               "manual",
               "invite",
@@ -4329,7 +4391,8 @@
               "template",
               "app",
               "admin",
-              "group"
+              "group",
+              "pay_assignment"
             ],
             "type": "string"
           },
@@ -4376,7 +4439,8 @@
               "template",
               "app",
               "admin",
-              "group"
+              "group",
+              "pay_assignment"
             ],
             "type": "string"
           }
@@ -4464,6 +4528,37 @@
         ],
         "type": "object"
       },
+      "ChannelCheckResult": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "errorKind": {
+            "type": "string"
+          },
+          "latencyMs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "sampleRows": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "traceId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "latencyMs",
+          "sampleRows"
+        ],
+        "type": "object"
+      },
       "ChannelConfig": {
         "additionalProperties": false,
         "properties": {
@@ -4471,6 +4566,66 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "ChannelEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "amountCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "channelId": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "externalTxnId": {
+            "type": "string"
+          },
+          "firstSeenAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lastSeenAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "memo": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "payer": {
+            "type": "string"
+          },
+          "rawRef": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "channelId",
+          "externalTxnId",
+          "amountCents",
+          "occurredAt",
+          "rawRef",
+          "state",
+          "firstSeenAt",
+          "lastSeenAt"
+        ],
         "type": "object"
       },
       "ChatAccountDTO": {
@@ -6210,6 +6365,82 @@
         ],
         "type": "object"
       },
+      "Delivery": {
+        "additionalProperties": false,
+        "properties": {
+          "ack": {},
+          "appId": {
+            "type": "string"
+          },
+          "attempt": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deliveryNo": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "eventId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "keyId": {
+            "type": "string"
+          },
+          "lastError": {
+            "type": "string"
+          },
+          "lastStatus": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "leasedUntil": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "nextAttemptAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "notifyFormat": {
+            "type": "string"
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "targetUrl": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "eventId",
+          "appId",
+          "orderId",
+          "deliveryNo",
+          "notifyFormat",
+          "targetUrl",
+          "status",
+          "attempt",
+          "nextAttemptAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "DeliveryStatus": {
         "additionalProperties": false,
         "properties": {
@@ -7744,6 +7975,24 @@
               "E_SUBSCRIPTION_EXISTS",
               "E_TOPIC_FORBIDDEN",
               "E_ALIYUN_PROVIDER",
+              "pay_not_configured",
+              "pay_invalid",
+              "pay_not_found",
+              "pay_conflict",
+              "pay_idempotency_conflict",
+              "pay_merchant_order_no_conflict",
+              "pay_channel_unavailable",
+              "pay_channel_kind_unimplemented",
+              "pay_slots_exhausted",
+              "pay_site_paused",
+              "pay_webhook_disabled",
+              "pay_webhook_target_invalid",
+              "pay_reconcile_conflict",
+              "pay_secret_forbidden",
+              "pay_event_revoked",
+              "pay_delivery_already_succeeded",
+              "pay_rate_limited",
+              "pay_internal",
               "E_ORG_CREATION_REQUIRES_REVIEW"
             ],
             "type": "string"
@@ -7767,6 +8016,46 @@
         "required": [
           "code",
           "message"
+        ],
+        "type": "object"
+      },
+      "Event": {
+        "additionalProperties": false,
+        "properties": {
+          "appId": {
+            "type": "string"
+          },
+          "eventType": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "orderVersion": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "payload": {},
+          "revoked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "appId",
+          "orderId",
+          "eventType",
+          "orderVersion",
+          "payload",
+          "occurredAt",
+          "revoked"
         ],
         "type": "object"
       },
@@ -8126,6 +8415,102 @@
         "required": [
           "ok",
           "inviteRegistration"
+        ],
+        "type": "object"
+      },
+      "Item": {
+        "additionalProperties": false,
+        "properties": {
+          "channelId": {
+            "description": "渠道 id",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "是否启用（缺省 true）",
+            "type": "boolean"
+          },
+          "mode": {
+            "description": "分配模式（缺省 fixed）",
+            "enum": [
+              "fixed",
+              "random",
+              "weighted"
+            ],
+            "type": "string"
+          },
+          "weight": {
+            "description": "权重（0–1000）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channelId"
+        ],
+        "type": "object"
+      },
+      "Item1": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "description": "账号 id",
+            "type": "string"
+          },
+          "role": {
+            "description": "角色",
+            "enum": [
+              "read",
+              "operate",
+              "manage"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "role"
+        ],
+        "type": "object"
+      },
+      "Job": {
+        "additionalProperties": false,
+        "properties": {
+          "channelId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "requestedBy": {
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "createdAt"
         ],
         "type": "object"
       },
@@ -10330,6 +10715,104 @@
         ],
         "type": "object"
       },
+      "Order": {
+        "additionalProperties": false,
+        "properties": {
+          "appId": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": "string"
+          },
+          "channelKind": {
+            "type": "string"
+          },
+          "checkoutStatus": {
+            "type": "string"
+          },
+          "closedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "confirmedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "merchantOrderNo": {
+            "type": "string"
+          },
+          "metadata": {},
+          "note": {
+            "type": "string"
+          },
+          "notifyUrl": {
+            "type": "string"
+          },
+          "paidAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "payableCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "paymentStatus": {
+            "type": "string"
+          },
+          "productName": {
+            "type": "string"
+          },
+          "receivedCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "requestedCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "returnUrl": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "appId",
+          "channelId",
+          "channelKind",
+          "merchantOrderNo",
+          "requestedCents",
+          "payableCents",
+          "paymentStatus",
+          "checkoutStatus",
+          "basis",
+          "version",
+          "createdAt",
+          "expiresAt",
+          "metadata"
+        ],
+        "type": "object"
+      },
       "OrgAppGrantDTO": {
         "additionalProperties": false,
         "properties": {
@@ -11041,6 +11524,869 @@
         ],
         "type": "object"
       },
+      "PayAppChannelListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "渠道绑定列表",
+            "items": {
+              "$ref": "#/components/schemas/AppChannel"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "PayAppChannelPutInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "bindings": {
+            "description": "完整绑定数组（未列出的绑定会被移除）",
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "bindings"
+        ],
+        "type": "object"
+      },
+      "PayAppCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "brand": {
+            "additionalProperties": {},
+            "description": "品牌配置（非敏感）",
+            "type": "object"
+          },
+          "name": {
+            "description": "应用名称（1–80）",
+            "type": "string"
+          },
+          "notificationOrigin": {
+            "description": "通知回调域（https，或 development 下 localhost）",
+            "type": "string"
+          },
+          "returnOrigin": {
+            "description": "回跳域",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "PayAppCreatedOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "apiSecret": {
+            "description": "一次性 API 密钥明文（仅此处出现）",
+            "type": "string"
+          },
+          "app": {
+            "$ref": "#/components/schemas/PayAppDTO",
+            "description": "交易应用"
+          },
+          "webhookKeyId": {
+            "description": "通知签名密钥 key_id",
+            "type": "string"
+          },
+          "webhookSecret": {
+            "description": "一次性通知签名密钥明文",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "apiSecret",
+          "webhookKeyId",
+          "webhookSecret"
+        ],
+        "type": "object"
+      },
+      "PayAppDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "apiSecretFingerprint": {
+            "description": "API 密钥指纹（sha256）",
+            "type": "string"
+          },
+          "apiSecretPrefix": {
+            "description": "API 密钥掩码前缀",
+            "type": "string"
+          },
+          "appid": {
+            "description": "公开 appid（app_…）",
+            "type": "string"
+          },
+          "brand": {
+            "additionalProperties": {},
+            "description": "品牌配置（非敏感）",
+            "type": "object"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "epayPid": {
+            "description": "易支付商户号（pid）",
+            "type": "string"
+          },
+          "id": {
+            "description": "应用行 id",
+            "type": "string"
+          },
+          "myRole": {
+            "description": "当前账号在该应用的角色（owner/assignment；admin 为 manage）",
+            "type": "string"
+          },
+          "name": {
+            "description": "应用名称",
+            "type": "string"
+          },
+          "notificationOrigin": {
+            "description": "通知回调域",
+            "type": "string"
+          },
+          "ownerAccountId": {
+            "description": "归属账号 id",
+            "type": "string"
+          },
+          "returnOrigin": {
+            "description": "回跳域",
+            "type": "string"
+          },
+          "revision": {
+            "description": "修订号",
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "description": "应用状态",
+            "enum": [
+              "active",
+              "paused",
+              "disabled"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "webhookKeyFingerprint": {
+            "description": "通知签名密钥指纹",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "appid",
+          "name",
+          "ownerAccountId",
+          "status",
+          "apiSecretPrefix",
+          "apiSecretFingerprint",
+          "webhookKeyFingerprint",
+          "brand",
+          "revision",
+          "createdAt",
+          "updatedAt",
+          "myRole"
+        ],
+        "type": "object"
+      },
+      "PayAppListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "交易应用列表",
+            "items": {
+              "$ref": "#/components/schemas/PayAppDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "description": "总数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PayAppOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/PayAppDTO",
+            "description": "交易应用"
+          }
+        },
+        "required": [
+          "app"
+        ],
+        "type": "object"
+      },
+      "PayAppUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "brand": {
+            "additionalProperties": {},
+            "description": "新品牌配置",
+            "type": "object"
+          },
+          "clearEpayConfig": {
+            "description": "true 清除已存易支付配置",
+            "type": "boolean"
+          },
+          "epayConfig": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "易支付凭据配置（只写；写入后密封存储）",
+            "type": "object"
+          },
+          "epayPid": {
+            "description": "易支付商户号（空串清除）",
+            "type": "string"
+          },
+          "name": {
+            "description": "新名称",
+            "type": "string"
+          },
+          "notificationOrigin": {
+            "description": "新通知回调域（空串清除）",
+            "type": "string"
+          },
+          "returnOrigin": {
+            "description": "新回跳域（空串清除）",
+            "type": "string"
+          },
+          "status": {
+            "description": "新状态",
+            "enum": [
+              "active",
+              "paused",
+              "disabled"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PayAssignmentListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "应用分配列表",
+            "items": {
+              "$ref": "#/components/schemas/Assignment"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "PayAssignmentPutInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "assignments": {
+            "description": "完整分配数组（未列出的分配会被撤销）",
+            "items": {
+              "$ref": "#/components/schemas/Item1"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "assignments"
+        ],
+        "type": "object"
+      },
+      "PayChannelCheckOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/ChannelCheckResult",
+            "description": "连通性测试结果"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      },
+      "PayChannelConfigBody": {
+        "additionalProperties": false,
+        "properties": {
+          "alipayAppId": {
+            "description": "支付宝应用 ID",
+            "type": "string"
+          },
+          "alipayPublicKeyPem": {
+            "description": "支付宝公钥（PEM；只写，密封存储）",
+            "type": "string"
+          },
+          "alipayRootCertSn": {
+            "description": "支付宝根证书 SN",
+            "type": "string"
+          },
+          "appCertSn": {
+            "description": "支付宝应用公钥证书 SN",
+            "type": "string"
+          },
+          "endpoint": {
+            "description": "支付宝网关地址（缺省官方生产地址）",
+            "type": "string"
+          },
+          "expectedAlipayCertSn": {
+            "description": "期望的支付宝公钥证书 SN",
+            "type": "string"
+          },
+          "privateKeyPem": {
+            "description": "支付宝应用私钥（PEM；只写，密封存储）",
+            "type": "string"
+          },
+          "qrCodePayload": {
+            "description": "支付宝收款码内容（qr.alipay.com 链接或 alipays:// 启动 URL）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alipayAppId",
+          "privateKeyPem",
+          "alipayPublicKeyPem",
+          "qrCodePayload"
+        ],
+        "type": "object"
+      },
+      "PayChannelCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/PayChannelConfigBody",
+            "description": "渠道配置（敏感字段只写；密封存储）"
+          },
+          "cooldownMs": {
+            "description": "冷却毫秒",
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "渠道类型（首期仅 static_qr_alipay）",
+            "enum": [
+              "static_qr_alipay",
+              "alipay_merchant"
+            ],
+            "type": "string"
+          },
+          "label": {
+            "description": "渠道名称（1–80）",
+            "type": "string"
+          },
+          "payWindowSeconds": {
+            "description": "支付时间窗秒",
+            "format": "int64",
+            "type": "integer"
+          },
+          "scanIntervalSeconds": {
+            "description": "查账间隔秒（1–3600）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "type": "object"
+      },
+      "PayChannelDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "configMeta": {
+            "additionalProperties": {},
+            "description": "非敏感配置摘要",
+            "type": "object"
+          },
+          "cooldownMs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "static_qr_alipay",
+              "alipay_merchant"
+            ],
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "lastScanAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "lastScanAttemptAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "lastScanError": {
+            "type": "string"
+          },
+          "lastScanOk": {
+            "type": "boolean"
+          },
+          "ownerAccountId": {
+            "type": "string"
+          },
+          "payWindowSeconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "scanIntervalSeconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "paused",
+              "disabled"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ownerAccountId",
+          "kind",
+          "label",
+          "status",
+          "configMeta",
+          "scanIntervalSeconds",
+          "cooldownMs",
+          "payWindowSeconds",
+          "revision",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "PayChannelListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "渠道列表",
+            "items": {
+              "$ref": "#/components/schemas/PayChannelDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "description": "总数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PayChannelOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/PayChannelDTO",
+            "description": "交易渠道"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "PayChannelUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/PayChannelConfigBody"
+          },
+          "cooldownMs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          },
+          "payWindowSeconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "scanIntervalSeconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "paused",
+              "disabled"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PayEntryListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "渠道流水列表",
+            "items": {
+              "$ref": "#/components/schemas/ChannelEntry"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "PayEventListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "事件列表",
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "PayJobCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "channelId": {
+            "description": "渠道 id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "任务类型（仅 scan_channel）",
+            "enum": [
+              "scan_channel"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "channelId"
+        ],
+        "type": "object"
+      },
+      "PayJobOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/Job",
+            "description": "手动任务"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "PayNotificationOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "delivery": {
+            "$ref": "#/components/schemas/Delivery",
+            "description": "通知投递"
+          }
+        },
+        "required": [
+          "delivery"
+        ],
+        "type": "object"
+      },
+      "PayNotificationsListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "通知投递列表",
+            "items": {
+              "$ref": "#/components/schemas/Delivery"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "PayOrderCloseOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/Order",
+            "description": "关闭后的订单"
+          }
+        },
+        "required": [
+          "order"
+        ],
+        "type": "object"
+      },
+      "PayOrderListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "订单列表",
+            "items": {
+              "$ref": "#/components/schemas/Order"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "每页条数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "偏移量",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "本页条数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "type": "object"
+      },
+      "PayOrderOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/Order",
+            "description": "订单"
+          }
+        },
+        "required": [
+          "order"
+        ],
+        "type": "object"
+      },
+      "PayOrderReconcileInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "entryId": {
+            "description": "确认关联的流水 id",
+            "type": "string"
+          },
+          "expectedVersion": {
+            "description": "期望订单版本（必填乐观锁：订单当前 version）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "operationId": {
+            "description": "幂等操作号（≤128）",
+            "type": "string"
+          },
+          "receivedCents": {
+            "description": "实收金额（分；缺省取流水金额）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entryId",
+          "operationId",
+          "expectedVersion"
+        ],
+        "type": "object"
+      },
+      "PayOrderReconcileOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/ReconcileResult",
+            "description": "确认结果（order + reconciliation）"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      },
+      "PayOrderReverseInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "description": "幂等操作号",
+            "type": "string"
+          },
+          "reason": {
+            "description": "撤销原因",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "PayOrderReverseOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/ReconcileResult",
+            "description": "撤销结果"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      },
+      "PaySecretOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresInSeconds": {
+            "description": "建议前端展示时长（秒）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "fingerprint": {
+            "description": "密钥指纹",
+            "type": "string"
+          },
+          "keyId": {
+            "description": "webhook 密钥的 key_id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "密钥类型",
+            "type": "string"
+          },
+          "secret": {
+            "description": "明文（no-store；前端 60 秒后清除）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "secret",
+          "expiresInSeconds"
+        ],
+        "type": "object"
+      },
+      "PaySystemStatusOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "db": {
+            "description": "ok|error",
+            "type": "string"
+          },
+          "status": {
+            "description": "ok|degraded",
+            "type": "string"
+          },
+          "summary": {
+            "additionalProperties": {},
+            "description": "汇总计数",
+            "type": "object"
+          },
+          "time": {
+            "description": "服务器时间",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "db",
+          "summary",
+          "time"
+        ],
+        "type": "object"
+      },
       "PaymentStruct": {
         "additionalProperties": false,
         "properties": {
@@ -11535,6 +12881,91 @@
           "usedBytes",
           "limitBytes",
           "usedPercent"
+        ],
+        "type": "object"
+      },
+      "ReconcileResult": {
+        "additionalProperties": false,
+        "properties": {
+          "eventId": {
+            "type": "string"
+          },
+          "order": {
+            "$ref": "#/components/schemas/Order"
+          },
+          "reconciliation": {
+            "$ref": "#/components/schemas/Reconciliation"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "order",
+          "reconciliation",
+          "replayed"
+        ],
+        "type": "object"
+      },
+      "Reconciliation": {
+        "additionalProperties": false,
+        "properties": {
+          "actorAccountId": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "disputeReason": {
+            "type": "string"
+          },
+          "entryId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "resolvedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reverseOperationId": {
+            "type": "string"
+          },
+          "reversedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reversedBy": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "orderId",
+          "entryId",
+          "basis",
+          "resolvedAt",
+          "status",
+          "createdAt",
+          "updatedAt"
         ],
         "type": "object"
       },
@@ -45505,6 +46936,3814 @@
         "x-hive-audience": "user",
         "x-hive-destructive": false,
         "x-hive-name": "hive overview"
+      }
+    },
+    "/api/pay/apps": {
+      "get": {
+        "description": "admin 或 pay:admin 可见全部；其他账号仅见 owner 或分配的应用。",
+        "operationId": "pay-apps-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayAppListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出交易应用",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay apps list"
+      },
+      "post": {
+        "description": "需要 pay:operate 或 pay:admin；写入 pay.app.created 审计；返回一次性明文密钥。",
+        "operationId": "pay-apps-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayAppCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayAppCreatedOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建交易应用",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay apps create"
+      }
+    },
+    "/api/pay/apps/{id}": {
+      "delete": {
+        "description": "需要该项 manage 角色；软停用并写入 pay.app.deleted 审计。",
+        "operationId": "pay-apps-delete",
+        "parameters": [
+          {
+            "description": "应用 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "应用 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsOKOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "停用交易应用",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay apps delete"
+      },
+      "get": {
+        "description": "owner/分配角色 read+，或 admin/pay:admin。",
+        "operationId": "pay-apps-get",
+        "parameters": [
+          {
+            "description": "应用 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "应用 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayAppOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取交易应用详情",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay apps get"
+      },
+      "put": {
+        "description": "需要该项 manage 角色（owner 视作 manage）；写入 pay.app.updated 审计。",
+        "operationId": "pay-apps-update",
+        "parameters": [
+          {
+            "description": "应用 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "应用 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayAppUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayAppOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "更新交易应用",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay apps update"
+      }
+    },
+    "/api/pay/apps/{id}/assignments": {
+      "get": {
+        "description": "需要该项 manage 角色。",
+        "operationId": "pay-app-assignments-list",
+        "parameters": [
+          {
+            "description": "应用 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "应用 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayAssignmentListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出应用分配",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay apps assignments list"
+      },
+      "put": {
+        "description": "需要该项 manage 角色；提交完整分配数组，未列出的分配会被撤销。",
+        "operationId": "pay-app-assignments-put",
+        "parameters": [
+          {
+            "description": "应用 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "应用 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayAssignmentPutInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayAssignmentListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "替换应用分配",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay apps assignments set"
+      }
+    },
+    "/api/pay/apps/{id}/channels": {
+      "get": {
+        "description": "需要该项 read+ 角色。",
+        "operationId": "pay-app-channels-list",
+        "parameters": [
+          {
+            "description": "应用 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "应用 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayAppChannelListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出应用渠道绑定",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay apps channels list"
+      },
+      "put": {
+        "description": "需要该项 manage 角色；提交完整绑定数组，未列出的绑定会被移除。",
+        "operationId": "pay-app-channels-put",
+        "parameters": [
+          {
+            "description": "应用 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "应用 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayAppChannelPutInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayAppChannelListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "替换应用渠道绑定",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay apps channels set"
+      }
+    },
+    "/api/pay/apps/{id}/secrets/{kind}/rotate": {
+      "post": {
+        "description": "需要该项 manage 角色 + pay:secrets；api 旧值立即失效，webhook 旧 key 宽限 24h。",
+        "operationId": "pay-app-secret-rotate",
+        "parameters": [
+          {
+            "description": "应用 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "应用 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "密钥类型",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "密钥类型",
+              "enum": [
+                "api",
+                "webhook",
+                "epay"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaySecretOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "轮换交易应用密钥",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay apps rotate-secret"
+      }
+    },
+    "/api/pay/apps/{id}/secrets/{kind}/view": {
+      "post": {
+        "description": "永远额外要求 pay:secrets；响应 Cache-Control: no-store；审计不含值；60 秒后前端清除。",
+        "operationId": "pay-app-secret-view",
+        "parameters": [
+          {
+            "description": "应用 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "应用 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "密钥类型",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "密钥类型",
+              "enum": [
+                "api",
+                "webhook",
+                "epay"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaySecretOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "查看交易应用密钥明文（短时）",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "交易应用密钥明文只允许在浏览器会话中按需短时展示（60 秒后前端清除）；CLI 机器凭据不得打印密钥明文，轮换请用 hive pay apps rotate-secret"
+      }
+    },
+    "/api/pay/audit": {
+      "get": {
+        "description": "需要 pay:admin；过滤 pay.* 事件（复用既有审计视图口径）。",
+        "operationId": "pay-audit-list",
+        "parameters": [
+          {
+            "description": "页码",
+            "explode": false,
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "description": "页码",
+              "type": "string"
+            }
+          },
+          {
+            "description": "每页条数",
+            "explode": false,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "description": "每页条数",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditListResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "交易审计事件",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay audit list"
+      }
+    },
+    "/api/pay/channels": {
+      "get": {
+        "description": "admin/pay:admin 见全部；其他账号见 owner 渠道及被分配 operate+ 应用的归属者渠道。",
+        "operationId": "pay-channels-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayChannelListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出交易渠道",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay channels list"
+      },
+      "post": {
+        "description": "需要 pay:operate 或 pay:admin；alipay_merchant 首期返回 422 未实现。",
+        "operationId": "pay-channels-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayChannelCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayChannelOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建交易渠道",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay channels create"
+      }
+    },
+    "/api/pay/channels/{id}": {
+      "delete": {
+        "description": "需要该渠道 owner 或 admin/pay:admin；软停用。",
+        "operationId": "pay-channels-delete",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsOKOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "停用交易渠道",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay channels delete"
+      },
+      "get": {
+        "description": "需要该渠道 owner、admin/pay:admin，或对归属者应用有 operate+ 分配（只读）；修改仅 owner 且需全局 pay:operate。",
+        "operationId": "pay-channels-get",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayChannelOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取交易渠道详情",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay channels get"
+      },
+      "put": {
+        "description": "需要该渠道 owner 且全局 pay:operate，或 admin/pay:admin；写入 pay.channel.updated 审计。",
+        "operationId": "pay-channels-update",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayChannelUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayChannelOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "更新交易渠道",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay channels update"
+      }
+    },
+    "/api/pay/channels/{id}/check": {
+      "post": {
+        "description": "需要该渠道 owner 或 admin/pay:admin；写 pay.channel.checked 审计。",
+        "operationId": "pay-channels-check",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayChannelCheckOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "测试交易渠道连通性",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay channels check"
+      }
+    },
+    "/api/pay/entries": {
+      "get": {
+        "description": "admin/pay:admin 见全部；其他账号见 owner 渠道及被分配 operate+ 应用的归属者渠道流水。",
+        "operationId": "pay-entries-list",
+        "parameters": [
+          {
+            "description": "渠道 id 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "channelId",
+            "schema": {
+              "description": "渠道 id 过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "状态过滤：unassigned|candidate|allocated|conflict|ignored",
+            "explode": false,
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "description": "状态过滤：unassigned|candidate|allocated|conflict|ignored",
+              "type": "string"
+            }
+          },
+          {
+            "description": "每页条数（默认 100，≤500）",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "每页条数（默认 100，≤500）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayEntryListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出渠道流水",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay entries list"
+      }
+    },
+    "/api/pay/events": {
+      "get": {
+        "description": "admin/pay:admin 见全部；其他账号限 owner/分配应用范围。",
+        "operationId": "pay-events-list",
+        "parameters": [
+          {
+            "description": "应用 id 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "appId",
+            "schema": {
+              "description": "应用 id 过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "订单 id 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "orderId",
+            "schema": {
+              "description": "订单 id 过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "每页条数（默认 50，≤200）",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "每页条数（默认 50，≤200）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayEventListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出交易事件",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay events list"
+      }
+    },
+    "/api/pay/events/stream": {
+      "get": {
+        "description": "需要交易入口能力（pay:read 或应用分配）。pay_* 表变化后经 PG NOTIFY 推送 change 事件；前端据此失效交易查询缓存。",
+        "operationId": "pay-events-stream",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "交易变更事件流（SSE）",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "SSE 是浏览器实时通道，CLI 无长期连接交互；交易数据变化改用 list/get 命令轮询"
+      }
+    },
+    "/api/pay/jobs": {
+      "post": {
+        "description": "需要 pay:admin；kind=scan_channel，channelId 必填。",
+        "operationId": "pay-jobs-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayJobCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayJobOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "请求手动查账任务",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay jobs create"
+      }
+    },
+    "/api/pay/jobs/{id}": {
+      "get": {
+        "description": "需要 pay:admin。",
+        "operationId": "pay-jobs-get",
+        "parameters": [
+          {
+            "description": "任务 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "任务 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayJobOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取手动任务",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay jobs get"
+      }
+    },
+    "/api/pay/notifications": {
+      "get": {
+        "description": "admin/pay:admin 见全部；其他账号限 owner/分配应用；支持 app/event/status 筛选。",
+        "operationId": "pay-notifications-list",
+        "parameters": [
+          {
+            "description": "应用 id 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "appId",
+            "schema": {
+              "description": "应用 id 过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "事件 id 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "eventId",
+            "schema": {
+              "description": "事件 id 过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "状态过滤：queued|leased|succeeded|dead",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "状态过滤：queued|leased|succeeded|dead",
+              "type": "string"
+            }
+          },
+          {
+            "description": "每页条数（默认 50，≤200）",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "每页条数（默认 50，≤200）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayNotificationsListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出通知投递",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay notifications list"
+      }
+    },
+    "/api/pay/notifications/{id}/resend": {
+      "post": {
+        "description": "需要该项 operate+ 角色；仅未撤销事件，每事件每小时 ≤3 次。",
+        "operationId": "pay-notifications-resend",
+        "parameters": [
+          {
+            "description": "投递 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "投递 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayNotificationOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "补发通知",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay notifications resend"
+      }
+    },
+    "/api/pay/notifications/{id}/retry": {
+      "post": {
+        "description": "需要该项 operate+ 角色；已撤销事件不可重试（409）。",
+        "operationId": "pay-notifications-retry",
+        "parameters": [
+          {
+            "description": "投递 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "投递 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayNotificationOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "重试通知投递",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay notifications retry"
+      }
+    },
+    "/api/pay/orders": {
+      "get": {
+        "description": "admin/pay:admin 见全部；其他账号限 owner/分配应用范围；支持 app/channel/status/limit/offset。",
+        "operationId": "pay-orders-list",
+        "parameters": [
+          {
+            "description": "应用 id 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "appId",
+            "schema": {
+              "description": "应用 id 过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "渠道 id 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "channelId",
+            "schema": {
+              "description": "渠道 id 过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "支付状态过滤：UNPAID|CONFIRMED|DISPUTED",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "支付状态过滤：UNPAID|CONFIRMED|DISPUTED",
+              "type": "string"
+            }
+          },
+          {
+            "description": "结算状态过滤：OPEN|EXPIRED|CLOSED",
+            "explode": false,
+            "in": "query",
+            "name": "checkoutStatus",
+            "schema": {
+              "description": "结算状态过滤：OPEN|EXPIRED|CLOSED",
+              "type": "string"
+            }
+          },
+          {
+            "description": "每页条数（默认 50，≤200）",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "每页条数（默认 50，≤200）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "偏移量",
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "description": "偏移量",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayOrderListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出交易订单",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay orders list"
+      }
+    },
+    "/api/pay/orders/export": {
+      "get": {
+        "description": "需要该项 read+ 角色；UTF-8 BOM，含来源/金额三栏。",
+        "operationId": "pay-orders-export",
+        "parameters": [
+          {
+            "description": "应用 id 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "appId",
+            "schema": {
+              "description": "应用 id 过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "渠道 id 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "channelId",
+            "schema": {
+              "description": "渠道 id 过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "支付状态过滤：UNPAID|CONFIRMED|DISPUTED",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "支付状态过滤：UNPAID|CONFIRMED|DISPUTED",
+              "type": "string"
+            }
+          },
+          {
+            "description": "结算状态过滤：OPEN|EXPIRED|CLOSED",
+            "explode": false,
+            "in": "query",
+            "name": "checkoutStatus",
+            "schema": {
+              "description": "结算状态过滤：OPEN|EXPIRED|CLOSED",
+              "type": "string"
+            }
+          },
+          {
+            "description": "每页条数（默认 50，≤200）",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "每页条数（默认 50，≤200）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "偏移量",
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "description": "偏移量",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "导出交易订单 CSV",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay orders export"
+      }
+    },
+    "/api/pay/orders/{id}": {
+      "get": {
+        "description": "需要订单所属应用的 read+ 角色。",
+        "operationId": "pay-orders-get",
+        "parameters": [
+          {
+            "description": "订单 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "订单 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayOrderOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取交易订单详情",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay orders get"
+      }
+    },
+    "/api/pay/orders/{id}/close": {
+      "post": {
+        "description": "需要订单所属应用的 operate+ 角色；CONFIRMED/DISPUTED 不可关单（409）。",
+        "operationId": "pay-orders-close",
+        "parameters": [
+          {
+            "description": "订单 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "订单 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayOrderCloseOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "关闭交易订单",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay orders close"
+      }
+    },
+    "/api/pay/orders/{id}/reconcile": {
+      "post": {
+        "description": "需要 pay:reconcile 与该项 operate+ 角色；operationId 幂等，expectedVersion 乐观锁。",
+        "operationId": "pay-orders-reconcile",
+        "parameters": [
+          {
+            "description": "订单 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "订单 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayOrderReconcileInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayOrderReconcileOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "人工认款",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay orders reconcile"
+      }
+    },
+    "/api/pay/orders/{id}/reverse": {
+      "post": {
+        "description": "需要 pay:reconcile 与该项 operate+ 角色；订单变为 DISPUTED 并生成新事件。",
+        "operationId": "pay-orders-reverse",
+        "parameters": [
+          {
+            "description": "订单 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "订单 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayOrderReverseInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayOrderReverseOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "撤销收款确认",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay orders reverse"
+      }
+    },
+    "/api/pay/reconciliation/candidates": {
+      "get": {
+        "description": "需要 pay:reconcile；返回 state∈(candidate, unassigned, conflict) 的流水。",
+        "operationId": "pay-reconciliation-candidates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayEntryListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出待人工认款的候选/冲突流水",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay reconciliation candidates"
+      }
+    },
+    "/api/pay/reconciliation/exceptions": {
+      "get": {
+        "description": "需要 pay:reconcile；返回 state=conflict 的流水。",
+        "operationId": "pay-reconciliation-exceptions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayEntryListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出对账异常流水",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay reconciliation exceptions"
+      }
+    },
+    "/api/pay/system/status": {
+      "get": {
+        "description": "需要该项 read+ 角色；返回健康与汇总（应用/渠道/订单/通知计数）。",
+        "operationId": "pay-system-status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaySystemStatusOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "交易系统状态",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay system status"
       }
     },
     "/api/sms/channels/{id}": {

@@ -66,7 +66,7 @@ func newRootCmd() *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.AddCommand(
-		newServeCmd(),
+		serveCommandWithPay(),
 		newMigrateCmd(),
 		newBootstrapAdminCmd(),
 		newAdminCmd(),

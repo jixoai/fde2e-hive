@@ -329,7 +329,9 @@ func (a *api) adminGrantCapability(ctx context.Context, in *adminGrantCapability
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	if definition.RealmScope == "internal" && (account.Realm != "internal" || account.ActorKind != "human") {
+	// internal-only capabilities are gated on realm (internal human & agent
+	// accounts allowed; external rejected) — same rule as PUT validateGrantRealmCompat.
+	if definition.RealmScope == "internal" && account.Realm != "internal" {
 		a.auditFailedGate(ctx, session.Snapshot{AccountID: snap.AccountID, Account: snap.Account}, "capability.grant.failed", "internal_only_capability", map[string]any{
 			"capability": slug, "targetAccountId": account.ID, "realm": account.Realm,
 		})

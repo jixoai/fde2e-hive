@@ -66,6 +66,20 @@ func DeriveTokenAPIKey(authSecret string) ([]byte, error) {
 	return deriveKeyWithLabel(authSecret, tokenAPIKeySalt, tokenAPIKeyInfo)
 }
 
+// payKeySalt/Info isolate the PAY slice at-rest ciphertexts (channel configs,
+// app api secrets, epay config, webhook signing keys) from every other
+// endpointcrypto domain. AAD strings bind each ciphertext to its row, e.g.
+// "pay-channel/<id>/config" or "pay-key/<key_id>/secret".
+var (
+	payKeySalt = []byte("fde2e-hive/pay")
+	payKeyInfo = []byte("aes-256-gcm/v1")
+)
+
+// DerivePayKey turns AUTH_SECRET into the PAY slice AES-256 key.
+func DerivePayKey(authSecret string) ([]byte, error) {
+	return deriveKeyWithLabel(authSecret, payKeySalt, payKeyInfo)
+}
+
 func deriveKeyWithLabel(authSecret string, salt []byte, info []byte) ([]byte, error) {
 	secret := strings.TrimSpace(authSecret)
 	if len(secret) < MinSecretLength {

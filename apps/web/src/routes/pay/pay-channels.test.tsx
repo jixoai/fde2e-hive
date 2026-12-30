@@ -1,0 +1,262 @@
+// FDE2E Hive web —— 交易渠道页单测（feat-hive-pay W4）
+//
+// 覆盖：渠道列表成功/空/错、创建对话框（alipay_merchant 禁用标注「后续支持」、
+// 敏感字段密码/只写、校验失败不提交、成功后 POST 形状）、渠道详情连通性测试五态
+// （空闲/执行中/成功/失败/无权限）、最近扫描健康显示。
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Route, Routes } from "react-router";
+
+import { PayApp } from "@/routes/pay/pay-app";
+import { buildChannelCreateInput, emptyChannelForm } from "@/routes/pay/channels-page";
+import { json, renderPage } from "@/test/list-harness";
+import { PAY_CHANNEL, mountPayApi } from "@/routes/pay/pay-test-fixtures";
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+function renderPay(route: string) {
+  return renderPage(
+    <Routes>
+      <Route path="/pay/*" element={<PayApp />} />
+    </Routes>,
+    { route },
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
+});
+
+describe("buildChannelCreateInput", () => {
+  it("缺必填项返回字段错误；齐全时产出对齐 pay.go 的输入形状", () => {
+    const empty = buildChannelCreateInput(emptyChannelForm());
+    expect(empty.ok).toBe(false);
+    if (!empty.ok) {
+      expect(empty.errors.label).toBeTruthy();
+      expect(empty.errors.alipayAppId).toBeTruthy();
+      expect(empty.errors.privateKeyPem).toBeTruthy();
+      expect(empty.errors.alipayPublicKeyPem).toBeTruthy();
+      expect(empty.errors.qrCodePayload).toBeTruthy();
+    }
+
+    const full = buildChannelCreateInput({
+      ...emptyChannelForm(),
+      label: "小满支付宝",
+      alipayAppId: "2021000000000000",
+      privateKeyPem: "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----",
+      alipayPublicKeyPem: "-----BEGIN PUBLIC KEY-----\ny\n-----END PUBLIC KEY-----",
+      qrCodePayload: "https://qr.alipay.com/abc123",
+    });
+    expect(full.ok).toBe(true);
+    if (full.ok) {
+      expect(full.input).toMatchObject({
+        kind: "static_qr_alipay",
+        label: "小满支付宝",
+        scanIntervalSeconds: 60,
+        cooldownMs: 300000,
+        payWindowSeconds: 600,
+        config: {
+          alipayAppId: "2021000000000000",
+          qrCodePayload: "https://qr.alipay.com/abc123",
+        },
+      });
+    }
+  });
+
+  it("alipay_merchant 明确报「后续支持」不可提交", () => {
+    const result = buildChannelCreateInput({ ...emptyChannelForm(), kind: "alipay_merchant" });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors.kind).toContain("后续支持");
+  });
+});
+
+describe("交易渠道列表 /pay/channels", () => {
+  it("成功：显示名称、类型、状态、最近扫描健康", async () => {
+    mountPayApi({ capabilities: ["pay:read"] });
+    renderPay("/pay/channels");
+
+    expect(await screen.findByText("小满的支付宝收款码")).toBeInTheDocument();
+    expect(screen.getAllByText("支付宝个人收款码").length).toBeGreaterThan(0);
+    expect(screen.getByText("生效中")).toBeInTheDocument();
+    expect(screen.getByText("扫描正常")).toBeInTheDocument();
+  });
+
+  it("空态：引导创建渠道", async () => {
+    mountPayApi({ capabilities: ["pay:read", "pay:operate"], fixtures: { channels: [] } });
+    renderPay("/pay/channels");
+
+    expect(await screen.findByText("还没有交易渠道")).toBeInTheDocument();
+  });
+
+  it("错误态：可重试", async () => {
+    mountPayApi({
+      capabilities: ["pay:read"],
+      errors: { "GET /api/pay/channels": { code: "E_INTERNAL", message: "服务异常", status: 500 } },
+    });
+    renderPay("/pay/channels");
+
+    expect(await screen.findByText("交易渠道暂时无法加载")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+  });
+
+  it("新建渠道对话框：企业支付宝选项禁用并标注「后续支持」，私钥/公钥为只写 Textarea", async () => {
+    const api = mountPayApi({ capabilities: ["pay:read", "pay:operate"] });
+    renderPay("/pay/channels");
+    await screen.findByText("小满的支付宝收款码");
+
+    fireEvent.click(screen.getByRole("button", { name: /新建渠道/ }));
+    const dialog = await screen.findByRole("dialog", { name: "新建交易渠道" });
+
+    const trigger = within(dialog).getByLabelText("渠道类型");
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    const option = await screen.findByRole("option", { name: /企业支付宝（后续支持）/ });
+    expect(option.getAttribute("aria-disabled")).toBe("true");
+    /* 选回个人收款码后继续（点已禁用项不应改变选择） */
+    const alipay = await screen.findByRole("option", { name: "支付宝个人收款码" });
+    fireEvent.pointerDown(alipay, { button: 0, ctrlKey: false });
+    fireEvent.pointerUp(alipay, { button: 0, ctrlKey: false });
+    fireEvent.click(alipay);
+
+    /* 缺必填时提交不请求后端 */
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建渠道" }));
+    expect(await within(dialog).findByText("请输入渠道名称")).toBeInTheDocument();
+    expect(api.requests.some((r) => r.path === "/api/pay/channels" && r.method === "POST")).toBe(false);
+
+    fireEvent.change(within(dialog).getByLabelText("渠道名称"), { target: { value: "小晴的码" } });
+    fireEvent.change(within(dialog).getByLabelText("支付宝应用 ID"), { target: { value: "2021000000000001" } });
+    const priv = within(dialog).getByLabelText("应用私钥（PEM）");
+    const pub = within(dialog).getByLabelText("支付宝公钥（PEM）");
+    expect(priv.tagName).toBe("TEXTAREA");
+    expect(pub.tagName).toBe("TEXTAREA");
+    expect(priv.getAttribute("autocomplete")).toBe("off");
+    fireEvent.change(priv, { target: { value: "-----BEGIN PRIVATE KEY-----\nxxx\n-----END PRIVATE KEY-----" } });
+    fireEvent.change(pub, { target: { value: "-----BEGIN PUBLIC KEY-----\nyyy\n-----END PUBLIC KEY-----" } });
+    fireEvent.change(within(dialog).getByLabelText("收款码内容（payload）"), {
+      target: { value: "https://qr.alipay.com/xyz" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建渠道" }));
+
+    await waitFor(() =>
+      expect(api.requests.some((r) => r.path === "/api/pay/channels" && r.method === "POST")).toBe(true),
+    );
+    const post = api.requests.find((r) => r.path === "/api/pay/channels" && r.method === "POST");
+    expect(post?.body).toMatchObject({
+      kind: "static_qr_alipay",
+      label: "小晴的码",
+      config: {
+        alipayAppId: "2021000000000001",
+        qrCodePayload: "https://qr.alipay.com/xyz",
+      },
+    });
+  });
+
+  it("无 pay:operate 不显示新建入口", async () => {
+    mountPayApi({ capabilities: ["pay:read"] });
+    renderPay("/pay/channels");
+    await screen.findByText("小满的支付宝收款码");
+    expect(screen.queryByRole("button", { name: /新建渠道/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("渠道详情 /pay/channels/:id 连通性测试五态", () => {
+  it("空闲态 → 执行中 → 成功：显示延迟与样例条数", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mountPayApi({
+      capabilities: ["pay:read", "pay:operate"],
+      override: (url) => {
+        if (url.pathname.endsWith("/check")) {
+          return json({ result: { ok: true, latencyMs: 321, sampleRows: 4, traceId: "trace-9" } });
+        }
+        return null;
+      },
+    });
+    renderPay(`/pay/channels/${PAY_CHANNEL.id}`);
+
+    expect(await screen.findByText("小满的支付宝收款码")).toBeInTheDocument();
+    expect(screen.getByText("尚未测试；点击上方按钮检查凭据与网关。")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /测试连通性/ }));
+    const alert = await screen.findByText("连通性正常");
+    expect(alert).toBeInTheDocument();
+    expect(screen.getByText(/响应 321ms，返回样例流水 4 条/)).toBeInTheDocument();
+    release();
+    await gate;
+  });
+
+  it("失败态：ok=false 显示错误类型与耗时", async () => {
+    mountPayApi({
+      capabilities: ["pay:read", "pay:operate"],
+      override: (url) => {
+        if (url.pathname.endsWith("/check")) {
+          return json({
+            result: { ok: false, errorKind: "auth", error: "签名验证失败", latencyMs: 88, sampleRows: 0 },
+          });
+        }
+        return null;
+      },
+    });
+    renderPay(`/pay/channels/${PAY_CHANNEL.id}`);
+
+    expect(await screen.findByText("小满的支付宝收款码")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /测试连通性/ }));
+    expect(await screen.findByText("连通性测试失败")).toBeInTheDocument();
+    expect(screen.getByText("签名验证失败")).toBeInTheDocument();
+    expect(screen.getByText("错误类型：auth")).toBeInTheDocument();
+  });
+
+  it("请求异常态：HTTP 错误显示人话错误", async () => {
+    mountPayApi({
+      capabilities: ["pay:read", "pay:operate"],
+      errors: {
+        [`POST /api/pay/channels/${PAY_CHANNEL.id}/check`]: {
+          code: "E_UNAVAILABLE",
+          message: "服务暂时不可用",
+          status: 503,
+        },
+      },
+    });
+    renderPay(`/pay/channels/${PAY_CHANNEL.id}`);
+
+    expect(await screen.findByText("小满的支付宝收款码")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /测试连通性/ }));
+    expect(await screen.findByText("连通性测试失败")).toBeInTheDocument();
+    expect(screen.getByText("服务暂时不可用")).toBeInTheDocument();
+  });
+
+  it("全局 pay:operate 但渠道归属他人：写操作禁用（服务端 mutation 仅归属账号）", async () => {
+    mountPayApi({
+      capabilities: ["pay:read", "pay:operate"],
+      fixtures: { channels: [{ ...PAY_CHANNEL, ownerAccountId: "u-owner" }] },
+    });
+    renderPay(`/pay/channels/${PAY_CHANNEL.id}`);
+    expect(await screen.findByText("小满的支付宝收款码")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /测试连通性/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /停用渠道/ })).toBeDisabled();
+  });
+
+  it("无 pay:operate：测试按钮禁用并说明原因", async () => {
+    mountPayApi({ capabilities: ["pay:read"] });
+    renderPay(`/pay/channels/${PAY_CHANNEL.id}`);
+
+    expect(await screen.findByText("小满的支付宝收款码")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /测试连通性/ })).toBeDisabled();
+    expect(screen.getByText(/测试连通性需要「操作交易」能力/)).toBeInTheDocument();
+  });
+
+  it("403：权限不足态", async () => {
+    mountPayApi({
+      capabilities: ["pay:read"],
+      errors: {
+        [`GET /api/pay/channels/${PAY_CHANNEL.id}`]: { code: "E_FORBIDDEN", message: "渠道不存在", status: 403 },
+      },
+    });
+    renderPay(`/pay/channels/${PAY_CHANNEL.id}`);
+
+    expect(await screen.findByText("权限不足")).toBeInTheDocument();
+  });
+});

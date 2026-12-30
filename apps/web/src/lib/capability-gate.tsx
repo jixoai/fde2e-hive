@@ -47,6 +47,21 @@ function normalizeNeed(need: CapabilityNeed): string[] {
   return typeof need === "string" ? [need] : [...need];
 }
 
+/**
+ * 单个能力是否满足：精确匹配，或以 `:*` 结尾的前缀通配（如 `pay.app:*`
+ * 匹配任一 `pay.app:<appid>:<role>` 派生摘要）。通配只在能力集内匹配，不跨族。
+ */
+function capabilityMatches(active: ReadonlySet<string>, required: string): boolean {
+  if (active.has(required)) return true;
+  if (required.endsWith(":*")) {
+    const prefix = required.slice(0, -1);
+    for (const capability of active) {
+      if (capability.startsWith(prefix)) return true;
+    }
+  }
+  return false;
+}
+
 /** 能力是否当前生效：无过期时间＝永久；过期时间非法＝失败关闭。 */
 function isCapabilityActive(capability: Capability, now: number): boolean {
   if (!capability.expiresAt) return true;
@@ -70,7 +85,7 @@ export function useCapabilities(): UseCapabilitiesResult {
           .filter((capability) => isCapabilityActive(capability, now))
           .map((capability) => capability.capability),
       );
-      return required.every((capability) => active.has(capability));
+      return required.every((capability) => capabilityMatches(active, capability));
     },
     [capabilities],
   );

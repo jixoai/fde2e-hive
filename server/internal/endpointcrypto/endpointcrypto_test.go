@@ -165,6 +165,39 @@ func TestTunnelTokenAADIsIndependent(t *testing.T) {
 	}
 }
 
+func TestDerivePayKeyIsolatedDomain(t *testing.T) {
+	payKey, err := DerivePayKey(testSecret)
+	if err != nil {
+		t.Fatalf("DerivePayKey: %v", err)
+	}
+	if len(payKey) != KeySize {
+		t.Fatalf("key length = %d, want %d", len(payKey), KeySize)
+	}
+	headerKey := mustDerive(t, testSecret)
+	tokenKey, err := DeriveTokenAPIKey(testSecret)
+	if err != nil {
+		t.Fatalf("DeriveTokenAPIKey: %v", err)
+	}
+	if bytes.Equal(payKey, headerKey) || bytes.Equal(payKey, tokenKey) {
+		t.Fatal("DerivePayKey must not share a key with other derivation domains")
+	}
+	again, err := DerivePayKey("  " + testSecret + "  ")
+	if err != nil || !bytes.Equal(payKey, again) {
+		t.Fatalf("DerivePayKey not deterministic: %v", err)
+	}
+	if _, err := DerivePayKey("short"); !errors.Is(err, ErrInvalidKey) {
+		t.Errorf("DerivePayKey(short) error = %v, want ErrInvalidKey", err)
+	}
+	// A ciphertext under the PAY key cannot be opened with the header key.
+	sealed, err := Encrypt(payKey, []byte("pay-secret"), []byte("pay-channel/id/config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Decrypt(headerKey, sealed, []byte("pay-channel/id/config")); !errors.Is(err, ErrDecrypt) {
+		t.Errorf("header key opened PAY ciphertext: %v", err)
+	}
+}
+
 func mustDerive(t *testing.T, secret string) []byte {
 	t.Helper()
 	key, err := DeriveKey(secret)

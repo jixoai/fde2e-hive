@@ -270,6 +270,18 @@ hive domains   channels list|get|create|update|delete|test
 hive domains   ram-accounts list
 hive domains   list
 hive domains   records list|create|update|delete
+hive pay       apps list|get|create|update|delete|rotate-secret
+hive pay       apps channels list|set
+hive pay       apps assignments list|set
+hive pay       channels list|get|create|update|delete|check
+hive pay       orders list|get|export|close|reconcile|reverse
+hive pay       entries list
+hive pay       events list
+hive pay       reconciliation candidates|exceptions
+hive pay       notifications list|retry|resend
+hive pay       system status
+hive pay       jobs create|get
+hive pay       audit list
 hive dive      profiles list|get|create|update|delete|copy
 hive dive      devices register|list|select-profile|heartbeat|sync|save-profile|offline
 hive contact   submit|list|set-status|export

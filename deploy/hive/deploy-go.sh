@@ -107,7 +107,7 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY hive /usr/local/bin/hive
 COPY hive-worker /usr/local/bin/hive-worker
 USER nonroot:nonroot
-EXPOSE 8804 8805 8807 3479/tcp 3479/udp
+EXPOSE 8804 8805 8807 8810 3479/tcp 3479/udp
 ENTRYPOINT ["/usr/local/bin/hive"]
 CMD ["serve"]
 EOF
@@ -132,7 +132,7 @@ scp -q "$REPO_ROOT/deploy/hive/docker-compose.go.yml" "$SSH_ALIAS:/tmp/hive-comp
 scp -q "$REPO_ROOT/deploy/tunnel/frps.toml" "$SSH_ALIAS:/tmp/hive-frps.toml"
 scp -q "$REPO_ROOT/deploy/hive/tcp-dnat.sh" "$SSH_ALIAS:/tmp/hive-tcp-dnat.sh"
 scp -q "$REPO_ROOT/deploy/hive/fde2e-hive-tcp-dnat.service" "$SSH_ALIAS:/tmp/hive-tcp-dnat.service"
-tar -czf "/tmp/hive-mail-src.tgz" -C "$REPO_ROOT/deploy/hive" mail nginx/mail.fde2e.com.conf nginx/hive.fde2e.com.conf nginx/account.fde2e.com.conf nginx/accounts.fde2e.com.conf
+tar -czf "/tmp/hive-mail-src.tgz" -C "$REPO_ROOT/deploy/hive" mail nginx/mail.fde2e.com.conf nginx/hive.fde2e.com.conf nginx/account.fde2e.com.conf nginx/accounts.fde2e.com.conf nginx/pay.fde2e.com.conf nginx/alpha-pay.fde2e.com.conf
 scp -q "/tmp/hive-mail-src.tgz" "$SSH_ALIAS:/tmp/hive-mail-src.tgz"
 KEY_FILE="${ENV_FILE%/*}/oidc-signing-key.pem"
 [[ -f "$KEY_FILE" ]] && scp -q "$KEY_FILE" "$SSH_ALIAS:/tmp/hive-oidc-key-$TAG"
@@ -279,6 +279,19 @@ rollback_vhost() {
 install_vhost \$ROOT/src/deploy/hive/nginx/hive.fde2e.com.conf "\$HIVE_VHOST"
 install_vhost \$ROOT/src/deploy/hive/nginx/account.fde2e.com.conf "\$ACCOUNT_VHOST"
 install_vhost \$ROOT/src/deploy/hive/nginx/accounts.fde2e.com.conf "\$ACCOUNTS_LEGACY_VHOST"
+# 交易网关 vhost（feat-hive-pay P7）：先 alpha-pay 预交付（每次部署同步）；
+# 正式 pay.fde2e.com 只在服务器已存在时更新（首次切换是人工动作，避免脚本提前
+# 把未验收的网关挂到正式域）。备份与回滚沿用 install_vhost/CHANGED_VHOSTS。
+PAY_ALPHA_SRC=\$ROOT/src/deploy/hive/nginx/alpha-pay.fde2e.com.conf
+PAY_ALPHA_VHOST=\$CONF_DIR/alpha-pay.fde2e.com.conf
+if sudo -n test -f "\$PAY_ALPHA_SRC"; then
+  install_vhost "\$PAY_ALPHA_SRC" "\$PAY_ALPHA_VHOST"
+fi
+PAY_SRC=\$ROOT/src/deploy/hive/nginx/pay.fde2e.com.conf
+PAY_VHOST=\$CONF_DIR/pay.fde2e.com.conf
+if sudo -n test -f "\$PAY_VHOST" && sudo -n test -f "\$PAY_SRC"; then
+  install_vhost "\$PAY_SRC" "\$PAY_VHOST"
+fi
 NGINX_CONTAINER=\$(sudo -n docker ps --format '{{.Names}}' | grep '^1Panel-openresty-' | head -1 || true)
 if [ -n "\$NGINX_CONTAINER" ] && [ "\$VHOST_CHANGED" = 1 ]; then
   # 先 nginx -t：配置语法/模块（auth_request/lua）不通过时只回滚本轮实际改动的
@@ -305,11 +318,12 @@ fi
 for i in \$(seq 1 60); do
   a=\$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8804/healthz || true)
   s=\$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8805/healthz || true)
-  [ "\$a" = 200 ] && [ "\$s" = 200 ] && break
+  p=\$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8810/healthz || true)
+  [ "\$a" = 200 ] && [ "\$s" = 200 ] && [ "\$p" = 200 ] && break
   sleep 1
 done
-echo "api=\$a site=\$s"
-[ "\$a" = 200 ] && [ "\$s" = 200 ]
+echo "api=\$a site=\$s pay=\$p"
+[ "\$a" = 200 ] && [ "\$s" = 200 ] && [ "\$p" = 200 ]
 
 # 管理员凭据幂等同步（独立 ops profile；不进入常驻 api 容器环境）。
 # 必须无条件执行：admin-sync 先完成 PG 侧管理员建号/提升/重置，邮箱密码同步只是

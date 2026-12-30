@@ -470,3 +470,25 @@ credential = base64(HMAC-SHA1(TURN_SECRET, username))
 cd server
 go test ./internal/edge/... ./cmd/hive-worker/... -count=1
 ```
+
+## 16. 交易网关 pay（`hive serve pay`）
+
+交易服务由独立的支付网关进程承担（`cmd/hive serve pay`，容器 `fde2e-hive-pay`，回环 8810），与主 API
+（`hive serve`）分开：网关只挂接单协议面（原生 API v1 / 易支付 V1+V2 / 公开收银台 / 回调出站）与
+`/healthz`、`/readyz`，不注册控制面 `/api/pay/*`、会话鉴权与 `/admin`；主 API 也不挂网关路由。
+控制面（应用/渠道/订单/对账/通知/系统）在 `httpapi` 的 `/api/pay/*`，能力门 `pay:read|operate|reconcile|secrets|admin`。
+
+- 配置：`HIVE_PAY_HOST`（默认 `127.0.0.1`）、`HIVE_PAY_PORT`（默认 `8810`）、
+  `HIVE_PAY_PUBLIC_URL`（默认 `https://pay.fde2e.com`；非 development 必须 https）。
+  `ValidateForServePay` 只要求 `AUTH_SECRET` + `DATABASE_URL`。
+- 协议契约/向量/签名规则：`jixoai/pay-kit`（`github.com/jixoai/pay-kit`，公开仓，按 tag 固定）。
+  升级流程：发新 tag → `cd server && go get github.com/jixoai/pay-kit@vX.Y.Z && go mod tidy` →
+  跑 `go test ./... -count=1` 与 `go run ./cmd/hive spec check`。
+- 部署与 vhost 白名单见 `deploy/hive/README.md` §12；端口登记见主仓 `.agents/docs/PORT.md`（8810）。
+- 本地冒烟：
+
+  ```bash
+  cd server
+  TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_go_dev_pay go test \
+    ./internal/pay/... ./internal/paygateway/... ./internal/httpapi/... -count=1
+  ```
