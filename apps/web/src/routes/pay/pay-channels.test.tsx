@@ -345,4 +345,33 @@ describe("按金额收款码（amountQrCodes）", () => {
     const secondPut = api.requests.filter((r) => r.method === "PUT")[1]!;
     expect((secondPut.body as { config: Record<string, unknown> }).config.amountQrCodes).toEqual({});
   });
+
+  it("详情页编辑配置：只填按金额收款码也能保存（局部更新，四项不强制）", async () => {
+    const api = mountPayApi({
+      capabilities: ["pay:read", "pay:operate"],
+      fixtures: {
+        channels: [{ ...PAY_CHANNEL, configMeta: { ...PAY_CHANNEL.configMeta, amountQrCount: 2 } }],
+      },
+    });
+    renderPay(`/pay/channels/${PAY_CHANNEL.id}`);
+    expect(await screen.findByText("小满的支付宝收款码")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "更新渠道配置" }));
+    fireEvent.change(document.getElementById("pay-ch-edit-amount-qr")!, {
+      target: { value: "10.03=https://qr.alipay.com/amt1003" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() => {
+      expect(api.requests.filter((r) => r.method === "PUT").length).toBe(1);
+    });
+    const put = api.requests.find((r) => r.method === "PUT")!;
+    expect(put.body).toEqual({ config: { amountQrCodes: { "1003": "https://qr.alipay.com/amt1003" } } });
+    expect(screen.queryByText(/四项渠道配置均需填写/)).not.toBeInTheDocument();
+
+    // All-empty save is blocked client-side with a hint.
+    fireEvent.click(screen.getByRole("button", { name: "更新渠道配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    expect(await screen.findByText("请至少填写一项要修改的配置；留空的项保持不变")).toBeInTheDocument();
+    expect(api.requests.filter((r) => r.method === "PUT").length).toBe(1);
+  });
 });
