@@ -22,13 +22,35 @@ import (
 // The transport guard allows loopback only for explicit localhost URLs; tests
 // use 127.0.0.1, whose normalized URL is accepted by chatProbeTransport.
 type fakeMagpieKey struct {
-	ID             string     `json:"id"`
-	Name           string     `json:"name"`
-	Masked         string     `json:"masked"`
-	Off            bool       `json:"off,omitempty"`
-	Group          string     `json:"group,omitempty"`
-	MaxConcurrency int        `json:"maxConcurrency,omitempty"`
-	Limit          *fakeLimit `json:"limit,omitempty"`
+	ID             string           `json:"id"`
+	Name           string           `json:"name"`
+	Masked         string           `json:"masked"`
+	Off            bool             `json:"off,omitempty"`
+	Group          string           `json:"group,omitempty"`
+	MaxConcurrency int              `json:"maxConcurrency,omitempty"`
+	Quotas         bool             `json:"quotas"`
+	Limit          *fakeLimit       `json:"limit,omitempty"`
+	Used           *fakeMagpieUsed  `json:"used,omitempty"`
+	Spend          *fakeMagpieSpend `json:"spend,omitempty"`
+}
+
+type fakeMagpieUsed struct {
+	Period    string  `json:"period"`
+	Cost      float64 `json:"cost"`
+	CostLimit float64 `json:"costLimit"`
+	CostLeft  float64 `json:"costLeft"`
+}
+
+type fakeMagpieSpend struct {
+	Today fakeMagpieSpendWindow `json:"today"`
+	Month fakeMagpieSpendWindow `json:"month"`
+	Total fakeMagpieSpendWindow `json:"total"`
+}
+
+type fakeMagpieSpendWindow struct {
+	Calls  int     `json:"calls"`
+	Tokens int64   `json:"tokens"`
+	Cost   float64 `json:"cost"`
 }
 
 type fakeLimit struct {
@@ -37,17 +59,19 @@ type fakeLimit struct {
 }
 
 type fakeMagpieAdmin struct {
-	mu       sync.Mutex
-	keys     []fakeMagpieKey
-	nextID   int
-	webKey   string
-	failPost string
-	server   *httptest.Server
+	mu            sync.Mutex
+	keys          []fakeMagpieKey
+	nextID        int
+	webKey        string
+	failPost      string
+	quotasCalls   []string
+	quotasCallsAt map[string]bool
+	server        *httptest.Server
 }
 
 func newFakeMagpieAdmin(t *testing.T) *fakeMagpieAdmin {
 	t.Helper()
-	f := &fakeMagpieAdmin{webKey: "magpie-web-key-test"}
+	f := &fakeMagpieAdmin{webKey: "magpie-web-key-test", quotasCallsAt: map[string]bool{}}
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			if r.URL.Query().Get("k") == f.webKey {
@@ -88,6 +112,7 @@ func newFakeMagpieAdmin(t *testing.T) *fakeMagpieAdmin {
 				f.keys = append(f.keys, fakeMagpieKey{
 					ID: id, Name: fmt.Sprint(body["name"]),
 					Masked: "sk-magpie-key-…" + secret[len(secret)-6:],
+					Quotas: false,
 				})
 			case "copy-key":
 				secret = "sk-magpie-key-copied-secret-0000"
@@ -114,6 +139,16 @@ func newFakeMagpieAdmin(t *testing.T) *fakeMagpieAdmin {
 						continue
 					}
 					f.keys[i].Limit = &fakeLimit{Period: fmt.Sprint(lim["period"]), Cost: cost}
+					// Magpie keeps the window Since when period=total changes the
+					// cap, so used.cost stays and costLimit/costLeft follow the cap.
+					if f.keys[i].Used != nil {
+						f.keys[i].Used.CostLimit = cost
+						left := cost - f.keys[i].Used.Cost
+						if left < 0 {
+							left = 0
+						}
+						f.keys[i].Used.CostLeft = left
+					}
 				}
 			case "remove-key":
 				out := f.keys[:0]
@@ -139,6 +174,16 @@ func newFakeMagpieAdmin(t *testing.T) *fakeMagpieAdmin {
 				for i := range f.keys {
 					if f.keys[i].ID == body["key"] {
 						f.keys[i].Off = false
+					}
+				}
+			case "quotas-key":
+				enabled, _ := body["quotas"].(bool)
+				keyID := fmt.Sprint(body["key"])
+				f.quotasCalls = append(f.quotasCalls, keyID)
+				f.quotasCallsAt[keyID] = enabled
+				for i := range f.keys {
+					if f.keys[i].ID == keyID {
+						f.keys[i].Quotas = enabled
 					}
 				}
 			default:
@@ -686,8 +731,26 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 	}
 	fakeKeys := fake.snapshot()
 	if len(fakeKeys) != 1 || fakeKeys[0].MaxConcurrency != 4 || fakeKeys[0].Limit == nil ||
-		fakeKeys[0].Limit.Period != "total" || fakeKeys[0].Limit.Cost != 0.0001 || !fakeKeys[0].Off {
+		fakeKeys[0].Limit.Period != "total" || fakeKeys[0].Limit.Cost != 0.0001 || !fakeKeys[0].Off || !fakeKeys[0].Quotas {
 		t.Fatalf("fake magpie keys = %+v", fakeKeys)
+	}
+	fake.mu.Lock()
+	quotaCalls := append([]string(nil), fake.quotasCalls...)
+	fake.mu.Unlock()
+	if len(quotaCalls) == 0 || quotaCalls[0] != fakeKeys[0].ID {
+		t.Errorf("quotas-key calls = %v, want one with key %s", quotaCalls, fakeKeys[0].ID)
+	}
+	// The binding persists the quotas flag and initial cache (used 0, remaining = cap).
+	var dbQuotas bool
+	var dbUsed, dbRemaining int
+	var dbSynced *time.Time
+	if err := pool.QueryRow(context.Background(),
+		`SELECT quotas_enabled, used_cents, remaining_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`,
+		userID).Scan(&dbQuotas, &dbUsed, &dbRemaining, &dbSynced); err != nil {
+		t.Fatalf("read binding cache: %v", err)
+	}
+	if !dbQuotas || dbUsed != 0 || dbRemaining != 0 || dbSynced != nil {
+		t.Errorf("binding cache after create = quotas:%v used:%d remaining:%d synced:%v, want true/0/0/nil", dbQuotas, dbUsed, dbRemaining, dbSynced)
 	}
 
 	// /api/chat/config now returns the config + the caller's own key without
@@ -818,6 +881,26 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 	fake.mu.Unlock()
 	if afterOffKeys := len(fake.snapshot()); afterOffKeys != beforeOffKeys {
 		t.Errorf("orphan magpie keys after failed off-key = %d, want %d", afterOffKeys, beforeOffKeys)
+	}
+
+	// A failure enabling quotas-key must also remove the orphan key and not
+	// persist a binding.
+	fake.mu.Lock()
+	fake.failPost = "quotas-key"
+	fake.mu.Unlock()
+	beforeQuotaKeys := len(fake.snapshot())
+	quotaFailed := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + brokenToken})
+	if quotaFailed.status != http.StatusBadGateway {
+		t.Fatalf("ensure with failing quotas-key status = %d (body %s)", quotaFailed.status, quotaFailed.body)
+	}
+	fake.mu.Lock()
+	fake.failPost = ""
+	fake.mu.Unlock()
+	if afterQuotaKeys := len(fake.snapshot()); afterQuotaKeys != beforeQuotaKeys {
+		t.Errorf("orphan magpie keys after failed quotas-key = %d, want %d", afterQuotaKeys, beforeQuotaKeys)
+	}
+	if bound := countRows(t, pool, `SELECT count(*) FROM magpie_user_keys WHERE account_id = $1::uuid`, brokenID); bound != 0 {
+		t.Errorf("failed quotas bind persisted a Hive binding (%d rows)", bound)
 	}
 }
 
@@ -1119,8 +1202,25 @@ func TestChatEnsureRebindsKeyAfterServiceChange(t *testing.T) {
 		t.Fatalf("new service keys after rebind = %+v, want 1", newKeys)
 	}
 	if !newKeys[0].Off || newKeys[0].MaxConcurrency != 4 || newKeys[0].Limit == nil ||
-		newKeys[0].Limit.Period != "total" || newKeys[0].Limit.Cost != 5 {
-		t.Errorf("migrated key = %+v, want off (inherited from old key) with $5 cap and concurrency 4", newKeys[0])
+		newKeys[0].Limit.Period != "total" || newKeys[0].Limit.Cost != 5 || !newKeys[0].Quotas {
+		t.Errorf("migrated key = %+v, want off (inherited from old key) with $5 cap, concurrency 4 and quotas enabled", newKeys[0])
+	}
+	newFake.mu.Lock()
+	rebindQuotaCalls := append([]string(nil), newFake.quotasCalls...)
+	newFake.mu.Unlock()
+	if len(rebindQuotaCalls) == 0 || rebindQuotaCalls[0] != newKeys[0].ID {
+		t.Errorf("rebind quotas-key calls = %v, want one with key %s", rebindQuotaCalls, newKeys[0].ID)
+	}
+	var rebindQuotas bool
+	var rebindUsed, rebindRemaining int
+	var rebindSynced *time.Time
+	if err := pool.QueryRow(context.Background(),
+		`SELECT quotas_enabled, used_cents, remaining_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`,
+		userID).Scan(&rebindQuotas, &rebindUsed, &rebindRemaining, &rebindSynced); err != nil {
+		t.Fatalf("read rebound binding cache: %v", err)
+	}
+	if !rebindQuotas || rebindUsed != 0 || rebindRemaining != 500 || rebindSynced != nil {
+		t.Errorf("rebound binding cache = quotas:%v used:%d remaining:%d synced:%v, want true/0/500/nil", rebindQuotas, rebindUsed, rebindRemaining, rebindSynced)
 	}
 
 	// Second call is idempotent and stays on the new service.
@@ -1835,5 +1935,125 @@ func TestMagpieBindingUpdateNormalizesUppercaseAccountID(t *testing.T) {
 	binding, _ := body["binding"].(map[string]any)
 	if binding == nil || binding["accountId"] != userID || binding["balanceCents"] != float64(321) {
 		t.Errorf("uppercase binding update body = %v, want canonical accountId and balance 321", body)
+	}
+}
+
+// TestMagpieBindingCacheRefreshesOnWrite pins H1b: grant and updateMagpieBinding
+// refresh used/remaining/usage_synced_at immediately from the Magpie write
+// response (no polling wait), and when Magpie omits `used` the remaining is
+// derived from the new cap without bumping usage_synced_at.
+func TestMagpieBindingCacheRefreshesOnWrite(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	suffix := randomSuffix(t)
+	adminEnv := magpieEnv(t, pool)
+	chatAdminLogin(t, pool, adminEnv, suffix)
+	fake := newFakeMagpieAdmin(t)
+	baseURL := "http://127.0.0.1:" + strings.Split(fake.server.URL, ":")[2]
+	magpieSeedService(t, adminEnv, adminEnv, "cache", "缓存实例", baseURL, fake.webKey)
+	userID := seedAccount(t, pool, accountSeed{Username: "cacheu" + suffix, Password: "cache user password 123"})
+	keyID := "mk-cache-" + suffix
+	if _, err := pool.Exec(context.Background(), `
+INSERT INTO magpie_user_keys (account_id, service_id, magpie_key_id, magpie_key_name, magpie_key_masked, magpie_key_secret_sealed, group_key, balance_cents)
+SELECT $1::uuid, s.id, $2, $2, 'sk-magpie-key-…cache', '\x01', 'normal', 500 FROM magpie_services s LIMIT 1`,
+		userID, keyID); err != nil {
+		t.Fatalf("seed cache binding: %v", err)
+	}
+	// Remote key has an explicit total limit with used cost; Magpie echoes it on
+	// limit-key/off-key so the grant response refreshes the cache.
+	fake.mu.Lock()
+	fake.keys = append(fake.keys, fakeMagpieKey{
+		ID: keyID, Name: keyID, Masked: "sk-magpie-key-…cache", Off: false,
+		Limit: &fakeLimit{Period: "total", Cost: 5},
+		Used:  &fakeMagpieUsed{Period: "total", Cost: 1.23, CostLimit: 5, CostLeft: 3.77},
+	})
+	fake.mu.Unlock()
+
+	// Add-grant $2: new cap 700 cents, Magpie keeps used 1.23 -> remaining 5.77.
+	grant := adminEnv.do(t, http.MethodPost, "/api/apps/magpie/balances/grant", mustJSON(t, map[string]any{
+		"accountIds": []string{userID}, "amountCents": 200, "mode": "add",
+	}), nil)
+	if grant.status != http.StatusOK {
+		t.Fatalf("grant status = %d (body %s)", grant.status, grant.body)
+	}
+	var used, remaining int
+	var syncedAt *time.Time
+	if err := pool.QueryRow(context.Background(),
+		`SELECT used_cents, remaining_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, userID,
+	).Scan(&used, &remaining, &syncedAt); err != nil {
+		t.Fatalf("read cache after grant: %v", err)
+	}
+	if used != 123 || remaining != 577 || syncedAt == nil {
+		t.Fatalf("cache after add-grant = used:%d remaining:%d synced:%v, want 123/577/non-null", used, remaining, syncedAt)
+	}
+
+	// Binding update set-cap $10: same remote used 1.23 -> remaining 8.77, and
+	// the update response exposes the fresh cache fields.
+	upd := adminEnv.do(t, http.MethodPut, "/api/apps/magpie/bindings/"+userID, `{"balanceCents":1000}`, nil)
+	if upd.status != http.StatusOK {
+		t.Fatalf("update binding status = %d (body %s)", upd.status, upd.body)
+	}
+	binding := decode(t, upd.body)["binding"].(map[string]any)
+	if binding["balanceCents"] != float64(1000) || binding["usedCents"] != float64(123) || binding["remainingCents"] != float64(877) || binding["usageSyncedAt"] == nil {
+		t.Errorf("updated binding DTO = %v, want balance 1000 used 123 remaining 877 with usageSyncedAt", binding)
+	}
+	// The bindings list and accounts list expose the same cache fields.
+	list := adminEnv.do(t, http.MethodGet, "/api/apps/magpie/bindings", "", nil)
+	for _, raw := range decode(t, list.body)["items"].([]any) {
+		item := raw.(map[string]any)
+		if item["accountId"] != userID {
+			continue
+		}
+		if item["usedCents"] != float64(123) || item["remainingCents"] != float64(877) || item["quotasEnabled"] != false || item["usageSyncedAt"] == nil {
+			t.Errorf("binding list item = %v", item)
+		}
+	}
+	accounts := adminEnv.do(t, http.MethodGet, "/api/apps/magpie/accounts", "", nil)
+	foundAccount := false
+	for _, raw := range decode(t, accounts.body)["items"].([]any) {
+		item := raw.(map[string]any)
+		if item["id"] != userID {
+			continue
+		}
+		foundAccount = true
+		if item["usedCents"] != float64(123) || item["remainingCents"] != float64(877) || item["usageSyncedAt"] == nil {
+			t.Errorf("account option = %v", item)
+		}
+	}
+	if !foundAccount {
+		t.Error("account option missing")
+	}
+
+	// Now simulate a Magpie response that omits `used` (unlimited-looking key):
+	// clear the remote used and grant $1 more; remaining is derived from new
+	// cap - previous used (1100 - 123 = 977) and usage_synced_at stays stale.
+	if err := pool.QueryRow(context.Background(),
+		`SELECT usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, userID,
+	).Scan(&syncedAt); err != nil || syncedAt == nil {
+		t.Fatalf("read synced_at after update binding: %v %v", syncedAt, err)
+	}
+	prevSynced := *syncedAt
+	fake.mu.Lock()
+	fake.keys[0].Used = nil
+	fake.keys[0].Spend = &fakeMagpieSpend{Total: fakeMagpieSpendWindow{Cost: 1.23}}
+	fake.mu.Unlock()
+	grant2 := adminEnv.do(t, http.MethodPost, "/api/apps/magpie/balances/grant", mustJSON(t, map[string]any{
+		"accountIds": []string{userID}, "amountCents": 100, "mode": "add",
+	}), nil)
+	if grant2.status != http.StatusOK {
+		t.Fatalf("grant2 status = %d (body %s)", grant2.status, grant2.body)
+	}
+	var used2, remaining2 int
+	var syncedAt2 time.Time
+	if err := pool.QueryRow(context.Background(),
+		`SELECT used_cents, remaining_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, userID,
+	).Scan(&used2, &remaining2, &syncedAt2); err != nil {
+		t.Fatalf("read cache after grant2: %v", err)
+	}
+	if used2 != 123 || remaining2 != 977 {
+		t.Errorf("cache after no-used grant = used:%d remaining:%d, want 123/977 (derived from new cap)", used2, remaining2)
+	}
+	if !syncedAt2.Equal(prevSynced) {
+		t.Errorf("usage_synced_at moved on no-used response: %v -> %v (must stay stale)", prevSynced, syncedAt2)
 	}
 }

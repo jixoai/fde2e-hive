@@ -514,15 +514,20 @@ func (a *api) tradeGatewaySync(ctx context.Context, q *sqlcgen.Queries, detail s
 	if probeOK {
 		prevOff = actualOff
 	}
-	if err := client.SetTotalCostLimit(ctx, detail.MagpieKeyID, magpieCostDollarsFromCents(int32(newCents))); err != nil {
-		return err
-	}
-	if err := client.SetKeyOff(ctx, detail.MagpieKeyID, newCents <= 0); err != nil {
-		// Undo the cost limit already applied on a best-effort basis.
+	updatedKey, hasUpdatedKey, err := a.applyMagpieCapChange(ctx, client, detail.MagpieKeyID, newCents)
+	if err != nil {
+		// Undo any cap already applied on a best-effort basis.
 		undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		_ = client.SetTotalCostLimit(undo, detail.MagpieKeyID, magpieCostDollarsFromCents(int32(prevCents)))
+		_, _ = client.SetTotalCostLimit(undo, detail.MagpieKeyID, magpieCostDollarsFromCents(int32(prevCents)))
+		_, _ = client.SetKeyOff(undo, detail.MagpieKeyID, prevOff)
 		cancel()
 		return err
+	}
+	usedCents, remainingCents, fresh, cacheOK := magpieUsageCacheFromKey(updatedKey, hasUpdatedKey, newCents, int(detail.UsedCents))
+	if cacheOK {
+		if cacheErr := a.persistMagpieUsageCache(ctx, q, detail.AccountID, detail.MagpieKeyID, usedCents, remainingCents, fresh); cacheErr != nil {
+			return cacheErr
+		}
 	}
 	gateway.applied = append(gateway.applied, tradeGatewayApplied{
 		serviceID:   detail.ServiceID,
@@ -544,10 +549,10 @@ func (a *api) tradeGatewayRollback(ctx context.Context, gateway *tradeSettlement
 			continue
 		}
 		itemCtx, cancel := context.WithTimeout(base, 10*time.Second)
-		if err := client.SetTotalCostLimit(itemCtx, item.magpieKeyID, magpieCostDollarsFromCents(int32(item.prevCents))); err != nil {
+		if _, err := client.SetTotalCostLimit(itemCtx, item.magpieKeyID, magpieCostDollarsFromCents(int32(item.prevCents))); err != nil {
 			a.logger.Warn("trade settlement rollback cost limit failed", "error", err)
 		}
-		if err := client.SetKeyOff(itemCtx, item.magpieKeyID, item.prevOff); err != nil {
+		if _, err := client.SetKeyOff(itemCtx, item.magpieKeyID, item.prevOff); err != nil {
 			a.logger.Warn("trade settlement rollback key state failed", "error", err)
 		}
 		cancel()

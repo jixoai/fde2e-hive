@@ -566,12 +566,12 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 			a.logger.Warn("chat key remove orphaned key failed", "error", removeErr)
 		}
 	}
-	if callErr := client.SetConcurrency(ctx, created.ID, int(groupRow.Concurrency)); callErr != nil {
+	if _, callErr := client.SetConcurrency(ctx, created.ID, int(groupRow.Concurrency)); callErr != nil {
 		a.logger.Warn("chat key apply concurrency failed; removing orphaned key", "error", callErr)
 		removeOrphan()
 		return "", false, "", magpieAdminError(callErr)
 	}
-	if callErr := client.SetTotalCostLimit(ctx, created.ID, magpieCostDollarsFromCents(groupRow.DefaultBalanceCents)); callErr != nil {
+	if _, callErr := client.SetTotalCostLimit(ctx, created.ID, magpieCostDollarsFromCents(groupRow.DefaultBalanceCents)); callErr != nil {
 		a.logger.Warn("chat key apply cost limit failed; removing orphaned key", "error", callErr)
 		removeOrphan()
 		return "", false, "", magpieAdminError(callErr)
@@ -581,8 +581,16 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 	// off-key is the only reliable zero-balance gate. A positive balance must
 	// explicitly land on-key so the key is never left disabled.
 	wantOff := groupRow.DefaultBalanceCents <= 0
-	if callErr := client.SetKeyOff(ctx, created.ID, wantOff); callErr != nil {
+	if _, callErr := client.SetKeyOff(ctx, created.ID, wantOff); callErr != nil {
 		a.logger.Warn("chat key apply key state failed; removing orphaned key", "error", callErr)
+		removeOrphan()
+		return "", false, "", magpieAdminError(callErr)
+	}
+	// Let the user's key read its own Magpie quota endpoints (quotas-key).
+	// Failure follows the same orphan cleanup path: a key that cannot see its
+	// quotas is not a valid binding.
+	if _, callErr := client.SetQuotas(ctx, created.ID, true); callErr != nil {
+		a.logger.Warn("chat key enable quotas failed; removing orphaned key", "error", callErr)
 		removeOrphan()
 		return "", false, "", magpieAdminError(callErr)
 	}
@@ -600,6 +608,9 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 		MagpieKeySecretSealed: sealed,
 		GroupKey:              magpieDefaultGroupKey,
 		BalanceCents:          groupRow.DefaultBalanceCents,
+		QuotasEnabled:         true,
+		UsedCents:             0,
+		RemainingCents:        groupRow.DefaultBalanceCents,
 	}); err != nil {
 		removeOrphan()
 		return "", false, "", internalError(a.logger, "chat key persist binding", err)
@@ -692,18 +703,23 @@ func (a *api) chatRebindUserKey(ctx context.Context, tx pgx.Tx, qtx *sqlcgen.Que
 			a.logger.Warn("chat key remove orphaned rebind key failed", "error", removeErr)
 		}
 	}
-	if callErr := client.SetConcurrency(ctx, created.ID, int(groupRow.Concurrency)); callErr != nil {
+	if _, callErr := client.SetConcurrency(ctx, created.ID, int(groupRow.Concurrency)); callErr != nil {
 		a.logger.Warn("chat key rebind apply concurrency failed; removing orphaned key", "error", callErr)
 		removeOrphan()
 		return "", false, magpieAdminError(callErr)
 	}
-	if callErr := client.SetTotalCostLimit(ctx, created.ID, magpieCostDollarsFromCents(row.BalanceCents)); callErr != nil {
+	if _, callErr := client.SetTotalCostLimit(ctx, created.ID, magpieCostDollarsFromCents(row.BalanceCents)); callErr != nil {
 		a.logger.Warn("chat key rebind apply cost limit failed; removing orphaned key", "error", callErr)
 		removeOrphan()
 		return "", false, magpieAdminError(callErr)
 	}
-	if callErr := client.SetKeyOff(ctx, created.ID, wantOff); callErr != nil {
+	if _, callErr := client.SetKeyOff(ctx, created.ID, wantOff); callErr != nil {
 		a.logger.Warn("chat key rebind apply key state failed; removing orphaned key", "error", callErr)
+		removeOrphan()
+		return "", false, magpieAdminError(callErr)
+	}
+	if _, callErr := client.SetQuotas(ctx, created.ID, true); callErr != nil {
+		a.logger.Warn("chat key rebind enable quotas failed; removing orphaned key", "error", callErr)
 		removeOrphan()
 		return "", false, magpieAdminError(callErr)
 	}

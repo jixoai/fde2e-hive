@@ -23,11 +23,29 @@ type AdminKey struct {
 	Group          string        `json:"group"`
 	MaxConcurrency int           `json:"maxConcurrency"`
 	NoQueue        bool          `json:"noQueue"`
+	Quotas         bool          `json:"quotas"`
 	Limit          *AdminLimit   `json:"limit"`
 	MoreLimits     []AdminLimit  `json:"moreLimits"`
 	Used           *AdminStatus  `json:"used"`
 	UsedAll        []AdminStatus `json:"usedAll"`
+	Spend          *AdminSpend   `json:"spend,omitempty"`
 	Secret         string        `json:"secret"`
+}
+
+// AdminSpend mirrors Magpie's per-key spend summary (cost in USD). Today and
+// Month are rolling windows while Total is the lifetime figure Hive falls back
+// to when a key has no limit (Magpie omits `used` for unlimited keys).
+type AdminSpend struct {
+	Today AdminSpendWindow `json:"today"`
+	Month AdminSpendWindow `json:"month"`
+	Total AdminSpendWindow `json:"total"`
+}
+
+// AdminSpendWindow is one period in AdminSpend.
+type AdminSpendWindow struct {
+	Calls  int     `json:"calls"`
+	Tokens int64   `json:"tokens"`
+	Cost   float64 `json:"cost"`
 }
 
 // AdminLimit mirrors the subset of Magpie access.Limit Hive manages (a total
@@ -77,6 +95,7 @@ type changeBody struct {
 	Group          string `json:"group,omitempty"`
 	MaxConcurrency *int   `json:"maxConcurrency,omitempty"`
 	NoQueue        *bool  `json:"noQueue,omitempty"`
+	Quotas         *bool  `json:"quotas,omitempty"`
 }
 
 // Limit is the wire subset of Magpie's access.Limit. A zero cost cap is "no
@@ -144,6 +163,24 @@ func (c *Client) postChange(ctx context.Context, action string, body any) ([]Adm
 	return nil, "", ErrUnauthorized
 }
 
+// changeKeyLocked runs one caller-key change action and returns the updated
+// AdminKey carried in the response's full key list (Magpie always echoes every
+// key, including its used/spend/quotas state). ok is false when the response
+// omitted the key; callers then fall back to their own arithmetic. Caller holds
+// c.mu.
+func (c *Client) changeKeyLocked(ctx context.Context, action string, body any, keyID string) (AdminKey, bool, error) {
+	keys, _, err := c.postChange(ctx, action, body)
+	if err != nil {
+		return AdminKey{}, false, err
+	}
+	for _, key := range keys {
+		if key.ID == keyID {
+			return key, true, nil
+		}
+	}
+	return AdminKey{}, false, nil
+}
+
 // sanitizeUpstreamError keeps a refusal readable without echoing unbounded or
 // control-character content back to clients.
 func sanitizeUpstreamError(raw string) string {
@@ -197,31 +234,46 @@ func (c *Client) CopyCallerKey(ctx context.Context, keyID string) (string, error
 	return secret, nil
 }
 
-// SetConcurrency updates one key's maxConcurrency via concurrency-key.
-func (c *Client) SetConcurrency(ctx context.Context, keyID string, max int) error {
+// SetConcurrency updates one key's maxConcurrency via concurrency-key. The
+// returned AdminKey is the updated record from the response (zero value when
+// the response omitted the key).
+func (c *Client) SetConcurrency(ctx context.Context, keyID string, max int) (AdminKey, error) {
 	if max < 0 || max > 1000 {
-		return fmt.Errorf("%w: concurrency out of range", ErrUpstream)
+		return AdminKey{}, fmt.Errorf("%w: concurrency out of range", ErrUpstream)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, _, err := c.postChange(ctx, "concurrency-key", changeBody{Key: keyID, MaxConcurrency: &max})
-	return err
+	key, _, err := c.changeKeyLocked(ctx, "concurrency-key", changeBody{Key: keyID, MaxConcurrency: &max}, keyID)
+	return key, err
 }
 
 // SetTotalCostLimit sets a total-period cost cap on one key (the Hive balance
 // top-up is changing this cap). The cap must be > 0: Magpie's cost 0 clears a
-// limit rather than blocking the key.
-func (c *Client) SetTotalCostLimit(ctx context.Context, keyID string, cost float64) error {
+// limit rather than blocking the key. The returned AdminKey is the updated
+// record from the response (zero value when the response omitted the key).
+func (c *Client) SetTotalCostLimit(ctx context.Context, keyID string, cost float64) (AdminKey, error) {
 	if cost <= 0 {
-		return fmt.Errorf("%w: total cost cap must be positive", ErrUpstream)
+		return AdminKey{}, fmt.Errorf("%w: total cost cap must be positive", ErrUpstream)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, _, err := c.postChange(ctx, "limit-key", changeBody{
+	key, _, err := c.changeKeyLocked(ctx, "limit-key", changeBody{
 		Key:   keyID,
 		Limit: &Limit{Period: "total", Cost: cost},
-	})
-	return err
+	}, keyID)
+	return key, err
+}
+
+// SetQuotas toggles whether a caller key may read its own quota endpoints
+// (quotas-key -> access.Change.Quotas). Hive enables it on every key it
+// creates and self-heals existing keys during sync. The returned AdminKey is
+// the updated record from the response (zero value when the response omitted
+// the key).
+func (c *Client) SetQuotas(ctx context.Context, keyID string, enabled bool) (AdminKey, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key, _, err := c.changeKeyLocked(ctx, "quotas-key", changeBody{Key: keyID, Quotas: &enabled}, keyID)
+	return key, err
 }
 
 // ClearLimit removes all limits from one key (limit-key with a null limit).
@@ -249,14 +301,15 @@ func (c *Client) RemoveCallerKey(ctx context.Context, keyID string) error {
 	return err
 }
 
-// SetKeyOff toggles off-key / on-key.
-func (c *Client) SetKeyOff(ctx context.Context, keyID string, off bool) error {
+// SetKeyOff toggles off-key / on-key. The returned AdminKey is the updated
+// record from the response (zero value when the response omitted the key).
+func (c *Client) SetKeyOff(ctx context.Context, keyID string, off bool) (AdminKey, error) {
 	action := "on-key"
 	if off {
 		action = "off-key"
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, _, err := c.postChange(ctx, action, changeBody{Key: keyID})
-	return err
+	key, _, err := c.changeKeyLocked(ctx, action, changeBody{Key: keyID}, keyID)
+	return key, err
 }

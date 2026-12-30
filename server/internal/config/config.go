@@ -108,10 +108,15 @@ func (c *Config) PayAddress() string {
 	return fmt.Sprintf("%s:%d", c.Pay.Host, c.Pay.Port)
 }
 
-// Magpie is the Magpie web API configuration for Token API usage queries.
+// Magpie is the Magpie web API configuration for Token API usage queries and
+// the per-user gateway key usage cache sync loop.
 type Magpie struct {
 	WebURL string
 	WebKey string
+	// SyncInterval is MAGPIE_SYNC_INTERVAL_SECONDS (default 300s, range
+	// 30–86400s): how often the serve process refreshes magpie_user_keys usage
+	// cache from Magpie and self-heals quotas=false keys.
+	SyncInterval time.Duration
 }
 
 // WebAuthN is the Passkey relying-party configuration (WEBAUTHN_RP_ID /
@@ -400,8 +405,9 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 		TrustProxy: r.boolean("TRUST_PROXY", false),
 		LogLevel:   r.logLevel("LOG_LEVEL", slog.LevelInfo),
 		Magpie: Magpie{
-			WebURL: r.str("MAGPIE_WEB_URL", "https://magpie.aiweb.xin"),
-			WebKey: r.str("MAGPIE_WEB_KEY", ""),
+			WebURL:       r.str("MAGPIE_WEB_URL", "https://magpie.aiweb.xin"),
+			WebKey:       r.str("MAGPIE_WEB_KEY", ""),
+			SyncInterval: time.Duration(r.intRange("MAGPIE_SYNC_INTERVAL_SECONDS", 300, 30, 86400)) * time.Second,
 		},
 		AliyunSTSEndpoint: r.str("ALIYUN_STS_ENDPOINT", ""),
 		Pay: Pay{

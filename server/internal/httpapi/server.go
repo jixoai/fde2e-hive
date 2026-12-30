@@ -120,6 +120,11 @@ type Config struct {
 	// refreshes Magpie data (default 5s; tests shorten it).
 	TokenAPIUsagePushInterval time.Duration
 
+	// MagpieSyncInterval is how often the serve process refreshes cached
+	// usage/balance for bound Magpie user keys (MAGPIE_SYNC_INTERVAL_SECONDS,
+	// default 5m). Zero falls back to the 5m default.
+	MagpieSyncInterval time.Duration
+
 	// OIDCRateLimits configures the protocol endpoint budgets (zero = defaults
 	// in oidc_ratelimit.go).
 	OIDCRateLimits OIDCRateLimitConfig
@@ -136,6 +141,7 @@ type Config struct {
 type Server struct {
 	srv       *http.Server
 	payEvents *payEventHub
+	api       *api
 }
 
 // api bundles the dependencies shared by the huma handlers.
@@ -245,7 +251,7 @@ type api struct {
 // New builds the HTTP server. A nil pool is only acceptable for OpenAPI
 // generation (handlers are never invoked); tests and serve always pass one.
 func New(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
-	handler, payEvents := newHandler(cfg, pool, logger)
+	handler, payEvents, apiRef := newHandler(cfg, pool, logger)
 	return &Server{
 		srv: &http.Server{
 			Addr:              cfg.Addr,
@@ -253,19 +259,31 @@ func New(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
 			ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		},
 		payEvents: payEvents,
+		api:       apiRef,
 	}
 }
 
 // NewHandler builds the router graph. It is exported for httptest-based
 // integration tests.
 func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handler {
-	handler, _ := newHandler(cfg, pool, logger)
+	handler, _, _ := newHandler(cfg, pool, logger)
 	return handler
 }
 
+// SyncMagpieUsage runs one usage/quota refresh round across enabled Magpie
+// services (the same routine the serve process runs at startup and on its
+// interval). Exposed on Server so serve can own the lifecycle.
+func (s *Server) SyncMagpieUsage(ctx context.Context) (synced int, healed int) {
+	if s == nil || s.api == nil {
+		return 0, 0
+	}
+	return s.api.SyncMagpieUsage(ctx)
+}
+
 // newHandler also returns the PAY event hub so Server.Shutdown can stop its
-// LISTEN connection and terminate open SSE streams.
-func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handler, *payEventHub) {
+// LISTEN connection and terminate open SSE streams, and the internal api for
+// server-owned background loops.
+func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handler, *payEventHub, *api) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -433,7 +451,7 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	// Error schema after every operation has contributed its error responses.
 	apierr.ApplyOpenAPIEnum(humaAPI.OpenAPI())
 
-	return router, a.payEvents
+	return router, a.payEvents, a
 }
 
 func registerHealth(humaAPI huma.API, pool *pgxpool.Pool, logger *slog.Logger) {
