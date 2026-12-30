@@ -316,24 +316,3 @@ var providerVarRef = regexp.MustCompile(`\$\{([A-Za-z][A-Za-z0-9_]{0,34})\}`)
 func ProviderToNeutralContent(content string) string {
 	return providerVarRef.ReplaceAllString(content, "{{$1}}")
 }
-
-// defaultImportedVarMaxLength mirrors ParseTemplate's default maxLength for a
-// variable that the content does not otherwise constrain.
-const defaultImportedVarMaxLength = 35
-
-// ImportedTemplateVariables derives variable specs for a template imported
-// from a provider listing: one spec per unique `{{var}}` in call-site order,
-// all required, matching ParseTemplate's defaults (isUniqueViolation-free).
-func ImportedTemplateVariables(content string) []VariableSpec {
-	names := ExtractVariables(content)
-	seen := map[string]bool{}
-	specs := make([]VariableSpec, 0, len(names))
-	for _, name := range names {
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
-		specs = append(specs, VariableSpec{Key: name, Required: true, MaxLength: defaultImportedVarMaxLength})
-	}
-	return specs
-}

@@ -265,11 +265,6 @@ export const smsApi = {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  updateSignature: (id: string, input: { name?: string; notes?: string }) =>
-    apiFetch<{ signature: SmsSignature }>(`/api/sms/signatures/${enc(id)}`, {
-      method: "PUT",
-      body: JSON.stringify(input),
-    }),
   submitSignature: (id: string, input: SmsSignatureSubmitInput) =>
     apiFetch<{ signature: SmsSignature }>(`/api/sms/signatures/${enc(id)}/submit`, {
       method: "POST",

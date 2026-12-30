@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -2054,6 +2055,14 @@ func (s *Store) SyncRemoteSignatures(ctx context.Context, groupID string, listin
 			scanErr := tx.QueryRow(ctx, `SELECT id::text, status FROM sms_signatures WHERE group_id = $1::uuid AND name = $2 FOR UPDATE`, groupID, name).Scan(&id, &curStatus)
 			switch {
 			case errors.Is(scanErr, pgx.ErrNoRows):
+				// A new import must satisfy the DB name CHECK (2..25 runes);
+				// an abnormal provider row is skipped instead of aborting the
+				// whole sync transaction.
+				if n := utf8.RuneCountInString(name); n < 2 || n > 25 {
+					result.Skipped++
+					result.Items = append(result.Items, RemoteItemResult{Key: name, Name: name, Status: status, Action: "skipped"})
+					continue
+				}
 				newID, idErr := NewID()
 				if idErr != nil {
 					return idErr
@@ -2154,8 +2163,23 @@ WHERE id = $1::uuid`, id, status, string(nextJSON)); err != nil {
 			// New provider template: validate the converted neutral content and
 			// import it. Local validation mirrors template creation (variables,
 			// dialect, category rules); a provider template that fails local
-			// rules is skipped rather than guessed at.
+			// rules is skipped rather than guessed at. Name length is checked
+			// here too so an abnormal provider row cannot abort the whole sync
+			// transaction on the DB CHECK (1..64 runes).
+			if n := utf8.RuneCountInString(name); n < 1 || n > 64 {
+				result.Skipped++
+				result.Items = append(result.Items, RemoteItemResult{Key: code, Name: name, Status: status, Action: "skipped"})
+				continue
+			}
 			content := strings.TrimSpace(item.Content)
+			// A residual provider-dialect placeholder (e.g. malformed "${x-y}")
+			// would be rejected later by the submit dialect conversion; do not
+			// import a template that can never be submitted.
+			if strings.Contains(content, "${") {
+				result.Skipped++
+				result.Items = append(result.Items, RemoteItemResult{Key: code, Name: name, Status: status, Action: "skipped"})
+				continue
+			}
 			category := strings.TrimSpace(item.Category)
 			if category == "" {
 				category = CategoryNotification

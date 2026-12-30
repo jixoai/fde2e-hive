@@ -1013,7 +1013,7 @@ func TestSMSUnauthenticatedAndTokenScope(t *testing.T) {
 	}
 
 	// Status sync calls the upstream provider and mutates message/usage state, so
-	// a sms:read token must be refused (needs sms:send + operator/manager role).
+	// a sms:read token must be refused (needs sms:send).
 	tokenRamID := smsCreateRamAccount(t, adminEnv, "令牌账户-"+suffix,
 		"AKID-TOKEN-1234567890", "SECRET-TOKEN-XYZ")
 	channel := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost,

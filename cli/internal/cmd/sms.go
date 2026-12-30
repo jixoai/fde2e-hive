@@ -45,7 +45,7 @@ func newSMSCommand(a *App) *cobra.Command {
 	return command
 }
 
-// smsRAMAccountsCommand：供分组 manager / sms:admin 选择绑定账户的 RAM 账户选项列表
+// smsRAMAccountsCommand：供 sms:admin / admin 选择绑定账户的 RAM 账户选项列表
 // （RAM 账户是通用凭据，不含区域/端点与密钥）。
 func newSMSRAMAccountsCommand(a *App) *cobra.Command {
 	command := &cobra.Command{Use: "ram-accounts", Short: "可绑定的阿里云 RAM 账户选项"}

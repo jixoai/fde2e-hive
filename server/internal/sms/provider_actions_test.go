@@ -565,13 +565,9 @@ func TestAliyunListProviderErrorDoesNotEchoUpstreamText(t *testing.T) {
 	}
 }
 
-func TestProviderToNeutralContentAndImportedVariables(t *testing.T) {
+func TestProviderToNeutralContent(t *testing.T) {
 	if got := ProviderToNeutralContent("您的验证码是${code}，${missing-dash}保持"); got != "您的验证码是{{code}}，${missing-dash}保持" {
 		t.Errorf("ProviderToNeutralContent = %q", got)
-	}
-	vars := ImportedTemplateVariables("您好{{name}}，${legacy}，{{name}} 与 {{code}}。")
-	if len(vars) != 2 || vars[0].Key != "name" || vars[1].Key != "code" || !vars[0].Required || vars[0].MaxLength != 35 {
-		t.Errorf("ImportedTemplateVariables = %+v", vars)
 	}
 }
 

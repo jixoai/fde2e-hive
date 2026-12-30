@@ -103,7 +103,7 @@ const GROUPS = [
     id: "g-mkt",
     slug: "marketing",
     name: "营销短信",
-    description: "活动触达频道（只读）",
+    description: "活动触达频道",
     status: "active",
     channelCount: 1,
     signatureCount: 1,

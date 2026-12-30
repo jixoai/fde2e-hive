@@ -8,7 +8,34 @@
 
 DROP TABLE IF EXISTS sms_group_members;
 
+-- 能力目录描述去掉分组成员/按分组授权措辞（0034 原描述是历史口径；能力本身保留，只改文案）。
+UPDATE capability_definitions
+   SET description = '进入短信服务并查看全部短信分组的通道、签名、模板、发送记录与用量', updated_at = now()
+ WHERE slug = 'sms:read';
+UPDATE capability_definitions
+   SET description = '通过阿里云已审核通过（approved）模板向号码发送短信', updated_at = now()
+ WHERE slug = 'sms:send';
+UPDATE capability_definitions
+   SET description = '配置短信模板与签名、提交阿里云审核、从阿里云同步列表', updated_at = now()
+ WHERE slug = 'sms:write';
+UPDATE capability_definitions
+   SET description = '管理短信分组（频道）与上游通道、选择绑定的 RAM 账户', updated_at = now()
+ WHERE slug = 'sms:admin';
+
 -- +goose Down
+
+UPDATE capability_definitions
+   SET description = '进入短信服务并查看所属分组的通道、签名、模板、发送记录与用量', updated_at = now()
+ WHERE slug = 'sms:read';
+UPDATE capability_definitions
+   SET description = '通过已审核模板向号码发送短信（按分组授权）', updated_at = now()
+ WHERE slug = 'sms:send';
+UPDATE capability_definitions
+   SET description = '新建/修改/停用短信模板与签名（分组内）', updated_at = now()
+ WHERE slug = 'sms:write';
+UPDATE capability_definitions
+   SET description = '管理短信分组（频道）、上游通道与分组成员', updated_at = now()
+ WHERE slug = 'sms:admin';
 
 CREATE TABLE sms_group_members (
   group_id   uuid NOT NULL REFERENCES sms_groups(id) ON DELETE CASCADE,

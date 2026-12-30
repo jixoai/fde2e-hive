@@ -74,7 +74,7 @@ Hive 控制台（Sidebar：总览 / 接入 / 应用 / 业务 / 账户 / 管理�
 | 壳层/侧栏/顶栏 | `Sidebar`, `SidebarInset`, `SidebarProvider`, `Separator`, `Breadcrumb` | 复用 `AppShell` + `AppSidebar`（sidebar-07），设计稿只镜像外观 |
 | 页头 | 组合 `h1` + `Badge` + `Button`（或 `PageHeader` 组合件） | 生产 `blocks/page-header.tsx`；描述文字已删除 |
 | 可溯源统计卡 | `Card` + `Chart`（Recharts，官方 base-nova chart 件）+ `Dialog` + `Table` | 生产 `blocks/stat-card-chart.tsx`（`ChartStatCard`；无后端 series 不渲染）；数据来自 `GET /api/sms/usage?bucket=day` |
-| 频道切换器 / Tabs | `Tabs`（`data-variant="default"`，`TabsList`/`TabsTrigger`） | 频道切换用 `Tabs` 变体；面板内 6 tab 用官方 `Tabs` |
+| 频道切换器 / Tabs | `Tabs`（`data-variant="default"`，`TabsList`/`TabsTrigger`） | 频道切换用 `Tabs` 变体；面板内 5 tab 用官方 `Tabs` |
 | 表格 | `Table`, `TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell` | 生产 `components/ui/table.tsx` |
 | 移动卡片列表 | `ItemGroup`, `Item`（`variant="outline"`）, `ItemContent`, `ItemTitle`, `ItemDescription`, `ItemActions` | 生产 `MobileCardList` + `Item` 族 |
 | 状态徽章 | `Badge` + `blocks/status-badge.tsx`（tone → 语义软底） | 状态色只表状态，不用于强调 |
@@ -125,7 +125,7 @@ Hive 控制台（Sidebar：总览 / 接入 / 应用 / 业务 / 账户 / 管理�
 | 域名页 | 无原基线；本稿遵循同标准：页头无描述、面板无说明段落；空态/错误/权限仅状态与下一步 | `域名管理` + 元信息 `2 个通道 · 5 个域名` | 新设计即过删除测试 |
 | 域名记录空态 | — | `这个域名还没有解析记录` + `添加第一条 A 或 CNAME 记录后，解析即可生效。` + 新建记录 | 空态必需（说清下一步），非功能说明 |
 
-保留的文案（删不掉）：字段标签、placeholder、按钮动作（`新建通道`/`测试`/`编辑`/`删除`/`保存修改`/`从阿里云同步`/`提交审核`/`同步状态`/`发送短信`/`创建记录`）、状态徽章（启用/已停用/凭据有效/校验失败/未检测/待提交/审核中/已通过/已拒绝/已停用/待审核）、错误人话 + 错误码折叠、能力名（`sms:read`/`sms:write`/`sms:send`/`sms:admin`/`domains:read`）、计量单位（`aliyun-sts · 182 ms`、`TTL`、`优先级`）。
+保留的文案（删不掉）：字段标签、placeholder、按钮动作（`新建通道`/`测试`/`编辑`/`删除`/`保存修改`/`从阿里云同步`/`提交审核`/`同步状态`/`发送短信`/`创建记录`）、状态徽章（启用/已停用/凭据有效/校验失败/未检测/待提交/审核中/已通过/待审核；`已拒绝`/`已停用` 为同一 Badge 组件的 danger/neutral 映射）、错误人话 + 错误码折叠、能力名（`sms:read`/`sms:write`/`sms:send`/`sms:admin`/`domains:read`）、计量单位（`aliyun-sts · 182 ms`、`TTL`、`优先级`）。
 
 ## 5b. 统计展示规范与数据来源（Owner 2026-12-30）
 
@@ -141,9 +141,9 @@ Hive 控制台（Sidebar：总览 / 接入 / 应用 / 业务 / 账户 / 管理�
 
 ## 5c. 审核归阿里云与能力门（Owner 2026-12-30）
 
-- **审核归阿里云**：模板/签名本地不提供「审核通过」「标记通过」；本地配置是草稿（`draft`，徽章「待提交」），提交阿里云审核后状态为 `submitted`（审核中），审核结果只来自阿里云同步：`approved`（已通过）/`rejected`（已拒绝）/`disabled`（已停用）。
+- **审核归阿里云**：模板/签名本地不提供「审核通过」「标记通过」；服务端状态集合为 `draft`（待提交）/`submitted`（审核中）/`approved`（已通过）/`rejected`（已拒绝）/`disabled`（已停用），设计稿样例行展示「待提交 / 审核中 / 已通过」三种主状态（同一 `Badge` 组件 + 语义色映射；`rejected= danger`、`disabled= neutral`，与生产状态映射一致），审核结果只来自阿里云同步。
 - **列表来自阿里云**：模板 tab / 签名 tab 顶部「从阿里云同步」（`data-sync-remote="templates|signatures"`）对应 `POST /api/sms/groups/{groupId}/templates/sync-remote`、`/signatures/sync-remote`；按 TemplateCode / SignName 对账（已登记更新状态，未登记自动导入，本地草稿保留，本地多出的不自动删除）。
-- **行内操作**：`draft`/`rejected` → 「提交审核」（模板直接提交；签名弹提交表单：资质 ID、签名来源 0–5、备注可选）；`submitted`/`approved`/`rejected`/`disabled` → 「同步状态」（单条 `POST .../sync`，设计稿演示为 toast）；保留「删除」。
+- **行内操作**：`draft`/`rejected` → 「提交审核」（模板直接提交；签名弹提交表单：资质 ID、签名来源 0–5、备注可选）；其余状态（`submitted`/`approved`/`rejected`/`disabled`）→ 「同步状态」（单条 `POST .../sync`，设计稿演示为 toast）；保留「删除」。设计稿样例行展示 `draft`（提交审核）与 `approved`/`submitted`（同步状态）两类操作。
 - **无分组角色**：删除「成员」tab、成员面板/添加成员对话框、页头/频道切换器「我的角色」文案；访问与动作只按能力 `sms:read`（查看）/`sms:send`（发送、消息状态同步）/`sms:write`（配置、提交阿里云审核、从阿里云同步）/`sms:admin`（分组、通道、RAM 账户选项）。设计稿按 admin 视角展示全部频道与写操作（两频道均为可写/可发送）。
 - **快照事实**：频道切换器旁「待审核」= `draft` + `submitted`（模板与签名同口径；设计稿 运营短信 3 = 模板 1 + 签名 2；营销短信 1 = 模板 1）。保留文案「待审核」（spec 与生产同口径）。
 
@@ -151,7 +151,7 @@ Hive 控制台（Sidebar：总览 / 接入 / 应用 / 业务 / 账户 / 管理�
 
 - **设计 lint**：`design-lint.mjs` 对四个 HTML × `design-system.md` 均 `0 violation(s), 0 warning(s)`（65 个 token 色、2 个字体族；颜色全部来自 `design-system.md`）。`--spacing` 模式有少量非刻度像素（`1px` 边框/`-1px` 定位、`5px`/`9px` 等控件微距、`18px` 面板内距），属控件尺寸与几何微调，未逐项纳入 spacing token（设计系统的 spacing 表按 Tailwind 半档给出，圆角/控件高度不在其中）。
 - **design audit（`audit.mjs --surface operate`）**：四页在 1440/1024/768/390 均 `must-fix 0`；仅剩 advisory：`domains` 在 1440/1024 的 `tableNumbers`（值列 `47.98.120.66` 被数值正则误判为数值列）与 `states` 在 390 的 `noSectionNav`（长页无锚点），均为可解释的误报/可接受项。
-- **截图**：`screenshots/` 共 49 张：每页 1440 + 390 的 success 与 loading/empty/error/forbidden，`states__1440/390`，另有对话框/Sheet/频道 tab/签名 tab/用量/统计详情对话框（`sms-dialog-stats-detail__1440.png`）/记录筛选空态（`sms-messages-filtered-empty__1440.png`）/签名提交对话框（`sms-dialog-sign-submit__1440.png`）/域名无记录态截图。已用原生 vision 读图检查：无横向溢出、无裁切；对比度实算全部 ≥4.5:1（正文/弱化/语义色/占位符）；无说明文字、无 emoji、无外部资源（standalone file:// 可开）。
+- **截图**：`screenshots/` 共 49 张：每页 1440 + 390 的 success 与 loading/empty/error/forbidden，`states__1440/390`，另有对话框/Sheet/频道 tab/签名 tab/用量/统计详情对话框（`sms-dialog-stats-detail__1440.png`）/记录筛选空态（`sms-messages-filtered-empty__1440.png`）/签名提交对话框（`sms-dialog-sign-submit__1440.png`）/域名无记录态截图。本 change 新增 4 张：`sms-templates__1440.png`、`sms-signatures__1440.png`、`sms-signatures__390.png`、`sms-dialog-sign-submit__1440.png`（并重拍 18 张受影响的 sms/states 截图）。已用原生 vision 读图检查：无横向溢出、无裁切；对比度实算全部 ≥4.5:1（正文/弱化/语义色/占位符）；无说明文字、无 emoji、无外部资源（standalone file:// 可开）。
 - **交互**：用真实 pointer 操作验证了 RAM 新增/编辑/删除保护/测试、短信频道切换/能力视角/发送校验/从阿里云同步 toast/提交审核（模板直提、签名表单校验）/同步状态/消息详情 Sheet、域名选择/搜索/类型筛选/无结果空态/新建校验/删除确认，均无 console error。
 - **已知不足**：
   1. 设计稿为静态演示数据（命名类演示数据与 production screenshot scripts 一致：`短信主账号`/`运营短信`/`hive.example.cn`；统计卡数值不同，见 §5b），不是真实后端返回；`使用情况` 中 `域名通道 N` 依赖新 `usedBy` 契约实现。
@@ -172,5 +172,5 @@ design/hive-cloud/
 ├─ sms.html                /sms 设计稿（频道切换 + 5 tab + 发送/同步/提交审核/记录 Sheet）
 ├─ domains.html            /domains 设计稿（通道上下文条 + 域名列表 + 解析记录 CRUD）
 ├─ states.html             五态汇总（3 列 × 5 态）
-└─ screenshots/            49 张 PNG（1440/390 各态 + 对话框 + tab 态 + 统计详情对话框 + 签名提交对话框 + 筛选空态 + 五态汇总）
+└─ screenshots/            49 张 PNG（1440/390 各态 + 对话框 + tab 态（`sms-templates__1440`、`sms-signatures__1440/390`）+ 统计详情对话框 + 签名提交对话框 `sms-dialog-sign-submit__1440` + 筛选空态 + 五态汇总）
 ```

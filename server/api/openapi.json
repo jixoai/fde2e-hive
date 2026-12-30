@@ -4412,7 +4412,7 @@
             "type": "string"
           },
           "source": {
-            "description": "授予来源原始值；admin＝管理员直通；group＝分组成员派生；pay_assignment＝交易应用分配派生",
+            "description": "授予来源原始值；admin＝管理员直通；group＝历史分组成员派生（已废弃，仅存量数据可能保留）；pay_assignment＝交易应用分配派生",
             "enum": [
               "manual",
               "invite",
@@ -51895,7 +51895,7 @@
         "x-hive-name": "hive sms channels delete"
       },
       "get": {
-        "description": "需要该通道所属分组的读权限。",
+        "description": "需要 sms:read 能力或 admin。",
         "operationId": "sms-channels-get",
         "parameters": [
           {
@@ -52835,7 +52835,7 @@
     },
     "/api/sms/groups/{groupId}/templates": {
       "get": {
-        "description": "需要分组读权限；可按 category/status 过滤。",
+        "description": "需要 sms:read 能力或 admin；可按 category/status 过滤。",
         "operationId": "sms-templates-list",
         "parameters": [
           {
@@ -53320,7 +53320,7 @@
         "x-hive-name": "hive sms groups delete"
       },
       "get": {
-        "description": "需要该分组的读权限。",
+        "description": "需要 sms:read 能力或 admin。",
         "operationId": "sms-groups-get",
         "parameters": [
           {
@@ -53546,7 +53546,7 @@
     },
     "/api/sms/groups/{id}/channels": {
       "get": {
-        "description": "需要分组读权限；密钥只回是否配置与掩码。",
+        "description": "需要 sms:read 能力或 admin；密钥只回是否配置与掩码。",
         "operationId": "sms-channels-list",
         "parameters": [
           {
@@ -53651,7 +53651,7 @@
     },
     "/api/sms/groups/{id}/signatures": {
       "get": {
-        "description": "需要分组读权限。",
+        "description": "需要 sms:read 能力或 admin。",
         "operationId": "sms-signatures-list",
         "parameters": [
           {
@@ -53756,7 +53756,7 @@
     },
     "/api/sms/messages": {
       "get": {
-        "description": "仅返回可访问分组的记录；号码/正文只回掩码。",
+        "description": "需要 sms:read 能力或 admin；返回全部分组的记录，号码/正文只回掩码。",
         "operationId": "sms-messages-list",
         "parameters": [
           {
@@ -54947,7 +54947,7 @@
         "x-hive-name": "hive sms templates delete"
       },
       "get": {
-        "description": "需要模板所属分组的读权限。",
+        "description": "需要 sms:read 能力或 admin。",
         "operationId": "sms-templates-get",
         "parameters": [
           {

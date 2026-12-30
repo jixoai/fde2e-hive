@@ -75,6 +75,10 @@ func TestSMSSyncRemoteTemplatesHTTP(t *testing.T) {
 			"AuditStatus": "AUDIT_STATE_NOT_PASS", "OuterTemplateType": 2, "RelatedSignName": "FDE2E"},
 		{"TemplateCode": "SMS_16", "TemplateName": "坏内容", "TemplateContent": "验证码${a}${b}。",
 			"AuditStatus": "AUDIT_STATE_PASS", "OuterTemplateType": 0},
+		{"TemplateCode": "SMS_17", "TemplateName": "残余占位", "TemplateContent": "验证码 ${bad-name} 请查收。",
+			"AuditStatus": "AUDIT_STATE_PASS", "OuterTemplateType": 1},
+		{"TemplateCode": "SMS_18", "TemplateName": "超长模板名称超长模板名称超长模板名称超长模板名称超长模板名称超长模板名称超长模板名称超长模板名称超长模板名称超长模板名称超长模板名称超长模板名称超长模板名称",
+			"TemplateContent": "您好${name}，正常。", "AuditStatus": "AUDIT_STATE_PASS", "OuterTemplateType": 1},
 		{"TemplateCode": "SMS_12", "TemplateName": "撞名草稿", "TemplateContent": "您好${name}，撞名。",
 			"AuditStatus": "AUDIT_STATE_PASS", "OuterTemplateType": 1},
 	}
@@ -99,12 +103,12 @@ func TestSMSSyncRemoteTemplatesHTTP(t *testing.T) {
 		t.Errorf("sync-remote Cache-Control = %q, want no-store", syncRes.header.Get("Cache-Control"))
 	}
 	if numberField(t, syncBody, "imported") != 3 || numberField(t, syncBody, "updated") != 2 ||
-		numberField(t, syncBody, "unchanged") != 0 || numberField(t, syncBody, "skipped") != 2 {
-		t.Fatalf("sync-remote counts = %v, want imported=3 updated=2 unchanged=0 skipped=2", syncBody)
+		numberField(t, syncBody, "unchanged") != 0 || numberField(t, syncBody, "skipped") != 4 {
+		t.Fatalf("sync-remote counts = %v, want imported=3 updated=2 unchanged=0 skipped=4", syncBody)
 	}
 	items := arrayField(t, syncBody, "items")
-	if len(items) != 7 {
-		t.Fatalf("items = %d, want 7", len(items))
+	if len(items) != 9 {
+		t.Fatalf("items = %d, want 9", len(items))
 	}
 	byKey := map[string]map[string]any{}
 	for _, raw := range items {
@@ -118,6 +122,8 @@ func TestSMSSyncRemoteTemplatesHTTP(t *testing.T) {
 		"SMS_14": {"status": "submitted", "action": "imported"},
 		"SMS_15": {"status": "rejected", "action": "imported"},
 		"SMS_16": {"status": "approved", "action": "skipped"},
+		"SMS_17": {"status": "approved", "action": "skipped"},
+		"SMS_18": {"status": "approved", "action": "skipped"},
 		"SMS_12": {"status": "approved", "action": "skipped"},
 	} {
 		item := byKey[key]
@@ -138,7 +144,7 @@ func TestSMSSyncRemoteTemplatesHTTP(t *testing.T) {
 	}
 	n, meta := lastAuditMeta(t, pool, "sms.template.sync_remote", fx.groupID)
 	if n != 1 || !strings.Contains(meta, `"imported": 3`) || !strings.Contains(meta, `"updated": 2`) ||
-		!strings.Contains(meta, `"skipped": 2`) {
+		!strings.Contains(meta, `"skipped": 4`) {
 		t.Errorf("sync-remote audit n=%d meta=%s", n, meta)
 	}
 	if strings.Contains(meta, "RAW-REJECT-SECRET") {
@@ -208,8 +214,8 @@ func TestSMSSyncRemoteTemplatesHTTP(t *testing.T) {
 	second := assertStatus(t, fx.adminEnv.do(t, http.MethodPost,
 		"/api/sms/groups/"+fx.groupID+"/templates/sync-remote", "", nil), http.StatusOK)
 	if numberField(t, second, "imported") != 0 || numberField(t, second, "updated") != 0 ||
-		numberField(t, second, "unchanged") != 5 || numberField(t, second, "skipped") != 2 {
-		t.Errorf("second sync counts = %v, want imported=0 updated=0 unchanged=5 skipped=2", second)
+		numberField(t, second, "unchanged") != 5 || numberField(t, second, "skipped") != 4 {
+		t.Errorf("second sync counts = %v, want imported=0 updated=0 unchanged=5 skipped=4", second)
 	}
 	if nRows := countRows(t, pool, `SELECT count(*) FROM sms_templates WHERE group_id = $1::uuid`, fx.groupID); nRows != 7 {
 		// 4 local + 3 imported = 7; SMS_16 (invalid content) and SMS_12 (name collision) skipped.
@@ -238,6 +244,8 @@ func TestSMSSyncRemoteSignaturesHTTP(t *testing.T) {
 		{"SignName": "取消签名", "AuditStatus": "AUDIT_SATE_CANCEL"},
 		{"SignName": "乱状态", "AuditStatus": "AUDIT_STATE_WHAT"},
 		{"SignName": "", "AuditStatus": "AUDIT_STATE_PASS"},
+		{"SignName": "短", "AuditStatus": "AUDIT_STATE_PASS"},
+		{"SignName": "超长签名名称超长签名名称超长签名名称超长签名名称超长签名名称超长签名名称超长签名名称", "AuditStatus": "AUDIT_STATE_PASS"},
 	}
 	fx.fake.mu.Unlock()
 
@@ -245,12 +253,12 @@ func TestSMSSyncRemoteSignaturesHTTP(t *testing.T) {
 		"/api/sms/groups/"+fx.groupID+"/signatures/sync-remote", "", nil)
 	body := assertStatus(t, res, http.StatusOK)
 	if numberField(t, body, "imported") != 2 || numberField(t, body, "updated") != 2 ||
-		numberField(t, body, "unchanged") != 0 || numberField(t, body, "skipped") != 0 {
-		t.Fatalf("signature sync counts = %v, want imported=2 updated=2 unchanged=0 skipped=0", body)
+		numberField(t, body, "unchanged") != 0 || numberField(t, body, "skipped") != 2 {
+		t.Fatalf("signature sync counts = %v, want imported=2 updated=2 unchanged=0 skipped=2", body)
 	}
 	items := arrayField(t, body, "items")
-	if len(items) != 4 {
-		t.Fatalf("signature sync items = %d, want 4 (unknown/empty rows skipped by adapter)", len(items))
+	if len(items) != 6 {
+		t.Fatalf("signature sync items = %d, want 6 (unknown/empty rows skipped by adapter)", len(items))
 	}
 	byKey := map[string]map[string]any{}
 	for _, raw := range items {
@@ -262,6 +270,7 @@ func TestSMSSyncRemoteSignaturesHTTP(t *testing.T) {
 		"旧通过签":  {"rejected", "updated"},
 		"新签名":   {"approved", "imported"},
 		"取消签名":  {"disabled", "imported"},
+		"短":     {"approved", "skipped"},
 	} {
 		item := byKey[key]
 		if item == nil || item["status"] != want[0] || item["action"] != want[1] {
@@ -272,7 +281,7 @@ func TestSMSSyncRemoteSignaturesHTTP(t *testing.T) {
 		t.Errorf("signature sync leaked upstream text: %s", res.body)
 	}
 	n, meta := lastAuditMeta(t, pool, "sms.signature.sync_remote", fx.groupID)
-	if n != 1 || !strings.Contains(meta, `"imported": 2`) || strings.Contains(meta, "RAW-REJECT-SECRET") {
+	if n != 1 || !strings.Contains(meta, `"imported": 2`) || !strings.Contains(meta, `"skipped": 2`) || strings.Contains(meta, "RAW-REJECT-SECRET") {
 		t.Errorf("signature sync audit n=%d meta=%s", n, meta)
 	}
 
@@ -292,8 +301,8 @@ func TestSMSSyncRemoteSignaturesHTTP(t *testing.T) {
 	second := assertStatus(t, fx.adminEnv.do(t, http.MethodPost,
 		"/api/sms/groups/"+fx.groupID+"/signatures/sync-remote", "", nil), http.StatusOK)
 	if numberField(t, second, "imported") != 0 || numberField(t, second, "updated") != 0 ||
-		numberField(t, second, "unchanged") != 4 || numberField(t, second, "skipped") != 0 {
-		t.Errorf("second signature sync = %v, want unchanged=4", second)
+		numberField(t, second, "unchanged") != 4 || numberField(t, second, "skipped") != 2 {
+		t.Errorf("second signature sync = %v, want unchanged=4 skipped=2", second)
 	}
 
 	// sms:write non-admin may run sync-remote; sms:read may not.

@@ -1,6 +1,6 @@
-// FDE2E Hive web —— 短信服务 `/sms`（频道运营台：频道切换器 + KPI + 6 Tab 面板）
+// FDE2E Hive web —— 短信服务 `/sms`（频道运营台：频道切换器 + 统计卡 + 5 Tab 面板）
 //
-// 权限门：进入需 sms:read 或 admin。写动作按全局能力（isAdmin || sms:read/send/write/admin）
+// 权限门：进入需 sms:read 或 admin；写/发/管理动作分别按 sms:write/sms:send/sms:admin 能力（isAdmin 直通）
 // 显示；审核归阿里云（无本地审核通过/标记通过），服务端仍二次校验。
 // 五态：加载骨架 / 引导式空态 / 错误可重试 / 权限不足 / 成功 toast；<1024 卡片化。
 import { useEffect, useLayoutEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
@@ -363,7 +363,7 @@ function TemplateCreateDialog({
       },
       {
         onSuccess: (result) => {
-          toast.success(`已创建模板 ${result.template.name}（v${result.template.version}，待审核）`);
+          toast.success(`已创建模板 ${result.template.name}（v${result.template.version}，待提交）`);
           onOpenChange(false);
         },
         onError: (err) => setError(errorMessage(err)),

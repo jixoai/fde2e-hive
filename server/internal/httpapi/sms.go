@@ -446,7 +446,7 @@ func (a *api) smsAccessFor(ctx context.Context, scope string) (smsAccess, *apier
 
 func smsForbidden(message, hint string) *apierr.Error {
 	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, message).
-		WithHint(hint).WithAction("请联系管理员为你的分组授权或开通短信能力")
+		WithHint(hint).WithAction("请联系管理员在能力分配中为你开通对应的短信能力（sms:read/send/write/admin）")
 }
 
 func (a *api) smsRequireAnyAccess(ctx context.Context, scope string) (smsAccess, *apierr.Error) {
@@ -455,7 +455,7 @@ func (a *api) smsRequireAnyAccess(ctx context.Context, scope string) (smsAccess,
 		return acc, apiErr
 	}
 	if !acc.hasAnyAccess() {
-		return acc, smsForbidden("没有短信服务的访问权限", "账号未加入任何短信分组，也没有 sms:read 能力")
+		return acc, smsForbidden("没有短信服务的访问权限", "当前账号没有 sms:read 能力")
 	}
 	return acc, nil
 }
@@ -829,7 +829,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/groups/{id}",
 		Summary:     "读取短信分组详情",
-		Description: "需要该分组的读权限。",
+		Description: "需要 sms:read 能力或 admin。",
 		Tags:        []string{"sms"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -862,7 +862,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/groups/{id}/channels",
 		Summary:     "列出分组上游通道",
-		Description: "需要分组读权限；密钥只回是否配置与掩码。",
+		Description: "需要 sms:read 能力或 admin；密钥只回是否配置与掩码。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -896,7 +896,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/channels/{id}",
 		Summary:     "读取通道详情",
-		Description: "需要该通道所属分组的读权限。",
+		Description: "需要 sms:read 能力或 admin。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -940,7 +940,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/groups/{id}/signatures",
 		Summary:     "列出分组短信签名",
-		Description: "需要分组读权限。",
+		Description: "需要 sms:read 能力或 admin。",
 		Tags:        []string{"sms", "signatures"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -1018,7 +1018,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/groups/{groupId}/templates",
 		Summary:     "列出分组短信模板",
-		Description: "需要分组读权限；可按 category/status 过滤。",
+		Description: "需要 sms:read 能力或 admin；可按 category/status 过滤。",
 		Tags:        []string{"sms", "templates"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -1029,7 +1029,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/templates/{id}",
 		Summary:     "读取短信模板详情",
-		Description: "需要模板所属分组的读权限。",
+		Description: "需要 sms:read 能力或 admin。",
 		Tags:        []string{"sms", "templates"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -1118,7 +1118,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/messages",
 		Summary:     "列出短信发送记录",
-		Description: "仅返回可访问分组的记录；号码/正文只回掩码。",
+		Description: "需要 sms:read 能力或 admin；返回全部分组的记录，号码/正文只回掩码。",
 		Tags:        []string{"sms", "messages"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
@@ -2669,7 +2669,7 @@ func (a *api) smsMessageLoadSyncable(ctx context.Context, id string) (smsAccess,
 		return acc, sms.Message{}, smsMapError(a, "get message", err)
 	}
 	if !acc.canSend() {
-		return acc, sms.Message{}, smsForbidden("同步该短信记录需要分组 operator/manager 或 sms:send 能力", "当前账号没有发送权限")
+		return acc, sms.Message{}, smsForbidden("同步该短信记录需要 sms:send 能力或管理员权限", "当前账号没有 sms:send 能力")
 	}
 	return acc, message, nil
 }

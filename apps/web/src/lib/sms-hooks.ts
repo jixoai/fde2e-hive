@@ -125,15 +125,6 @@ export function useCreateSmsSignature() {
   });
 }
 
-export function useUpdateSmsSignature() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, input }: { id: string; input: { name?: string; notes?: string } }) =>
-      smsApi.updateSignature(id, input),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: smsQueryKeys.all }),
-  });
-}
-
 export function useDeleteSmsSignature() {
   const queryClient = useQueryClient();
   return useMutation({

@@ -88,7 +88,7 @@ func CapabilitySourceLabel(source string) string {
 	case "admin":
 		return "管理员直通"
 	case "group":
-		return "分组成员授权"
+		return "历史分组成员授权（已废弃）"
 	case "pay_assignment":
 		return "交易应用分配"
 	default:

@@ -78,10 +78,10 @@ const CHANNEL = {
 function makeMeWithSms() {
   const me = makeMe();
   me.capabilities = [
-    { capability: "sms:read", source: "grant", expiresAt: null },
-    { capability: "sms:send", source: "grant", expiresAt: null },
-    { capability: "sms:write", source: "grant", expiresAt: null },
-    { capability: "sms:admin", source: "grant", expiresAt: null },
+    { capability: "sms:read", source: "manual", expiresAt: null },
+    { capability: "sms:send", source: "manual", expiresAt: null },
+    { capability: "sms:write", source: "manual", expiresAt: null },
+    { capability: "sms:admin", source: "manual", expiresAt: null },
   ];
   return me;
 }
@@ -91,7 +91,7 @@ function makeMeWithCaps(capabilities: string[], role = "user") {
   const me = makeMe({ role });
   me.capabilities = capabilities.map((capability) => ({
     capability,
-    source: "grant",
+    source: "manual",
     expiresAt: null,
   }));
   return me;

@@ -13,11 +13,9 @@ const smsGroupFixture = `{
     "name": "运营组",
     "description": "",
     "status": "active",
-    "memberCount": 1,
     "channelCount": 1,
     "signatureCount": 1,
     "templateCount": 2,
-    "myRole": "manager",
     "canSend": true,
     "canWrite": true,
     "canManage": true
@@ -33,6 +31,9 @@ func TestSMSGroupsListAndCreate(t *testing.T) {
 		t.Fatalf("groups list exit = %d\nstderr=%s", code, stderr)
 	}
 	mustContain(t, stdout, "运营组", "group name")
+	for _, gone := range []string{"ROLE", "myRole", "memberCount"} {
+		mustNotContain(t, stdout, gone, "removed group column")
+	}
 	calls := log.snapshot()
 	if len(calls) != 1 || calls[0].Method != http.MethodGet || calls[0].Path != "/api/sms/groups" {
 		t.Fatalf("calls = %#v", calls)

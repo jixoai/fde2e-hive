@@ -32,13 +32,13 @@ func TestSMSDropGroupMembersMigration053(t *testing.T) {
 	var accountID, groupID string
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
-		VALUES ('mig052user', 'mig052user', 'external', 'human', 'user', 'active', 'open')
+		VALUES ('mig053user', 'mig053user', 'external', 'human', 'user', 'active', 'open')
 		RETURNING id::text`).Scan(&accountID); err != nil {
 		t.Fatalf("insert account: %v", err)
 	}
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO sms_groups (slug, name)
-		VALUES ('mig052', 'mig052')
+		VALUES ('mig053', 'mig053')
 		RETURNING id::text`).Scan(&groupID); err != nil {
 		t.Fatalf("insert sms group: %v", err)
 	}
