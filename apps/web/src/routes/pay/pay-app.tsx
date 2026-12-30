@@ -18,6 +18,7 @@ import { NotificationsPage } from "@/routes/pay/notifications-page";
 import { OrderDetailPage } from "@/routes/pay/order-detail-page";
 import { OrdersPage } from "@/routes/pay/orders-page";
 import { OverviewPage } from "@/routes/pay/overview-page";
+import { PayNav } from "@/routes/pay/pay-nav";
 import { PayEntryGate } from "@/routes/pay/pay-shared";
 import {
   PayRealtimeContext,
@@ -40,6 +41,7 @@ export function PayApp() {
   return (
     <PayEntryGate>
       <PayRealtime>
+        <PayNav />
         <Routes>
           <Route index element={<OverviewPage />} />
           <Route path="apps" element={<AppsPage />} />

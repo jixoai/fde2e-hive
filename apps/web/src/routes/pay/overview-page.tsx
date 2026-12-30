@@ -45,15 +45,18 @@ function MetricCard({
   value,
   hint,
   loading,
+  to,
 }: {
   title: string;
   icon: React.ReactNode;
   value: MetricValue;
   hint: React.ReactNode;
   loading: boolean;
+  /** 目标列表页；提供时整卡为链接（键盘焦点环 + hover 反馈）。 */
+  to: string;
 }) {
-  return (
-    <Card size="sm">
+  const card = (
+    <Card size="sm" className="h-full transition-colors group-hover/card:bg-muted/40">
       <CardHeader>
         <CardDescription>{title}</CardDescription>
         <CardAction>{icon}</CardAction>
@@ -69,6 +72,14 @@ function MetricCard({
         <span className="text-xs text-muted-foreground">{hint}</span>
       </CardContent>
     </Card>
+  );
+  return (
+    <Link
+      to={to}
+      className="group/card block min-w-0 rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
+      {card}
+    </Link>
   );
 }
 
@@ -186,6 +197,7 @@ export function OverviewPage() {
           <section aria-label="交易指标" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <MetricCard
               title="交易应用"
+              to="/pay/apps"
               icon={<WalletIcon className="text-muted-foreground" />}
               value={appsQuery.isPending ? null : appsQuery.isError ? null : (summary.apps as number | undefined) ?? apps.length}
               hint={
@@ -199,6 +211,7 @@ export function OverviewPage() {
             />
             <MetricCard
               title="交易渠道"
+              to="/pay/channels"
               icon={<CreditCardIcon className="text-muted-foreground" />}
               value={channelsQuery.isPending ? null : channelsQuery.isError ? null : (summary.channels as number | undefined) ?? channels.length}
               hint="支付宝个人收款码渠道"
@@ -206,6 +219,7 @@ export function OverviewPage() {
             />
             <MetricCard
               title="待支付订单"
+              to="/pay/orders?status=UNPAID"
               icon={<ActivityIcon className="text-muted-foreground" />}
               value={unpaidQuery.isPending ? null : unpaidQuery.isError ? null : unpaid.length}
               hint="最近 50 笔内状态为待支付的订单"
@@ -213,6 +227,7 @@ export function OverviewPage() {
             />
             <MetricCard
               title="终止的通知投递"
+              to="/pay/notifications?status=dead"
               icon={<BellRingIcon className="text-muted-foreground" />}
               value={deadQuery.isPending ? null : deadQuery.isError ? null : dead.length}
               hint="重试耗尽或接收端拒绝；需人工补发"
