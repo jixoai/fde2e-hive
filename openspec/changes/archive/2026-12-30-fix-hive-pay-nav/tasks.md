@@ -14,5 +14,11 @@
 
 ## V. 复核与收尾
 
-- [ ] V1 独立子代理复核，P0/P1 清零
-- [ ] V2 归档 change、PR 合并 main、fde2e 指针更新并部署验证（生产 `/pay/channels` 可达）
+- [x] V1 独立子代理复核，P0/P1 清零
+- [x] V2 归档 change、PR 合并 main、fde2e 指针更新并部署验证（生产 `/pay/channels` 可达）
+
+## 归档记录（2026-12-30）
+
+- 合并提交：PR #36 squash `a6fe74a`（base `fcb158a` #35）；fde2e 指针 `1633b62df`。
+- 复核：独立子代理 round1 MERGE（P0=0/P1=0，4 个 P2）；P2 修复后 delta 复核 MERGE（对账页签门与服务端一致 `pay:admin || (pay:reconcile && pay:operate)`、移除死字段 `need`、TabsList 窄屏 `overflow-x-auto`、补 `/pay/apps/:id` 与 reconcile-without-operate 用例）。
+- 部署：`HIVE_TAG=go-202612300947` 重部署 web bundle（assets `pay-app-DqWkcPOJ.js` 含「交易模块视图」）；生产实测 `hive.fde2e.com/pay` 渲染 7 个页签、点击「交易渠道」指标卡跳到 `/pay/channels` 并显示渠道。渠道连通性测试已 `ok=true`（应用已上线）。
