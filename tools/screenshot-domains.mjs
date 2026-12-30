@@ -249,7 +249,8 @@ const modes = [
   { name: "success", readyText: "example.com" },
 ];
 
-async function launchBrowser() {  let lastError;
+async function launchBrowser() {
+  let lastError;
   for (const executablePath of chromeCandidates) {
     try {
       return await chromium.launch({ executablePath, headless: true });
