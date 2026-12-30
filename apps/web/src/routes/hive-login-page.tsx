@@ -1,0 +1,93 @@
+// FDE2E Hive web —— hive 域独立登录页（Hive 管理端品牌 + 「使用 FDE2E 账户登录」）
+//
+// 登录仍由 accounts（account.fde2e.com）统一完成；本页只做品牌入口与回跳携带：
+// 点击主按钮整页前往 accounts 登录页，`redirectTo` 为目标 hive 地址（校验后绝对化），
+// 登录成功后 accounts 签发一次性 sso_code 并回跳 hive（SsoExchangeGate 换会话）。
+// 已登录访问本页则直接归位（强改密优先 → /change-password）。
+import { useEffect } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
+
+import { BrandMark } from "@/components/blocks/brand-mark";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
+import { FullPageLoading } from "@/routes/guards";
+import {
+  absoluteHiveRedirect,
+  hiveLoginUrlFor,
+  hiveOrigin,
+  resolveRedirectTo,
+  safeRedirectTo,
+} from "@/lib/entry";
+import { assignExternal } from "@/lib/external-nav";
+import { useMe } from "@/lib/hooks";
+
+export function HiveLoginPage() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const me = useMe();
+  const resolved = resolveRedirectTo(location.search);
+  const target = resolved !== null ? absoluteHiveRedirect(resolved) : `${hiveOrigin()}/`;
+
+  useEffect(() => {
+    if (!me.data) return;
+    if (me.data.mustChangePassword) {
+      /* 强改密保留回跳目标（仅当显式带合法 redirectTo）：改密成功后 accounts 域自动签发 sso_code 回到 hive。 */
+      const query =
+        resolved !== null ? `?redirectTo=${encodeURIComponent(absoluteHiveRedirect(resolved))}` : "";
+      navigate(`/change-password${query}`, { replace: true });
+      return;
+    }
+    /* 已登录分支在导航前再校验一次（归一化后 // 或反斜杠一律拒绝）。 */
+    const safe = resolved !== null ? safeRedirectTo(resolved) : null;
+    if (safe === null) {
+      navigate("/", { replace: true });
+      return;
+    }
+    if (safe.startsWith("/")) {
+      navigate(safe, { replace: true });
+      return;
+    }
+    try {
+      const url = new URL(safe);
+      if (typeof window !== "undefined" && url.origin === window.location.origin) {
+        assignExternal(url.toString());
+        return;
+      }
+    } catch {
+      /* 已在 safeRedirectTo 校验过；这里保守回首页 */
+    }
+    navigate("/", { replace: true });
+  }, [me.data, resolved, navigate]);
+
+  if (me.isPending) return <FullPageLoading />;
+  if (me.data) return <FullPageLoading />;
+
+  return (
+    <div className="flex min-h-svh flex-col bg-muted">
+      <header className="flex h-16 shrink-0 items-center border-b px-4 lg:px-6">
+        <Link to="/" className="flex items-center gap-2 font-medium">
+          <BrandMark />
+          <span>Hive 管理端</span>
+        </Link>
+      </header>
+      <main className="flex flex-1 flex-col items-center justify-center p-6 md:p-10">
+        <Card className="w-full max-w-sm">
+          <CardHeader>
+            <h1 className="text-2xl font-semibold">登录 Hive 管理端</h1>
+            <CardDescription>登录在 FDE2E 账号完成，成功后自动返回 Hive 管理端。</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button
+              className="w-full"
+              onClick={() => {
+                assignExternal(hiveLoginUrlFor(target));
+              }}
+            >
+              使用 FDE2E 账户登录
+            </Button>
+          </CardContent>
+        </Card>
+      </main>
+    </div>
+  );
+}

@@ -14,11 +14,14 @@
 
 > 2026-12-29 起：统一登录中心迁入独立账号域（change `hive-account-domains`）；
 > 2026-12-30 起主域更名 `account.fde2e.com`（change `rename-accounts-host`，旧域仅 302 重定向）。
-> `hive.fde2e.com` 是内部管理端，未登录页面请求会 302 到
-> `https://account.fde2e.com/?redirectTo=<hive URL>`，登录后经一次性 `sso_code` 回跳换取
-> hive host-only 管理会话；hive 域不再提供 `/login` 密码直登页与旧 OIDC 端点。
+> `hive.fde2e.com` 是内部管理端。未登录访问 hive 页面时由 SPA 渲染 Hive 登录页
+> （品牌 Hive 管理端 +「使用 FDE2E 账户登录」入口 → `https://account.fde2e.com` 登录 →
+> 一次性 `sso_code` 回跳换取 hive host-only 管理会话）；nginx 不再对页面请求做 302，
+> hive 不接受密码/通行密钥直登（`/api/auth/login` 等 404），旧 OIDC 端点已移除。
 
-- 登录地址：<https://account.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F>
+- 登录地址：<https://hive.fde2e.com/> 未登录会进入 Hive 登录页，点「使用 FDE2E 账户登录」
+  跳转统一登录中心；也可直接打开
+  <https://account.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F>
   （登录页标题「登录 FDE2E」；internal 员工与 external 客户共用同一表单）
 - 默认用户名：`hiveowner`（由 env 的 `HIVE_ADMIN_USERNAME` 决定）
 - 密码：本地 `fde2e-hive-v0/.env` 的 `HIVE_ADMIN_PASSWORD`（脚本/日志不回显值）
@@ -49,7 +52,7 @@ Internet
  ├─ https://accounts.fde2e.com      → 302 https://account.fde2e.com<同 path+query>（旧域纯重定向，
  │                                    无 API/会话/cookie；nginx/accounts.fde2e.com.conf）
  ├─ https://hive.fde2e.com          → OpenResty 443（内部管理端）
- │    ├─ /        未登录 302 到 account.fde2e.com/?redirectTo=<原 URL>；已登录 SPA dist
+ │    ├─ /        SPA dist（含 /login：未登录渲染 Hive 登录页 +「使用 FDE2E 账户登录」入口；nginx 不 302）
  │    ├─ /api/    → 127.0.0.1:8804  fde2e-hive-api（未登录 401，不做 302）
  │    └─ /.well-known/*、/oauth/*、/cli/authorize → 410；/api/auth/login 等 → 404
  ├─ https://site.worker.fde2e.com   → 127.0.0.1:8805  fde2e-hive-site-worker
@@ -365,14 +368,15 @@ Set-Cookie）。
   curl -s -o /dev/null -w '%{http_code}\n' https://account.fde2e.com/api/admin/accounts   # 404
   curl -sI https://accounts.fde2e.com/healthz | grep -i '^location: https://account.fde2e.com/healthz' # 旧域 302 保留 path+query
   curl -s -o /dev/null -w '%{http_code}\n' https://hive.fde2e.com/.well-known/openid-configuration # 410
-  curl -sI https://hive.fde2e.com/ | grep -i '^location: https://account.fde2e.com/\?redirectTo='  # 302
+  curl -s -o /dev/null -w '%{http_code}\n' https://hive.fde2e.com/         # 200（SPA HTML）
+  curl -s -o /dev/null -w '%{http_code}\n' https://hive.fde2e.com/login    # 200（SPA HTML）
   ```
-  （`hive.fde2e.com/` 未登录 302 依赖 OpenResty 的 `auth_request` 子请求探针
-  `GET /api/auth/me`；若 502/404 先查 OpenResty 构建是否含 `--with-http_auth_request_module`
-  与 `lua-nginx-module`。accounts 回跳带来的 `?sso_code=` 一次性 code 必须由 hive SPA 调用
-  `POST /api/auth/sso/exchange` 换取 host-only 管理会话并 `history.replaceState` 清 URL；
-  因此 hive vhost 对携带 `?sso_code=` 的页面请求放行到 SPA（`rewrite ^ /index.html break`），
-  不会再次 302 回 accounts 导致 code 无法消费。）
+  （hive 页面（含 `/login`）不做 302：未登录由 SPA 渲染 Hive 登录页（品牌 Hive 管理端 +
+  「使用 FDE2E 账户登录」→ `account.fde2e.com`）；nginx 不再使用 `auth_request` 探针或
+  Lua 重定向。accounts 登录后回跳到 hive 页面并携带一次性 `?sso_code=`，由 SPA 根
+  `SsoExchangeGate` 调 `POST /api/auth/sso/exchange` 换取 host-only 管理会话并
+  `history.replaceState` 清 URL。hive API 未登录仍返回 401；`/api/auth/login` 等密码/通行密钥
+  登录端点仍 404。）
 
 ## 5. 防火墙（SWAS）
 
@@ -410,6 +414,9 @@ curl -fsS https://account.fde2e.com/.well-known/openid-configuration   # issuer 
 curl -s -o /dev/null -w '%{http_code}\n' https://account.fde2e.com/api/admin/accounts  # 404（account 域不代理管理 API）
 curl -sI https://accounts.fde2e.com/ | grep -i '^location: https://account.fde2e.com/'  # 旧域 302 → 新域
 curl -s -o /dev/null -w '%{http_code}\n' https://hive.fde2e.com/.well-known/openid-configuration # 410（旧端点移除）
+curl -s -o /dev/null -w '%{http_code}\n' https://hive.fde2e.com/        # 200 SPA HTML（未登录显示 Hive 登录页）
+curl -s -o /dev/null -w '%{http_code}\n' https://hive.fde2e.com/login   # 200 SPA HTML（「使用 FDE2E 账户登录」入口）
+curl -s -o /dev/null -w '%{http_code}\n' https://hive.fde2e.com/api/auth/login  # 404（hive 不接受密码直登）
 curl -fsS https://hive.fde2e.com/api/auth/registration-policy
 curl -fsS https://site.worker.fde2e.com/healthz              # {"ok":true}
 curl -fsS https://webrtc.worker.fde2e.com/healthz            # db/coturn 探针

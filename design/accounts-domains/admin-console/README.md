@@ -14,7 +14,7 @@
 ## 1. 信息架构（IA）
 
 ```
-hive.fde2e.com（内部管理端；登录经 nginx 302 → account.fde2e.com 的 FDE2E 登录页 → sso_code 回跳换 hive 会话）
+hive.fde2e.com（内部管理端；未登录由 SPA 渲染 Hive 自有登录页，点「使用 FDE2E 账户登录」→ account.fde2e.com 登录 → sso_code 回跳换 hive 会话）
 ├─ 侧栏 6 分组（可折叠）
 │   ├─ 员工管理      员工列表 / 能力分配 / 邮箱管理 / 邀请注册
 │   ├─ 客户管理      客户列表（客户 / 联系线索两页签）、客户详情

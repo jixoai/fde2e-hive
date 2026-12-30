@@ -1,9 +1,10 @@
 // FDE2E Hive web —— 路由守卫（会话态唯一信源＝GET /api/auth/me）
 //
 // 双入口：
-// - hive（内部管理端）：未登录 → 整页跳 accounts 登录（`?redirectTo=<当前 hive URL>`）；
-//   mustChangePassword → /change-password；非 admin → 就地权限不足态（归位到 FDE2E 账号）。
-// - accounts（统一登录中心与用户端）：未登录 → /login（带 from）；已登录访问 /login 等 → 归位。
+// - hive（内部管理端）：未登录 → 本地 /login（redirectTo=当前 hive URL，登录页再引导到
+//   accounts）；mustChangePassword → /change-password；非 admin → 就地权限不足态（归位到 FDE2E 账号）。
+// - accounts（统一登录中心与用户端）：未登录 → /login（保留 redirectTo / from）；已登录带
+//   redirectTo → SsoRedirectGate 自动签发 sso_code 回跳 hive；否则访问 /login 等 → 归位。
 import type * as React from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { ShieldAlertIcon } from "lucide-react";
@@ -19,14 +20,15 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SsoRedirectGate } from "@/routes/sso-redirect-gate";
 import {
+  absoluteHiveRedirect,
   accountsOrigin,
   currentAbsoluteUrl,
-  hiveLoginUrlFor,
   hiveOrigin,
+  resolveRedirectTo,
 } from "@/lib/entry";
 import { useEntry } from "@/lib/entry-context";
-import { replaceExternal } from "@/lib/external-nav";
 import { useMe } from "@/lib/hooks";
 import { isAdminAccount } from "@/lib/scope";
 
@@ -120,29 +122,28 @@ function ErrorScreen({ message }: { message: string }) {
   );
 }
 
-/** hive 域未登录兜底：整页替换到 accounts 登录（redirectTo=当前 hive URL）。 */
-function HiveLoginRedirect() {
-  const location = useLocation();
-  const target = hiveLoginUrlFor(currentAbsoluteUrl(location));
-  if (typeof window !== "undefined") {
-    replaceExternal(target);
-  }
-  return (
-    <GuardFrame>
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-sm text-muted-foreground">
-        <span role="status">正在前往 FDE2E 登录</span>
-      </div>
-    </GuardFrame>
-  );
+/** 强改密门目标：带合法 hive redirectTo 时保留到改密页查询，改密成功后自动签发 sso_code 回跳。 */
+function changePasswordHref(location: { search: string }): string {
+  const redirectTo = resolveRedirectTo(location.search);
+  return redirectTo !== null
+    ? `/change-password?redirectTo=${encodeURIComponent(absoluteHiveRedirect(redirectTo))}`
+    : "/change-password";
 }
 
-/** 已登录访问 /login、/register → 按 mustChangePassword 归位 */
+/** 已登录访问 /login、/register → 带合法 redirectTo 时自动签发 sso_code 回跳 hive；
+ *  否则按 mustChangePassword 归位（强改密保留 redirectTo） */
 export function RedirectIfAuthenticated({ children }: { children: React.ReactNode }) {
   const me = useMe();
+  const location = useLocation();
   if (me.isPending) return <FullPageLoading />;
   if (me.isError) return <ErrorScreen message={me.error instanceof Error ? me.error.message : "网络异常"} />;
   if (me.data) {
-    return <Navigate to={me.data.mustChangePassword ? "/change-password" : "/"} replace />;
+    if (me.data.mustChangePassword) {
+      return <Navigate to={changePasswordHref(location)} replace />;
+    }
+    const redirectTo = resolveRedirectTo(location.search);
+    if (redirectTo !== null) return <SsoRedirectGate target={redirectTo} />;
+    return <Navigate to="/" replace />;
   }
   return <>{children}</>;
 }
@@ -154,12 +155,24 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
   if (me.isPending || (me.isFetching && !me.data)) return <FullPageLoading />;
   if (me.isError) return <ErrorScreen message={me.error instanceof Error ? me.error.message : "网络异常"} />;
   if (!me.data) {
-    if (entry === "hive") return <HiveLoginRedirect />;
-    // 保留 query（/cli/authorize?port&state&challenge… 等授权回跳参数登录后仍需在场）
+    if (entry === "hive") {
+      const target = currentAbsoluteUrl(location);
+      return <Navigate to={`/login?redirectTo=${encodeURIComponent(target)}`} replace />;
+    }
+    // 保留 redirectTo（accounts 域已登录后自动签发 sso_code 回跳 hive）优先；
+    // 其次保留 query（/cli/authorize?port&state&challenge… 等授权回跳参数登录后仍需在场）。
+    const redirectTo = resolveRedirectTo(location.search);
+    if (redirectTo !== null) {
+      return <Navigate to={`/login?redirectTo=${encodeURIComponent(redirectTo)}`} replace />;
+    }
     return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
   if (me.data.mustChangePassword && location.pathname !== "/change-password") {
-    return <Navigate to="/change-password" replace />;
+    return <Navigate to={changePasswordHref(location)} replace />;
+  }
+  if (entry === "accounts" && location.pathname !== "/change-password") {
+    const redirectTo = resolveRedirectTo(location.search);
+    if (redirectTo !== null) return <SsoRedirectGate target={redirectTo} />;
   }
   return <>{children}</>;
 }

@@ -1,8 +1,10 @@
 // FDE2E Hive web —— 导航与路由元信息单源（spec console-ux / design §3）
 //
 // 两套入口各自的导航：
-//   - hive（内部管理端）：员工管理 / 客户管理 / 企业管理 / 应用 / 权限模板 / 系统；
-//   - accounts（统一登录中心与用户端）：我的账号 / 我的组织 / 应用中心。
+//   - hive（内部管理端）：员工管理 / 客户管理 / 企业管理 / 应用（含交易/隧道/WebRTC/工作邮箱/域名…）/
+//     权限模板 / 系统；
+//   - accounts（统一登录中心与用户端）：消费级 6 项扁平导航（首页/我的应用/账号信息/登录与安全/
+//     关联的应用/我的组织）。
 // 分组与 canonical 路径只在此声明，壳层/命令面板/面包屑同源。
 //
 // 图标＝lucide 单色族（家族锁定）。
@@ -196,6 +198,27 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         capability: "domains:read",
       },
       {
+        title: "隧道",
+        url: "/tunnels",
+        icon: GlobeIcon,
+        keywords: "隧道 tunnel tunnels 代理 frpc",
+        capability: "tunnels:read",
+      },
+      {
+        title: "WebRTC",
+        url: "/webrtc",
+        icon: RadioTowerIcon,
+        keywords: "WebRTC TURN STUN 音视频 webrtc",
+        capability: "webrtc:read",
+      },
+      {
+        title: "工作邮箱",
+        url: "/mail",
+        icon: MailIcon,
+        keywords: "工作邮箱 mail email 邮件 收发",
+        capability: "mail.basic",
+      },
+      {
         title: "Chat 应用",
         url: "/apps/chat",
         icon: MessageSquareIcon,
@@ -241,6 +264,8 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
 
 // —— 用户端（account.fde2e.com）：消费级扁平一级导航（不做分组） ——
 // 首页 / 我的应用 / 账号信息 / 登录与安全 / 关联的应用 / 我的组织（仅组织成员或有申请时可见）。
+// 原管理端控制台条目（交易/隧道/WebRTC/域名管理/工作邮箱/访问令牌）回到 hive 管理端「应用」组；
+// accounts 域仍保留这些路由（我的应用卡片与登录与安全卡片可达），导航层不再重复列出。
 export const ACCOUNTS_NAV_GROUPS: NavGroup[] = [
   {
     label: "导航",
@@ -263,18 +288,6 @@ export const ACCOUNTS_NAV_GROUPS: NavGroup[] = [
         keywords: "组织 企业",
         requiresOrgMembership: true,
       },
-      {
-        title: "交易",
-        url: "/pay",
-        icon: WalletIcon,
-        keywords: "pay 交易 支付 订单 对账 通知 渠道 应用",
-        capabilityAny: ["pay:read", "pay.app:*"],
-      },
-      { title: "隧道", url: "/tunnels", icon: GlobeIcon, capability: "tunnels:read" },
-      { title: "WebRTC", url: "/webrtc", icon: RadioTowerIcon, capability: "webrtc:read" },
-      { title: "域名管理", url: "/domains", icon: NetworkIcon, capability: "domains:read" },
-      { title: "工作邮箱", url: "/mail", icon: MailIcon, capability: "mail.basic" },
-      { title: "访问令牌", url: "/tokens", icon: KeyRoundIcon, capability: "tokens:read" },
     ],
   },
 ];
@@ -325,10 +338,10 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/tokens": { title: "API 令牌", group: "系统" },
   "/audit": { title: "审计日志", group: "系统" },
   "/settings": { title: "注册策略", group: "系统" },
-  "/tunnels": { title: "隧道", group: "我的账号" },
-  "/webrtc": { title: "WebRTC", group: "我的账号" },
-  "/mail": { title: "邮件", group: "我的账号" },
-  "/mail/settings": { title: "邮箱设置", group: "我的账号" },
+  "/tunnels": { title: "隧道", group: "应用" },
+  "/webrtc": { title: "WebRTC", group: "应用" },
+  "/mail": { title: "邮件", group: "应用" },
+  "/mail/settings": { title: "邮箱设置", group: "应用" },
   "/account": { title: "我的账号", group: "我的账号" },
   "/account/authorized-apps": { title: "已授权应用", group: "我的账号" },
 };

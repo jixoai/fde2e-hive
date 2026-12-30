@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { buildRoutes } from "@/router";
+import { HiveLoginPage } from "@/routes/hive-login-page";
 
 function childPaths(entry: "hive" | "accounts"): string[] {
   const root = buildRoutes(entry)[0];
@@ -56,10 +57,10 @@ describe("hive 管理端路由", () => {
     expect(shellChildPaths("hive")).not.toContain("subaccounts");
   });
 
-  it("登录/注册/找回/consent/cli-authorize 折叠到 accounts（不走本地密码登录页）", () => {
+  it("hive /login 为本地 Hive 管理端登录页；注册/找回/consent/cli-authorize 折叠到 accounts", () => {
     const paths = childPaths("hive");
+    expect(paths).toContain("/login");
     for (const folded of [
-      "/login",
       "/register",
       "/forgot-password",
       "/oauth/authorize/consent",
@@ -69,6 +70,10 @@ describe("hive 管理端路由", () => {
       expect(paths).toContain(folded);
     }
     expect(shellChildPaths("hive")).not.toContain("login");
+    /* hive /login 元素为 HiveLoginPage（本地页面，不是整页替换到 accounts）。 */
+    const root = buildRoutes("hive")[0];
+    const loginRoute = root.children?.find((route) => route.path === "/login");
+    expect((loginRoute?.element as { type?: unknown } | undefined)?.type).toBe(HiveLoginPage);
   });
 });
 
@@ -93,6 +98,13 @@ describe("accounts 用户端路由", () => {
       "mail",
       "tokens",
     ]) {
+      expect(shell).toContain(path);
+    }
+  });
+
+  it("控制台路由仍在 accounts 域可达（我的应用/登录与安全卡片与 /pay 双入口）", () => {
+    const shell = shellChildPaths("accounts");
+    for (const path of ["tunnels", "webrtc", "domains", "mail", "mail/settings", "tokens", "pay/*"]) {
       expect(shell).toContain(path);
     }
   });

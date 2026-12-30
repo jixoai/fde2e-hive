@@ -65,7 +65,9 @@ Hive 个人账号（read/operate/manage）。渠道 `kind` 枚举预留 `static_
 #### Scenario: 导航与接口一致
 
 - **WHEN** 非 admin 账号被授予 `pay:operate` 或 `pay:admin`
-- **THEN** `/me` 同时包含 `pay:read` 与对应页面可见；未被授权时导航隐藏且 API 返回 403
+- **THEN** `/me` 同时包含 `pay:read` 且 API 放行，hive 管理端「应用」组保留「交易」条目（能力门 `pay:read` / `pay.app:*`，admin 直通）；未被授权时 hive 导航隐藏且 API 返回 403
+- **WHEN** 账号查看 `account.fde2e.com` 用户端导航
+- **THEN** 用户端扁平导航不再显示「交易」top-level 条目；具 `pay:read` / `pay.app:*` 或被分配应用角色的账号仍可经「我的应用」卡片或直达 `/pay`（双入口路由）进入交易模块
 
 #### Scenario: 应用内写动作按应用角色（分配角色与全局能力等价）
 

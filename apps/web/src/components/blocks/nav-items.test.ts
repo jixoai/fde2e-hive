@@ -45,27 +45,34 @@ describe("hive 管理端导航分组", () => {
     expect(appTitles).toContain("交易");
   });
 
+  it("应用组补齐隧道/WebRTC/工作邮箱，且顺序在域名管理之后、Chat 应用之前", () => {
+    const apps = HIVE_NAV_GROUPS.find((group) => group.label === "应用")?.items.map((item) => item.title) ?? [];
+    const domains = apps.indexOf("域名管理");
+    const tunnels = apps.indexOf("隧道");
+    const webrtc = apps.indexOf("WebRTC");
+    const mail = apps.indexOf("工作邮箱");
+    const chat = apps.indexOf("Chat 应用");
+    expect(domains).toBeGreaterThanOrEqual(0);
+    expect(tunnels).toBe(domains + 1);
+    expect(webrtc).toBe(tunnels + 1);
+    expect(mail).toBe(webrtc + 1);
+    expect(chat).toBe(mail + 1);
+  });
+
+  it("应用组的能力门条目（隧道/WebRTC/工作邮箱/域名管理）带 capability", () => {
+    const apps = HIVE_NAV_GROUPS.find((group) => group.label === "应用")?.items ?? [];
+    const byTitle = (title: string) => apps.find((item) => item.title === title);
+    expect(byTitle("隧道")?.capability).toBe("tunnels:read");
+    expect(byTitle("WebRTC")?.capability).toBe("webrtc:read");
+    expect(byTitle("工作邮箱")?.capability).toBe("mail.basic");
+    expect(byTitle("域名管理")?.capability).toBe("domains:read");
+  });
+
   it("/pay 落在「应用」组且仅 admin 或 capabilityAny 命中时可见", () => {
     const admin = visibleNavGroups({ isAdmin: true });
     expect(itemTitles(admin, "应用")).toContain("交易");
     // 非 admin 在 hive 入口无管理导航（含交易）。
     expect(visibleNavGroups({ isAdmin: false, can: () => true })).toEqual([]);
-    // 入口能力 OR：pay:read 或分配派生的 pay.app:* 任一命中即可见（accounts 用户端）。
-    expect(
-      visibleNavGroups({ isAdmin: false, entry: "accounts", can: (need) => need === "pay:read" }).flatMap((g) =>
-        g.items.map((i) => i.title),
-      ),
-    ).toContain("交易");
-    expect(
-      visibleNavGroups({ isAdmin: false, entry: "accounts", can: (need) => need === "pay.app:*" }).flatMap((g) =>
-        g.items.map((i) => i.title),
-      ),
-    ).toContain("交易");
-    expect(
-      visibleNavGroups({ isAdmin: false, entry: "accounts", can: () => false }).flatMap((g) =>
-        g.items.map((i) => i.title),
-      ),
-    ).not.toContain("交易");
   });
 
   it("应用组里 短信服务 → 阿里云 RAM → 域名管理 相邻成组（管理端）", () => {
@@ -112,33 +119,54 @@ describe("hive 管理端导航分组", () => {
 });
 
 describe("域名管理入口（主分支 domains 功能 × 双入口）", () => {
-  it("hive 管理端：admin 直通见域名管理；非 admin 无管理导航", () => {
+  it("hive 管理端：admin 直通见域名管理/隧道/WebRTC/工作邮箱；非 admin 无管理导航", () => {
     const admin = visibleNavGroups({ isAdmin: true });
-    expect(admin.flatMap((g) => g.items.map((i) => i.title))).toContain("域名管理");
+    const titles = admin.flatMap((g) => g.items.map((i) => i.title));
+    expect(titles).toContain("域名管理");
+    expect(titles).toContain("隧道");
+    expect(titles).toContain("WebRTC");
+    expect(titles).toContain("工作邮箱");
     const nonAdmin = visibleNavGroups({ isAdmin: false, can: () => true });
     expect(nonAdmin).toEqual([]);
   });
 
-  it("accounts 用户端：域名管理按 domains:read 显隐", () => {
-    const denied = visibleNavGroups({ isAdmin: false, entry: "accounts", can: () => false });
-    expect(denied.flatMap((g) => g.items.map((i) => i.title))).not.toContain("域名管理");
-    const granted = visibleNavGroups({
+  it("hive 管理端控制台条目按 capability 过滤（非 admin 不可见；admin 直通）", () => {
+    const admin = visibleNavGroups({ isAdmin: true });
+    expect(admin.flatMap((g) => g.items.map((i) => i.title))).toEqual(
+      expect.arrayContaining(["隧道", "WebRTC", "域名管理", "工作邮箱", "交易"]),
+    );
+    // 非 admin 即使 can() 全真，hive 入口仍无管理导航。
+    const nonAdmin = visibleNavGroups({ isAdmin: false, can: () => true });
+    expect(nonAdmin).toEqual([]);
+  });
+
+  it("accounts 用户端：控制台 6 项（交易/隧道/WebRTC/域名管理/工作邮箱/访问令牌）不在导航中出现", () => {
+    const titles = visibleNavGroups({
       isAdmin: false,
       entry: "accounts",
-      can: (need) => need === "domains:read",
-    });
-    expect(granted.flatMap((g) => g.items.map((i) => i.title))).toContain("域名管理");
+      hasOrgMembership: true,
+      can: () => true,
+    }).flatMap((g) => g.items.map((i) => i.title));
+    for (const hidden of ["交易", "隧道", "WebRTC", "域名管理", "工作邮箱", "访问令牌"]) {
+      expect(titles).not.toContain(hidden);
+    }
   });
 });
 
 describe("accounts 用户端扁平导航", () => {
-  it("扁平一级导航（无分组标签）含 首页/我的应用/账号信息/登录与安全/关联的应用/我的组织", () => {
+  it("扁平一级导航（无分组标签）只含 6 项消费级入口", () => {
     expect(ACCOUNTS_NAV_GROUPS).toHaveLength(1);
     expect(ACCOUNTS_NAV_GROUPS[0].hideLabel).toBe(true);
-    const titles = ACCOUNTS_NAV_GROUPS[0].items.map((item) => item.title);
-    for (const label of ["首页", "我的应用", "账号信息", "登录与安全", "关联的应用", "我的组织"]) {
-      expect(titles).toContain(label);
-    }
+    expect(ACCOUNTS_NAV_GROUPS[0].items.map((item) => item.title)).toEqual([
+      "首页",
+      "我的应用",
+      "账号信息",
+      "登录与安全",
+      "关联的应用",
+      "我的组织",
+    ]);
+    // 消费级导航不挂能力门（能力门条目已回 hive 管理端）。
+    expect(ACCOUNTS_NAV_GROUPS[0].items.every((item) => item.capability === undefined)).toBe(true);
   });
 
   it("组织成员才看到「我的组织」；无成员关系时隐藏", () => {
@@ -160,7 +188,7 @@ describe("accounts 用户端扁平导航", () => {
     }
   });
 
-  it("能力门在用户端按 can(capability) 过滤（隧道/WebRTC/域名管理/工作邮箱/访问令牌）", () => {
+  it("能力门条目已回 hive 管理端：accounts 侧恒不显示访问令牌/隧道等", () => {
     const plain = visibleNavGroups({
       isAdmin: false,
       entry: "accounts",
@@ -172,9 +200,10 @@ describe("accounts 用户端扁平导航", () => {
     const granted = visibleNavGroups({
       isAdmin: false,
       entry: "accounts",
-      can: (need) => need === "tokens:read",
+      can: () => true,
     }).flatMap((group) => group.items.map((item) => item.title));
-    expect(granted).toContain("访问令牌");
+    expect(granted).not.toContain("访问令牌");
+    expect(granted).not.toContain("隧道");
   });
 
   it("navGroupsFor 按入口返回对应导航", () => {
@@ -199,6 +228,17 @@ describe("ROUTE_META 与最长前缀匹配", () => {
     expect(matchNavItem("/domains", "hive")?.title).toBe("域名管理");
     expect(routeMetaFor("/domains", "hive")).toEqual({ title: "域名管理", group: "应用" });
     expect(routeMetaFor("/domains", "accounts")).toEqual({ title: "域名管理", group: "我的应用" });
+  });
+
+  it("隧道/WebRTC/工作邮箱回到 hive「应用」分组，accounts 侧仍按「我的应用」覆盖", () => {
+    expect(ROUTE_META["/tunnels"]).toEqual({ title: "隧道", group: "应用" });
+    expect(ROUTE_META["/webrtc"]).toEqual({ title: "WebRTC", group: "应用" });
+    expect(ROUTE_META["/mail"]).toEqual({ title: "邮件", group: "应用" });
+    expect(ROUTE_META["/mail/settings"]).toEqual({ title: "邮箱设置", group: "应用" });
+    expect(routeMetaFor("/tunnels", "hive")).toEqual({ title: "隧道", group: "应用" });
+    expect(routeMetaFor("/mail/settings", "hive")).toEqual({ title: "邮箱设置", group: "应用" });
+    expect(routeMetaFor("/tunnels", "accounts")).toEqual({ title: "隧道", group: "我的应用" });
+    expect(routeMetaFor("/mail/settings", "accounts")).toEqual({ title: "工作邮箱", group: "我的应用" });
   });
 
   it("子路径面包屑回退到父项（最长前缀）", () => {

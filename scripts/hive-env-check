@@ -367,8 +367,8 @@ while IFS= read -r key; do
   ok_line "$key" "$(display_value "$key" "$value")"
 done < <(awk -F= '/^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=/{gsub(/^[[:space:]]+/,"",$1); print $1}' "$ENV_FILE" | sort -u)
 
-# 登录 URL 指向 accounts 统一登录中心（不再输出 hive 域 /login 密码直登页；
-# hive 页面未登录会 302 到 accounts?redirectTo=<hive URL>）。
+# 登录 URL 指向 accounts 统一登录中心（hive /login 是「使用 FDE2E 账户登录」入口页，
+# 由 SPA 渲染并跳转 account；欢迎页不再 302，直链在此仍有效）。
 LOGIN_ORIGIN=${HIVE_LOGIN_URL:-$(read_env_value ACCOUNTS_ORIGIN || true)}
 [ -n "${LOGIN_ORIGIN:-}" ] || LOGIN_ORIGIN=$(read_env_value BETTER_AUTH_URL || true)
 [ -n "${LOGIN_ORIGIN:-}" ] || LOGIN_ORIGIN=https://account.fde2e.com

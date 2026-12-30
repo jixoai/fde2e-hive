@@ -23,7 +23,7 @@ import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { ApiError } from "@/lib/api";
-import { appendSsoCode, resolveRedirectTo } from "@/lib/entry";
+import { absoluteHiveRedirect, appendSsoCode, resolveRedirectTo } from "@/lib/entry";
 import { errorMessage } from "@/lib/errors";
 import { assignExternal } from "@/lib/external-nav";
 import { useLogin, useSsoIssue } from "@/lib/hooks";
@@ -42,7 +42,10 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
   const login = useLogin();
   const ssoIssue = useSsoIssue();
   const [serverError, setServerError] = useState<string | null>(null);
-  const [redirectTo] = useState(() => resolveRedirectTo(location.search));
+  const [redirectToRaw] = useState(() => resolveRedirectTo(location.search));
+  /* 相对 hive 路径（如 /users）必须绝对化为 hive origin 后再签发 sso_code 并整页回跳；
+     否则 appendSsoCode 返回的相对地址会在 accounts 域原地解析，sso_code 永不兑换。 */
+  const redirectTo = redirectToRaw === null ? null : absoluteHiveRedirect(redirectToRaw);
   const form = useForm<LoginFormValues>({
     resolver: zodResolver(schema),
     defaultValues: { identifier: "", password: "" },
@@ -52,7 +55,8 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
   // Return URL support (change feat-hive-oidc-provider): /login?next=<path>
   const finishLogin = async (mustChangePassword: boolean) => {
     if (mustChangePassword) {
-      navigate("/change-password", { replace: true });
+      const query = redirectTo !== null ? `?redirectTo=${encodeURIComponent(redirectTo)}` : "";
+      navigate(`/change-password${query}`, { replace: true });
       return;
     }
     if (redirectTo !== null) {
@@ -61,8 +65,12 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
         assignExternal(appendSsoCode(redirectTo, issued.ssoCode));
         return;
       } catch (error) {
-        if (error instanceof ApiError && (error.status === 403 || error.status === 400)) {
+        if (error instanceof ApiError && error.status === 403) {
           setServerError("当前账号不能进入 Hive 管理端");
+          return;
+        }
+        if (error instanceof ApiError && error.status === 400) {
+          setServerError("登录链接无效或已过期，请重新登录");
           return;
         }
         setServerError(errorMessage(error));

@@ -18,6 +18,10 @@ vi.mock("@/lib/external-nav", () => ({
   assignExternal: vi.fn(),
 }));
 
+import { MemoryRouter, Route, Routes } from "react-router";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render } from "@testing-library/react";
+
 import { AccountMenu } from "@/components/blocks/account-menu";
 import { EntryProvider } from "@/lib/entry-context";
 import { makeMe, renderPage } from "@/test/list-harness";
@@ -47,24 +51,38 @@ function openMenu() {
 }
 
 describe("AccountMenu", () => {
-  it("accounts 入口：菜单含账号信息与关联的应用，不含管理入口", async () => {
-    renderMenu("accounts");
+  it("accounts 入口（非 admin）：菜单含账号信息与关联的应用，不含管理入口与「Hive 管理端」", async () => {
+    renderMenu("accounts", false);
     openMenu();
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByText("账号信息")).toBeInTheDocument();
     expect(within(menu).getByText("关联的应用")).toBeInTheDocument();
-    expect(within(menu).queryByText(/员工|账户管理|审计日志/)).toBeNull();
+    expect(within(menu).queryByText(/员工|账户管理|审计日志|Hive 管理端/)).toBeNull();
   });
 
-  it("hive 入口 admin：菜单含员工列表与审计日志", async () => {
+  it("accounts 入口 admin：菜单含「Hive 管理端」同源一跳链接（/?redirectTo=<hive>）", async () => {
+    renderMenu("accounts", true);
+    openMenu();
+    const menu = await screen.findByRole("menu");
+    const link = within(menu).getByRole("menuitem", { name: /Hive 管理端/ });
+    expect(link.getAttribute("href")).toBe(
+      `/?redirectTo=${encodeURIComponent("https://hive.fde2e.com/")}`,
+    );
+    // 管理端动作项仍不在 accounts 菜单里。
+    expect(within(menu).queryByText(/员工|审计日志/)).toBeNull();
+  });
+
+  it("hive 入口 admin：菜单含员工列表与审计日志、我的 WebRTC，不含「Hive 管理端」", async () => {
     renderMenu("hive", true);
     openMenu();
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByText("员工列表")).toBeInTheDocument();
     expect(within(menu).getByText("审计日志")).toBeInTheDocument();
+    expect(within(menu).getByText("我的 WebRTC")).toBeInTheDocument();
+    expect(within(menu).queryByText("Hive 管理端")).toBeNull();
   });
 
-  it("退出登录先确认：取消不调用 logout；确认后调用并跳 accounts 登录", async () => {
+  it("退出登录先确认：取消不调用 logout；hive 确认后整页回本地 /login（保留新 Hive 登录页入口）", async () => {
     hooks.logout.mockResolvedValue(undefined);
     renderMenu("hive", true);
     openMenu();
@@ -81,6 +99,35 @@ describe("AccountMenu", () => {
     const confirm = await screen.findByRole("alertdialog");
     fireEvent.click(within(confirm).getByRole("button", { name: "退出登录" }));
     await waitFor(() => expect(hooks.logout).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(externalNav.replace).toHaveBeenCalled());
+    await waitFor(() => expect(externalNav.replace).toHaveBeenCalledWith("/login"));
+    expect(externalNav.replace).not.toHaveBeenCalledWith(
+      expect.stringContaining("account.fde2e.com"),
+    );
+  });
+
+  it("accounts 入口退出登录：回本地 /login，不跨域", async () => {
+    hooks.logout.mockResolvedValue(undefined);
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <EntryProvider entry="accounts">
+          <MemoryRouter initialEntries={["/account"]}>
+            <Routes>
+              <Route path="/account" element={<AccountMenu account={account} isAdmin />} />
+              <Route path="/login" element={<div>login-stub</div>} />
+            </Routes>
+          </MemoryRouter>
+        </EntryProvider>
+      </QueryClientProvider>,
+    );
+    openMenu();
+    fireEvent.click(within(await screen.findByRole("menu")).getByText("退出登录"));
+    const confirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirm).getByRole("button", { name: "退出登录" }));
+    await waitFor(() => expect(hooks.logout).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("login-stub")).toBeInTheDocument();
+    expect(externalNav.replace).not.toHaveBeenCalled();
   });
 });

@@ -289,7 +289,7 @@ if sudo -n test -f "\$PAY_VHOST" && sudo -n test -f "\$PAY_SRC"; then
 fi
 NGINX_CONTAINER=\$(sudo -n docker ps --format '{{.Names}}' | grep '^1Panel-openresty-' | head -1 || true)
 if [ -n "\$NGINX_CONTAINER" ] && [ "\$VHOST_CHANGED" = 1 ]; then
-  # 先 nginx -t：配置语法/模块（auth_request/lua）不通过时只回滚本轮实际改动的
+  # 先 nginx -t：配置语法不通过时只回滚本轮实际改动的
   # vhost（未改动的 live 文件保持原样），再失败。
   if ! sudo -n docker exec "\$NGINX_CONTAINER" nginx -t; then
     for v in \$CHANGED_VHOSTS; do
@@ -332,8 +332,9 @@ REMOTE
 echo "== public smoke =="
 # 本机 curl 在部分代理/TLS 栈下会对 hive.fde2e.com 返回 000；用 Python 的
 # OpenSSL 栈做公网探测，避免把本地 curl 假阴性当成部署失败。
-# hive 页面未登录按 hive-account-domains 规则 302 到 account 登录中心（不跟随重定向，
-# 断言 302 而非 200）；account 登录中心与两域 healthz 必须 200；旧域 accounts.fde2e.com
+# hive 页面未登录时由 SPA 渲染 Hive 登录页（「使用 FDE2E 账户登录」入口 → account.fde2e.com），
+# nginx 不再对页面请求做 302：hive 根与 /login 均 200 返回 SPA HTML（不跟随重定向，断言 200）；
+# account 登录中心与两域 healthz 必须 200；旧域 accounts.fde2e.com
 # 所有路径 302 到同 path+query 的 account.fde2e.com（change rename-accounts-host）。
 # fetch() 输出 "code|location"（location 可能为空）。
 fetch() {
@@ -374,7 +375,7 @@ load_smoke healthz https://hive.fde2e.com/healthz
 load_smoke legacy_root https://accounts.fde2e.com/
 load_smoke legacy_healthz https://accounts.fde2e.com/healthz
 echo "account_home=${account_home_code} account_healthz=${account_healthz_code} hive_home=${hive_home_code} hive_login=${hive_login_code} healthz=${healthz_code} legacy_root=${legacy_root_code}|${legacy_root_location} legacy_healthz=${legacy_healthz_code}|${legacy_healthz_location}"
-[ "$account_home_code" = 200 ] && [ "$account_healthz_code" = 200 ] && [ "$hive_home_code" = 302 ] && [ "$hive_login_code" = 302 ] && [ "$healthz_code" = 200 ] && [ "$legacy_root_code" = 302 ] && [ "$legacy_root_location" = "https://account.fde2e.com/" ] && [ "$legacy_healthz_code" = 302 ] && [ "$legacy_healthz_location" = "https://account.fde2e.com/healthz" ] || {
+[ "$account_home_code" = 200 ] && [ "$account_healthz_code" = 200 ] && [ "$hive_home_code" = 200 ] && [ "$hive_login_code" = 200 ] && [ "$healthz_code" = 200 ] && [ "$legacy_root_code" = 302 ] && [ "$legacy_root_location" = "https://account.fde2e.com/" ] && [ "$legacy_healthz_code" = 302 ] && [ "$legacy_healthz_location" = "https://account.fde2e.com/healthz" ] || {
   echo "public smoke failed: account/ hive/ legacy/accounts 断言未全部满足" >&2
   exit 1
 }

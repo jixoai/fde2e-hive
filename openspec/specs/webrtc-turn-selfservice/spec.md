@@ -128,10 +128,12 @@ worker 返回 5xx、网络超时、服务令牌失效，或未配置 `SERVICE_SE
 
 ### Requirement: 「我的 WebRTC」页面
 
-Hive Web SHALL 提供登录后可访问的 `/webrtc` 页面：一键「获取临时凭证」→ 展示可复制的
+Web 控制台 SHALL 提供登录后可访问的 `/webrtc` 页面：一键「获取临时凭证」→ 展示可复制的
 `iceServers` JSON、TTL 倒计时、今日配额（used/limit）；MUST 覆盖待领取（空）、加载、成功、
 已过期与错误（429 配额、403 封禁、503 服务不可用、网络）状态；MUST 在 390/1280 宽度与亮暗
-主题下可用；账户中心与顶栏用户菜单 SHALL 有入口。UI MUST 只组合 shadcn 官方底座件。
+主题下可用。入口：hive 管理端「应用」组「WebRTC」条目（`webrtc:read`，admin 直通）与
+accounts「我的应用」卡片（若可用）；accounts 用户端导航与顶栏账户菜单 MUST NOT 再有 WebRTC
+入口。UI MUST 只组合 shadcn 官方底座件。
 
 #### Scenario: 一键领取并复制
 

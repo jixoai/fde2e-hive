@@ -1,23 +1,26 @@
 // FDE2E Hive web —— 账户菜单（顶栏与侧栏页脚共用的**同一份**菜单内容）
 //
 // 组合官方件：DropdownMenu + Avatar + Button。身份区显示用户名/显示名，动作区给
-// 按入口给菜单：hive＝员工列表（仅 admin）/ 审计日志；accounts＝我的账号 / 关联的应用。
-// 「退出登录」destructive（确认后结束会话；hive 域退出后经守卫回 accounts 登录）。
+// 按入口给菜单：hive＝我的 WebRTC / 员工列表（仅 admin）/ 审计日志；accounts＝账号信息 /
+// 关联的应用 / Hive 管理端（仅 internal admin，同源一跳 `/?redirectTo=<hive>` 自动签发 sso_code）。
+// 「退出登录」destructive（确认后结束会话；hive 域退出后整页回本地 /login 新 Hive 品牌登录页，
+// 不绕过登录页直接跳 accounts，也避免丢 hive 回跳目标）。
 // 单一实现两处呈现（顶栏头像菜单 / 侧栏页脚 NavUser），避免两份菜单各自漂移。
-// 「我的 WebRTC」入口为 spec webrtc-turn-selfservice「我的 WebRTC 页面」所要求
-// （账户中心与顶栏用户菜单 SHALL 有入口）——G1 壳层重做时遗漏，此处补回。
+// 「我的 WebRTC」入口仅在 hive 管理端账户菜单给出（change fix-hive-login-entry 后 accounts
+// 用户端导航与账户菜单不再出现 WebRTC 入口；accounts 经我的应用卡片可达）。
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import {
   ChevronsUpDownIcon,
   CircleUserRoundIcon,
+  ExternalLinkIcon,
   FingerprintIcon,
   LogOutIcon,
   ScrollTextIcon,
   UsersIcon,
 } from "lucide-react";
 
-import { accountsLoginUrl } from "@/lib/entry";
+import { hiveOrigin } from "@/lib/entry";
 import { useEntry } from "@/lib/entry-context";
 import { replaceExternal } from "@/lib/external-nav";
 
@@ -58,16 +61,15 @@ function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: b
   const [logoutOpen, setLogoutOpen] = useState(false);
   const initial = initialOf(account);
   const signOut = () => {
-    void logout
-      .mutateAsync()
-      .then(() => {
-        if (entry === "accounts") navigate("/login", { replace: true });
-        else replaceExternal(accountsLoginUrl());
-      })
-      .catch(() => {
-        if (entry === "accounts") navigate("/login", { replace: true });
-        else replaceExternal(accountsLoginUrl());
-      });
+    const afterLogout = () => {
+      if (entry === "accounts") {
+        navigate("/login", { replace: true });
+      } else {
+        /* 留在 hive 域，落到 Hive 独立登录页（点「使用 FDE2E 账户登录」再带 redirectTo 去 accounts）。 */
+        replaceExternal("/login");
+      }
+    };
+    void logout.mutateAsync().then(afterLogout).catch(afterLogout);
   };
   return (
     <>
@@ -97,6 +99,16 @@ function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: b
                 <FingerprintIcon />
                 关联的应用
               </DropdownMenuItem>
+              {isAdmin && (
+                <DropdownMenuItem
+                  render={
+                    <Link to={`/?redirectTo=${encodeURIComponent(`${hiveOrigin()}/`)}`} />
+                  }
+                >
+                  <ExternalLinkIcon />
+                  Hive 管理端
+                </DropdownMenuItem>
+              )}
             </>
           ) : (
             <>
