@@ -5,8 +5,8 @@
 // 本机若没有 nginx，仍以纯文本断言 location/路由规则（不依赖系统 nginx -t）：
 //   - account.fde2e.com.conf：SPA/API/OIDC/CLI 路由、/api/admin/* 404、host-only cookie 无改写；
 //   - accounts.fde2e.com.conf：旧域纯 302 重定向到 account.fde2e.com（无 proxy_pass/Set-Cookie）；
-//   - hive.fde2e.com.conf：旧 OIDC 端点移除（410）、未登录页面 302 account ?redirectTo=、
-//     不再 302 /api/*、保留 WS/SSE 特殊 location、旧管理台路径 308 收敛。
+//   - hive.fde2e.com.conf：旧 OIDC 端点移除（410）、页面请求不做 302（含 /login 由 SPA 回退，
+//     无 auth_request/error_page/302）、不再 302 /api/*、保留 WS/SSE 特殊 location、旧管理台路径 308 收敛。
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -173,33 +173,21 @@ test("hive conf: 旧 OIDC 协议端点已移除（410），不再直达 API", ()
   }
 });
 
-test("hive conf: 未登录页面 302 到 account ?redirectTo=，且仅页面请求（API 不 302）", () => {
+test("hive conf: 页面请求不做 302（SPA 回退直接 200），且仅页面请求（API 不 302）", () => {
   const conf = read(HIVE_CONF);
-  // 未登录探针 + 401 重定向
-  const probe = locationBlock(conf, "location = /_hive_auth_probe");
-  assert.ok(probe, "缺少 auth_request 探针 location");
-  assert.match(probe, /internal;/);
-  assert.match(probe, /proxy_pass http:\/\/127\.0\.0\.1:8804\/api\/auth\/me;/);
-
+  const hc = active(conf);
+  // 旧的未登录探针 / sso 入口 / 302 重定向块全部移除
+  for (const gone of ["_hive_auth_probe", "@hive_login_redirect", "_hive_sso_index", "account.fde2e.com/?redirectTo="]) {
+    assert.ok(!conf.includes(gone), `hive conf 不应再包含 ${gone}`);
+  }
   const spa = locationBlock(conf, "location / {");
   assert.ok(spa, "缺少 SPA location /");
-  assert.match(spa, /auth_request \/_hive_auth_probe;/);
-  assert.match(spa, /error_page 401 = @hive_login_redirect;/);
-  // redirectTo 用 scheme://host+request_uri 并做 URL 编码
-  const redirect = locationBlock(conf, "location @hive_login_redirect");
-  assert.ok(redirect, "缺少 @hive_login_redirect");
-  assert.match(redirect, /https:\/\/account\.fde2e\.com\/\?redirectTo=/);
-  assert.match(redirect, /ngx\.var\.scheme/);
-  assert.match(redirect, /ngx\.var\.host/);
-  assert.match(redirect, /ngx\.var\.request_uri/);
-  assert.match(redirect, /ngx\.escape_uri\(/);
-  assert.match(redirect, /return 302 \$hive_login_target;/);
-  // 回跳携带 sso_code 时放行到 SPA 完成换票，不能无限 302 回 accounts
-  assert.match(redirect, /if \(\$arg_sso_code != ""\) \{[\s\S]*?rewrite \^ \/_hive_sso_index last;/);
-  const ssoIndex = locationBlock(conf, "location = /_hive_sso_index");
-  assert.ok(ssoIndex, "缺少 sso_code 的 SPA 入口 location");
-  assert.match(ssoIndex, /internal;/);
-  assert.match(ssoIndex, /try_files \/index\.html =404;/);
+  assert.match(spa, /try_files \$uri \$uri\/ \/index\.html;/);
+  assert.doesNotMatch(spa, /auth_request/);
+  assert.doesNotMatch(spa, /error_page 401/);
+  assert.doesNotMatch(spa, /return 302/);
+  // 整个有效配置不再对页面 302 到 account（只有 legacy 308 / 80→443 301 等保留）
+  assert.doesNotMatch(hc, /return 302/);
 
   // API location 保持 401，不触发 302
   const api = locationBlock(conf, "location /api/");

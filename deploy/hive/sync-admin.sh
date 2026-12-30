@@ -222,8 +222,8 @@ state_get() {
 
 public_smoke() {
   local accounts_root accounts_health hive_health hive_root
-  # account 统一登录中心首页与健康检查必须 200；hive 未登录页面按新规则 302 到 account，
-  # hive /healthz 仍 200（不跟随重定向，直接看状态码）。
+  # account 统一登录中心首页与健康检查必须 200；hive 页面由 SPA 提供（未登录渲染
+  # Hive 登录页，nginx 不再 302），hive / 与 /healthz 均应为 200（滚动期兼容旧 302）。
   accounts_root=$(curl -s --noproxy '*' --max-time 20 -o /dev/null -w '%{http_code}' "https://${ACCOUNTS_HOST}/" || true)
   accounts_health=$(curl -s --noproxy '*' --max-time 20 -o /dev/null -w '%{http_code}' "https://${ACCOUNTS_HOST}/healthz" || true)
   hive_health=$(curl -s --noproxy '*' --max-time 20 -o /dev/null -w '%{http_code}' "https://${PUBLIC_HOST}/healthz" || true)
@@ -342,8 +342,8 @@ preflight() {
   PUBLIC_SMOKE_BEFORE=$(public_smoke)
   log "前置 smoke：account /、account /healthz、hive /healthz、hive / -> ${PUBLIC_SMOKE_BEFORE}"
   case "$PUBLIC_SMOKE_BEFORE" in
-    200:200:200:302|200:200:200:200) ;;
-    *) die "前置 smoke 失败（期望 account 200:200、hive healthz 200、hive 根 302/200），中止" ;;
+    200:200:200:200|200:200:200:302) ;;
+    *) die "前置 smoke 失败（期望 account 200:200、hive healthz 200、hive 根 200），中止" ;;
   esac
 
   API_HEALTH_BEFORE=$(api_health)
@@ -719,7 +719,7 @@ postcheck() {
   smoke=$(public_smoke)
   log "后置 smoke：account /、account /healthz、hive /healthz、hive / -> ${smoke}"
   case "$smoke" in
-    200:200:200:302|200:200:200:200) ;;
+    200:200:200:200|200:200:200:302) ;;
     *) log "WARN: 后置 smoke 异常（${smoke}），请人工核查" ;;
   esac
   after=$(container_snapshot)
