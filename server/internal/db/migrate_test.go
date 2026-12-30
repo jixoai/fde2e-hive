@@ -308,23 +308,29 @@ func randomHex(t *testing.T, n int) string {
 	return string(b)
 }
 
-// TestContactsE2EE0040DownExecutable proves migration 0040's Down section is
+// TestContactsE2EE0047DownExecutable proves migration 0047's Down section is
 // executable even after v2 (post-quantum, ~1579-char) trade products exist:
 // it first deletes trade_orders/trade_products, then restores the old 80..120
 // CHECK. Everything runs in a rolled-back transaction so the schema is intact.
-func TestContactsE2EE0040DownExecutable(t *testing.T) {
+func TestContactsE2EE0047DownExecutable(t *testing.T) {
 	pool := requireDatabase(t)
 	ctx := context.Background()
 
 	username := fmt.Sprintf("dnown%s", randomHex(t, 6))
 	var accountID string
+	// Accounts after migration 0040-0046 use realm/actor_kind instead of kind.
 	if err := pool.QueryRow(ctx, `
-INSERT INTO accounts (username, display_name, kind, role, status, created_via)
-VALUES ($1, $1, 'personal', 'user', 'active', 'open')
+INSERT INTO accounts (username, display_name, role, status, created_via, realm, actor_kind)
+VALUES ($1, $1, 'user', 'active', 'open', 'external', 'human')
 RETURNING id::text`, username).Scan(&accountID); err != nil {
 		t.Fatalf("seed account: %v", err)
 	}
 	t.Cleanup(func() {
+		// trade_orders.product_id is ON DELETE RESTRICT: delete the seeded order
+		// before its product, then the product and account.
+		if _, err := pool.Exec(ctx, `DELETE FROM trade_orders WHERE seller_account_id = $1::uuid OR buyer_account_id = $1::uuid`, accountID); err != nil {
+			t.Errorf("cleanup trade_orders for %s: %v", accountID, err)
+		}
 		if _, err := pool.Exec(ctx, `DELETE FROM trade_products WHERE seller_account_id = $1::uuid`, accountID); err != nil {
 			t.Errorf("cleanup trade_products for %s: %v", accountID, err)
 		}
@@ -383,17 +389,17 @@ VALUES ($1::uuid, $2::uuid, $2::uuid, 100, '{}'::jsonb)`, productID, accountID);
 	}
 
 	// Execute the actual `-- +goose Down` section from the embedded migration
-	// file (not a hand-copied SQL string) so the test cannot drift from 0040.
-	payload, err := migrations.FS.ReadFile("0040_contacts_e2ee_messaging.sql")
+	// file (not a hand-copied SQL string) so the test cannot drift from 0047.
+	payload, err := migrations.FS.ReadFile("0047_contacts_e2ee_messaging.sql")
 	if err != nil {
-		t.Fatalf("read embedded 0040 migration: %v", err)
+		t.Fatalf("read embedded 0047 migration: %v", err)
 	}
 	_, downSQL, found := strings.Cut(string(payload), "-- +goose Down")
 	if !found {
-		t.Fatal("0040 migration has no -- +goose Down section")
+		t.Fatal("0047 migration has no -- +goose Down section")
 	}
 	if !strings.Contains(downSQL, "DELETE FROM trade_products") {
-		t.Fatal("0040 Down must clear trade_products before restoring the 80..120 CHECK")
+		t.Fatal("0047 Down must clear trade_products before restoring the 80..120 CHECK")
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -401,7 +407,7 @@ VALUES ($1::uuid, $2::uuid, $2::uuid, 100, '{}'::jsonb)`, productID, accountID);
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, downSQL); err != nil {
-		t.Fatalf("0040 Down SQL failed with v2 products present: %v", err)
+		t.Fatalf("0047 Down SQL failed with v2 products present: %v", err)
 	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatalf("rollback: %v", err)
