@@ -168,8 +168,9 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
 
 ### 短信标准服务（change `feat-hive-sms-service`）
 
-- 标准领域层（迁移 `0034_sms_service.sql`）：分组（频道）`sms_groups` + 成员角色
-  `sms_group_members`（viewer/operator/manager，按组授权）→ 上游通道 `sms_channels`
+- 标准领域层（迁移 `0034_sms_service.sql`，`fix-hive-sms-provider-first-review` 迁移
+  `0052_sms_drop_group_members.sql` 删除分组角色表）：分组（频道）`sms_groups`（权限只按独立能力
+  `sms:read|send|write|admin` 全局授予，无分组成员/角色阶梯）→ 上游通道 `sms_channels`
   （provider 适配器实例，自带 region/endpoint 并绑定 `ram_account_id` 指向通用阿里云 RAM 账户）→ 签名
   `sms_signatures` → 模板 `sms_templates`（`{{var}}` 标准方言 + `provider_refs`）→
   消息 `sms_messages` / 尝试 `sms_message_attempts` / 计量 `sms_usage_events`（append-only，不含价格）。
@@ -183,12 +184,13 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   `ALIYUN_STS_ENDPOINT` 指向伪 STS，仅 `HIVE_ENV=development` 允许，生产启动拒绝）。管理面
   `/api/aliyun-ram/accounts`（admin-only，list/get/create/update/delete/test）响应含
   `usedBy:[{service,resource,count}]` 与 `usageCount`，聚合短信/域名等服务绑定；仍被任一服务绑定即
-  409 删除保护；放行停用但绑定通道调用 409。短信侧选项 `GET /api/sms/ram-accounts` 供分组 manager /
-  `sms:admin` 建通道时选择。
+  409 删除保护；放行停用但绑定通道调用 409。短信侧选项 `GET /api/sms/ram-accounts` 仅
+  `sms:admin` 或 admin 可读，建通道时选择绑定账户。
 - 通用 RPC：`server/internal/aliyunrpc`（PercentEncode/Sign/Call/GetCallerIdentity；固定错误文案、
   10s 超时、不跟随重定向），供短信、RAM 测试与域名共用；首个适配器 `server/internal/sms` 的 Aliyun
-  （SendSms、QuerySendDetails 状态同步、QuerySmsSignList 通道自检、CreateSmsSign/GetSmsSign/
-  CreateSmsTemplate/GetSmsTemplate 签名/模板申请与审核查询，保留 `AliyunSign` 薄包装），
+  （SendSms、QuerySendDetails 状态同步、QuerySmsSignList 通道自检与列表拉取、QuerySmsTemplateList
+  列表拉取、CreateSmsSign/GetSmsSign/CreateSmsTemplate/GetSmsTemplate 签名/模板申请与审核查询，
+  保留 `AliyunSign` 薄包装），
   零额外依赖；号码/正文/参数密文落库，读接口只回掩码，审计/日志不含明文。状态同步单调
   （delivered/failed 终态，sent 不回退、不重复计量，用量按消息最新事件去重）；同分组 requestId
   幂等重放在所有前置校验之前解析；号码去重键为部署密钥派生 HMAC-SHA256；上游错误文本只映射固定
@@ -214,23 +216,40 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   Code，含 `InvalidSignName.Duplicate`/`SignNameExist`→签名名称已存在、`TemplateNameExist`/`TemplateName.Duplicate`→
   模板名称已存在、`SmsContent.Illegal`/`TemplateContent.Illegal`→模板内容不符合阿里云规范、
   `InvalidSignName`/`SignName.Illegal`→签名名称不符合阿里云规范、`NoPermission`）；权限同 signatures/templates 写操作
-  （分组 manager / `sms:write`+ / admin + `sms:write` scope），分组停用/无 active 通道 409、绑定账户停用 409、缺凭据
-  503；`ApproveTemplate` 手工审核保留，只有 approved 可发送（现状保持）。
+  （`sms:write`/`sms:admin`/admin + `sms:write` scope），分组停用/无 active 通道 409、绑定账户停用 409、缺凭据
+  503。审核归阿里云：本地没有「审核通过」动作（`POST /api/sms/templates/{id}/approve` 与
+  `Store.ApproveTemplate` 已删除；`PUT /api/sms/signatures/{id}` 只接受 name/notes，不再接受 `status`），只有
+  approved 且带 `providerRefs.aliyun.templateCode` 的模板可发送。
+- 从阿里云同步列表（`fix-hive-sms-provider-first-review`）：`POST /api/sms/groups/{groupId}/templates/sync-remote`
+  与 `/signatures/sync-remote`（`sms:write`/`sms:admin` 或 admin）用分组 active 通道绑定的 RAM 凭据翻页拉取
+  QuerySmsTemplateList / QuerySmsSignList（PageSize≤50，上限保护），事务内按 `providerRefs.aliyun.templateCode`
+  / `SignName` 对账：本地已存在按阿里云 `AuditStatus` 更新共享状态（`AUDIT_STATE_INIT`→submitted、
+  `AUDIT_STATE_PASS`→approved、`AUDIT_STATE_NOT_PASS`→rejected、`AUDIT_SATE_CANCEL/AUDIT_STATE_CANCEL`→disabled，
+  未识别跳过；模板同 code 时补齐缺失 signName），本地不存在则自动导入（模板带 templateCode/signName、
+  `OuterTemplateType`→category 0=otp/1=notification/2=marketing（TemplateType 回退）、`${var}` 转回 `{{var}}`
+  并推导 variables；签名带 SignName/状态）；本地 `draft` 草稿不被批量覆盖、本地有而阿里云无的不自动删除；
+  内容不合本地方言/分类规则或名称与已绑定其它 code 的本地模板冲突的行计入 skipped；响应
+  `{imported,updated,unchanged,skipped,items[{key,name,status,action}]}`（不含上游拒绝原文），写审计
+  `sms.template.sync_remote` / `sms.signature.sync_remote`；CLI `hive sms templates sync-remote <groupId>`、
+  `hive sms signatures sync-remote <groupId>`（破坏性确认 `--yes`）。
 - 短信通道自有 `region`/`endpoint`（默认 `cn-hangzhou` / `https://dysmsapi.aliyuncs.com/`，update 空串
   保持原值）；endpoint 走 SSRF 守卫（生产仅 https 短信服务阿里云官方域名 `dysmsapi.*.aliyuncs.com`，回环/内网/保留 IP
   与其他公网域名（含阿里云其它服务域名）写入即拒，避免绑定 RAM 凭据与签名请求发往任意主机；拨号层 netguard 二次校验，
   `HIVE_ENV=development` 才允许回环联调），出站禁用环境代理、不跟随重定向。
-- API：`/api/sms/groups|members|ram-accounts|channels|signatures|templates|send|messages|usage` 与
-  `/api/aliyun-ram/accounts`；权限＝分组成员角色 + 能力 `sms:read|send|write|admin`（admin 直通）
-  + 令牌 scope `sms:read|send|write`（RAM 管理面仅管理员会话）；`/api/auth/me` 为分组成员派生
-  `sms:read|send|write`（source=group）。
+- API：`/api/sms/groups|ram-accounts|channels|signatures|templates|send|messages|usage` 与
+  `/api/aliyun-ram/accounts`；权限＝纯能力 `sms:read`（查看）/ `sms:send`（发送、消息状态同步）/
+  `sms:write`（模板/签名配置、提交阿里云审核、单条与列表同步）/ `sms:admin`（分组/通道管理、RAM 选项）
+  （admin 直通）+ 令牌 scope `sms:read|send|write`（RAM 管理面仅管理员会话）；`/api/auth/me` 只为显式
+  grant 发布蕴含（`sms:admin`⇒write/send/read；`sms:write`/`sms:send`⇒read；`sms:write` 不蕴含发送）。
 - 控制台 `/sms` 与 `/aliyun-ram`（导航「应用」组，AdminOnly）；CLI
-  `hive sms groups|members|ram-accounts|channels|signatures|templates|send|messages|usage`、
+  `hive sms groups|ram-accounts|channels|signatures|templates|send|messages|usage`、
   `hive aliyun-ram accounts list|get|create|update|delete|test`（RAM 账户无 `--region/--endpoint`，
   list 列 ID/NAME/STATUS/ACCESSKEY/USAGE/CONFIGURED/LASTCHECK；短信通道 create/update 用
   `--region/--endpoint/--ram-account-id`，list/get 输出 REGION/ENDPOINT）；签名/模板申请
   `hive sms signatures submit|sync`、`hive sms templates submit|sync`（submit 破坏性确认 `--yes`、
-  sync 非破坏；状态枚举含 submitted/rejected，`templates list --status` 同）。
+  sync 非破坏；状态枚举含 submitted/rejected，`templates list --status` 同）；列表拉取
+  `hive sms signatures sync-remote <groupId>`、`hive sms templates sync-remote <groupId>`；
+  `hive sms members` 与 `hive sms templates approve` 已删除（未知子命令退出 2 并提示替代路径）。
 - 导航与页面能力门同步（`fix-hive-nav-capability-gating`：tunnels/webrtc/dive/models/tokenapi 补能力定义
   `0035_nav_capabilities.sql` 与 `CapabilityGate`，新建账号默认授予 plan 能力）。
 

@@ -98,6 +98,12 @@ func (p *cancelAfterProvider) QueryTemplate(ctx context.Context, templateCode st
 	}
 	return res, err
 }
+func (p *cancelAfterProvider) ListSignatures(ctx context.Context, cfg sms.Config) ([]sms.SignatureListing, error) {
+	return p.inner.ListSignatures(ctx, cfg)
+}
+func (p *cancelAfterProvider) ListTemplates(ctx context.Context, cfg sms.Config) ([]sms.TemplateListing, error) {
+	return p.inner.ListTemplates(ctx, cfg)
+}
 
 func newSMSInternalAPI(t *testing.T, pool *pgxpool.Pool, factory func(string) (sms.Provider, error)) *api {
 	t.Helper()
@@ -259,9 +265,8 @@ WHERE target_id = $1 OR target_id = $2
 	if err != nil {
 		t.Fatalf("create internal signature: %v", err)
 	}
-	approved := "approved"
-	if _, err := a.sms.UpdateSignature(ctx, sig.ID, sms.SignaturePatch{Status: &approved}, sms.Actor{Name: "test"}); err != nil {
-		t.Fatalf("approve internal signature: %v", err)
+	if _, err := pool.Exec(ctx, `UPDATE sms_signatures SET status = 'approved' WHERE id = $1::uuid`, sig.ID); err != nil {
+		t.Fatalf("seed approved internal signature: %v", err)
 	}
 	draft, err := a.sms.CreateSignature(ctx, group.ID, "DraftSign", "", "", sms.Actor{Name: "test"})
 	if err != nil {

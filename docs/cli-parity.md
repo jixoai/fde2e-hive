@@ -92,20 +92,21 @@ meta 含 method/path/scope/issuedVia），发信另有 `mail.webmail.send`；读
 
 ## 短信服务的 token 授权矩阵
 
-短信服务（`/api/sms/*`）在分组成员角色（viewer/operator/manager）与 `sms:*` 能力之外，对机器
-凭据要求显式 scope；浏览器会话仍以能力/分组为准。
+短信服务（`/api/sms/*`）权限只按独立能力 `sms:read|send|write|admin`（admin 直通）判定，不存在分组
+成员/角色系统；对机器凭据还要求显式 scope；浏览器会话以能力为准。
 
 | 操作 | HTTP | token scope | 说明 |
 |---|---|---|---|
-| groups list/get、members list、ram-accounts list、channels list/get、signatures list、templates list/get、messages list/get、usage | GET | `sms:read` | 只读；仅返回可访问分组；`ram-accounts` 仅回 id/name/description/掩码/status（通用凭据，不含区域/端点/密钥），权限为 `sms:read` 且（admin 或 `sms:admin` 或任一分组 manager） |
-| `POST /api/sms/send`、`POST /api/sms/messages/{id}/sync` | POST | `sms:send` | 发送/同步（分组 operator+、全局 `sms:send` 或 `sms:admin`；`sms:write` 仅为编辑模板，不含发送） |
+| groups list/get、ram-accounts list、channels list/get、signatures list、templates list/get、messages list/get、usage | GET | `sms:read` | 只读；能力 `sms:read` 即可见全部短信分组；`ram-accounts` 仅回 id/name/description/掩码/status（通用凭据，不含区域/端点/密钥），权限为 admin 或 `sms:admin` |
+| `POST /api/sms/send`、`POST /api/sms/messages/{id}/sync` | POST | `sms:send` | 发送/同步（`sms:send`、`sms:admin` 或 admin；`sms:write` 仅为编辑模板，不含发送） |
 | groups 创建/删除 | POST/DELETE | `sms:write` | 需 admin 或 `sms:admin` 能力 |
-| groups 更新、members/channels 写操作、`POST /api/sms/channels/{id}/test` | PUT/PATCH/DELETE/POST | `sms:write` | 需分组 manager、`sms:admin` 或 admin；通道密钥走绑定 RAM 账户（`ramAccountId` 必填、须 active）；通道自带 `region`/`endpoint`（默认 `cn-hangzhou` / `https://dysmsapi.aliyuncs.com/`；生产仅允许 https `dysmsapi.*.aliyuncs.com`） |
-| signatures/templates 创建/更新/删除/审核 | POST/PUT/DELETE | `sms:write` | 需分组 manager 或全局 `sms:write`+（`sms:admin` 蕴含） |
-| `POST /api/sms/signatures/{id}/submit`、`/sync`、`POST /api/sms/templates/{id}/submit`、`/sync` | POST | `sms:write` | 签名/模板上游申请与审核同步（draft 走阿里云 CreateSmsSign/CreateSmsTemplate，rejected 重提走 UpdateSmsSign/UpdateSmsTemplate，状态查询 GetSmsSign/GetSmsTemplate；用分组 active 通道绑定的 RAM 凭据）；权限需分组 manager 或全局 `sms:write`+（`sms:admin` 蕴含）；写审计 `sms.signature.submit\|sync`、`sms.template.submit\|sync`；状态 `draft\|submitted\|approved\|rejected\|disabled`（映射 0/1/2/10）；sync 以上游为准可覆盖/降级本地 approved，draft 模板 sync 409；内容编辑清旧 templateCode 并重置 draft；上游错误 502 `E_SMS_PROVIDER` 固定文案不回显 RejectInfo/Message（hint 仅已知白名单 Code）；分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503；上游已接受后的本地落库/审计脱离请求取消并重试一次。CLI：`hive sms signatures submit\|sync`、`hive sms templates submit\|sync`（submit 需 `--yes`，sync 非破坏） |
+| groups 更新、channels 写操作、`POST /api/sms/channels/{id}/test` | PUT/PATCH/DELETE/POST | `sms:write` | 需 `sms:admin` 或 admin；通道密钥走绑定 RAM 账户（`ramAccountId` 必填、须 active）；通道自带 `region`/`endpoint`（默认 `cn-hangzhou` / `https://dysmsapi.aliyuncs.com/`；生产仅允许 https `dysmsapi.*.aliyuncs.com`） |
+| signatures/templates 创建/更新/删除 | POST/PUT/DELETE | `sms:write` | 需 `sms:write`、`sms:admin` 或 admin；审核归阿里云，本地没有「审核通过」动作（`templates/{id}/approve` 已删除，`signatures/{id}` 只接受 name/notes） |
+| `POST /api/sms/signatures/{id}/submit`、`/sync`、`POST /api/sms/templates/{id}/submit`、`/sync` | POST | `sms:write` | 签名/模板上游申请与审核同步（draft 走阿里云 CreateSmsSign/CreateSmsTemplate，rejected 重提走 UpdateSmsSign/UpdateSmsTemplate，状态查询 GetSmsSign/GetSmsTemplate；用分组 active 通道绑定的 RAM 凭据）；权限需 `sms:write`、`sms:admin` 或 admin；写审计 `sms.signature.submit\|sync`、`sms.template.submit\|sync`；状态 `draft\|submitted\|approved\|rejected\|disabled`（映射 0/1/2/10）；sync 以上游为准可覆盖/降级本地 approved，draft 模板 sync 409；内容编辑清旧 templateCode 并重置 draft；上游错误 502 `E_SMS_PROVIDER` 固定文案不回显 RejectInfo/Message（hint 仅已知白名单 Code）；分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503；上游已接受后的本地落库/审计脱离请求取消并重试一次。CLI：`hive sms signatures submit\|sync`、`hive sms templates submit\|sync`（submit 需 `--yes`，sync 非破坏） |
+| `POST /api/sms/groups/{groupId}/templates/sync-remote`、`/signatures/sync-remote` | POST | `sms:write` | 从阿里云翻页拉取模板/签名全量列表（QuerySmsTemplateList/QuerySmsSignList）并在事务内对账：同 code / 同名更新状态、缺失自动导入、本地草稿保留、本地有而阿里云无的不自动删除、不合格/撞名行 skipped；响应 `{imported,updated,unchanged,skipped,items[{key,name,status,action}]}`；写审计 `sms.template.sync_remote`/`sms.signature.sync_remote`；错误语义同 submit/sync。CLI：`hive sms templates sync-remote <groupId>`、`hive sms signatures sync-remote <groupId>`（需 `--yes`） |
 
-访问默认范围由 `sms_group_members` 决定；`/api/auth/me` 为分组成员派生 `sms:read|send|write`
-（source=group），并为已存储的全局 `sms:send|write|admin` 补齐蕴含条目的 `/me` 发布
+访问范围不再由成员表决定（`sms_group_members` 已在迁移 0052 删除）：持有任一 `sms:*` 能力即可见全部
+短信分组；`/api/auth/me` 只为已存储的全局 `sms:send|write|admin` 补齐蕴含条目的发布
 （`sms:admin` ⇒ `sms:write` + `sms:send` + `sms:read`；`sms:write`/`sms:send` ⇒ `sms:read`；
 `sms:write` 不蕴含发送），使控制台 `can()` 与服务端排序一致。
 审计只记事实行，号码/正文/模板参数/通道密钥永不进审计。
@@ -115,7 +116,7 @@ meta 含 method/path/scope/issuedVia），发信另有 `mail.webmail.send`；读
 RAM 账户是**通用云凭据实体**（AccessKeyId/AccessKeySecret 加密落库、只写不读、只回掩码），
 不绑定任何云服务：账户本身不含 region/endpoint，各服务（短信通道、域名通道）自己保存区域/端点
 等业务参数并用 `ramAccountId` 引用。管理面全部为 admin 会话（`requireAdminConsole`，不接受非 CLI
-授权的 API 令牌），不走短信 `sms:*` 能力或分组成员角色。
+授权的 API 令牌），不走短信 `sms:*` 能力。
 
 | 操作 | HTTP | token scope | 说明 |
 |---|---|---|---|
@@ -125,7 +126,7 @@ RAM 账户是**通用云凭据实体**（AccessKeyId/AccessKeySecret 加密落�
 | `aliyun-ram accounts update <id>` | PUT `/api/aliyun-ram/accounts/{id}` | admin 会话 | 部分更新；AK/SK 成对；破坏性确认（`--yes`） |
 | `aliyun-ram accounts delete <id>` | DELETE `/api/aliyun-ram/accounts/{id}` | admin 会话 | 仍被任一服务（短信/域名通道）绑定 → 409 `E_CONFLICT`（`ON DELETE RESTRICT`）；破坏性确认（`--yes`） |
 | `aliyun-ram accounts test <id>` | POST `/api/aliyun-ram/accounts/{id}/test` | admin 会话 | 通用探针（STS GetCallerIdentity，无 RegionId），返回 `ok/provider`（`aliyun-sts`）`/latencyMs/checkedAt` 并持久化 `lastCheckOk`/`lastCheckedAt`；失败 502 `E_ALIYUN_PROVIDER` |
-| `sms ram-accounts list` | GET `/api/sms/ram-accounts` | `sms:read` | 建通道时可选 RAM 账户（id/name/description/accessKeyIdMask/status），需 admin/`sms:admin`/分组 manager |
+| `sms ram-accounts list` | GET `/api/sms/ram-accounts` | `sms:read` | 建通道时可选 RAM 账户（id/name/description/accessKeyIdMask/status），需 admin 或 `sms:admin` |
 
 短信通道的 `ramAccountId` 必须指向存在且 `active` 的 RAM 账户（否则 400 `E_VALIDATION`）；
 账户停用后绑定它的通道发送/测试/同步返回 409；删除被绑定账户 409。通道 CLI 以

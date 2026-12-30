@@ -69,7 +69,6 @@ type Group struct {
 	Name           string    `json:"name"`
 	Description    string    `json:"description"`
 	Status         string    `json:"status"`
-	MemberCount    int       `json:"memberCount"`
 	ChannelCount   int       `json:"channelCount"`
 	SignatureCount int       `json:"signatureCount"`
 	TemplateCount  int       `json:"templateCount"`
@@ -87,15 +86,6 @@ type GroupPatch struct {
 	Name        *string
 	Description *string
 	Status      *string
-}
-
-type Member struct {
-	AccountID   string    `json:"accountId"`
-	Username    string    `json:"username"`
-	DisplayName string    `json:"displayName"`
-	Role        string    `json:"role"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 // ChannelConfig holds the channel's non-secret public config. Credentials live
@@ -362,7 +352,6 @@ func ValidateGroupInput(in GroupInput) (GroupInput, error) {
 
 const groupSelect = `
 SELECT g.id::text, g.slug, g.name, g.description, g.status, g.created_at, g.updated_at,
-  (SELECT count(*)::int FROM sms_group_members m WHERE m.group_id = g.id) AS member_count,
   (SELECT count(*)::int FROM sms_channels c WHERE c.group_id = g.id) AS channel_count,
   (SELECT count(*)::int FROM sms_signatures s WHERE s.group_id = g.id) AS signature_count,
   (SELECT count(*)::int FROM sms_templates t WHERE t.group_id = g.id) AS template_count
@@ -371,22 +360,15 @@ FROM sms_groups g`
 func scanGroup(row pgx.Row) (Group, error) {
 	var g Group
 	err := row.Scan(&g.ID, &g.Slug, &g.Name, &g.Description, &g.Status, &g.CreatedAt, &g.UpdatedAt,
-		&g.MemberCount, &g.ChannelCount, &g.SignatureCount, &g.TemplateCount)
+		&g.ChannelCount, &g.SignatureCount, &g.TemplateCount)
 	return g, err
 }
 
-// ListGroups returns every group (accountID nil) or only the groups the
-// account belongs to.
-func (s *Store) ListGroups(ctx context.Context, accountID *string) ([]Group, error) {
-	var rows pgx.Rows
-	var err error
-	if accountID == nil {
-		rows, err = s.pool.Query(ctx, groupSelect+` ORDER BY g.created_at ASC, g.id ASC`)
-	} else {
-		rows, err = s.pool.Query(ctx, groupSelect+`
-JOIN sms_group_members mem ON mem.group_id = g.id AND mem.account_id = $1::uuid
-ORDER BY g.created_at ASC, g.id ASC`, *accountID)
-	}
+// ListGroups returns every group. SMS access is capability-based (no group
+// membership table): callers with any sms:* capability or admin see all
+// groups.
+func (s *Store) ListGroups(ctx context.Context) ([]Group, error) {
+	rows, err := s.pool.Query(ctx, groupSelect+` ORDER BY g.created_at ASC, g.id ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("sms: list groups: %w", err)
 	}
@@ -500,129 +482,6 @@ func (s *Store) DeleteGroup(ctx context.Context, id string, actor Actor) error {
 			"slug": current.Slug, "name": current.Name,
 		})
 	})
-}
-
-// ---------------------------------------------------------------------------
-// members
-// ---------------------------------------------------------------------------
-
-func (s *Store) ListMembers(ctx context.Context, groupID string) ([]Member, error) {
-	rows, err := s.pool.Query(ctx, `
-SELECT m.account_id::text, a.username, a.display_name, m.role, m.created_at, m.updated_at
-FROM sms_group_members m
-JOIN accounts a ON a.id = m.account_id
-WHERE m.group_id = $1::uuid
-ORDER BY m.created_at ASC`, groupID)
-	if err != nil {
-		return nil, fmt.Errorf("sms: list members: %w", err)
-	}
-	defer rows.Close()
-	out := make([]Member, 0)
-	for rows.Next() {
-		var m Member
-		if err := rows.Scan(&m.AccountID, &m.Username, &m.DisplayName, &m.Role, &m.CreatedAt, &m.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("sms: scan member: %w", err)
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
-func validMemberRole(role string) bool {
-	return role == "viewer" || role == "operator" || role == "manager"
-}
-
-// MemberRoleRank orders group roles.
-func MemberRoleRank(role string) int {
-	switch role {
-	case "manager":
-		return 3
-	case "operator":
-		return 2
-	case "viewer":
-		return 1
-	default:
-		return 0
-	}
-}
-
-func (s *Store) SetMember(ctx context.Context, groupID, accountID, role string, actor Actor) (Member, error) {
-	role = strings.TrimSpace(role)
-	if !validMemberRole(role) {
-		return Member{}, fmt.Errorf("%w: role 只能是 viewer、operator 或 manager", ErrInvalid)
-	}
-	if _, err := s.GetGroup(ctx, groupID); err != nil {
-		return Member{}, err
-	}
-	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1::uuid)`, accountID).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			return ErrNotFound
-		}
-		if _, err := tx.Exec(ctx, `
-INSERT INTO sms_group_members (group_id, account_id, role, created_by)
-VALUES ($1::uuid, $2::uuid, $3, $4::uuid)
-ON CONFLICT (group_id, account_id) DO UPDATE SET role = EXCLUDED.role, updated_at = now()`,
-			groupID, accountID, role, nullableActorID(actor)); err != nil {
-			return err
-		}
-		return smsAudit(ctx, tx, actor, "sms.member.set", "设置短信分组成员", "sms_group", groupID, map[string]any{
-			"accountId": accountID, "role": role,
-		})
-	})
-	if err != nil {
-		return Member{}, fmt.Errorf("sms: set member: %w", err)
-	}
-	rows, err := s.ListMembers(ctx, groupID)
-	if err != nil {
-		return Member{}, err
-	}
-	for _, m := range rows {
-		if m.AccountID == accountID {
-			return m, nil
-		}
-	}
-	return Member{}, ErrNotFound
-}
-
-func (s *Store) RemoveMember(ctx context.Context, groupID, accountID string, actor Actor) error {
-	if _, err := s.GetGroup(ctx, groupID); err != nil {
-		return err
-	}
-	return s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `DELETE FROM sms_group_members WHERE group_id = $1::uuid AND account_id = $2::uuid`, groupID, accountID)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrNotFound
-		}
-		return smsAudit(ctx, tx, actor, "sms.member.remove", "移除短信分组成员", "sms_group", groupID, map[string]any{
-			"accountId": accountID,
-		})
-	})
-}
-
-// MemberRoles returns groupID → role for an account (own membership only).
-func (s *Store) MemberRoles(ctx context.Context, accountID string) (map[string]string, error) {
-	rows, err := s.pool.Query(ctx, `
-SELECT group_id::text, role FROM sms_group_members WHERE account_id = $1::uuid`, accountID)
-	if err != nil {
-		return nil, fmt.Errorf("sms: member roles: %w", err)
-	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var gid, role string
-		if err := rows.Scan(&gid, &role); err != nil {
-			return nil, err
-		}
-		out[gid] = role
-	}
-	return out, rows.Err()
 }
 
 // ---------------------------------------------------------------------------
@@ -1024,17 +883,19 @@ VALUES ($1::uuid, $2::uuid, $3, $4, 'draft', $5, $6::uuid)`,
 }
 
 type SignaturePatch struct {
-	Name   *string
-	Status *string
-	Notes  *string
+	Name  *string
+	Notes *string
 }
 
+// UpdateSignature edits a signature's name/notes. Status is provider-owned: it
+// only changes through submit/sync (or provider list sync) and is never set
+// locally.
 func (s *Store) UpdateSignature(ctx context.Context, id string, patch SignaturePatch, actor Actor) (Signature, error) {
 	current, err := s.GetSignature(ctx, id)
 	if err != nil {
 		return Signature{}, err
 	}
-	name, status, notes := current.Name, current.Status, current.Notes
+	name, notes := current.Name, current.Notes
 	renamed := false
 	if patch.Name != nil {
 		candidate := strings.TrimSpace(*patch.Name)
@@ -1046,18 +907,12 @@ func (s *Store) UpdateSignature(ctx context.Context, id string, patch SignatureP
 			name = candidate
 		}
 	}
-	if patch.Status != nil {
-		status = strings.TrimSpace(*patch.Status)
-		if !validSignatureStatus(status) {
-			return Signature{}, fmt.Errorf("%w: 签名状态不合法", ErrInvalid)
-		}
-	}
 	// A signature name is the provider-side identity (CreateSmsSign /
 	// UpdateSmsSign / GetSmsSign all address it by SignName). Only draft
 	// signatures may be renamed: submitted/rejected/approved/disabled rows
 	// already refer to an upstream SignName, and renaming them would make a
 	// later rejected resubmit (UpdateSmsSign) or sync target a different name.
-	if renamed && (current.Status != SignatureDraft || status != SignatureDraft) {
+	if renamed && current.Status != SignatureDraft {
 		return Signature{}, fmt.Errorf("%w: 审核中或已通过的签名不能改名", ErrConflict)
 	}
 	if patch.Notes != nil {
@@ -1068,12 +923,12 @@ func (s *Store) UpdateSignature(ctx context.Context, id string, patch SignatureP
 	}
 	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
-UPDATE sms_signatures SET name = $2, status = $3, notes = $4, updated_at = now() WHERE id = $1::uuid`,
-			id, name, status, notes); err != nil {
+UPDATE sms_signatures SET name = $2, notes = $3, updated_at = now() WHERE id = $1::uuid`,
+			id, name, notes); err != nil {
 			return err
 		}
 		return smsAudit(ctx, tx, actor, "sms.signature.update", "更新短信签名", "sms_signature", id, map[string]any{
-			"name": name, "status": status,
+			"name": name, "notes": notes,
 		})
 	})
 	if err != nil {
@@ -1458,45 +1313,6 @@ WHERE id = $1::uuid`, id, name, desc, category, content, string(varsJSON), strin
 			return Template{}, fmt.Errorf("%w: 该分组下已存在同名模板", ErrConflict)
 		}
 		return Template{}, fmt.Errorf("sms: update template: %w", err)
-	}
-	return s.GetTemplate(ctx, id)
-}
-
-// ApproveTemplate marks a template approved and merges provider refs. The
-// provider mapping (templateCode) is required so sends can resolve it.
-func (s *Store) ApproveTemplate(ctx context.Context, id string, refs ProviderRefs, actor Actor) (Template, error) {
-	current, err := s.GetTemplate(ctx, id)
-	if err != nil {
-		return Template{}, err
-	}
-	merged := current.ProviderRefs
-	if refs.Aliyun != nil {
-		if merged.Aliyun == nil {
-			merged.Aliyun = &ProviderRef{}
-		}
-		if strings.TrimSpace(refs.Aliyun.TemplateCode) != "" {
-			merged.Aliyun.TemplateCode = strings.TrimSpace(refs.Aliyun.TemplateCode)
-		}
-		if strings.TrimSpace(refs.Aliyun.SignName) != "" {
-			merged.Aliyun.SignName = strings.TrimSpace(refs.Aliyun.SignName)
-		}
-	}
-	if merged.Aliyun == nil || strings.TrimSpace(merged.Aliyun.TemplateCode) == "" {
-		return Template{}, fmt.Errorf("%w: 审核通过前需要提供上游 templateCode（providerRefs.aliyun.templateCode）", ErrInvalid)
-	}
-	refsJSON, _ := json.Marshal(merged)
-	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
-UPDATE sms_templates SET status = 'approved', provider_refs = $2::jsonb, updated_at = now()
-WHERE id = $1::uuid`, id, string(refsJSON)); err != nil {
-			return err
-		}
-		return smsAudit(ctx, tx, actor, "sms.template.approve", "审核通过短信模板", "sms_template", id, map[string]any{
-			"name": current.Name, "category": current.Category,
-		})
-	})
-	if err != nil {
-		return Template{}, fmt.Errorf("sms: approve template: %w", err)
 	}
 	return s.GetTemplate(ctx, id)
 }
@@ -2191,6 +2007,213 @@ func (s *Store) UsageWithSeries(ctx context.Context, groupIDs []string, from, to
 		return UsageSummary{}, nil, nil, fmt.Errorf("sms: usage snapshot commit: %w", err)
 	}
 	return summary, items, series, nil
+}
+
+// ---------------------------------------------------------------------------
+// provider list sync (templates/signatures from the provider account)
+// ---------------------------------------------------------------------------
+
+// RemoteItemResult describes what one provider-listed item did during a
+// list sync: imported (new local row), updated (review status changed),
+// unchanged (matched and already current), or skipped (not applied: e.g. a
+// provider row whose content collides with a local template of another code
+// or fails local validation).
+type RemoteItemResult struct {
+	Key    string `json:"key"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Action string `json:"action"`
+}
+
+// RemoteSyncResult is the outcome of one list sync (templates or signatures).
+type RemoteSyncResult struct {
+	Imported  int                `json:"imported"`
+	Updated   int                `json:"updated"`
+	Unchanged int                `json:"unchanged"`
+	Skipped   int                `json:"skipped"`
+	Items     []RemoteItemResult `json:"items"`
+}
+
+// SyncRemoteSignatures reconciles provider-listed signatures into the group by
+// SignName: an existing row gets the provider review status; a missing one is
+// imported with that status. Local draft rows are never deleted. Returns the
+// result and whether anything changed (imported+updated>0).
+func (s *Store) SyncRemoteSignatures(ctx context.Context, groupID string, listings []SignatureListing, actor Actor) (RemoteSyncResult, error) {
+	if _, err := s.GetGroup(ctx, groupID); err != nil {
+		return RemoteSyncResult{}, err
+	}
+	result := RemoteSyncResult{Items: make([]RemoteItemResult, 0, len(listings))}
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		for _, item := range listings {
+			name := strings.TrimSpace(item.SignName)
+			status := strings.TrimSpace(item.Status)
+			if name == "" || !validSignatureStatus(status) || status == SignatureDraft {
+				continue
+			}
+			var id, curStatus string
+			scanErr := tx.QueryRow(ctx, `SELECT id::text, status FROM sms_signatures WHERE group_id = $1::uuid AND name = $2 FOR UPDATE`, groupID, name).Scan(&id, &curStatus)
+			switch {
+			case errors.Is(scanErr, pgx.ErrNoRows):
+				newID, idErr := NewID()
+				if idErr != nil {
+					return idErr
+				}
+				if _, err := tx.Exec(ctx, `
+INSERT INTO sms_signatures (id, group_id, name, provider, status, notes, created_by)
+VALUES ($1::uuid, $2::uuid, $3, $4, $5, '', $6::uuid)`,
+					newID, groupID, name, ProviderAliyun, status, nullableActorID(actor)); err != nil {
+					return err
+				}
+				result.Imported++
+				result.Items = append(result.Items, RemoteItemResult{Key: name, Name: name, Status: status, Action: "imported"})
+			case scanErr != nil:
+				return scanErr
+			case curStatus == status:
+				result.Unchanged++
+				result.Items = append(result.Items, RemoteItemResult{Key: name, Name: name, Status: status, Action: "unchanged"})
+			default:
+				if _, err := tx.Exec(ctx, `UPDATE sms_signatures SET status = $2, updated_at = now() WHERE id = $1::uuid`, id, status); err != nil {
+					return err
+				}
+				result.Updated++
+				result.Items = append(result.Items, RemoteItemResult{Key: name, Name: name, Status: status, Action: "updated"})
+			}
+		}
+		meta := map[string]any{
+			"groupId": groupID, "imported": result.Imported, "updated": result.Updated,
+			"unchanged": result.Unchanged, "skipped": result.Skipped,
+		}
+		return smsAudit(ctx, tx, actor, "sms.signature.sync_remote", "从阿里云同步短信签名", "sms_group", groupID, meta)
+	})
+	if err != nil {
+		return RemoteSyncResult{}, wrapStoreError("sync remote signatures", err)
+	}
+	return result, nil
+}
+
+// SyncRemoteTemplates reconciles provider-listed templates into the group by
+// provider templateCode. An existing row matched by
+// provider_refs.aliyun.templateCode gets the provider review status (and
+// signName when missing); a missing one is imported with its provider
+// templateCode, converted neutral content, category and review status. A
+// provider row that fails local template validation, or whose name collides
+// with a local row bound to a different templateCode, is skipped and reported.
+func (s *Store) SyncRemoteTemplates(ctx context.Context, groupID string, listings []TemplateListing, actor Actor) (RemoteSyncResult, error) {
+	if _, err := s.GetGroup(ctx, groupID); err != nil {
+		return RemoteSyncResult{}, err
+	}
+	result := RemoteSyncResult{Items: make([]RemoteItemResult, 0, len(listings))}
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		for _, item := range listings {
+			code := strings.TrimSpace(item.TemplateCode)
+			status := strings.TrimSpace(item.Status)
+			if code == "" || !validTemplateStatus(status) || status == TemplateDraft {
+				continue
+			}
+			name := strings.TrimSpace(item.TemplateName)
+			if name == "" {
+				name = code
+			}
+			// Match by provider templateCode first.
+			var id, curStatus string
+			var refsRaw []byte
+			scanErr := tx.QueryRow(ctx, `
+SELECT id::text, status, provider_refs FROM sms_templates
+WHERE group_id = $1::uuid AND provider_refs->'aliyun'->>'templateCode' = $2
+FOR UPDATE`, groupID, code).Scan(&id, &curStatus, &refsRaw)
+			if scanErr == nil {
+				var refs ProviderRefs
+				_ = json.Unmarshal(refsRaw, &refs)
+				nextRefs := refs
+				if nextRefs.Aliyun == nil {
+					nextRefs.Aliyun = &ProviderRef{}
+				}
+				changedRefs := false
+				if strings.TrimSpace(item.RelatedSignName) != "" && nextRefs.Aliyun.SignName == "" {
+					nextRefs.Aliyun.SignName = strings.TrimSpace(item.RelatedSignName)
+					changedRefs = true
+				}
+				if curStatus == status && !changedRefs {
+					result.Unchanged++
+					result.Items = append(result.Items, RemoteItemResult{Key: code, Name: name, Status: status, Action: "unchanged"})
+					continue
+				}
+				nextJSON, _ := json.Marshal(nextRefs)
+				if _, err := tx.Exec(ctx, `
+UPDATE sms_templates SET status = $2, provider_refs = $3::jsonb, updated_at = now()
+WHERE id = $1::uuid`, id, status, string(nextJSON)); err != nil {
+					return err
+				}
+				result.Updated++
+				result.Items = append(result.Items, RemoteItemResult{Key: code, Name: name, Status: status, Action: "updated"})
+				continue
+			}
+			if !errors.Is(scanErr, pgx.ErrNoRows) {
+				return scanErr
+			}
+			// New provider template: validate the converted neutral content and
+			// import it. Local validation mirrors template creation (variables,
+			// dialect, category rules); a provider template that fails local
+			// rules is skipped rather than guessed at.
+			content := strings.TrimSpace(item.Content)
+			category := strings.TrimSpace(item.Category)
+			if category == "" {
+				category = CategoryNotification
+			}
+			if verr := ValidateCategory(category); verr != nil {
+				result.Skipped++
+				result.Items = append(result.Items, RemoteItemResult{Key: code, Name: name, Status: status, Action: "skipped"})
+				continue
+			}
+			specs, verr := ParseTemplate(TemplateInput{Category: category, Content: content})
+			if verr != nil {
+				result.Skipped++
+				result.Items = append(result.Items, RemoteItemResult{Key: code, Name: name, Status: status, Action: "skipped"})
+				continue
+			}
+			// Name collision with a local row bound to another (or no) code:
+			// skip instead of failing the whole sync or overwriting local work.
+			var existingID string
+			collideErr := tx.QueryRow(ctx, `SELECT id::text FROM sms_templates WHERE group_id = $1::uuid AND name = $2`, groupID, name).Scan(&existingID)
+			if collideErr == nil {
+				result.Skipped++
+				result.Items = append(result.Items, RemoteItemResult{Key: code, Name: name, Status: status, Action: "skipped"})
+				continue
+			}
+			if !errors.Is(collideErr, pgx.ErrNoRows) {
+				return collideErr
+			}
+			newID, idErr := NewID()
+			if idErr != nil {
+				return idErr
+			}
+			refs := ProviderRefs{Aliyun: &ProviderRef{TemplateCode: code, SignName: strings.TrimSpace(item.RelatedSignName)}}
+			refsJSON, _ := json.Marshal(refs)
+			varsJSON, _ := json.Marshal(specs)
+			if _, err := tx.Exec(ctx, `
+INSERT INTO sms_templates (id, group_id, name, description, category, content, variables, status, provider_refs, version, created_by)
+VALUES ($1::uuid, $2::uuid, $3, '', $4, $5, $6::jsonb, $7, $8::jsonb, 1, $9::uuid)`,
+				newID, groupID, name, category, content, string(varsJSON), status, string(refsJSON), nullableActorID(actor)); err != nil {
+				if isUniqueViolation(err) {
+					result.Skipped++
+					result.Items = append(result.Items, RemoteItemResult{Key: code, Name: name, Status: status, Action: "skipped"})
+					continue
+				}
+				return err
+			}
+			result.Imported++
+			result.Items = append(result.Items, RemoteItemResult{Key: code, Name: name, Status: status, Action: "imported"})
+		}
+		meta := map[string]any{
+			"groupId": groupID, "imported": result.Imported, "updated": result.Updated,
+			"unchanged": result.Unchanged, "skipped": result.Skipped,
+		}
+		return smsAudit(ctx, tx, actor, "sms.template.sync_remote", "从阿里云同步短信模板", "sms_group", groupID, meta)
+	})
+	if err != nil {
+		return RemoteSyncResult{}, wrapStoreError("sync remote templates", err)
+	}
+	return result, nil
 }
 
 func nullableActorID(actor Actor) any {

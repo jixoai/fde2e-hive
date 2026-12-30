@@ -111,7 +111,7 @@ Hive MUST NOT 接受本地手动设置签名/模板审核状态（`PUT /api/sms/
 
 #### Scenario: CLI 平价
 - WHEN 运行 `hive spec lint-cli` 与 CLI 覆盖测试
-- THEN 四个新操作均有 `hive sms signatures submit|sync`、`hive sms templates submit|sync` 映射且生成表无漂移；`hive sms templates sync-remote --group <id>` 与 `hive sms signatures sync-remote --group <id>` 映射新增列表拉取；`hive sms members` 与 `hive sms templates approve` 已删除；CLI help/plan 说明 rejected 重提走 Update、marketing 提示与签名解析顺序。
+- THEN 四个新操作均有 `hive sms signatures submit|sync`、`hive sms templates submit|sync` 映射且生成表无漂移；`hive sms templates sync-remote <groupId>` 与 `hive sms signatures sync-remote <groupId>` 映射新增列表拉取；`hive sms members` 与 `hive sms templates approve` 已删除；CLI help/plan 说明 rejected 重提走 Update、marketing 提示与签名解析顺序。
 
 ### Requirement: CLI 与控制台平价
 
