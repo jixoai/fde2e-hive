@@ -4,8 +4,8 @@
 
 关联 issue：jixoai/fde2e-hive#26；关联仓：jixoai/pay-kit（public，MIT）。
 
-Hive 需要给企业、应用和站长提供收款能力：站长/企业用像 `xiaoman2027.com` 这样的应用，在 Hive 配置
-收款渠道、生成 `appid + appsecret` 之后，只需改一处对接地址即可收款。PerPay（MIT）证明了「支付宝
+Hive 需要给企业、应用和站长提供交易能力：站长/企业用像 `xiaoman2027.com` 这样的应用，在 Hive 配置
+交易渠道、生成 `appid + appsecret` 之后，只需改一处对接地址即可收款。PerPay（MIT）证明了「支付宝
 个人静态码 + 账务明细查询 + 尾数匹配 + 签名回调」可行，但它只有单管理员、Node/SQLite、无多租户与
 归属模型，不能直接作为 Hive 的多账号能力。
 
@@ -16,7 +16,7 @@ Owner 2026-12-29 裁决：
 - **最终在 Hive 组装成 PAY 管理应用**（控制台页面、归属、能力门、审计、对账、运维）；
 - **`pay.fde2e.com` 是独立的服务域**：面向应用对接（原生 API、易支付 V1/V2、收银台），
   与 `hive.fde2e.com` 控制面分离；
-- 模型：**应用（App）＝ appid + appsecret**，绑定 1..N 个**收款渠道（Channel）**；
+- 模型：**应用（App）＝ appid + appsecret**，绑定 1..N 个**交易渠道（Channel）**；
   渠道 `kind` 枚举预留个人静态码（首期实现）与企业支付宝（后续适配器），两者不冲突；
   应用可分配给 Hive 个人账号使用。
 

@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 收款订单列表 `/pay/orders`（feat-hive-pay W5）
+// FDE2E Hive web —— 交易订单列表 `/pay/orders`（feat-hive-pay W5）
 //
 // 筛选：应用（appId）、支付状态（paymentStatus）、结算状态（checkoutStatus）、渠道（channelId）
 // 全部回写 URL（可分享/可回退）；后端 `/api/pay/orders` 只支持 appId/channelId/status/
@@ -140,8 +140,8 @@ export function OrdersPage() {
 
   const header = (
     <PageHeader
-      eyebrow="业务 · 收款"
-      title="收款订单"
+      eyebrow="业务 · 交易"
+      title="交易订单"
       description="筛选与分页回写链接，导出 CSV 复用当前筛选。"
       actions={
         <>
@@ -161,8 +161,8 @@ export function OrdersPage() {
   if (forbidden) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="orders">
-        <PageHeader eyebrow="业务 · 收款" title="收款订单" description="查看收款订单、金额三栏与来源标注。" />
-        <PayForbidden description="查看收款订单需要「查看收款」能力，或被分配到订单所属应用。" />
+        <PageHeader eyebrow="业务 · 交易" title="交易订单" description="查看交易订单、金额三栏与来源标注。" />
+        <PayForbidden description="查看交易订单需要「查看交易」能力，或被分配到订单所属应用。" />
       </div>
     );
   }
@@ -270,7 +270,7 @@ export function OrdersPage() {
   const emptyView = (
     <EmptyState
       icon={<ReceiptTextIcon />}
-      title={hasFilter ? "没有匹配的订单" : "还没有收款订单"}
+      title={hasFilter ? "没有匹配的订单" : "还没有交易订单"}
       description={
         hasFilter
           ? "调整筛选条件，或清除后查看全部订单。"
@@ -281,7 +281,7 @@ export function OrdersPage() {
           <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={clearFilters}>清除筛选</Button>
         ) : (
           <Button variant="outline" className={PAY_TOUCH_BUTTON} render={<Link to="/pay/apps" />} nativeButton={false}>
-            查看收款应用
+            查看交易应用
           </Button>
         )
       }
@@ -340,7 +340,7 @@ export function OrdersPage() {
           ) : (
             <div className={PAY_TABLE_WRAP}>
               <Table>
-                <TableCaption className="sr-only">收款订单列表加载中</TableCaption>
+                <TableCaption className="sr-only">交易订单列表加载中</TableCaption>
                 <TableHeader className={PAY_TABLE_TH}>
                   <TableRow>
                     <TableHead scope="col">商户单号</TableHead>
@@ -364,7 +364,7 @@ export function OrdersPage() {
           )
         ) : ordersQuery.isError ? (
           <PayPanelError
-            title="收款订单暂时无法加载"
+            title="交易订单暂时无法加载"
             error={ordersQuery.error}
             onRetry={() => void ordersQuery.refetch()}
           />
@@ -407,7 +407,7 @@ export function OrdersPage() {
         ) : (
           <div className={PAY_TABLE_WRAP}>
             <Table className="min-w-0">
-              <TableCaption className="sr-only">收款订单列表</TableCaption>
+              <TableCaption className="sr-only">交易订单列表</TableCaption>
               <TableHeader className={PAY_TABLE_TH}>
                 <TableRow>
                   <TableHead scope="col">商户单号</TableHead>

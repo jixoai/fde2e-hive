@@ -1,7 +1,7 @@
-// FDE2E Hive web —— 收款 `/pay` 应用容器（feat-hive-pay W2）
+// FDE2E Hive web —— 交易 `/pay` 应用容器（feat-hive-pay W2）
 //
 // 承接 `/pay/*` 通配路由，把九个子屏分给页面组件（router 只注册 `/pay/*`）。
-// 信息架构：总览 / 应用 / 渠道 / 订单 / 对账中心 / 通知投递 / 收款系统。
+// 信息架构：总览 / 应用 / 渠道 / 订单 / 对账中心 / 通知投递 / 交易系统。
 // 权限口径：入口门＝`pay:read` 或分配派生的 `pay.app:*`（`PayEntryGate`）；
 // 页面内动作再按全局能力（pay:operate/secrets/reconcile/admin）与应用分配角色（myRole）
 // 二者满足其一控制；服务端仍二次校验。

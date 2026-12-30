@@ -41,7 +41,7 @@ GitHub Actions：`ci.yml`（ubuntu/macos/windows 矩阵：gofmt、`go vet`、`go
 
 ### 2.1 表与约束
 
-**`pay_channels`** — 收款渠道
+**`pay_channels`** — 交易渠道
 - `id uuid PK`、`owner_account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT`、
   `kind text NOT NULL CHECK (kind IN ('static_qr_alipay','alipay_merchant'))`、
   `label text NOT NULL CHECK (char_length(label) BETWEEN 1 AND 80)`、
@@ -316,7 +316,7 @@ AES-256-GCM 加密，AAD 绑定 `pay-channel/<id>/config`、`pay-app/<id>/api-se
 ## 6. 前端（Hive Web `/pay`）
 
 - 导航（对齐主仓 #27 双入口）：`nav-items.ts` 在 hive 管理端「应用」组与 accounts 用户端扁平导航
-  各加 `收款`（`/pay`，`capabilityAny: ["pay:read", "pay.app:*"]`，被分配应用并在 `/me` 摘要可见
+  各加 `交易`（`/pay`，`capabilityAny: ["pay:read", "pay.app:*"]`，被分配应用并在 `/me` 摘要可见
   `pay.app:*` 的账号同样可见）；`router.tsx` 在 hive 与 accounts 两套子路由各注册 `/pay/*` 懒加载
   容器 `PayApp`（`routes/pay-app.tsx`），内含子路由 `/pay`、`/pay/apps`、`/pay/apps/:id`、
   `/pay/channels`、`/pay/channels/:id`、`/pay/orders`、`/pay/orders/:id`、`/pay/reconciliation`、

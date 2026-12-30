@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 收款 TanStack Query hooks（所有写操作成功后失效 ["pay"] 或对应子域）
+// FDE2E Hive web —— 交易 TanStack Query hooks（所有写操作成功后失效 ["pay"] 或对应子域）
 //
 // 实时主通道：`GET /api/pay/events/stream`（SSE，事件名 change），由 PG NOTIFY 驱动，
 // 覆盖独立调度进程（`hive serve pay`）写入的变化；EventSource 不可用或断线时，页面用 15s
@@ -353,7 +353,7 @@ export function usePayAudit(page: number, pageSize: number, enabled = true) {
 }
 
 /**
- * 收款变更事件流（SSE）。事件名 `change`；`onmessage` 也接同一处理器，兼容
+ * 交易变更事件流（SSE）。事件名 `change`；`onmessage` 也接同一处理器，兼容
  * 服务端不带 event 名的写法。断线指数退避（1s → 2s → … → 15s 封顶）。
  * 返回连接状态供 PayApp 设置轮询兜底；`unsupported` 时仅轮询兜底。
  */

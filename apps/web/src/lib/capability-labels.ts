@@ -52,12 +52,12 @@ const CAPABILITY_LABELS: Record<string, string> = {
   "sms:write": "编辑短信模板",
   "sms:admin": "管理短信频道",
   // 导航能力（migration 0034：Dive / 模型管理 / Token API）
-  // 收款（migration 0047_pay.sql：pay 组 5 项）
-  "pay:read": "查看收款",
-  "pay:operate": "操作收款",
+  // 交易（migration 0047_pay.sql：pay 组 5 项）
+  "pay:read": "查看交易",
+  "pay:operate": "操作交易",
   "pay:reconcile": "人工对账",
-  "pay:secrets": "查看收款密钥",
-  "pay:admin": "管理收款",
+  "pay:secrets": "查看交易密钥",
+  "pay:admin": "管理交易",
   // 功能能力（当前控制台与演示数据在用的 slug）
   "chat.basic": "基础对话",
   "files.read": "读取文件",

@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 收款控制面 API（/api/pay/*，feat-hive-pay W 切片）
+// FDE2E Hive web —— 交易控制面 API（/api/pay/*，feat-hive-pay W 切片）
 //
 // 契约单源：`server/internal/httpapi/pay.go` 的 DTO 与 `server/api/openapi.json`
 // 的 `pay-*` operation。所有金额为整数分（*Cents），展示层统一走 `formatCents`。
@@ -483,5 +483,5 @@ export const payApi = {
     ),
 };
 
-/** 收款控制面实时事件流（SSE，事件名 ready/change）；PG NOTIFY 驱动，覆盖独立调度进程写入。 */
+/** 交易控制面实时事件流（SSE，事件名 ready/change）；PG NOTIFY 驱动，覆盖独立调度进程写入。 */
 export const PAY_EVENTS_STREAM_URL = "/api/pay/events/stream";

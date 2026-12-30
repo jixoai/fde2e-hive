@@ -50,7 +50,7 @@ const (
 	reasonAuthBrowser         = "浏览器安全面：登录/注册/改密/邮箱验证码必须由用户在网页交互完成，CLI 不得代持网页登录态"
 	reasonWebmailSSE          = "SSE 是浏览器实时通道，CLI 无长期连接交互；邮件状态改用列表命令轮询，L5 再评估事件命令"
 	reasonContactSSE          = "SSE 是浏览器实时通道，CLI 无长期连接交互；联系线索状态改用 list/get 命令轮询"
-	reasonPaySSE              = "SSE 是浏览器实时通道，CLI 无长期连接交互；收款数据变化改用 list/get 命令轮询"
+	reasonPaySSE              = "SSE 是浏览器实时通道，CLI 无长期连接交互；交易数据变化改用 list/get 命令轮询"
 	reasonOAuthConsent        = "OAuth 授权同意是用户本人在浏览器中的安全决定，机器凭据不得代签用户授权"
 	reasonAccountEmailBrowser = "账号邮箱身份是管理员控制台面：写操作直接改变登录标识，CLI 命令与权限边界随邮件控制台 L5 对等阶段统一设计"
 	// Resetting the caller's own mailbox password verifies the current Hive
@@ -69,13 +69,13 @@ const (
 	// PAY secret plaintext viewing is a browser-only short-lived disclosure:
 	// the console clears the value after 60 seconds and on tab hide; a machine
 	// credential must not print API secrets into shell history/logs.
-	reasonPaySecretView = "收款应用密钥明文只允许在浏览器会话中按需短时展示（60 秒后前端清除）；CLI 机器凭据不得打印密钥明文，轮换请用 hive pay apps rotate-secret"
-	reasonSSOIssue            = "SSO 一次性 code 由 accounts 浏览器会话（Hive 管理员登录态）签发并跳转 hive 管理端，必须绑定浏览器会话与跳转白名单，CLI 不得代持网页登录态"
-	reasonSSOExchange         = "SSO code 兑换 hive 管理会话必须由 hive 浏览器站点匿名调用并写 host-only cookie，CLI 无浏览器 cookie 等价面（CLI 用 hive auth login）"
-	reasonOrgSelfService      = "组织自助面只接受 accounts 浏览器会话，requireAccountsHuman 拒 API 令牌/PAT，CLI 无等价面"
-	reasonAppCatalogConsole   = "应用目录的 beta 名单与应用授权是控制台应用目录页维护面，CLI 仅提供应用列表/show/set-status 与 beta 单主体维护，不暴露名单与授权全量面"
-	reasonMyAppsBrowser       = "用户端我的应用页数据面按应用状态×realm 动态裁剪，CLI 走各自产品应用命令（dive/chat/token-api）"
-	reasonOrgGrantSet         = "PUT 整套替换组织能力是控制台企业管理页的批量治理动作，CLI 提供 grants grant/revoke/apply-template 等价命令"
+	reasonPaySecretView     = "交易应用密钥明文只允许在浏览器会话中按需短时展示（60 秒后前端清除）；CLI 机器凭据不得打印密钥明文，轮换请用 hive pay apps rotate-secret"
+	reasonSSOIssue          = "SSO 一次性 code 由 accounts 浏览器会话（Hive 管理员登录态）签发并跳转 hive 管理端，必须绑定浏览器会话与跳转白名单，CLI 不得代持网页登录态"
+	reasonSSOExchange       = "SSO code 兑换 hive 管理会话必须由 hive 浏览器站点匿名调用并写 host-only cookie，CLI 无浏览器 cookie 等价面（CLI 用 hive auth login）"
+	reasonOrgSelfService    = "组织自助面只接受 accounts 浏览器会话，requireAccountsHuman 拒 API 令牌/PAT，CLI 无等价面"
+	reasonAppCatalogConsole = "应用目录的 beta 名单与应用授权是控制台应用目录页维护面，CLI 仅提供应用列表/show/set-status 与 beta 单主体维护，不暴露名单与授权全量面"
+	reasonMyAppsBrowser     = "用户端我的应用页数据面按应用状态×realm 动态裁剪，CLI 走各自产品应用命令（dive/chat/token-api）"
+	reasonOrgGrantSet       = "PUT 整套替换组织能力是控制台企业管理页的批量治理动作，CLI 提供 grants grant/revoke/apply-template 等价命令"
 )
 
 func browser(reason string) cliOperation {
@@ -473,7 +473,7 @@ var cliOperations = map[string]cliOperation{
 	"admin-contact-subscription-add":    {Name: "hive contact subscriptions add", Audience: cliAudienceAdmin},
 	"admin-contact-subscription-remove": {Name: "hive contact subscriptions remove", Audience: cliAudienceAdmin, Destructive: true},
 
-	// PAY (收款) control plane. Writes that gate on --yes are Destructive.
+	// PAY (交易) control plane. Writes that gate on --yes are Destructive.
 	// Secret plaintext viewing stays browser-only: the console shows it for 60s
 	// and clears it; a CLI machine credential must not print API secrets.
 	"pay-apps-list":                 {Name: "hive pay apps list", Audience: cliAudienceUser},

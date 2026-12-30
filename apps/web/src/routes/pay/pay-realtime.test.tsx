@@ -1,7 +1,7 @@
-// FDE2E Hive web —— 收款实时通道与分配渠道选择单测（N1/N2/R5 回归）
+// FDE2E Hive web —— 交易实时通道与分配渠道选择单测（N1/N2/R5 回归）
 //
 // - PayApp 挂载 `usePayEventStream`：打开 `/api/pay/events/stream` EventSource，
-//   收到 change 后失效收款查询；卸载时关闭。
+//   收到 change 后失效交易查询；卸载时关闭。
 // - 被分配 manage 角色时，应用详情渠道绑定行显示归属者渠道名称并可添加。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
@@ -69,7 +69,7 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-describe("收款实时通道（SSE）", () => {
+describe("交易实时通道（SSE）", () => {
   it("挂载打开 /api/pay/events/stream，收到 change 后失效查询，卸载关闭", async () => {
     installFakeEventSource();
     const api = mountPayApi({ capabilities: ["pay:read"] });

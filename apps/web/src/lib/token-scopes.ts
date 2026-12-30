@@ -64,11 +64,11 @@ export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
   { slug: "sms:write", group: "sms", risk: "write", description: "新建/修改/停用短信模板与签名（分组内）" },
   { slug: "domains:read", group: "domains", risk: "read", description: "读取域名列表与解析记录" },
   { slug: "domains:write", group: "domains", risk: "write", description: "管理域名通道与解析记录" },
-  { slug: "pay:read", group: "pay", risk: "read", description: "进入收款模块并查看应用、渠道、订单、流水与通知" },
+  { slug: "pay:read", group: "pay", risk: "read", description: "进入交易模块并查看应用、渠道、订单、流水与通知" },
   { slug: "pay:operate", group: "pay", risk: "write", description: "创建/关闭订单、测试渠道、重试与补发通知" },
   { slug: "pay:secrets", group: "pay", risk: "write", description: "查看与轮换应用 API 密钥、通知签名密钥明文（敏感操作）" },
   { slug: "pay:reconcile", group: "pay", risk: "write", description: "人工认款、撤销确认与争议登记（需与 pay:operate 同持）" },
-  { slug: "pay:admin", group: "pay", risk: "write", description: "全局收款视图、系统任务、渠道停用恢复与管理员级操作" },
+  { slug: "pay:admin", group: "pay", risk: "write", description: "全局交易视图、系统任务、渠道停用恢复与管理员级操作" },
   { slug: "tunnels:read", group: "tunnels", risk: "read", description: "查看隧道列表与连接配置" },
   {
     slug: "tunnels:write",
@@ -93,7 +93,7 @@ export const TOKEN_SCOPE_GROUP_NAMES: Readonly<Record<string, string>> = {
   turn: "TURN 凭证",
   sms: "短信服务",
   domains: "域名",
-  pay: "收款",
+  pay: "交易",
   tokens: "令牌",
 };
 

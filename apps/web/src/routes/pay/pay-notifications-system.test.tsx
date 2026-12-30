@@ -157,15 +157,15 @@ describe("通知投递 /pay/notifications", () => {
   });
 });
 
-describe("收款系统 /pay/system", () => {
+describe("交易系统 /pay/system", () => {
   it("非 pay:admin：可看系统状态，但手动查账与审计区只给权限说明且不发请求", async () => {
     const api = mountPayApi({ capabilities: ["pay:read"] });
     renderPay("/pay/system");
 
     expect(await screen.findByText("系统正常")).toBeInTheDocument();
     expect(screen.getAllByText("数据库正常").length).toBeGreaterThan(0);
-    expect(screen.getByText(/手动查账与任务查询需要「管理收款」/)).toBeInTheDocument();
-    expect(screen.getByText(/查看收款审计需要「管理收款」/)).toBeInTheDocument();
+    expect(screen.getByText(/手动查账与任务查询需要「管理交易」/)).toBeInTheDocument();
+    expect(screen.getByText(/查看交易审计需要「管理交易」/)).toBeInTheDocument();
     expect(api.requests.some((r) => r.path === "/api/pay/audit")).toBe(false);
   });
 
@@ -174,7 +174,7 @@ describe("收款系统 /pay/system", () => {
     renderPay("/pay/system");
 
     expect(await screen.findByText("系统正常")).toBeInTheDocument();
-    expect(await screen.findByText("创建收款应用")).toBeInTheDocument();
+    expect(await screen.findByText("创建交易应用")).toBeInTheDocument();
 
     const trigger = screen.getByLabelText("选择查账渠道");
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
@@ -216,7 +216,7 @@ describe("收款系统 /pay/system", () => {
   });
 });
 
-describe("收款总览 /pay", () => {
+describe("交易总览 /pay", () => {
   it("成功：系统状态、指标卡、最近订单与待处理通知", async () => {
     mountPayApi({
       capabilities: ["pay:read"],
@@ -227,8 +227,8 @@ describe("收款总览 /pay", () => {
     renderPay("/pay");
 
     expect(await screen.findByText("系统正常")).toBeInTheDocument();
-    expect(await screen.findByText("收款应用")).toBeInTheDocument();
-    expect(screen.getByText("收款渠道")).toBeInTheDocument();
+    expect(await screen.findByText("交易应用")).toBeInTheDocument();
+    expect(screen.getByText("交易渠道")).toBeInTheDocument();
     expect(screen.getByText("待支付订单")).toBeInTheDocument();
     expect(screen.getByText("终止的通知投递")).toBeInTheDocument();
     expect(screen.getByText("最近订单")).toBeInTheDocument();
@@ -243,8 +243,8 @@ describe("收款总览 /pay", () => {
     });
     renderPay("/pay");
 
-    expect(await screen.findByText("还没有收款应用和渠道")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /创建收款渠道/ }).length).toBeGreaterThan(0);
+    expect(await screen.findByText("还没有交易应用和渠道")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /创建交易渠道/ }).length).toBeGreaterThan(0);
   });
 
   it("空态引导：只读账号显示查看订单入口，不显示创建入口", async () => {
@@ -254,16 +254,16 @@ describe("收款总览 /pay", () => {
     });
     renderPay("/pay");
 
-    expect(await screen.findByText("还没有收款应用和渠道")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /创建收款渠道/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /查看收款订单/ }).length).toBeGreaterThan(0);
+    expect(await screen.findByText("还没有交易应用和渠道")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /创建交易渠道/ })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /查看交易订单/ }).length).toBeGreaterThan(0);
   });
 
-  it("无入口能力（未授予任何 pay 能力）：权限不足，不发收款接口请求", async () => {
+  it("无入口能力（未授予任何 pay 能力）：权限不足，不发交易接口请求", async () => {
     const api = mountPayApi({ capabilities: [] });
     renderPay("/pay");
 
-    expect(await screen.findByText("当前账号没有收款权限")).toBeInTheDocument();
+    expect(await screen.findByText("当前账号没有交易权限")).toBeInTheDocument();
     expect(api.requests.some((r) => r.path.startsWith("/api/pay/"))).toBe(false);
   });
 
@@ -281,6 +281,6 @@ describe("收款总览 /pay", () => {
       errors: { "GET /api/pay/system/status": { code: "E_INTERNAL", message: "服务异常", status: 500 } },
     });
     renderPay("/pay");
-    expect(await screen.findByText("收款系统状态暂时无法加载")).toBeInTheDocument();
+    expect(await screen.findByText("交易系统状态暂时无法加载")).toBeInTheDocument();
   });
 });

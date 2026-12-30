@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 收款应用列表 `/pay/apps`（feat-hive-pay W4）
+// FDE2E Hive web —— 交易应用列表 `/pay/apps`（feat-hive-pay W4）
 //
 // 结构：PageHeader（主操作「新建应用」，需全局 pay:operate）→ 桌面 Table / 移动卡片
 // → 空态引导（还没有应用 → 新建入口）。列表字段：名称/appid/归属/角色/状态/创建时间。
@@ -116,7 +116,7 @@ function CreateAppDialog({
     if (returnOrigin.trim()) input.returnOrigin = returnOrigin.trim();
     create.mutate(input, {
       onSuccess: (result) => {
-        toast.success(`已创建收款应用 ${result.app.name}`);
+        toast.success(`已创建交易应用 ${result.app.name}`);
         reset();
         onCreated(result);
       },
@@ -134,7 +134,7 @@ function CreateAppDialog({
     >
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>新建收款应用</DialogTitle>
+          <DialogTitle>新建交易应用</DialogTitle>
           <DialogDescription>
             创建后返回 appid 与一次性 API 密钥、通知签名密钥；密钥只显示一次，请立即保存。
           </DialogDescription>
@@ -151,7 +151,7 @@ function CreateAppDialog({
               onChange={(event) => setName(event.target.value)}
             />
             {nameError ? <FieldError>{nameError}</FieldError> : (
-              <FieldDescription>1–80 个字符，在收款列表中识别该应用。</FieldDescription>
+              <FieldDescription>1–80 个字符，在交易列表中识别该应用。</FieldDescription>
             )}
           </Field>
           <Field data-invalid={originError ? true : undefined}>
@@ -209,7 +209,7 @@ function CreatedSecretsDialog({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title="收款应用已创建"
+      title="交易应用已创建"
       description={`应用「${created?.app.name ?? ""}」已创建；以下凭据仅显示一次。`}
       fields={
         created
@@ -245,8 +245,8 @@ export function AppsPage() {
 
   const header = (
     <PageHeader
-      eyebrow="业务 · 收款"
-      title="收款应用"
+      eyebrow="业务 · 交易"
+      title="交易应用"
       description="应用可绑定渠道并分配给个人账号。"
       actions={
         <>
@@ -263,8 +263,8 @@ export function AppsPage() {
   if (forbidden) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="apps">
-        <PageHeader eyebrow="业务 · 收款" title="收款应用" description="每个应用对应一个 appid 与一对独立密钥；应用可绑定渠道并分配给个人账号。" />
-        <PayForbidden description="查看收款应用需要「查看收款」能力，或被分配到某个收款应用。" />
+        <PageHeader eyebrow="业务 · 交易" title="交易应用" description="每个应用对应一个 appid 与一对独立密钥；应用可绑定渠道并分配给个人账号。" />
+        <PayForbidden description="查看交易应用需要「查看交易」能力，或被分配到某个交易应用。" />
       </div>
     );
   }
@@ -272,11 +272,11 @@ export function AppsPage() {
   const emptyView = (
     <EmptyState
       icon={<WalletIcon />}
-      title={appsQuery.isPending ? "加载收款应用…" : "还没有收款应用"}
-      description="创建收款应用后获得 appid 与密钥；应用对接网关下单，买家付款后自动对账并回调通知。"
+      title={appsQuery.isPending ? "加载交易应用…" : "还没有交易应用"}
+      description="创建交易应用后获得 appid 与密钥；应用对接网关下单，买家付款后自动对账并回调通知。"
       action={createButton}
       secondaryAction={
-        !canOperate ? <span className="text-xs text-muted-foreground">创建应用需要「操作收款」能力。</span> : undefined
+        !canOperate ? <span className="text-xs text-muted-foreground">创建应用需要「操作交易」能力。</span> : undefined
       }
     />
   );
@@ -290,7 +290,7 @@ export function AppsPage() {
           ) : (
             <div className={PAY_TABLE_WRAP}>
               <Table>
-                <TableCaption className="sr-only">收款应用列表加载中</TableCaption>
+                <TableCaption className="sr-only">交易应用列表加载中</TableCaption>
                 <TableHeader className={PAY_TABLE_TH}>
                   <TableRow>
                     <TableHead scope="col">名称</TableHead>
@@ -314,7 +314,7 @@ export function AppsPage() {
           )
         ) : appsQuery.isError ? (
           <PayPanelError
-            title="收款应用暂时无法加载"
+            title="交易应用暂时无法加载"
             error={appsQuery.error}
             onRetry={() => void appsQuery.refetch()}
           />
@@ -356,7 +356,7 @@ export function AppsPage() {
         ) : (
           <div className={PAY_TABLE_WRAP}>
             <Table className="min-w-0">
-              <TableCaption className="sr-only">收款应用列表</TableCaption>
+              <TableCaption className="sr-only">交易应用列表</TableCaption>
               <TableHeader className={PAY_TABLE_TH}>
                 <TableRow>
                   <TableHead scope="col">名称</TableHead>

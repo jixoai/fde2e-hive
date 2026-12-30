@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 收款订单页单测（feat-hive-pay W5）
+// FDE2E Hive web —— 交易订单页单测（feat-hive-pay W5）
 //
 // 覆盖：订单列表成功（金额三栏 + 来源）、筛选回写 URL、空态、错误态、CSV 导出链接；
 // 订单详情：事件列表、人工认款确认对话框 + operation_id 幂等键与 expectedVersion、
@@ -43,7 +43,7 @@ describe("payOrdersExportUrl", () => {
   });
 });
 
-describe("收款订单列表 /pay/orders", () => {
+describe("交易订单列表 /pay/orders", () => {
   it("成功：金额三栏（实收/应付/原价）与来源标注、状态徽章", async () => {
     mountPayApi({ capabilities: ["pay:read"] });
     renderPay("/pay/orders");
@@ -84,7 +84,7 @@ describe("收款订单列表 /pay/orders", () => {
   it("空态：无筛选引导，有筛选给清除按钮", async () => {
     mountPayApi({ capabilities: ["pay:read"], fixtures: { orders: [] } });
     renderPay("/pay/orders");
-    expect(await screen.findByText("还没有收款订单")).toBeInTheDocument();
+    expect(await screen.findByText("还没有交易订单")).toBeInTheDocument();
 
     renderPay("/pay/orders?status=CONFIRMED");
     expect(await screen.findByText("没有匹配的订单")).toBeInTheDocument();
@@ -97,7 +97,7 @@ describe("收款订单列表 /pay/orders", () => {
       errors: { "GET /api/pay/orders": { code: "E_INTERNAL", message: "服务异常", status: 500 } },
     });
     renderPay("/pay/orders");
-    expect(await screen.findByText("收款订单暂时无法加载")).toBeInTheDocument();
+    expect(await screen.findByText("交易订单暂时无法加载")).toBeInTheDocument();
   });
 
   it("403：权限不足态", async () => {
@@ -110,7 +110,7 @@ describe("收款订单列表 /pay/orders", () => {
   });
 });
 
-describe("收款订单详情 /pay/orders/:id", () => {
+describe("交易订单详情 /pay/orders/:id", () => {
   it("展示订单字段与事件列表（含 api 失败的事件区错误）", async () => {
     mountPayApi({
       capabilities: ["pay:read"],

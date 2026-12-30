@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 收款模块共用状态与小组件
+// FDE2E Hive web —— 交易模块共用状态与小组件
 //
 // 五态契约（加载/空/错/权限不足/成功）在各页显式实现；本文件只收公共件：
 // - PayEntryGate：进入 /pay 的入口能力门（pay:read 或分配派生的 pay.app:*）；
@@ -19,7 +19,7 @@ import { errorInfo } from "@/lib/errors";
 import type { PayRole } from "@/lib/pay-api";
 import { formatCents, PAY_BASIS, type PayStatusMeta } from "@/routes/pay/pay-format";
 
-/** 进入收款模块的入口能力：全局 pay:read 或任一应用分配派生 pay.app:*。 */
+/** 进入交易模块的入口能力：全局 pay:read 或任一应用分配派生 pay.app:*。 */
 export function PayEntryGate({ children }: { children: React.ReactNode }) {
   const { can, isLoading } = useCapabilities();
   if (isLoading) {
@@ -34,8 +34,8 @@ export function PayEntryGate({ children }: { children: React.ReactNode }) {
   return (
     <CapabilityDenied
       need="pay:read"
-      title="当前账号没有收款权限"
-      description="进入收款模块需要「查看收款」能力，或被分配到某个收款应用；请联系管理员为你的账号开通。"
+      title="当前账号没有交易权限"
+      description="进入交易模块需要「查看交易」能力，或被分配到某个交易应用；请联系管理员为你的账号开通。"
     />
   );
 }
@@ -48,7 +48,7 @@ export function PayForbidden({ description }: { description?: React.ReactNode })
       title="权限不足"
       description={
         description ??
-        "当前账号没有执行此操作的权限；收款按能力与应用角色开放，请联系管理员确认授权。"
+        "当前账号没有执行此操作的权限；交易按能力与应用角色开放，请联系管理员确认授权。"
       }
     />
   );

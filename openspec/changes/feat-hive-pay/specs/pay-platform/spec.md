@@ -5,7 +5,7 @@
 ### Requirement: 应用与渠道模型
 
 Hive SHALL 以 `pay_apps`（appid + appsecret、归属账号、回调/回跳域、易支付凭据）和 `pay_channels`
-（收款渠道）为核心资源；应用 SHALL 绑定 1..N 个渠道并支持固定/随机/加权分配；应用 SHALL 可分配给
+（交易渠道）为核心资源；应用 SHALL 绑定 1..N 个渠道并支持固定/随机/加权分配；应用 SHALL 可分配给
 Hive 个人账号（read/operate/manage）。渠道 `kind` 枚举预留 `static_qr_alipay` 与 `alipay_merchant`，
 首期仅实现前者；应用 API 密钥格式与熵 MUST 符合 schema 约束（`pp_api_` 前缀 + 32 字节随机）；通知签名密钥由
 `pay_webhook_signing_keys` 表（`key_id` + secret）承载。
@@ -196,10 +196,10 @@ MUST 按 IP 限流；超限 SHALL 返回 429 且带 `Retry-After`。
 
 ### Requirement: 控制面实时事件流
 
-Hive SHALL 在控制面提供 `GET /api/pay/events/stream`（SSE，需要收款入口能力），以 PostgreSQL
+Hive SHALL 在控制面提供 `GET /api/pay/events/stream`（SSE，需要交易入口能力），以 PostgreSQL
 `LISTEN/NOTIFY`（`pay_events`）为主通道：任何写入业务 `pay_*` 表的进程（控制面、网关、`hive serve pay`
 调度器；不含 `pay_scheduler_leases`/`pay_api_nonces` 心跳表）都在同事务提交后触发通知，流推送 `ready` 与 `change` 帧（250ms 合并突发写入）；浏览器据此失效
-收款查询缓存，SSE 断开或不可用时以 15s 轮询兜底。流每 30s 复核会话与入口能力，撤销后断开。
+交易查询缓存，SSE 断开或不可用时以 15s 轮询兜底。流每 30s 复核会话与入口能力，撤销后断开。
 
 #### Scenario: 独立进程写入秒级可见
 

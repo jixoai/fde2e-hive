@@ -245,7 +245,7 @@ func (s *Store) CreateApp(ctx context.Context, in AppCreateInput, actor Actor) (
 			keyID, appRowID, keyID, sealedKey, keyFP, now); err != nil {
 			return err
 		}
-		if err := s.auditTx(ctx, tx, actor, "pay.app.created", "创建收款应用", "pay_app", appRowID, audit.SeverityInfo, map[string]any{
+		if err := s.auditTx(ctx, tx, actor, "pay.app.created", "创建交易应用", "pay_app", appRowID, audit.SeverityInfo, map[string]any{
 			"appId": appRowID, "appid": appid, "name": app.Name, "ownerAccountId": app.OwnerAccountID,
 		}); err != nil {
 			return err
@@ -405,7 +405,7 @@ func (s *Store) UpdateApp(ctx context.Context, id string, patch AppPatch, actor 
 		if err != nil {
 			return errInternal("更新应用失败")
 		}
-		if err := s.auditTx(ctx, tx, actor, "pay.app.updated", "更新收款应用", "pay_app", id, audit.SeverityInfo, map[string]any{
+		if err := s.auditTx(ctx, tx, actor, "pay.app.updated", "更新交易应用", "pay_app", id, audit.SeverityInfo, map[string]any{
 			"appId": id, "appid": app.AppID, "name": app.Name, "status": app.Status, "revision": app.Revision,
 		}); err != nil {
 			return err
@@ -445,7 +445,7 @@ func (s *Store) DeleteApp(ctx context.Context, id string, actor Actor) error {
 				return errInternal("停用应用失败")
 			}
 		}
-		return s.auditTx(ctx, tx, actor, "pay.app.deleted", "删除（停用）收款应用", "pay_app", id, audit.SeverityInfo, map[string]any{
+		return s.auditTx(ctx, tx, actor, "pay.app.deleted", "删除（停用）交易应用", "pay_app", id, audit.SeverityInfo, map[string]any{
 			"appId": id, "previousStatus": status,
 		})
 	})

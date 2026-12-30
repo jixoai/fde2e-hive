@@ -187,7 +187,7 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # 收款网关（change feat-hive-pay，P7）：独立进程 `hive serve pay`，只提供
+  # 交易网关（change feat-hive-pay，P7）：独立进程 `hive serve pay`，只提供
   # paygateway 协议面（原生 API v1 / 易支付 / 公开收银台 / 健康探针），不注册控制面
   # `/api/pay/*`、`/admin`、`/api/admin/*`。只挂 default 网络（pg + 出站回调），无额外卷；
   # 公网仅经 OpenResty 白名单 vhost 反代到 127.0.0.1:8810。

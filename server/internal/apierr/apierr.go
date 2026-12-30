@@ -93,7 +93,7 @@ const (
 	// (AliDNS) failures with fixed user-facing text (never the upstream
 	// Message).
 	CodeAliyunProvider Code = "E_ALIYUN_PROVIDER"
-	// PAY (收款) control-plane codes. They use the pay_* spelling of the
+	// PAY (交易) control-plane codes. They use the pay_* spelling of the
 	// domain layer's pay.Error codes so clients can match the PAY contract
 	// (spec pay-platform) without translation.
 	CodePayNotConfigured            Code = "pay_not_configured"

@@ -1,4 +1,4 @@
-// Hive PAY（收款）控制面 API：应用、渠道、绑定/分配、订单、流水与对账、通知、系统任务。
+// Hive PAY（交易）控制面 API：应用、渠道、绑定/分配、订单、流水与对账、通知、系统任务。
 //
 // 权限模型（admin 直通）：
 //   - 全局能力：pay:read（进入模块/列表）、pay:operate（写操作基础）、
@@ -106,7 +106,7 @@ func (acc payAccess) canEnter() bool {
 
 func payForbidden(message, hint string) *apierr.Error {
 	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, message).
-		WithHint(hint).WithAction("请联系管理员为你的账号开通收款能力或分配应用")
+		WithHint(hint).WithAction("请联系管理员为你的账号开通交易能力或分配应用")
 }
 
 func payNotFound(what string) *apierr.Error {
@@ -281,7 +281,7 @@ func (a *api) requirePayEntry(ctx context.Context, scope string) (payAccess, *ap
 		return acc, gateErr
 	}
 	if !acc.admin && !acc.canEnter() {
-		return acc, payForbidden("没有收款服务的访问权限", "账号未被授予任何 pay:* 能力，也没有被分配到收款应用")
+		return acc, payForbidden("没有交易服务的访问权限", "账号未被授予任何 pay:* 能力，也没有被分配到交易应用")
 	}
 	return acc, nil
 }
@@ -294,7 +294,7 @@ func (a *api) requirePayGlobal(ctx context.Context, scope, capability string) (p
 		return acc, apiErr
 	}
 	if !acc.hasGlobal(capability) {
-		return acc, payForbidden("此操作需要收款能力："+capability, "当前账号缺少 "+capability)
+		return acc, payForbidden("此操作需要交易能力："+capability, "当前账号缺少 "+capability)
 	}
 	return acc, nil
 }
@@ -331,7 +331,7 @@ func (a *api) requirePayAppRole(ctx context.Context, acc payAccess, appID string
 	rank := payAppRoleRank[role]
 	if rank < required {
 		if requiredRole != pay.RoleRead {
-			a.recordPayFailureAudit(ctx, acc.snap, "pay.app.forbidden", "收款操作越权拒绝", "pay_app", appID, map[string]any{
+			a.recordPayFailureAudit(ctx, acc.snap, "pay.app.forbidden", "交易操作越权拒绝", "pay_app", appID, map[string]any{
 				"appId": appID, "requiredRole": requiredRole, "actualRole": role, "reason": "insufficient_role",
 			})
 		}
@@ -393,7 +393,7 @@ func (a *api) payAssignedToOwner(ctx context.Context, acc payAccess, ownerAccoun
 // The pay routes stay registered on an unconfigured Hive (relying on the store
 // built from the pool); when the store is nil they answer 503 pay_not_configured.
 func payUnconfigured() *apierr.Error {
-	return apierr.New(http.StatusServiceUnavailable, apierr.CodePayNotConfigured, "收款服务尚未配置").
+	return apierr.New(http.StatusServiceUnavailable, apierr.CodePayNotConfigured, "交易服务尚未配置").
 		WithHint("数据库未初始化 PAY 模型").WithAction("请先执行数据库迁移后重试")
 }
 
@@ -435,37 +435,37 @@ func registerPay(humaAPI huma.API, a *api) {
 	// App operations.
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-apps-list", Method: http.MethodGet, Path: "/api/pay/apps",
-		Summary: "列出收款应用", Description: "admin 或 pay:admin 可见全部；其他账号仅见 owner 或分配的应用。",
+		Summary: "列出交易应用", Description: "admin 或 pay:admin 可见全部；其他账号仅见 owner 或分配的应用。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 500, 503},
 	}, a.payAppsList)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-apps-create", Method: http.MethodPost, Path: "/api/pay/apps",
-		Summary: "创建收款应用", Description: "需要 pay:operate 或 pay:admin；写入 pay.app.created 审计；返回一次性明文密钥。",
+		Summary: "创建交易应用", Description: "需要 pay:operate 或 pay:admin；写入 pay.app.created 审计；返回一次性明文密钥。",
 		Tags: []string{"pay"}, DefaultStatus: http.StatusCreated, Middlewares: noStore, Errors: []int{400, 401, 403, 422, 409, 500, 503},
 	}, a.payAppCreate)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-apps-get", Method: http.MethodGet, Path: "/api/pay/apps/{id}",
-		Summary: "读取收款应用详情", Description: "owner/分配角色 read+，或 admin/pay:admin。",
+		Summary: "读取交易应用详情", Description: "owner/分配角色 read+，或 admin/pay:admin。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 404, 500, 503},
 	}, a.payAppGet)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-apps-update", Method: http.MethodPut, Path: "/api/pay/apps/{id}",
-		Summary: "更新收款应用", Description: "需要该项 manage 角色（owner 视作 manage）；写入 pay.app.updated 审计。",
+		Summary: "更新交易应用", Description: "需要该项 manage 角色（owner 视作 manage）；写入 pay.app.updated 审计。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{400, 401, 403, 404, 422, 409, 500, 503},
 	}, a.payAppUpdate)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-apps-delete", Method: http.MethodDelete, Path: "/api/pay/apps/{id}",
-		Summary: "停用收款应用", Description: "需要该项 manage 角色；软停用并写入 pay.app.deleted 审计。",
+		Summary: "停用交易应用", Description: "需要该项 manage 角色；软停用并写入 pay.app.deleted 审计。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 404, 500, 503},
 	}, a.payAppDelete)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-app-secret-view", Method: http.MethodPost, Path: "/api/pay/apps/{id}/secrets/{kind}/view",
-		Summary: "查看收款应用密钥明文（短时）", Description: "永远额外要求 pay:secrets；响应 Cache-Control: no-store；审计不含值；60 秒后前端清除。",
+		Summary: "查看交易应用密钥明文（短时）", Description: "永远额外要求 pay:secrets；响应 Cache-Control: no-store；审计不含值；60 秒后前端清除。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 404, 500, 503},
 	}, a.payAppSecretView)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-app-secret-rotate", Method: http.MethodPost, Path: "/api/pay/apps/{id}/secrets/{kind}/rotate",
-		Summary: "轮换收款应用密钥", Description: "需要该项 manage 角色 + pay:secrets；api 旧值立即失效，webhook 旧 key 宽限 24h。",
+		Summary: "轮换交易应用密钥", Description: "需要该项 manage 角色 + pay:secrets；api 旧值立即失效，webhook 旧 key 宽限 24h。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 404, 500, 503},
 	}, a.payAppSecretRotate)
 	huma.Register(humaAPI, huma.Operation{
@@ -492,54 +492,54 @@ func registerPay(humaAPI huma.API, a *api) {
 	// Channel operations.
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-channels-list", Method: http.MethodGet, Path: "/api/pay/channels",
-		Summary: "列出收款渠道", Description: "admin/pay:admin 见全部；其他账号仅见 owner 渠道。",
+		Summary: "列出交易渠道", Description: "admin/pay:admin 见全部；其他账号仅见 owner 渠道。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 500, 503},
 	}, a.payChannelsList)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-channels-create", Method: http.MethodPost, Path: "/api/pay/channels",
-		Summary: "创建收款渠道", Description: "需要 pay:operate 或 pay:admin；alipay_merchant 首期返回 422 未实现。",
+		Summary: "创建交易渠道", Description: "需要 pay:operate 或 pay:admin；alipay_merchant 首期返回 422 未实现。",
 		Tags: []string{"pay"}, DefaultStatus: http.StatusCreated, Middlewares: noStore, Errors: []int{400, 401, 403, 422, 409, 500, 503},
 	}, a.payChannelCreate)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-channels-get", Method: http.MethodGet, Path: "/api/pay/channels/{id}",
-		Summary: "读取收款渠道详情", Description: "需要该渠道 owner 或 admin/pay:admin。",
+		Summary: "读取交易渠道详情", Description: "需要该渠道 owner 或 admin/pay:admin。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 404, 500, 503},
 	}, a.payChannelGet)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-channels-update", Method: http.MethodPut, Path: "/api/pay/channels/{id}",
-		Summary: "更新收款渠道", Description: "需要该渠道 owner 或 admin/pay:admin；写入 pay.channel.updated 审计。",
+		Summary: "更新交易渠道", Description: "需要该渠道 owner 或 admin/pay:admin；写入 pay.channel.updated 审计。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{400, 401, 403, 404, 422, 500, 503},
 	}, a.payChannelUpdate)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-channels-delete", Method: http.MethodDelete, Path: "/api/pay/channels/{id}",
-		Summary: "停用收款渠道", Description: "需要该渠道 owner 或 admin/pay:admin；软停用。",
+		Summary: "停用交易渠道", Description: "需要该渠道 owner 或 admin/pay:admin；软停用。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 404, 500, 503},
 	}, a.payChannelDelete)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-channels-check", Method: http.MethodPost, Path: "/api/pay/channels/{id}/check",
-		Summary: "测试收款渠道连通性", Description: "需要该渠道 owner 或 admin/pay:admin；写 pay.channel.checked 审计。",
+		Summary: "测试交易渠道连通性", Description: "需要该渠道 owner 或 admin/pay:admin；写 pay.channel.checked 审计。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 404, 500, 503},
 	}, a.payChannelCheck)
 
 	// Order operations.
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-orders-list", Method: http.MethodGet, Path: "/api/pay/orders",
-		Summary: "列出收款订单", Description: "admin/pay:admin 见全部；其他账号限 owner/分配应用范围；支持 app/channel/status/limit/offset。",
+		Summary: "列出交易订单", Description: "admin/pay:admin 见全部；其他账号限 owner/分配应用范围；支持 app/channel/status/limit/offset。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{400, 401, 403, 500, 503},
 	}, a.payOrdersList)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-orders-export", Method: http.MethodGet, Path: "/api/pay/orders/export",
-		Summary: "导出收款订单 CSV", Description: "需要该项 read+ 角色；UTF-8 BOM，含来源/金额三栏。",
+		Summary: "导出交易订单 CSV", Description: "需要该项 read+ 角色；UTF-8 BOM，含来源/金额三栏。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 500, 503},
 	}, a.payOrdersExport)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-orders-get", Method: http.MethodGet, Path: "/api/pay/orders/{id}",
-		Summary: "读取收款订单详情", Description: "需要订单所属应用的 read+ 角色。",
+		Summary: "读取交易订单详情", Description: "需要订单所属应用的 read+ 角色。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 404, 500, 503},
 	}, a.payOrderGet)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-orders-close", Method: http.MethodPost, Path: "/api/pay/orders/{id}/close",
-		Summary: "关闭收款订单", Description: "需要订单所属应用的 operate+ 角色；CONFIRMED/DISPUTED 不可关单（409）。",
+		Summary: "关闭交易订单", Description: "需要订单所属应用的 operate+ 角色；CONFIRMED/DISPUTED 不可关单（409）。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 404, 409, 500, 503},
 	}, a.payOrderClose)
 	huma.Register(humaAPI, huma.Operation{
@@ -561,7 +561,7 @@ func registerPay(humaAPI huma.API, a *api) {
 	}, a.payEntriesList)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-events-list", Method: http.MethodGet, Path: "/api/pay/events",
-		Summary: "列出收款事件", Description: "admin/pay:admin 见全部；其他账号限 owner/分配应用范围。",
+		Summary: "列出交易事件", Description: "admin/pay:admin 见全部；其他账号限 owner/分配应用范围。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{400, 401, 403, 500, 503},
 	}, a.payEventsList)
 	huma.Register(humaAPI, huma.Operation{
@@ -595,7 +595,7 @@ func registerPay(humaAPI huma.API, a *api) {
 	// System.
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-system-status", Method: http.MethodGet, Path: "/api/pay/system/status",
-		Summary: "收款系统状态", Description: "需要该项 read+ 角色；返回健康与汇总（应用/渠道/订单/通知计数）。",
+		Summary: "交易系统状态", Description: "需要该项 read+ 角色；返回健康与汇总（应用/渠道/订单/通知计数）。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 500, 503},
 	}, a.paySystemStatus)
 	huma.Register(humaAPI, huma.Operation{
@@ -610,13 +610,13 @@ func registerPay(humaAPI huma.API, a *api) {
 	}, a.payJobGet)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-audit-list", Method: http.MethodGet, Path: "/api/pay/audit",
-		Summary: "收款审计事件", Description: "需要 pay:admin；过滤 pay.* 事件（复用既有审计视图口径）。",
+		Summary: "交易审计事件", Description: "需要 pay:admin；过滤 pay.* 事件（复用既有审计视图口径）。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{400, 401, 403, 500, 503},
 	}, a.payAuditList)
-	// hive-cli:ignore: SSE 是浏览器实时通道，CLI 无长期连接交互；收款数据变化改用 list/get 命令
+	// hive-cli:ignore: SSE 是浏览器实时通道，CLI 无长期连接交互；交易数据变化改用 list/get 命令
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-events-stream", Method: http.MethodGet, Path: "/api/pay/events/stream",
-		Summary: "收款变更事件流（SSE）", Description: "需要收款入口能力（pay:read 或应用分配）。pay_* 表变化后经 PG NOTIFY 推送 change 事件；前端据此失效收款查询缓存。",
+		Summary: "交易变更事件流（SSE）", Description: "需要交易入口能力（pay:read 或应用分配）。pay_* 表变化后经 PG NOTIFY 推送 change 事件；前端据此失效交易查询缓存。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 500, 503},
 	}, a.payEventsStream)
 }

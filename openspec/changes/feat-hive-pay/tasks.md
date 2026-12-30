@@ -75,7 +75,7 @@
 - [x] W2 应用目录登记（merge main #27）：`0047_pay.sql` 插入 `applications` 行 `pay`（module、/pay、
       public_on、both、allowed=pay:read/operate/reconcile/secrets）；`requirePayEntry`/SSE 复核 `enforceAppGate("pay")`；
       `app-entry.ts` accounts 映射 `/pay`；停用门测试
-- [x] W2 导航与路由（merge main #27 后双入口）：hive 管理端「应用」组与 accounts 用户端导航各加 `/pay` 收款
+- [x] W2 导航与路由（merge main #27 后双入口）：hive 管理端「应用」组与 accounts 用户端导航各加 `/pay` 交易
       （`capabilityAny: ["pay:read","pay.app:*"]`，NavItem 扩展 capabilityAny + `can` 前缀通配）；两套子路由
       各注册 `/pay/*` 懒加载 PayApp；动态详情页 `ROUTE_META` + `:param` 模板匹配；移动卡片化；`nav-items.test.ts`
 - [x] W3 能力目录同步：`capability-catalog.ts`（+1 组 `pay`、+5 项，sort_order 17，`pay:read/operate/reconcile`

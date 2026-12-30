@@ -68,7 +68,7 @@ describe("令牌 scope 适配层", () => {
         item.slug.endsWith(":admin") ||
         item.slug.endsWith(":send") ||
         item.slug.endsWith(":reveal") ||
-        /* 收款写/危险动作（pay:operate/reconcile/secrets）没有 :write 后缀，按显式清单判定。 */
+        /* 交易写/危险动作（pay:operate/reconcile/secrets）没有 :write 后缀，按显式清单判定。 */
         item.slug === "pay:operate" ||
         item.slug === "pay:reconcile" ||
         item.slug === "pay:secrets";

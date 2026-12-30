@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 收款渠道详情 `/pay/channels/:id`（feat-hive-pay W4）
+// FDE2E Hive web —— 交易渠道详情 `/pay/channels/:id`（feat-hive-pay W4）
 //
 // 分区：基本信息与编辑（名称、状态、查账间隔、冷却、支付时间窗）→ 渠道配置
 // （只写不回显：appId / 应用私钥 / 支付宝公钥 / 收款码内容 / 网关/证书 SN）→
@@ -70,7 +70,7 @@ export function ChannelDetailPage() {
       <EmptyState
         icon={<PlugZapIcon />}
         title="缺少渠道标识"
-        description="请从收款渠道列表进入渠道详情。"
+        description="请从交易渠道列表进入渠道详情。"
         action={<Button render={<Link to="/pay/channels" />} nativeButton={false}>返回列表</Button>}
       />
     );
@@ -122,7 +122,7 @@ function ChannelDetailView({ id }: { id: string }) {
   if (query.isPending) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="channel-detail">
-        <PageHeader eyebrow="业务 · 收款 · 渠道" title="渠道详情" description="加载中…" />
+        <PageHeader eyebrow="业务 · 交易 · 渠道" title="渠道详情" description="加载中…" />
         <PayCardsSkeleton label="渠道详情加载中" count={2} />
       </div>
     );
@@ -130,7 +130,7 @@ function ChannelDetailView({ id }: { id: string }) {
   if (isPayForbidden(query.error)) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="channel-detail">
-        <PageHeader eyebrow="业务 · 收款 · 渠道" title="渠道详情" description="渠道对归属账号、被分配应用的成员与管理员可见；修改仅归属账号可操作。" />
+        <PageHeader eyebrow="业务 · 交易 · 渠道" title="渠道详情" description="渠道对归属账号、被分配应用的成员与管理员可见；修改仅归属账号可操作。" />
         <PayForbidden description="渠道对归属账号、被分配应用的成员与管理员可见。" />
       </div>
     );
@@ -138,7 +138,7 @@ function ChannelDetailView({ id }: { id: string }) {
   if (query.isError || !query.data) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="channel-detail">
-        <PageHeader eyebrow="业务 · 收款 · 渠道" title="渠道详情" description="无法加载渠道。" />
+        <PageHeader eyebrow="业务 · 交易 · 渠道" title="渠道详情" description="无法加载渠道。" />
         <PayPanelError title="渠道详情暂时无法加载" error={query.error} onRetry={() => void query.refetch()} />
       </div>
     );
@@ -248,7 +248,7 @@ function ChannelDetailView({ id }: { id: string }) {
   return (
     <div className="flex flex-col gap-4" data-app="pay" data-screen="channel-detail">
       <PageHeader
-        eyebrow="业务 · 收款 · 渠道"
+        eyebrow="业务 · 交易 · 渠道"
         title={channel.label}
         description={`${PAY_CHANNEL_KIND[channel.kind as keyof typeof PAY_CHANNEL_KIND]?.label ?? channel.kind} · 归属账号 ${channel.ownerAccountId}`}
         actions={
@@ -525,7 +525,7 @@ function ChannelDetailView({ id }: { id: string }) {
               测试连通性
             </Button>
             {!editable ? (
-              <span className="text-xs text-muted-foreground">测试连通性需要「操作收款」能力且仅渠道归属账号可操作。</span>
+              <span className="text-xs text-muted-foreground">测试连通性需要「操作交易」能力且仅渠道归属账号可操作。</span>
             ) : null}
           </div>
 
@@ -581,7 +581,7 @@ function ChannelDetailView({ id }: { id: string }) {
       <ConfirmDestructive
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        title="停用收款渠道？"
+        title="停用交易渠道？"
         description={`渠道「${channel.label}」将变为已停用，不再参与新订单分配；历史订单与流水保留。`}
         confirmLabel="停用渠道"
         confirmWord={channel.label}

@@ -1,6 +1,6 @@
--- 0047_pay.sql — Hive 收款（PAY）领域模型（change feat-hive-pay）
+-- 0047_pay.sql — Hive 交易（PAY）领域模型（change feat-hive-pay）
 --
--- 归属：应用（appid + appsecret）绑定 1..N 个收款渠道；渠道查账得到原始流水，
+-- 归属：应用（appid + appsecret）绑定 1..N 个交易渠道；渠道查账得到原始流水，
 -- 按「渠道 + 应付金额尾数 + 时间窗」匹配订单并生成事件/通知投递。
 --
 -- 边界：
@@ -14,19 +14,19 @@
 
 -- +goose Up
 
--- ── 能力目录：收款组 ───────────────────────────────────────────────────────
+-- ── 能力目录：交易组 ───────────────────────────────────────────────────────
 -- main #27 的 chat 组已是 sort_order 16；pay 紧随其后为 17。
-INSERT INTO capability_groups (key, name, sort_order) VALUES ('pay', '收款', 17)
+INSERT INTO capability_groups (key, name, sort_order) VALUES ('pay', '交易', 17)
 ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name, sort_order = EXCLUDED.sort_order;
 
 -- realm_scope：企业/外部客户可用自己的收款码与应用（external 可授予自助写能力、
 -- 可被分配应用角色），但全局视图/系统任务/全局管理（pay:admin）仅内部员工可取。
 INSERT INTO capability_definitions (slug, name, description, group_key, risk, sort_order, realm_scope) VALUES
-  ('pay:read', '查看收款', '进入收款模块并查看应用、渠道、订单、流水与通知', 'pay', 'read', 0, 'both'),
-  ('pay:operate', '操作收款', '创建/关闭订单、测试渠道、重试与补发通知', 'pay', 'write', 1, 'both'),
+  ('pay:read', '查看交易', '进入交易模块并查看应用、渠道、订单、流水与通知', 'pay', 'read', 0, 'both'),
+  ('pay:operate', '操作交易', '创建/关闭订单、测试渠道、重试与补发通知', 'pay', 'write', 1, 'both'),
   ('pay:reconcile', '人工对账', '人工认款、撤销确认与争议登记（需与 pay:operate 同持或 pay:admin）', 'pay', 'write', 2, 'both'),
-  ('pay:secrets', '查看收款密钥', '查看与轮换应用 API 密钥、通知签名密钥明文（敏感操作）', 'pay', 'danger', 3, 'both'),
-  ('pay:admin', '管理收款', '全局收款视图、系统任务、渠道停用恢复与管理员级操作', 'pay', 'danger', 4, 'internal')
+  ('pay:secrets', '查看交易密钥', '查看与轮换应用 API 密钥、通知签名密钥明文（敏感操作）', 'pay', 'danger', 3, 'both'),
+  ('pay:admin', '管理交易', '全局交易视图、系统任务、渠道停用恢复与管理员级操作', 'pay', 'danger', 4, 'internal')
 ON CONFLICT (slug) DO UPDATE SET
   name = EXCLUDED.name,
   description = EXCLUDED.description,
@@ -36,20 +36,20 @@ ON CONFLICT (slug) DO UPDATE SET
   realm_scope = EXCLUDED.realm_scope,
   updated_at = now();
 
--- ── 应用目录：收款（业务模块） ────────────────────────────────────────────────
+-- ── 应用目录：交易（业务模块） ────────────────────────────────────────────────
 -- 与主仓 #27 应用目录同源：hive 管理端「应用」组可见，accounts「我的应用」按状态×realm 裁剪；
 -- public_on + visible both：企业 external 账号须有 pay:* 能力或 active 应用授权才可见可用，
 -- allowed_capabilities 不含 pay:admin（internal-only）。
 INSERT INTO applications (key, name, description, category, entry_route, visible_realms,
                           default_template_id, allowed_capabilities, status)
-VALUES ('pay', '收款', '应用、渠道、订单、对账与通知收款模块', 'module', '/pay',
+VALUES ('pay', '交易', '应用、渠道、订单、对账与通知交易模块', 'module', '/pay',
         ARRAY['internal', 'external']::text[],
         NULL,
         ARRAY['pay:read', 'pay:operate', 'pay:reconcile', 'pay:secrets']::text[],
         'public_on')
 ON CONFLICT (key) DO NOTHING;
 
--- ── 收款渠道 ────────────────────────────────────────────────────────────────
+-- ── 交易渠道 ────────────────────────────────────────────────────────────────
 CREATE TABLE pay_channels (
   id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   owner_account_id      uuid NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,

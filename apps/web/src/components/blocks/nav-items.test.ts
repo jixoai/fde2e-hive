@@ -42,30 +42,30 @@ describe("hive 管理端导航分组", () => {
     expect(appTitles).toContain("联系线索");
     expect(appTitles).toContain("错误监控");
     expect(appTitles).toContain("域名管理");
-    expect(appTitles).toContain("收款");
+    expect(appTitles).toContain("交易");
   });
 
   it("/pay 落在「应用」组且仅 admin 或 capabilityAny 命中时可见", () => {
     const admin = visibleNavGroups({ isAdmin: true });
-    expect(itemTitles(admin, "应用")).toContain("收款");
-    // 非 admin 在 hive 入口无管理导航（含收款）。
+    expect(itemTitles(admin, "应用")).toContain("交易");
+    // 非 admin 在 hive 入口无管理导航（含交易）。
     expect(visibleNavGroups({ isAdmin: false, can: () => true })).toEqual([]);
     // 入口能力 OR：pay:read 或分配派生的 pay.app:* 任一命中即可见（accounts 用户端）。
     expect(
       visibleNavGroups({ isAdmin: false, entry: "accounts", can: (need) => need === "pay:read" }).flatMap((g) =>
         g.items.map((i) => i.title),
       ),
-    ).toContain("收款");
+    ).toContain("交易");
     expect(
       visibleNavGroups({ isAdmin: false, entry: "accounts", can: (need) => need === "pay.app:*" }).flatMap((g) =>
         g.items.map((i) => i.title),
       ),
-    ).toContain("收款");
+    ).toContain("交易");
     expect(
       visibleNavGroups({ isAdmin: false, entry: "accounts", can: () => false }).flatMap((g) =>
         g.items.map((i) => i.title),
       ),
-    ).not.toContain("收款");
+    ).not.toContain("交易");
   });
 
   it("非 admin 在 hive 入口看不到任何管理导航", () => {
@@ -209,19 +209,19 @@ describe("ROUTE_META 与最长前缀匹配", () => {
   });
 
   it("/pay 路由元信息与动态详情页面包屑", () => {
-    expect(ROUTE_META["/pay"]).toEqual({ title: "收款", group: "应用" });
-    expect(matchNavItem("/pay", "hive")?.title).toBe("收款");
+    expect(ROUTE_META["/pay"]).toEqual({ title: "交易", group: "应用" });
+    expect(matchNavItem("/pay", "hive")?.title).toBe("交易");
     expect(matchNavItem("/pay/orders/abc", "hive")?.url).toBe("/pay");
-    expect(ROUTE_META["/pay/apps"]).toEqual({ title: "收款应用", group: "应用" });
+    expect(ROUTE_META["/pay/apps"]).toEqual({ title: "交易应用", group: "应用" });
     expect(ROUTE_META["/pay/orders/:id"]).toEqual({ title: "订单详情", group: "应用" });
-    expect(routeMetaFor("/pay", "hive")).toEqual({ title: "收款", group: "应用" });
-    expect(routeMetaFor("/pay/apps", "hive")).toEqual({ title: "收款应用", group: "应用" });
+    expect(routeMetaFor("/pay", "hive")).toEqual({ title: "交易", group: "应用" });
+    expect(routeMetaFor("/pay/apps", "hive")).toEqual({ title: "交易应用", group: "应用" });
     expect(routeMetaFor("/pay/apps/11111111-1111-1111-1111-111111111111", "hive")).toEqual({ title: "应用详情", group: "应用" });
     expect(routeMetaFor("/pay/orders/abc", "hive")).toEqual({ title: "订单详情", group: "应用" });
     expect(routeMetaFor("/pay/channels/abc", "hive")).toEqual({ title: "渠道详情", group: "应用" });
     // 未知子路径按 main 的最长前缀语义回退到父导航项（/pay）。
-    expect(routeMetaFor("/pay/unknown", "hive")).toEqual({ title: "收款", group: "应用" });
-    expect(routeMetaFor("/pay", "accounts")).toEqual({ title: "收款", group: "我的应用" });
+    expect(routeMetaFor("/pay/unknown", "hive")).toEqual({ title: "交易", group: "应用" });
+    expect(routeMetaFor("/pay", "accounts")).toEqual({ title: "交易", group: "我的应用" });
     expect(routeMetaFor("/pay/orders/abc", "accounts")).toEqual({ title: "订单详情", group: "我的应用" });
   });
 

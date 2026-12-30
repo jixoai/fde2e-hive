@@ -686,8 +686,8 @@ func (a *api) appendSMSGroupCapabilities(ctx context.Context, accountID string, 
 func appendImpliedPayCapabilities(capabilities []CapabilityDTO) []CapabilityDTO {
 	type meta struct{ name, description string }
 	metas := map[string]meta{
-		capPayRead:    {"查看收款", "进入收款模块并查看应用、渠道、订单、流水与通知"},
-		capPayOperate: {"操作收款", "创建/关闭订单、测试渠道、重试与补发通知"},
+		capPayRead:    {"查看交易", "进入交易模块并查看应用、渠道、订单、流水与通知"},
+		capPayOperate: {"操作交易", "创建/关闭订单、测试渠道、重试与补发通知"},
 	}
 	held := make(map[string]CapabilityDTO, len(capabilities))
 	for _, cap := range capabilities {
@@ -769,12 +769,12 @@ func (a *api) appendPayAssignmentCapabilities(ctx context.Context, accountID str
 		if held[slug] {
 			continue
 		}
-		name := "收款应用「" + item.Name + "」" + payAssignmentRoleLabel(item.Role)
+		name := "交易应用「" + item.Name + "」" + payAssignmentRoleLabel(item.Role)
 		capabilities = append(capabilities, CapabilityDTO{
 			Capability:  slug,
 			Slug:        slug,
 			Name:        name,
-			Description: "被分配的应用级收款能力摘要（console/can(x) 使用，不作为令牌 scope）",
+			Description: "被分配的应用级交易能力摘要（console/can(x) 使用，不作为令牌 scope）",
 			Group:       "pay",
 			Source:      "pay_assignment",
 			SourceLabel: humanize.CapabilitySourceLabel("pay_assignment"),

@@ -405,7 +405,7 @@ func (s *Store) CreateOrder(ctx context.Context, in OrderCreateInput, actor Acto
 			}
 			selected, selErr := selectBinding(remaining)
 			if selErr != nil {
-				return newError(CodeChannelUnavailable, 422, "没有可用的收款渠道")
+				return newError(CodeChannelUnavailable, 422, "没有可用的交易渠道")
 			}
 			tried[selected.channelID] = true
 			var kind string

@@ -274,7 +274,7 @@ func (s *Store) CreateChannel(ctx context.Context, in ChannelCreateInput, actor 
 		if err != nil {
 			return err
 		}
-		if err := s.auditTx(ctx, tx, actor, "pay.channel.created", "创建收款渠道", "pay_channel", id, audit.SeverityInfo, map[string]any{
+		if err := s.auditTx(ctx, tx, actor, "pay.channel.created", "创建交易渠道", "pay_channel", id, audit.SeverityInfo, map[string]any{
 			"channelId": id, "kind": ch.Kind, "label": ch.Label, "ownerAccountId": ch.OwnerAccountID, "appId": cfg.AlipayAppID,
 		}); err != nil {
 			return err
@@ -463,7 +463,7 @@ func (s *Store) UpdateChannel(ctx context.Context, id string, patch ChannelPatch
 		if err != nil {
 			return errInternal("更新渠道失败")
 		}
-		if err := s.auditTx(ctx, tx, actor, "pay.channel.updated", "更新收款渠道", "pay_channel", id, audit.SeverityInfo, map[string]any{
+		if err := s.auditTx(ctx, tx, actor, "pay.channel.updated", "更新交易渠道", "pay_channel", id, audit.SeverityInfo, map[string]any{
 			"channelId": id, "label": ch.Label, "status": ch.Status, "revision": ch.Revision,
 			"configChanged": patch.Config != nil,
 		}); err != nil {
@@ -506,7 +506,7 @@ func (s *Store) DeleteChannel(ctx context.Context, id string, actor Actor) error
 				return errInternal("停用渠道失败")
 			}
 		}
-		return s.auditTx(ctx, tx, actor, "pay.channel.deleted", "删除（停用）收款渠道", "pay_channel", id, audit.SeverityInfo, map[string]any{
+		return s.auditTx(ctx, tx, actor, "pay.channel.deleted", "删除（停用）交易渠道", "pay_channel", id, audit.SeverityInfo, map[string]any{
 			"channelId": id, "previousStatus": status,
 		})
 	})

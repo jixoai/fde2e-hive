@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 收款页测试装配：能力 / 夹具 / API 分发
+// FDE2E Hive web —— 交易页测试装配：能力 / 夹具 / API 分发
 //
 // 所有 `/pay` 页面测试共用：`/api/auth/me` 固定给能力集，其余按 URL 分派到固定夹具；
 // 未匹配的 URL 直接抛错，防止页面发出后端没有的接口（契约漂移会被测试抓住）。
@@ -85,7 +85,7 @@ export const PAY_ENTRY: PayChannelEntry = {
   occurredAt: "2026-12-21T10:01:00.000Z",
   direction: "income",
   payer: "张**",
-  memo: "支付宝收款",
+  memo: "支付宝交易",
   rawRef: {},
   state: "candidate",
   firstSeenAt: "2026-12-21T10:01:05.000Z",
@@ -412,7 +412,7 @@ export function mountPayApi(options: {
               type: "pay.app.created",
               actor: { id: "u-self", username: "alice" },
               ip: null,
-              meta: { summary: "创建收款应用" },
+              meta: { summary: "创建交易应用" },
               createdAt: "2026-12-21T09:00:00.000Z",
             },
           ],

@@ -57,7 +57,7 @@ export type NavItem = {
    */
   capability?: string;
   /**
-   * 任一能力满足即可见（OR）：如收款 `/pay` 可由全局 `pay:read` 或被分配应用的
+   * 任一能力满足即可见（OR）：如交易 `/pay` 可由全局 `pay:read` 或被分配应用的
    * `pay.app:*` 派生摘要进入。支持 `:*` 前缀通配（由 `can` 实现）。
    */
   capabilityAny?: string[];
@@ -152,10 +152,10 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         capability: "contact:read",
       },
       {
-        title: "收款",
+        title: "交易",
         url: "/pay",
         icon: WalletIcon,
-        keywords: "pay 收款 支付 订单 对账 通知 渠道 应用",
+        keywords: "pay 交易 支付 订单 对账 通知 渠道 应用",
         capabilityAny: ["pay:read", "pay.app:*"],
       },
       { title: "错误监控", url: "/apps/bugsink", icon: BugIcon, capability: "bugtracker:read" },
@@ -264,10 +264,10 @@ export const ACCOUNTS_NAV_GROUPS: NavGroup[] = [
         requiresOrgMembership: true,
       },
       {
-        title: "收款",
+        title: "交易",
         url: "/pay",
         icon: WalletIcon,
-        keywords: "pay 收款 支付 订单 对账 通知 渠道 应用",
+        keywords: "pay 交易 支付 订单 对账 通知 渠道 应用",
         capabilityAny: ["pay:read", "pay.app:*"],
       },
       { title: "隧道", url: "/tunnels", icon: GlobeIcon, capability: "tunnels:read" },
@@ -310,16 +310,16 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/apps/magpie": { title: "Magpie 服务", group: "应用" },
   "/apps/points": { title: "积分管理", group: "应用" },
   "/contact": { title: "联系线索", group: "应用" },
-  "/pay": { title: "收款", group: "应用" },
-  "/pay/apps": { title: "收款应用", group: "应用" },
+  "/pay": { title: "交易", group: "应用" },
+  "/pay/apps": { title: "交易应用", group: "应用" },
   "/pay/apps/:id": { title: "应用详情", group: "应用" },
-  "/pay/channels": { title: "收款渠道", group: "应用" },
+  "/pay/channels": { title: "交易渠道", group: "应用" },
   "/pay/channels/:id": { title: "渠道详情", group: "应用" },
-  "/pay/orders": { title: "收款订单", group: "应用" },
+  "/pay/orders": { title: "交易订单", group: "应用" },
   "/pay/orders/:id": { title: "订单详情", group: "应用" },
   "/pay/reconciliation": { title: "对账中心", group: "应用" },
   "/pay/notifications": { title: "通知投递", group: "应用" },
-  "/pay/system": { title: "收款系统", group: "应用" },
+  "/pay/system": { title: "交易系统", group: "应用" },
   "/permission-templates": { title: "权限模板", group: "权限模板" },
   "/oauth-clients": { title: "OIDC 应用", group: "系统" },
   "/tokens": { title: "API 令牌", group: "系统" },
@@ -344,16 +344,16 @@ export const ROUTE_META_BY_ENTRY: Partial<Record<Entry, Record<string, { title: 
     "/apps/token-api": { title: "Token API", group: "我的应用" },
     "/apps/:key/stopped": { title: "停止服务", group: "我的应用" },
     "/orgs": { title: "我的组织", group: "我的组织" },
-    "/pay": { title: "收款", group: "我的应用" },
-    "/pay/apps": { title: "收款应用", group: "我的应用" },
+    "/pay": { title: "交易", group: "我的应用" },
+    "/pay/apps": { title: "交易应用", group: "我的应用" },
     "/pay/apps/:id": { title: "应用详情", group: "我的应用" },
-    "/pay/channels": { title: "收款渠道", group: "我的应用" },
+    "/pay/channels": { title: "交易渠道", group: "我的应用" },
     "/pay/channels/:id": { title: "渠道详情", group: "我的应用" },
-    "/pay/orders": { title: "收款订单", group: "我的应用" },
+    "/pay/orders": { title: "交易订单", group: "我的应用" },
     "/pay/orders/:id": { title: "订单详情", group: "我的应用" },
     "/pay/reconciliation": { title: "对账中心", group: "我的应用" },
     "/pay/notifications": { title: "通知投递", group: "我的应用" },
-    "/pay/system": { title: "收款系统", group: "我的应用" },
+    "/pay/system": { title: "交易系统", group: "我的应用" },
     "/tunnels": { title: "隧道", group: "我的应用" },
     "/webrtc": { title: "WebRTC", group: "我的应用" },
     "/domains": { title: "域名管理", group: "我的应用" },

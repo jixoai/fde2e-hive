@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 收款渠道页单测（feat-hive-pay W4）
+// FDE2E Hive web —— 交易渠道页单测（feat-hive-pay W4）
 //
 // 覆盖：渠道列表成功/空/错、创建对话框（alipay_merchant 禁用标注「后续支持」、
 // 敏感字段密码/只写、校验失败不提交、成功后 POST 形状）、渠道详情连通性测试五态
@@ -71,7 +71,7 @@ describe("buildChannelCreateInput", () => {
   });
 });
 
-describe("收款渠道列表 /pay/channels", () => {
+describe("交易渠道列表 /pay/channels", () => {
   it("成功：显示名称、类型、状态、最近扫描健康", async () => {
     mountPayApi({ capabilities: ["pay:read"] });
     renderPay("/pay/channels");
@@ -86,7 +86,7 @@ describe("收款渠道列表 /pay/channels", () => {
     mountPayApi({ capabilities: ["pay:read", "pay:operate"], fixtures: { channels: [] } });
     renderPay("/pay/channels");
 
-    expect(await screen.findByText("还没有收款渠道")).toBeInTheDocument();
+    expect(await screen.findByText("还没有交易渠道")).toBeInTheDocument();
   });
 
   it("错误态：可重试", async () => {
@@ -96,7 +96,7 @@ describe("收款渠道列表 /pay/channels", () => {
     });
     renderPay("/pay/channels");
 
-    expect(await screen.findByText("收款渠道暂时无法加载")).toBeInTheDocument();
+    expect(await screen.findByText("交易渠道暂时无法加载")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
   });
 
@@ -106,7 +106,7 @@ describe("收款渠道列表 /pay/channels", () => {
     await screen.findByText("小满的支付宝收款码");
 
     fireEvent.click(screen.getByRole("button", { name: /新建渠道/ }));
-    const dialog = await screen.findByRole("dialog", { name: "新建收款渠道" });
+    const dialog = await screen.findByRole("dialog", { name: "新建交易渠道" });
 
     const trigger = within(dialog).getByLabelText("渠道类型");
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
@@ -245,7 +245,7 @@ describe("渠道详情 /pay/channels/:id 连通性测试五态", () => {
 
     expect(await screen.findByText("小满的支付宝收款码")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /测试连通性/ })).toBeDisabled();
-    expect(screen.getByText(/测试连通性需要「操作收款」能力/)).toBeInTheDocument();
+    expect(screen.getByText(/测试连通性需要「操作交易」能力/)).toBeInTheDocument();
   });
 
   it("403：权限不足态", async () => {

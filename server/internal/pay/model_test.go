@@ -49,7 +49,7 @@ func TestMigrationUpDownUp(t *testing.T) {
 	if defCount != 5 {
 		t.Fatalf("pay capability definitions = %d, want 5", defCount)
 	}
-	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM capability_groups WHERE key = 'pay' AND name = '收款' AND sort_order = 17`).Scan(&groupCount); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM capability_groups WHERE key = 'pay' AND name = '交易' AND sort_order = 17`).Scan(&groupCount); err != nil {
 		t.Fatal(err)
 	}
 	if groupCount != 1 {

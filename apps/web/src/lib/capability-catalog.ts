@@ -78,8 +78,8 @@ export const CAPABILITY_GROUPS: readonly CapabilityGroup[] = [
   { id: "dive", name: "Dive 远程配置" },
   { id: "models", name: "模型管理" },
   { id: "tokenapi", name: "Token API" },
-  // 收款（migration 0047_pay.sql：pay 组，sort_order 17，紧随 chat 组 16）。
-  { id: "pay", name: "收款" },
+  // 交易（migration 0047_pay.sql：pay 组，sort_order 17，紧随 chat 组 16）。
+  { id: "pay", name: "交易" },
 ];
 
 /** 组 id → 中文组名（供选择器对远端目录做兜底命名）。 */
@@ -88,7 +88,7 @@ export const CAPABILITY_GROUP_NAME: Readonly<Record<string, string>> = Object.fr
 );
 
 /**
- * 41 项能力目录（设计稿 22 项 + contact-hub 3 项 + 短信 4 项 + 导航能力 7 项 + 收款 5 项）。
+ * 41 项能力目录（设计稿 22 项 + contact-hub 3 项 + 短信 4 项 + 导航能力 7 项 + 交易 5 项）。
  * 修改时保持只读族说明的语义：read 安全、write 敏感、danger 不可逆。
  */
 export const CAPABILITY_CATALOG: readonly CapabilityCatalogItem[] = [
@@ -346,14 +346,14 @@ export const CAPABILITY_CATALOG: readonly CapabilityCatalogItem[] = [
   },
   {
     slug: "pay:read",
-    name: "查看收款",
+    name: "查看交易",
     group: "pay",
     risk: "read",
-    description: "进入收款模块并查看应用、渠道、订单、流水与通知",
+    description: "进入交易模块并查看应用、渠道、订单、流水与通知",
   },
   {
     slug: "pay:operate",
-    name: "操作收款",
+    name: "操作交易",
     group: "pay",
     risk: "write",
     description: "创建/关闭订单、测试渠道、重试与补发通知",
@@ -367,17 +367,17 @@ export const CAPABILITY_CATALOG: readonly CapabilityCatalogItem[] = [
   },
   {
     slug: "pay:secrets",
-    name: "查看收款密钥",
+    name: "查看交易密钥",
     group: "pay",
     risk: "danger",
     description: "查看与轮换应用 API 密钥、通知签名密钥明文（敏感操作）",
   },
   {
     slug: "pay:admin",
-    name: "管理收款",
+    name: "管理交易",
     group: "pay",
     risk: "danger",
-    description: "全局收款视图、系统任务、渠道停用恢复与管理员级操作",
+    description: "全局交易视图、系统任务、渠道停用恢复与管理员级操作",
   },
 ];
 

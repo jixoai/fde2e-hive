@@ -1,6 +1,6 @@
-// FDE2E Hive web —— 收款总览 `/pay`（feat-hive-pay W4/W6）
+// FDE2E Hive web —— 交易总览 `/pay`（feat-hive-pay W4/W6）
 //
-// 目的：一屏看清收款模块运行状态（系统健康 + 应用/渠道/待支付/待处理通知计数）
+// 目的：一屏看清交易模块运行状态（系统健康 + 应用/渠道/待支付/待处理通知计数）
 // 与最近订单，缺资源时直接给创建入口。数据只用既有端点：
 // `/api/pay/system/status`、`/api/pay/apps`、`/api/pay/channels`、
 // `/api/pay/orders?status=UNPAID&limit=50`、`/api/pay/notifications?status=...`。
@@ -90,7 +90,7 @@ export function OverviewPage() {
   if (forbidden) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="overview">
-        <PageHeader eyebrow="业务 · 收款" title="收款" description="收款应用、渠道、订单、对账与通知投递的运行总览。" />
+        <PageHeader eyebrow="业务 · 交易" title="交易" description="交易应用、渠道、订单、对账与通知投递的运行总览。" />
         <PayForbidden />
       </div>
     );
@@ -108,9 +108,9 @@ export function OverviewPage() {
   return (
     <div className="flex flex-col gap-4" data-app="pay" data-screen="overview">
       <PageHeader
-        eyebrow="业务 · 收款"
-        title="收款"
-        description="收款应用、渠道、订单、对账与通知投递的运行总览。"
+        eyebrow="业务 · 交易"
+        title="交易"
+        description="交易应用、渠道、订单、对账与通知投递的运行总览。"
         actions={
           <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => {
             void statusQuery.refetch();
@@ -128,7 +128,7 @@ export function OverviewPage() {
 
       {statusQuery.isError ? (
         <PayPanelError
-          title="收款系统状态暂时无法加载"
+          title="交易系统状态暂时无法加载"
           error={statusQuery.error}
           onRetry={() => void statusQuery.refetch()}
         />
@@ -159,33 +159,33 @@ export function OverviewPage() {
       {noResources ? (
         <EmptyState
           icon={<WalletIcon />}
-          title="还没有收款应用和渠道"
-          description="先创建一个收款渠道（支付宝个人收款码配置），再创建收款应用并绑定渠道；买家付款后由查账任务自动匹配订单。"
+          title="还没有交易应用和渠道"
+          description="先创建一个交易渠道（支付宝个人收款码配置），再创建交易应用并绑定渠道；买家付款后由查账任务自动匹配订单。"
           action={
             canOperate ? (
               <Button className={PAY_TOUCH_BUTTON} render={<Link to="/pay/channels" />} nativeButton={false}>
                 <CreditCardIcon data-icon="inline-start" />
-                创建收款渠道
+                创建交易渠道
               </Button>
             ) : (
               <Button className={PAY_TOUCH_BUTTON} render={<Link to="/pay/orders" />} nativeButton={false}>
-                查看收款订单
+                查看交易订单
               </Button>
             )
           }
           secondaryAction={
             canOperate ? (
               <Button variant="outline" className={PAY_TOUCH_BUTTON} render={<Link to="/pay/apps" />} nativeButton={false}>
-                创建收款应用
+                创建交易应用
               </Button>
             ) : undefined
           }
         />
       ) : (
         <>
-          <section aria-label="收款指标" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <section aria-label="交易指标" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <MetricCard
-              title="收款应用"
+              title="交易应用"
               icon={<WalletIcon className="text-muted-foreground" />}
               value={appsQuery.isPending ? null : appsQuery.isError ? null : (summary.apps as number | undefined) ?? apps.length}
               hint={
@@ -198,7 +198,7 @@ export function OverviewPage() {
               loading={loading}
             />
             <MetricCard
-              title="收款渠道"
+              title="交易渠道"
               icon={<CreditCardIcon className="text-muted-foreground" />}
               value={channelsQuery.isPending ? null : channelsQuery.isError ? null : (summary.channels as number | undefined) ?? channels.length}
               hint="支付宝个人收款码渠道"
@@ -321,14 +321,14 @@ export function OverviewPage() {
 
       {appsQuery.isError && !forbidden && !statusQuery.isError ? (
         <PayPanelError
-          title="收款应用暂时无法加载"
+          title="交易应用暂时无法加载"
           error={appsQuery.error}
           onRetry={() => void appsQuery.refetch()}
         />
       ) : null}
       {channelsQuery.isError && !forbidden ? (
         <PayPanelError
-          title="收款渠道暂时无法加载"
+          title="交易渠道暂时无法加载"
           error={channelsQuery.error}
           onRetry={() => void channelsQuery.refetch()}
         />

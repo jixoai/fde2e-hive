@@ -59,7 +59,7 @@ describe("capability-catalog", () => {
     }
   });
 
-  it("组顺序与每组项数固定（域名 3 / 隧道 3 / 令牌 2 / 账户 4 / 审计 1 / 音视频 2 / 邀请注册 3 / 能力 2 / 设置 2 / 联系线索 3 / 短信 4 / Dive 2 / 模型 2 / Token API 3 / 收款 5）", () => {
+  it("组顺序与每组项数固定（域名 3 / 隧道 3 / 令牌 2 / 账户 4 / 审计 1 / 音视频 2 / 邀请注册 3 / 能力 2 / 设置 2 / 联系线索 3 / 短信 4 / Dive 2 / 模型 2 / Token API 3 / 交易 5）", () => {
     const groups = groupCapabilities(CAPABILITY_CATALOG);
     expect(groups.map((group) => group.id)).toEqual(CAPABILITY_GROUPS.map((group) => group.id));
     expect(groups.map((group) => group.items.length)).toEqual([3, 3, 2, 4, 1, 2, 3, 2, 2, 3, 4, 2, 2, 3, 5]);
@@ -78,7 +78,7 @@ describe("capability-catalog", () => {
       "Dive 远程配置",
       "模型管理",
       "Token API",
-      "收款",
+      "交易",
     ]);
     const pay = CAPABILITY_CATALOG.filter((item) => item.group === "pay");
     expect(pay.map((item) => item.slug)).toEqual([

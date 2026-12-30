@@ -130,7 +130,7 @@ export function NotificationsPage() {
 
   const header = (
     <PageHeader
-      eyebrow="业务 · 收款"
+      eyebrow="业务 · 交易"
       title="通知投递"
       description="失败按退避自动重试；接收端拒绝的投递会终止，可人工重试或补发。"
       actions={
@@ -145,8 +145,8 @@ export function NotificationsPage() {
   if (forbidden) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="notifications">
-        <PageHeader eyebrow="业务 · 收款" title="通知投递" description="回调通知的投递状态与重试/补发。" />
-        <PayForbidden description="查看通知投递需要「查看收款」能力，或被分配到对应收款应用。" />
+        <PageHeader eyebrow="业务 · 交易" title="通知投递" description="回调通知的投递状态与重试/补发。" />
+        <PayForbidden description="查看通知投递需要「查看交易」能力，或被分配到对应交易应用。" />
       </div>
     );
   }

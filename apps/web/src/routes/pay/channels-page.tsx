@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 收款渠道列表 `/pay/channels`（feat-hive-pay W4）
+// FDE2E Hive web —— 交易渠道列表 `/pay/channels`（feat-hive-pay W4）
 //
 // 结构：PageHeader（主操作「新建渠道」，需全局 pay:operate）→ 桌面 Table / 移动卡片
 // → 空态引导。列表字段：名称 / 类型 / 归属账号 / 状态 / 最近扫描健康 / 创建时间。
@@ -179,7 +179,7 @@ function CreateChannelDialog({
     setServerError(null);
     create.mutate(parsed.input, {
       onSuccess: (result) => {
-        toast.success(`已创建收款渠道 ${result.channel.label}`);
+        toast.success(`已创建交易渠道 ${result.channel.label}`);
         reset();
         onCreated(result.channel);
       },
@@ -197,7 +197,7 @@ function CreateChannelDialog({
     >
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>新建收款渠道</DialogTitle>
+          <DialogTitle>新建交易渠道</DialogTitle>
           <DialogDescription>
             支付宝个人收款码渠道：保存后经支付宝账务 API 查账并按应付金额尾数自动匹配订单。敏感字段（私钥）只写不回显。
           </DialogDescription>
@@ -400,8 +400,8 @@ export function ChannelsPage() {
 
   const header = (
     <PageHeader
-      eyebrow="业务 · 收款"
-      title="收款渠道"
+      eyebrow="业务 · 交易"
+      title="交易渠道"
       description="支付宝个人收款码渠道；渠道对归属账号、被分配应用的成员与管理员可见。"
       actions={
         <>
@@ -418,8 +418,8 @@ export function ChannelsPage() {
   if (forbidden) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="channels">
-        <PageHeader eyebrow="业务 · 收款" title="收款渠道" description="支付宝个人收款码渠道：配置查账凭据、收款码内容与查账节奏。" />
-        <PayForbidden description="查看收款渠道需要「查看收款」能力；渠道对归属账号、被分配应用的成员与管理员可见。" />
+        <PageHeader eyebrow="业务 · 交易" title="交易渠道" description="支付宝个人收款码渠道：配置查账凭据、收款码内容与查账节奏。" />
+        <PayForbidden description="查看交易渠道需要「查看交易」能力；渠道对归属账号、被分配应用的成员与管理员可见。" />
       </div>
     );
   }
@@ -427,13 +427,13 @@ export function ChannelsPage() {
   const emptyView = (
     <EmptyState
       icon={<QrCodeIcon />}
-      title={channelsQuery.isPending ? "加载收款渠道…" : "还没有收款渠道"}
+      title={channelsQuery.isPending ? "加载交易渠道…" : "还没有交易渠道"}
       description="创建支付宝个人收款码渠道：填写应用 ID、应用私钥、支付宝公钥与收款码内容，保存后即可在应用中绑定并自动查账。"
       action={createButton}
       secondaryAction={
         !canOperate ? (
           <span className="text-xs text-muted-foreground">
-            创建渠道需要「操作收款」能力；请联系管理员开通。
+            创建渠道需要「操作交易」能力；请联系管理员开通。
           </span>
         ) : undefined
       }
@@ -449,7 +449,7 @@ export function ChannelsPage() {
           ) : (
             <div className={PAY_TABLE_WRAP}>
               <Table>
-                <TableCaption className="sr-only">收款渠道列表加载中</TableCaption>
+                <TableCaption className="sr-only">交易渠道列表加载中</TableCaption>
                 <TableHeader className={PAY_TABLE_TH}>
                   <TableRow>
                     <TableHead scope="col">名称</TableHead>
@@ -473,7 +473,7 @@ export function ChannelsPage() {
           )
         ) : channelsQuery.isError ? (
           <PayPanelError
-            title="收款渠道暂时无法加载"
+            title="交易渠道暂时无法加载"
             error={channelsQuery.error}
             onRetry={() => void channelsQuery.refetch()}
           />
@@ -518,7 +518,7 @@ export function ChannelsPage() {
         ) : (
           <div className={PAY_TABLE_WRAP}>
             <Table className="min-w-0">
-              <TableCaption className="sr-only">收款渠道列表</TableCaption>
+              <TableCaption className="sr-only">交易渠道列表</TableCaption>
               <TableHeader className={PAY_TABLE_TH}>
                 <TableRow>
                   <TableHead scope="col">名称</TableHead>

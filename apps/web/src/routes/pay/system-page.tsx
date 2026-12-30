@@ -1,9 +1,9 @@
-// FDE2E Hive web —— 收款系统 `/pay/system`（feat-hive-pay W6）
+// FDE2E Hive web —— 交易系统 `/pay/system`（feat-hive-pay W6）
 //
 // 结构：PageHeader → 系统状态（GET /api/pay/system/status：status/db/summary/time，
 // 只读；有权限即可看）→ 手动查账（仅 pay:admin：选择渠道 → POST /api/pay/jobs
 // {kind:"scan_channel", channelId} → 展示任务并轮询 GET /api/pay/jobs/{id} 至完成）→
-// 收款审计（仅 pay:admin：GET /api/pay/audit，过滤 pay.* 事件；并提供跳转 /audit 的入口）。
+// 交易审计（仅 pay:admin：GET /api/pay/audit，过滤 pay.* 事件；并提供跳转 /audit 的入口）。
 // 五态：骨架 / 空（无渠道时手动查账区给引导）/ 错 / 权限不足（pay:admin 区域）/ 成功。
 import { useState } from "react";
 import { Link } from "react-router";
@@ -65,8 +65,8 @@ const AUDIT_PAGE_SIZE = 10;
 
 function summaryEntries(summary: Record<string, unknown>): Array<{ label: string; value: string }> {
   const labels: Record<string, string> = {
-    apps: "收款应用",
-    channels: "收款渠道",
+    apps: "交易应用",
+    channels: "交易渠道",
     assignedApps: "被分配的应用",
     openOrdersSampled: "待支付订单（采样）",
   };
@@ -100,8 +100,8 @@ export function SystemPage() {
   if (forbidden) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="system">
-        <PageHeader eyebrow="业务 · 收款" title="收款系统" description="系统状态、手动查账与审计。" />
-        <PayForbidden description="查看收款系统状态需要「查看收款」能力。" />
+        <PageHeader eyebrow="业务 · 交易" title="交易系统" description="系统状态、手动查账与审计。" />
+        <PayForbidden description="查看交易系统状态需要「查看交易」能力。" />
       </div>
     );
   }
@@ -126,9 +126,9 @@ export function SystemPage() {
   return (
     <div className="flex flex-col gap-4" data-app="pay" data-screen="system">
       <PageHeader
-        eyebrow="业务 · 收款"
-        title="收款系统"
-        description="收款系统的运行状态、手动查账任务与收款审计记录；手动查账与审计仅管理员可用。"
+        eyebrow="业务 · 交易"
+        title="交易系统"
+        description="交易系统的运行状态、手动查账任务与交易审计记录；手动查账与审计仅管理员可用。"
         actions={
           <Button
             variant="outline"
@@ -161,7 +161,7 @@ export function SystemPage() {
             </div>
           ) : statusQuery.isError ? (
             <PayPanelError
-              title="收款系统状态暂时无法加载"
+              title="交易系统状态暂时无法加载"
               error={statusQuery.error}
               onRetry={() => void statusQuery.refetch()}
             />
@@ -190,7 +190,7 @@ export function SystemPage() {
                   ))}
                 </dl>
               ) : (
-                <p className="text-sm text-muted-foreground">当前账号没有可汇总的收款资源；创建应用/渠道后会出现计数。</p>
+                <p className="text-sm text-muted-foreground">当前账号没有可汇总的交易资源；创建应用/渠道后会出现计数。</p>
               )}
             </>
           )}
@@ -207,12 +207,12 @@ export function SystemPage() {
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           {!canAdmin ? (
-            <p className="text-sm text-muted-foreground">手动查账与任务查询需要「管理收款」能力；当前账号只能查看系统状态。</p>
+            <p className="text-sm text-muted-foreground">手动查账与任务查询需要「管理交易」能力；当前账号只能查看系统状态。</p>
           ) : channelsQuery.isPending ? (
             <PayCardsSkeleton label="渠道加载中" count={1} />
           ) : channelsQuery.isError ? (
             <PayPanelError
-              title="收款渠道暂时无法加载"
+              title="交易渠道暂时无法加载"
               error={channelsQuery.error}
               onRetry={() => void channelsQuery.refetch()}
             />
@@ -220,8 +220,8 @@ export function SystemPage() {
             <EmptyState
               icon={<ServerCogIcon />}
               title="还没有可查账的渠道"
-              description="先创建收款渠道并配置支付宝凭据，才能发起手动查账。"
-              action={<Button className={PAY_TOUCH_BUTTON} render={<Link to="/pay/channels" />} nativeButton={false}>创建收款渠道</Button>}
+              description="先创建交易渠道并配置支付宝凭据，才能发起手动查账。"
+              action={<Button className={PAY_TOUCH_BUTTON} render={<Link to="/pay/channels" />} nativeButton={false}>创建交易渠道</Button>}
             />
           ) : (
             <>
@@ -288,9 +288,9 @@ export function SystemPage() {
             <div className="flex flex-col gap-1">
               <CardTitle className="flex items-center gap-2">
                 <ScrollTextIcon className="size-4 text-muted-foreground" />
-                收款审计
+                交易审计
               </CardTitle>
-              <CardDescription>收款相关审计事件；完整筛选与详情到审计日志页。</CardDescription>
+              <CardDescription>交易相关审计事件；完整筛选与详情到审计日志页。</CardDescription>
             </div>
             {canAdmin ? (
               <a className={buttonVariants({ variant: "outline", size: "sm", className: PAY_TOUCH_BUTTON })} href="/audit">
@@ -301,23 +301,23 @@ export function SystemPage() {
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           {!canAdmin ? (
-            <p className="text-sm text-muted-foreground">查看收款审计需要「管理收款」能力。</p>
+            <p className="text-sm text-muted-foreground">查看交易审计需要「管理交易」能力。</p>
           ) : auditQuery.isPending ? (
-            isMobile ? <MobileCardSkeleton rows={3} /> : <PayCardsSkeleton label="收款审计加载中" count={2} />
+            isMobile ? <MobileCardSkeleton rows={3} /> : <PayCardsSkeleton label="交易审计加载中" count={2} />
           ) : auditQuery.isError ? (
             <PayPanelError
-              title="收款审计暂时无法加载"
+              title="交易审计暂时无法加载"
               error={auditQuery.error}
               onRetry={() => void auditQuery.refetch()}
             />
           ) : auditTotal === 0 ? (
             <EmptyState
               icon={<ScrollTextIcon />}
-              title="还没有收款审计事件"
+              title="还没有交易审计事件"
               description="应用、渠道、认款与通知操作会记录在这里。"
               action={
                 <Button className={PAY_TOUCH_BUTTON} render={<Link to="/pay/orders" />} nativeButton={false}>
-                  查看收款订单
+                  查看交易订单
                 </Button>
               }
             />
@@ -347,7 +347,7 @@ export function SystemPage() {
               ) : (
                 <div className={PAY_TABLE_WRAP}>
                   <Table>
-                    <TableCaption className="sr-only">收款审计事件列表</TableCaption>
+                    <TableCaption className="sr-only">交易审计事件列表</TableCaption>
                     <TableHeader className={PAY_TABLE_TH}>
                       <TableRow>
                         <TableHead scope="col">时间</TableHead>

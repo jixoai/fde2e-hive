@@ -90,7 +90,7 @@ func CapabilitySourceLabel(source string) string {
 	case "group":
 		return "分组成员授权"
 	case "pay_assignment":
-		return "收款应用分配"
+		return "交易应用分配"
 	default:
 		return "其他来源"
 	}
@@ -299,22 +299,22 @@ var eventTypeLabels = map[string]string{
 	"sms.template.delete":               "删除短信模板",
 	"sms.message.send":                  "发送短信",
 	"sms.message.sync":                  "同步短信送达状态",
-	"pay.channel.created":               "创建收款渠道",
-	"pay.channel.updated":               "更新收款渠道",
-	"pay.channel.deleted":               "删除收款渠道",
-	"pay.channel.checked":               "测试收款渠道",
-	"pay.app.created":                   "创建收款应用",
-	"pay.app.updated":                   "更新收款应用",
-	"pay.app.deleted":                   "删除收款应用",
-	"pay.app.secret.rotated":            "轮换收款应用密钥",
-	"pay.app.secret.viewed":             "查看收款应用密钥",
-	"pay.app.assignment.granted":        "授予收款应用角色",
-	"pay.app.assignment.revoked":        "撤销收款应用角色",
-	"pay.order.closed":                  "关闭收款订单",
+	"pay.channel.created":               "创建交易渠道",
+	"pay.channel.updated":               "更新交易渠道",
+	"pay.channel.deleted":               "删除交易渠道",
+	"pay.channel.checked":               "测试交易渠道",
+	"pay.app.created":                   "创建交易应用",
+	"pay.app.updated":                   "更新交易应用",
+	"pay.app.deleted":                   "删除交易应用",
+	"pay.app.secret.rotated":            "轮换交易应用密钥",
+	"pay.app.secret.viewed":             "查看交易应用密钥",
+	"pay.app.assignment.granted":        "授予交易应用角色",
+	"pay.app.assignment.revoked":        "撤销交易应用角色",
+	"pay.order.closed":                  "关闭交易订单",
 	"pay.order.reconciled":              "确认收款",
 	"pay.order.reversed":                "撤销收款确认",
-	"pay.notification.retried":          "重试收款通知",
-	"pay.notification.resent":           "补发收款通知",
+	"pay.notification.retried":          "重试交易通知",
+	"pay.notification.resent":           "补发交易通知",
 	"pay.job.requested":                 "请求手动查账",
 }
 
@@ -362,24 +362,24 @@ func PayErrorCodeLabel(code string) (string, bool) {
 }
 
 var payErrorCodeLabels = map[string]string{
-	"pay_not_configured":             "收款服务尚未配置",
-	"pay_invalid":                    "收款参数无效",
-	"pay_not_found":                  "收款资源不存在",
-	"pay_conflict":                   "收款操作冲突",
+	"pay_not_configured":             "交易服务尚未配置",
+	"pay_invalid":                    "交易参数无效",
+	"pay_not_found":                  "交易资源不存在",
+	"pay_conflict":                   "交易操作冲突",
 	"pay_idempotency_conflict":       "幂等键已用于不同请求",
 	"pay_merchant_order_no_conflict": "商户订单号已存在",
-	"pay_channel_unavailable":        "收款渠道不可用",
-	"pay_channel_kind_unimplemented": "收款渠道类型尚未实现",
+	"pay_channel_unavailable":        "交易渠道不可用",
+	"pay_channel_kind_unimplemented": "交易渠道类型尚未实现",
 	"pay_slots_exhausted":            "应付金额槽位已耗尽",
-	"pay_site_paused":                "收款应用已暂停接单",
+	"pay_site_paused":                "交易应用已暂停接单",
 	"pay_webhook_disabled":           "通知回调已禁用",
 	"pay_webhook_target_invalid":     "通知回调地址无效",
 	"pay_reconcile_conflict":         "对账状态冲突",
-	"pay_secret_forbidden":           "无权查看收款密钥",
+	"pay_secret_forbidden":           "无权查看交易密钥",
 	"pay_event_revoked":              "事件已撤销",
 	"pay_delivery_already_succeeded": "通知已送达",
-	"pay_rate_limited":               "收款请求过于频繁",
-	"pay_internal":                   "收款服务内部错误",
+	"pay_rate_limited":               "交易请求过于频繁",
+	"pay_internal":                   "交易服务内部错误",
 }
 
 // ReasonLabel returns the Chinese label for a known audit reason. Unknown

@@ -471,9 +471,9 @@ cd server
 go test ./internal/edge/... ./cmd/hive-worker/... -count=1
 ```
 
-## 16. 收款网关 pay（`hive serve pay`）
+## 16. 交易网关 pay（`hive serve pay`）
 
-收款由独立的支付网关进程承担（`cmd/hive serve pay`，容器 `fde2e-hive-pay`，回环 8810），与主 API
+交易服务由独立的支付网关进程承担（`cmd/hive serve pay`，容器 `fde2e-hive-pay`，回环 8810），与主 API
 （`hive serve`）分开：网关只挂接单协议面（原生 API v1 / 易支付 V1+V2 / 公开收银台 / 回调出站）与
 `/healthz`、`/readyz`，不注册控制面 `/api/pay/*`、会话鉴权与 `/admin`；主 API 也不挂网关路由。
 控制面（应用/渠道/订单/对账/通知/系统）在 `httpapi` 的 `/api/pay/*`，能力门 `pay:read|operate|reconcile|secrets|admin`。

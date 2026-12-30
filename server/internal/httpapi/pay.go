@@ -64,7 +64,7 @@ func payAppDTOSync(app pay.App, acc payAccess) payAppDTO {
 type payAppListOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
-		Items []payAppDTO `json:"items" doc:"收款应用列表"`
+		Items []payAppDTO `json:"items" doc:"交易应用列表"`
 		Total int         `json:"total" doc:"总数"`
 	}
 }
@@ -72,7 +72,7 @@ type payAppListOutput struct {
 type payAppOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
-		App payAppDTO `json:"app" doc:"收款应用"`
+		App payAppDTO `json:"app" doc:"交易应用"`
 	}
 }
 
@@ -80,7 +80,7 @@ type payAppCreatedOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Status       int
 	Body         struct {
-		App           payAppDTO `json:"app" doc:"收款应用"`
+		App           payAppDTO `json:"app" doc:"交易应用"`
 		APISecret     string    `json:"apiSecret" doc:"一次性 API 密钥明文（仅此处出现）"`
 		WebhookKeyID  string    `json:"webhookKeyId" doc:"通知签名密钥 key_id"`
 		WebhookSecret string    `json:"webhookSecret" doc:"一次性通知签名密钥明文"`
@@ -223,7 +223,7 @@ type payChannelListOutput struct {
 type payChannelOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
-		Channel payChannelDTO `json:"channel" doc:"收款渠道"`
+		Channel payChannelDTO `json:"channel" doc:"交易渠道"`
 	}
 }
 
@@ -537,7 +537,7 @@ func (a *api) payAppCreate(ctx context.Context, in *payAppCreateInput) (*payAppC
 	created, err := a.pay.CreateApp(actx, input, payActorFrom(ctx, acc.snap))
 	if err != nil {
 		if pe, ok := pay.AsError(err); ok && pe.Code == pay.CodeInvalid {
-			a.recordPayFailureAudit(ctx, acc.snap, "pay.app.created", "创建收款应用失败", "pay_app", "", map[string]any{"reason": pe.Code})
+			a.recordPayFailureAudit(ctx, acc.snap, "pay.app.created", "创建交易应用失败", "pay_app", "", map[string]any{"reason": pe.Code})
 		}
 		return nil, payMapError(a, "create app", err)
 	}
@@ -567,7 +567,7 @@ func (a *api) payAppGet(ctx context.Context, in *payAppIDInput) (*payAppOutput, 
 		return nil, payMapError(a, "get app", err)
 	}
 	return &payAppOutput{CacheControl: "no-store", Body: struct {
-		App payAppDTO `json:"app" doc:"收款应用"`
+		App payAppDTO `json:"app" doc:"交易应用"`
 	}{App: payAppDTOSync(app, acc)}}, nil
 }
 
@@ -617,7 +617,7 @@ func (a *api) payAppUpdate(ctx context.Context, in *payAppUpdateInput) (*payAppO
 		}
 	}
 	return &payAppOutput{CacheControl: "no-store", Body: struct {
-		App payAppDTO `json:"app" doc:"收款应用"`
+		App payAppDTO `json:"app" doc:"交易应用"`
 	}{App: payAppDTOSync(app, acc)}}, nil
 }
 
@@ -658,7 +658,7 @@ func (a *api) payAppSecretView(ctx context.Context, in *paySecretInput) (*paySec
 	}
 	if !acc.admin && !acc.held[capPaySecrets] {
 		// Spec: 持 pay:read 或应用 read 角色调用 view 返回 403 并记审计。
-		a.recordPayFailureAudit(ctx, acc.snap, "pay.app.secret.viewed", "查看收款应用密钥被拒绝", "pay_app", in.ID, map[string]any{
+		a.recordPayFailureAudit(ctx, acc.snap, "pay.app.secret.viewed", "查看交易应用密钥被拒绝", "pay_app", in.ID, map[string]any{
 			"appId": in.ID, "secretKind": in.Kind, "reason": pay.CodeSecretForbidden,
 		})
 		return nil, apierr.New(http.StatusForbidden, apierr.CodePaySecretForbidden, "无权查看密钥").
@@ -711,7 +711,7 @@ func (a *api) payAppSecretRotate(ctx context.Context, in *paySecretInput) (*payS
 		return nil, apiErr
 	}
 	if !acc.admin && !acc.held[capPaySecrets] {
-		a.recordPayFailureAudit(ctx, acc.snap, "pay.app.secret.rotated", "轮换收款应用密钥被拒绝", "pay_app", in.ID, map[string]any{
+		a.recordPayFailureAudit(ctx, acc.snap, "pay.app.secret.rotated", "轮换交易应用密钥被拒绝", "pay_app", in.ID, map[string]any{
 			"appId": in.ID, "secretKind": in.Kind, "reason": pay.CodeSecretForbidden,
 		})
 		return nil, apierr.New(http.StatusForbidden, apierr.CodePaySecretForbidden, "无权轮换密钥").
@@ -992,7 +992,7 @@ func (a *api) payChannelCreate(ctx context.Context, in *payChannelCreateInput) (
 		return nil, withPayRetryAfter(payMapError(a, "create channel", err))
 	}
 	return &payChannelOutput{CacheControl: "no-store", Body: struct {
-		Channel payChannelDTO `json:"channel" doc:"收款渠道"`
+		Channel payChannelDTO `json:"channel" doc:"交易渠道"`
 	}{Channel: payChannelDTOSync(ch)}}, nil
 }
 
@@ -1006,7 +1006,7 @@ func (a *api) payChannelGet(ctx context.Context, in *payChannelIDInput) (*payCha
 		return nil, apiErr
 	}
 	return &payChannelOutput{CacheControl: "no-store", Body: struct {
-		Channel payChannelDTO `json:"channel" doc:"收款渠道"`
+		Channel payChannelDTO `json:"channel" doc:"交易渠道"`
 	}{Channel: payChannelDTOSync(ch)}}, nil
 }
 
@@ -1038,12 +1038,12 @@ func (a *api) payChannelUpdate(ctx context.Context, in *payChannelUpdateInput) (
 	}, payActorFrom(ctx, acc.snap))
 	if err != nil {
 		if pe, ok := pay.AsError(err); ok && (pe.Code == pay.CodeInvalid || pe.Code == pay.CodeChannelKindUnimplemented) {
-			a.recordPayFailureAudit(ctx, acc.snap, "pay.channel.updated", "更新收款渠道失败", "pay_channel", in.ID, map[string]any{"channelId": in.ID, "reason": pe.Code})
+			a.recordPayFailureAudit(ctx, acc.snap, "pay.channel.updated", "更新交易渠道失败", "pay_channel", in.ID, map[string]any{"channelId": in.ID, "reason": pe.Code})
 		}
 		return nil, withPayRetryAfter(payMapError(a, "update channel", err))
 	}
 	return &payChannelOutput{CacheControl: "no-store", Body: struct {
-		Channel payChannelDTO `json:"channel" doc:"收款渠道"`
+		Channel payChannelDTO `json:"channel" doc:"交易渠道"`
 	}{Channel: payChannelDTOSync(updated)}}, nil
 }
 

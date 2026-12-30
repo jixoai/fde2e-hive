@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 收款应用与密钥区单测（feat-hive-pay W4）
+// FDE2E Hive web —— 交易应用与密钥区单测（feat-hive-pay W4）
 //
 // 覆盖：应用列表空/错/成功三态、创建应用一次性明文对话框、密钥按需查看 + 60 秒/标签页
 // 隐藏/关闭即清除、无 pay:secrets 时不能查看或轮换。
@@ -28,7 +28,7 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-describe("收款应用列表 /pay/apps", () => {
+describe("交易应用列表 /pay/apps", () => {
   it("成功：显示名称、appid、归属、角色、状态、创建时间", async () => {
     mountPayApi({ capabilities: ["pay:read"] });
     renderPay("/pay/apps");
@@ -44,7 +44,7 @@ describe("收款应用列表 /pay/apps", () => {
     mountPayApi({ capabilities: ["pay:read", "pay:operate"], fixtures: { apps: [] } });
     renderPay("/pay/apps");
 
-    expect(await screen.findByText("还没有收款应用")).toBeInTheDocument();
+    expect(await screen.findByText("还没有交易应用")).toBeInTheDocument();
     const buttons = screen.getAllByRole("button", { name: /新建应用/ });
     expect(buttons.length).toBeGreaterThan(0);
   });
@@ -53,7 +53,7 @@ describe("收款应用列表 /pay/apps", () => {
     mountPayApi({ capabilities: ["pay:read"], fixtures: { apps: [] } });
     renderPay("/pay/apps");
 
-    expect(await screen.findByText("还没有收款应用")).toBeInTheDocument();
+    expect(await screen.findByText("还没有交易应用")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /新建应用/ })).not.toBeInTheDocument();
   });
 
@@ -71,14 +71,14 @@ describe("收款应用列表 /pay/apps", () => {
     });
     renderPay("/pay/apps");
 
-    expect(await screen.findByText("收款应用暂时无法加载")).toBeInTheDocument();
+    expect(await screen.findByText("交易应用暂时无法加载")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
   });
 
   it("403：显示权限不足态", async () => {
     mountPayApi({
       capabilities: ["pay:read"],
-      errors: { "GET /api/pay/apps": { code: "E_FORBIDDEN", message: "没有收款服务的访问权限", status: 403 } },
+      errors: { "GET /api/pay/apps": { code: "E_FORBIDDEN", message: "没有交易服务的访问权限", status: 403 } },
     });
     renderPay("/pay/apps");
 
@@ -95,7 +95,7 @@ describe("收款应用列表 /pay/apps", () => {
     fireEvent.change(within(dialog).getByLabelText("应用名称"), { target: { value: "新空间" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "创建应用" }));
 
-    const secrets = await screen.findByRole("dialog", { name: "收款应用已创建" });
+    const secrets = await screen.findByRole("dialog", { name: "交易应用已创建" });
     expect(within(secrets).getByDisplayValue("app_AbCdEfGhIjKlMnOpQrStUv")).toBeInTheDocument();
     expect(within(secrets).getByDisplayValue("pp_api_new_secret_value")).toBeInTheDocument();
     expect(within(secrets).getByDisplayValue("pp_wh_new_secret_value")).toBeInTheDocument();

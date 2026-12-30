@@ -4383,7 +4383,7 @@
             "type": "string"
           },
           "source": {
-            "description": "授予来源原始值；admin＝管理员直通；group＝分组成员派生；pay_assignment＝收款应用分配派生",
+            "description": "授予来源原始值；admin＝管理员直通；group＝分组成员派生；pay_assignment＝交易应用分配派生",
             "enum": [
               "manual",
               "invite",
@@ -11597,7 +11597,7 @@
           },
           "app": {
             "$ref": "#/components/schemas/PayAppDTO",
-            "description": "收款应用"
+            "description": "交易应用"
           },
           "webhookKeyId": {
             "description": "通知签名密钥 key_id",
@@ -11712,7 +11712,7 @@
         "additionalProperties": false,
         "properties": {
           "items": {
-            "description": "收款应用列表",
+            "description": "交易应用列表",
             "items": {
               "$ref": "#/components/schemas/PayAppDTO"
             },
@@ -11738,7 +11738,7 @@
         "properties": {
           "app": {
             "$ref": "#/components/schemas/PayAppDTO",
-            "description": "收款应用"
+            "description": "交易应用"
           }
         },
         "required": [
@@ -12046,7 +12046,7 @@
         "properties": {
           "channel": {
             "$ref": "#/components/schemas/PayChannelDTO",
-            "description": "收款渠道"
+            "description": "交易渠道"
           }
         },
         "required": [
@@ -47001,7 +47001,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "列出收款应用",
+        "summary": "列出交易应用",
         "tags": [
           "pay"
         ],
@@ -47111,7 +47111,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "创建收款应用",
+        "summary": "创建交易应用",
         "tags": [
           "pay"
         ],
@@ -47215,7 +47215,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "停用收款应用",
+        "summary": "停用交易应用",
         "tags": [
           "pay"
         ],
@@ -47317,7 +47317,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "读取收款应用详情",
+        "summary": "读取交易应用详情",
         "tags": [
           "pay"
         ],
@@ -47449,7 +47449,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "更新收款应用",
+        "summary": "更新交易应用",
         "tags": [
           "pay"
         ],
@@ -48020,7 +48020,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "轮换收款应用密钥",
+        "summary": "轮换交易应用密钥",
         "tags": [
           "pay"
         ],
@@ -48139,13 +48139,13 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "查看收款应用密钥明文（短时）",
+        "summary": "查看交易应用密钥明文（短时）",
         "tags": [
           "pay"
         ],
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
-        "x-hive-reason": "收款应用密钥明文只允许在浏览器会话中按需短时展示（60 秒后前端清除）；CLI 机器凭据不得打印密钥明文，轮换请用 hive pay apps rotate-secret"
+        "x-hive-reason": "交易应用密钥明文只允许在浏览器会话中按需短时展示（60 秒后前端清除）；CLI 机器凭据不得打印密钥明文，轮换请用 hive pay apps rotate-secret"
       }
     },
     "/api/pay/audit": {
@@ -48253,7 +48253,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "收款审计事件",
+        "summary": "交易审计事件",
         "tags": [
           "pay"
         ],
@@ -48325,7 +48325,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "列出收款渠道",
+        "summary": "列出交易渠道",
         "tags": [
           "pay"
         ],
@@ -48435,7 +48435,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "创建收款渠道",
+        "summary": "创建交易渠道",
         "tags": [
           "pay"
         ],
@@ -48539,7 +48539,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "停用收款渠道",
+        "summary": "停用交易渠道",
         "tags": [
           "pay"
         ],
@@ -48641,7 +48641,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "读取收款渠道详情",
+        "summary": "读取交易渠道详情",
         "tags": [
           "pay"
         ],
@@ -48763,7 +48763,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "更新收款渠道",
+        "summary": "更新交易渠道",
         "tags": [
           "pay"
         ],
@@ -48867,7 +48867,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "测试收款渠道连通性",
+        "summary": "测试交易渠道连通性",
         "tags": [
           "pay"
         ],
@@ -49115,7 +49115,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "列出收款事件",
+        "summary": "列出交易事件",
         "tags": [
           "pay"
         ],
@@ -49126,7 +49126,7 @@
     },
     "/api/pay/events/stream": {
       "get": {
-        "description": "需要收款入口能力（pay:read 或应用分配）。pay_* 表变化后经 PG NOTIFY 推送 change 事件；前端据此失效收款查询缓存。",
+        "description": "需要交易入口能力（pay:read 或应用分配）。pay_* 表变化后经 PG NOTIFY 推送 change 事件；前端据此失效交易查询缓存。",
         "operationId": "pay-events-stream",
         "responses": {
           "200": {
@@ -49173,13 +49173,13 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "收款变更事件流（SSE）",
+        "summary": "交易变更事件流（SSE）",
         "tags": [
           "pay"
         ],
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
-        "x-hive-reason": "SSE 是浏览器实时通道，CLI 无长期连接交互；收款数据变化改用 list/get 命令轮询"
+        "x-hive-reason": "SSE 是浏览器实时通道，CLI 无长期连接交互；交易数据变化改用 list/get 命令轮询"
       }
     },
     "/api/pay/jobs": {
@@ -49905,7 +49905,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "列出收款订单",
+        "summary": "列出交易订单",
         "tags": [
           "pay"
         ],
@@ -50035,7 +50035,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "导出收款订单 CSV",
+        "summary": "导出交易订单 CSV",
         "tags": [
           "pay"
         ],
@@ -50139,7 +50139,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "读取收款订单详情",
+        "summary": "读取交易订单详情",
         "tags": [
           "pay"
         ],
@@ -50253,7 +50253,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "关闭收款订单",
+        "summary": "关闭交易订单",
         "tags": [
           "pay"
         ],
@@ -50737,7 +50737,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "收款系统状态",
+        "summary": "交易系统状态",
         "tags": [
           "pay"
         ],

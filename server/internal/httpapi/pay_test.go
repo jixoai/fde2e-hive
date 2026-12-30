@@ -996,7 +996,7 @@ func TestPayOrgSelfGrantExcludesSecretsAndReconcile(t *testing.T) {
 	cleanupOwnedOrgsOnRemove(t, pool, ownerID)
 	ownerEnv := payEnv(t, pool)
 	loginOK(t, ownerEnv, ownerName, "pay test password 123")
-	orgID := createOrgViaRequest(t, pool, ownerEnv, adminEnv, "收款组织", ownerName)
+	orgID := createOrgViaRequest(t, pool, ownerEnv, adminEnv, "交易组织", ownerName)
 
 	if res := ownerEnv.do(t, http.MethodPost, "/api/me/orgs/"+orgID+"/apps/pay", `{}`, nil); res.status != http.StatusOK {
 		t.Fatalf("org self-grant pay status = %d (body %s)", res.status, res.body)

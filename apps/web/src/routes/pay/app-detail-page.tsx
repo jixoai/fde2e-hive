@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 收款应用详情 `/pay/apps/:id`（feat-hive-pay W4）
+// FDE2E Hive web —— 交易应用详情 `/pay/apps/:id`（feat-hive-pay W4）
 //
 // 分区：基本信息（appid/回调域/回跳域/易支付商户号/品牌/状态）→ 密钥区（按需查看 +
 // 轮换，永远额外要求 pay:secrets；明文 60 秒后自动清除、标签页隐藏清除、关闭清除，
@@ -534,8 +534,8 @@ function ChannelsBindingCard({ app, canManage, canAdmin }: { app: PayApp; canMan
     if (!candidate) {
       toast.error(
         canAdmin
-          ? "没有可绑定的渠道；请先在「收款渠道」创建渠道"
-          : "没有可绑定的渠道；只有应用归属账号名下的渠道可绑定，请先在「收款渠道」创建渠道",
+          ? "没有可绑定的渠道；请先在「交易渠道」创建渠道"
+          : "没有可绑定的渠道；只有应用归属账号名下的渠道可绑定，请先在「交易渠道」创建渠道",
       );
       return;
     }
@@ -991,7 +991,7 @@ function AppDetailView({ id }: { id: string }) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="app-detail">
         <SkeletonHeader />
-        <PayForbidden description="当前账号未被分配该应用，也没有全局收款权限。" />
+        <PayForbidden description="当前账号未被分配该应用，也没有全局交易权限。" />
       </div>
     );
   }
@@ -1010,7 +1010,7 @@ function AppDetailView({ id }: { id: string }) {
   return (
     <div className="flex flex-col gap-4" data-app="pay" data-screen="app-detail">
       <PageHeader
-        eyebrow="业务 · 收款 · 应用"
+        eyebrow="业务 · 交易 · 应用"
         title={app.name}
         description={`appid ${app.appid} · 角色 ${PAY_ROLE[app.myRole as PayRole]?.label ?? app.myRole}`}
         actions={
@@ -1055,7 +1055,7 @@ function AppDetailView({ id }: { id: string }) {
       <ConfirmDestructive
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        title="停用收款应用？"
+        title="停用交易应用？"
         description={`应用「${app.name}」将变为已停用状态，不再接受新订单。`}
         confirmLabel="停用应用"
         confirmWord={app.name}
@@ -1094,7 +1094,7 @@ export function AppDetailPage() {
       <EmptyState
         icon={<KeyRoundIcon />}
         title="缺少应用标识"
-        description="请从收款应用列表进入应用详情。"
+        description="请从交易应用列表进入应用详情。"
         action={<Button render={<Link to="/pay/apps" />} nativeButton={false}>返回列表</Button>}
       />
     );

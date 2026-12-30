@@ -500,7 +500,7 @@ TURN 数据面（外网机器）：用 `deploy/webrtc-worker/request-token.mjs` 
 - 契约与测试证据见 change `feat-auth-worker-introspect`（归档后位于
   `openspec/changes/archive/`；能力规格 `openspec/specs/auth-worker/spec.md`）。
 
-## 12. 收款网关 pay（change feat-hive-pay，P7）
+## 12. 交易网关 pay（change feat-hive-pay，P7）
 
 - 独立进程 `hive serve pay`（容器 `fde2e-hive-pay`，镜像 `fde2e/hive:<tag>` 同 api）：
   只读 `HIVE_PAY_HOST`（compose 内 0.0.0.0）/ `HIVE_PAY_PORT`（8810）/

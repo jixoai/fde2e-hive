@@ -13,7 +13,7 @@ import (
 	"github.com/jixoai/fde2e-hive/cli/internal/output"
 )
 
-// Hive PAY（收款）控制面：应用/渠道/绑定与分配/订单/对账/通知/系统/审计。
+// Hive PAY（交易）控制面：应用/渠道/绑定与分配/订单/对账/通知/系统/审计。
 // 与 operations_generated.go 的 hive pay ... 命令路径一一对应；能力与归属
 // 由服务端判定（admin 直通；pay:* 或 pay.app:* 分配）。密钥明文查看只在浏览器
 // 控制台（hive pay apps rotate-secret 轮换后可打印一次性新值）。
@@ -21,7 +21,7 @@ import (
 func newPayCommand(a *App) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "pay",
-		Short: "Hive 收款（应用/渠道/订单/对账/通知/系统）",
+		Short: "Hive 交易（应用/渠道/订单/对账/通知/系统）",
 	}
 	command.AddCommand(
 		newPayAppsCommand(a),
@@ -70,7 +70,7 @@ func payString(v any) string {
 // ---------------------------------------------------------------------------
 
 func newPayAppsCommand(a *App) *cobra.Command {
-	command := &cobra.Command{Use: "apps", Short: "收款应用（密钥/渠道绑定/分配）"}
+	command := &cobra.Command{Use: "apps", Short: "交易应用（密钥/渠道绑定/分配）"}
 	command.AddCommand(
 		newPayAppsListCommand(a),
 		newPayAppsCreateCommand(a),
@@ -103,7 +103,7 @@ func payAppRow(item map[string]any) []string {
 func newPayAppsListCommand(a *App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "列出收款应用（GET /api/pay/apps）",
+		Short: "列出交易应用（GET /api/pay/apps）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			auth, err := a.requireAuth()
@@ -131,13 +131,13 @@ func newPayAppsCreateCommand(a *App) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
 		Use:   "create",
-		Short: "创建收款应用（POST /api/pay/apps；返回一次性密钥）",
+		Short: "创建交易应用（POST /api/pay/apps；返回一次性密钥）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(name) == "" {
 				return newUsageError("--name 必填")
 			}
-			plan := fmt.Sprintf("创建收款应用「%s」", strings.TrimSpace(name))
+			plan := fmt.Sprintf("创建交易应用「%s」", strings.TrimSpace(name))
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
 			}
@@ -179,7 +179,7 @@ func newPayAppsCreateCommand(a *App) *cobra.Command {
 func newPayAppsGetCommand(a *App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "get <id>",
-		Short: "读取收款应用详情（GET /api/pay/apps/{id}）",
+		Short: "读取交易应用详情（GET /api/pay/apps/{id}）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			auth, err := a.requireAuth()
@@ -191,7 +191,7 @@ func newPayAppsGetCommand(a *App) *cobra.Command {
 				return err
 			}
 			return a.renderValue(auth.Resolved, value, "table", func() error {
-				app, err := unwrapObject(value, "app", "读取收款应用")
+				app, err := unwrapObject(value, "app", "读取交易应用")
 				if err != nil {
 					return err
 				}
@@ -209,7 +209,7 @@ func newPayAppsUpdateCommand(a *App) *cobra.Command {
 	var clearEpayPid, yes bool
 	command := &cobra.Command{
 		Use:   "update <id>",
-		Short: "更新收款应用（PUT /api/pay/apps/{id}）",
+		Short: "更新交易应用（PUT /api/pay/apps/{id}）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			body := map[string]any{}
@@ -235,7 +235,7 @@ func newPayAppsUpdateCommand(a *App) *cobra.Command {
 			if len(body) == 0 {
 				return newUsageError("至少指定一个要修改的字段（--name/--status/--notification-origin/--return-origin/--epay-pid/--clear-epay-pid）")
 			}
-			plan := fmt.Sprintf("更新收款应用 %s：%v", args[0], body)
+			plan := fmt.Sprintf("更新交易应用 %s：%v", args[0], body)
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
 			}
@@ -248,7 +248,7 @@ func newPayAppsUpdateCommand(a *App) *cobra.Command {
 				return err
 			}
 			return a.renderValue(auth.Resolved, value, "table", func() error {
-				app, err := unwrapObject(value, "app", "更新收款应用")
+				app, err := unwrapObject(value, "app", "更新交易应用")
 				if err != nil {
 					return err
 				}
@@ -270,10 +270,10 @@ func newPayAppsDeleteCommand(a *App) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
 		Use:   "delete <id>",
-		Short: "停用收款应用（DELETE /api/pay/apps/{id}）",
+		Short: "停用交易应用（DELETE /api/pay/apps/{id}）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.confirmDestructive("停用收款应用 "+args[0]+"（软停用，停止接单）", yes); err != nil {
+			if err := a.confirmDestructive("停用交易应用 "+args[0]+"（软停用，停止接单）", yes); err != nil {
 				return err
 			}
 			auth, err := a.requireAuth()
@@ -296,7 +296,7 @@ func newPayAppsRotateSecretCommand(a *App) *cobra.Command {
 	var secretOut string
 	command := &cobra.Command{
 		Use:   "rotate-secret <id> <api|webhook>",
-		Short: "轮换收款应用密钥（POST /api/pay/apps/{id}/secrets/{kind}/rotate；新明文只显示一次）",
+		Short: "轮换交易应用密钥（POST /api/pay/apps/{id}/secrets/{kind}/rotate；新明文只显示一次）",
 		Long: "轮换应用 API 密钥（旧值立即失效）或通知签名密钥（旧 key 宽限 24h）。" +
 			"新明文只显示一次；建议用 --secret-out <path> 落盘（0600）。",
 		Args: exactArgs(2),
@@ -305,7 +305,7 @@ func newPayAppsRotateSecretCommand(a *App) *cobra.Command {
 			if kind != "api" && kind != "webhook" {
 				return newUsageError("kind 只能是 api 或 webhook")
 			}
-			if err := a.confirmDestructive(fmt.Sprintf("轮换收款应用 %s 的 %s 密钥（旧密钥将失效/宽限）", args[0], kind), yes); err != nil {
+			if err := a.confirmDestructive(fmt.Sprintf("轮换交易应用 %s 的 %s 密钥（旧密钥将失效/宽限）", args[0], kind), yes); err != nil {
 				return err
 			}
 			auth, err := a.requireAuth()
@@ -504,7 +504,7 @@ func newPayAppsAssignmentsSetCommand(a *App) *cobra.Command {
 // ---------------------------------------------------------------------------
 
 func newPayChannelsCommand(a *App) *cobra.Command {
-	command := &cobra.Command{Use: "channels", Short: "收款渠道（静态收款码）"}
+	command := &cobra.Command{Use: "channels", Short: "交易渠道（静态收款码）"}
 	command.AddCommand(
 		newPayChannelsListCommand(a),
 		newPayChannelsCreateCommand(a),
@@ -531,7 +531,7 @@ func payChannelRow(item map[string]any) []string {
 func newPayChannelsListCommand(a *App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "列出收款渠道（GET /api/pay/channels）",
+		Short: "列出交易渠道（GET /api/pay/channels）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			auth, err := a.requireAuth()
@@ -559,7 +559,7 @@ func newPayChannelsCreateCommand(a *App) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
 		Use:   "create",
-		Short: "创建收款渠道（POST /api/pay/channels；首期仅 static_qr_alipay）",
+		Short: "创建交易渠道（POST /api/pay/channels；首期仅 static_qr_alipay）",
 		Long: "渠道配置从 --config 文件或内联 JSON 读取（敏感字段只写，密封存储）：" +
 			`{"alipayAppId":"…","privateKeyPem":"…","alipayPublicKeyPem":"…","qrCodePayload":"https://qr.alipay.com/…"}`,
 		Args: noArgs,
@@ -576,7 +576,7 @@ func newPayChannelsCreateCommand(a *App) *cobra.Command {
 				"label":  strings.TrimSpace(label),
 				"config": config,
 			}
-			if err := a.confirmDestructive(fmt.Sprintf("创建收款渠道「%s」（%s）", strings.TrimSpace(label), orDefault(strings.TrimSpace(kind), "static_qr_alipay")), yes); err != nil {
+			if err := a.confirmDestructive(fmt.Sprintf("创建交易渠道「%s」（%s）", strings.TrimSpace(label), orDefault(strings.TrimSpace(kind), "static_qr_alipay")), yes); err != nil {
 				return err
 			}
 			auth, err := a.requireAuth()
@@ -588,7 +588,7 @@ func newPayChannelsCreateCommand(a *App) *cobra.Command {
 				return err
 			}
 			return a.renderValue(auth.Resolved, value, "table", func() error {
-				ch, err := unwrapObject(value, "channel", "创建收款渠道")
+				ch, err := unwrapObject(value, "channel", "创建交易渠道")
 				if err != nil {
 					return err
 				}
@@ -606,7 +606,7 @@ func newPayChannelsCreateCommand(a *App) *cobra.Command {
 func newPayChannelsGetCommand(a *App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "get <id>",
-		Short: "读取收款渠道详情（GET /api/pay/channels/{id}）",
+		Short: "读取交易渠道详情（GET /api/pay/channels/{id}）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			auth, err := a.requireAuth()
@@ -618,7 +618,7 @@ func newPayChannelsGetCommand(a *App) *cobra.Command {
 				return err
 			}
 			return a.renderValue(auth.Resolved, value, "table", func() error {
-				ch, err := unwrapObject(value, "channel", "读取收款渠道")
+				ch, err := unwrapObject(value, "channel", "读取交易渠道")
 				if err != nil {
 					return err
 				}
@@ -636,7 +636,7 @@ func newPayChannelsUpdateCommand(a *App) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
 		Use:   "update <id>",
-		Short: "更新收款渠道（PUT /api/pay/channels/{id}）",
+		Short: "更新交易渠道（PUT /api/pay/channels/{id}）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			body := map[string]any{}
@@ -657,7 +657,7 @@ func newPayChannelsUpdateCommand(a *App) *cobra.Command {
 			if len(body) == 0 {
 				return newUsageError("至少指定一个字段（--label/--status/--config）")
 			}
-			if err := a.confirmDestructive(fmt.Sprintf("更新收款渠道 %s", args[0]), yes); err != nil {
+			if err := a.confirmDestructive(fmt.Sprintf("更新交易渠道 %s", args[0]), yes); err != nil {
 				return err
 			}
 			auth, err := a.requireAuth()
@@ -669,7 +669,7 @@ func newPayChannelsUpdateCommand(a *App) *cobra.Command {
 				return err
 			}
 			return a.renderValue(auth.Resolved, value, "table", func() error {
-				ch, err := unwrapObject(value, "channel", "更新收款渠道")
+				ch, err := unwrapObject(value, "channel", "更新交易渠道")
 				if err != nil {
 					return err
 				}
@@ -688,10 +688,10 @@ func newPayChannelsDeleteCommand(a *App) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
 		Use:   "delete <id>",
-		Short: "停用收款渠道（DELETE /api/pay/channels/{id}）",
+		Short: "停用交易渠道（DELETE /api/pay/channels/{id}）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.confirmDestructive("停用收款渠道 "+args[0], yes); err != nil {
+			if err := a.confirmDestructive("停用交易渠道 "+args[0], yes); err != nil {
 				return err
 			}
 			auth, err := a.requireAuth()
@@ -712,7 +712,7 @@ func newPayChannelsDeleteCommand(a *App) *cobra.Command {
 func newPayChannelsCheckCommand(a *App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "check <id>",
-		Short: "测试收款渠道连通性（POST /api/pay/channels/{id}/check）",
+		Short: "测试交易渠道连通性（POST /api/pay/channels/{id}/check）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			auth, err := a.requireAuth()
@@ -737,7 +737,7 @@ func newPayChannelsCheckCommand(a *App) *cobra.Command {
 // ---------------------------------------------------------------------------
 
 func newPayOrdersCommand(a *App) *cobra.Command {
-	command := &cobra.Command{Use: "orders", Short: "收款订单"}
+	command := &cobra.Command{Use: "orders", Short: "交易订单"}
 	command.AddCommand(
 		newPayOrdersListCommand(a),
 		newPayOrdersExportCommand(a),
@@ -767,7 +767,7 @@ func newPayOrdersListCommand(a *App) *cobra.Command {
 	var limit, offset int
 	command := &cobra.Command{
 		Use:   "list",
-		Short: "列出收款订单（GET /api/pay/orders）",
+		Short: "列出交易订单（GET /api/pay/orders）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			params := url.Values{}
@@ -824,7 +824,7 @@ func newPayOrdersExportCommand(a *App) *cobra.Command {
 	var appID, channelID, status, checkoutStatus, out string
 	command := &cobra.Command{
 		Use:   "export --out <path>",
-		Short: "导出收款订单 CSV（GET /api/pay/orders/export）",
+		Short: "导出交易订单 CSV（GET /api/pay/orders/export）",
 		Long:  "--out 必填：流式写盘（0600），完成后打印字节数与 sha256。CSV 含来源与金额三栏。",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -857,9 +857,9 @@ func newPayOrdersExportCommand(a *App) *cobra.Command {
 				return err
 			}
 			size, sum, err := a.streamDownloadToFile(cmd, auth, path, destination, downloadTarget{
-				Capability: "收款订单读取权限（pay:read 或应用分配）",
+				Capability: "交易订单读取权限（pay:read 或应用分配）",
 				NotFound:   "检查过滤条件与应用 id",
-				Label:      "收款订单导出",
+				Label:      "交易订单导出",
 			})
 			if err != nil {
 				return err
@@ -882,7 +882,7 @@ func newPayOrdersExportCommand(a *App) *cobra.Command {
 func newPayOrdersGetCommand(a *App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "get <id>",
-		Short: "读取收款订单详情（GET /api/pay/orders/{id}）",
+		Short: "读取交易订单详情（GET /api/pay/orders/{id}）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			auth, err := a.requireAuth()
@@ -894,7 +894,7 @@ func newPayOrdersGetCommand(a *App) *cobra.Command {
 				return err
 			}
 			return a.renderValue(auth.Resolved, value, "table", func() error {
-				order, err := unwrapObject(value, "order", "读取收款订单")
+				order, err := unwrapObject(value, "order", "读取交易订单")
 				if err != nil {
 					return err
 				}
@@ -911,10 +911,10 @@ func newPayOrdersCloseCommand(a *App) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
 		Use:   "close <id>",
-		Short: "关闭收款订单（POST /api/pay/orders/{id}/close）",
+		Short: "关闭交易订单（POST /api/pay/orders/{id}/close）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.confirmDestructive("关闭收款订单 "+args[0], yes); err != nil {
+			if err := a.confirmDestructive("关闭交易订单 "+args[0], yes); err != nil {
 				return err
 			}
 			auth, err := a.requireAuth()
@@ -926,7 +926,7 @@ func newPayOrdersCloseCommand(a *App) *cobra.Command {
 				return err
 			}
 			return a.renderValue(auth.Resolved, value, "table", func() error {
-				order, err := unwrapObject(value, "order", "关闭收款订单")
+				order, err := unwrapObject(value, "order", "关闭交易订单")
 				if err != nil {
 					return err
 				}
@@ -1085,7 +1085,7 @@ func newPayEntriesListCommand(a *App) *cobra.Command {
 }
 
 func newPayEventsCommand(a *App) *cobra.Command {
-	command := &cobra.Command{Use: "events", Short: "收款事件"}
+	command := &cobra.Command{Use: "events", Short: "交易事件"}
 	command.AddCommand(newPayEventsListCommand(a))
 	return command
 }
@@ -1095,7 +1095,7 @@ func newPayEventsListCommand(a *App) *cobra.Command {
 	var limit int
 	command := &cobra.Command{
 		Use:   "list",
-		Short: "列出收款事件（GET /api/pay/events）",
+		Short: "列出交易事件（GET /api/pay/events）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			params := url.Values{}
@@ -1316,10 +1316,10 @@ func newPayNotificationsResendCommand(a *App) *cobra.Command {
 // ---------------------------------------------------------------------------
 
 func newPaySystemCommand(a *App) *cobra.Command {
-	command := &cobra.Command{Use: "system", Short: "收款系统状态"}
+	command := &cobra.Command{Use: "system", Short: "交易系统状态"}
 	command.AddCommand(&cobra.Command{
 		Use:   "status",
-		Short: "读取收款系统状态（GET /api/pay/system/status）",
+		Short: "读取交易系统状态（GET /api/pay/system/status）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			auth, err := a.requireAuth()
@@ -1417,10 +1417,10 @@ func newPayJobsGetCommand(a *App) *cobra.Command {
 }
 
 func newPayAuditCommand(a *App) *cobra.Command {
-	command := &cobra.Command{Use: "audit", Short: "收款审计事件（需 pay:admin）"}
+	command := &cobra.Command{Use: "audit", Short: "交易审计事件（需 pay:admin）"}
 	command.AddCommand(&cobra.Command{
 		Use:   "list",
-		Short: "列出收款审计事件（GET /api/pay/audit）",
+		Short: "列出交易审计事件（GET /api/pay/audit）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			auth, err := a.requireAuth()

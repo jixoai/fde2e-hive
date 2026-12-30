@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 收款订单详情 `/pay/orders/:id`（feat-hive-pay W5）
+// FDE2E Hive web —— 交易订单详情 `/pay/orders/:id`（feat-hive-pay W5）
 //
 // 分区：订单概要（商户单号 / 应用 / 渠道 / 商品 / 状态徽章 / 金额三栏与来源）→
 // 关键时间与回调地址 → 事件列表（含撤销标记 revoked）→ 确认记录（对账结果）→ 操作区：
@@ -95,7 +95,7 @@ export function OrderDetailPage() {
       <EmptyState
         icon={<ReceiptTextIcon />}
         title="缺少订单标识"
-        description="请从收款订单列表进入订单详情。"
+        description="请从交易订单列表进入订单详情。"
         action={<Button render={<Link to="/pay/orders" />} nativeButton={false}>返回订单列表</Button>}
       />
     );
@@ -341,7 +341,7 @@ function OrderDetailView({ id }: { id: string }) {
   if (orderQuery.isPending) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="order-detail">
-        <PageHeader eyebrow="业务 · 收款 · 订单" title="订单详情" description="加载中…" />
+        <PageHeader eyebrow="业务 · 交易 · 订单" title="订单详情" description="加载中…" />
         <PayCardsSkeleton label="订单详情加载中" count={3} />
       </div>
     );
@@ -349,15 +349,15 @@ function OrderDetailView({ id }: { id: string }) {
   if (isPayForbidden(orderQuery.error)) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="order-detail">
-        <PageHeader eyebrow="业务 · 收款 · 订单" title="订单详情" description="订单对所属应用的归属账号、被分配成员与管理员可见。" />
-        <PayForbidden description="当前账号未被分配到该订单所属应用，也没有全局收款权限。" />
+        <PageHeader eyebrow="业务 · 交易 · 订单" title="订单详情" description="订单对所属应用的归属账号、被分配成员与管理员可见。" />
+        <PayForbidden description="当前账号未被分配到该订单所属应用，也没有全局交易权限。" />
       </div>
     );
   }
   if (orderQuery.isError || !orderQuery.data) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="order-detail">
-        <PageHeader eyebrow="业务 · 收款 · 订单" title="订单详情" description="无法加载订单。" />
+        <PageHeader eyebrow="业务 · 交易 · 订单" title="订单详情" description="无法加载订单。" />
         <PayPanelError title="订单详情暂时无法加载" error={orderQuery.error} onRetry={() => void orderQuery.refetch()} />
       </div>
     );
@@ -381,7 +381,7 @@ function OrderDetailView({ id }: { id: string }) {
   return (
     <div className="flex flex-col gap-4" data-app="pay" data-screen="order-detail">
       <PageHeader
-        eyebrow="业务 · 收款 · 订单"
+        eyebrow="业务 · 交易 · 订单"
         title={order.merchantOrderNo}
         description={`${appName} · ${order.productName || "未命名商品"}`}
         actions={
@@ -406,7 +406,7 @@ function OrderDetailView({ id }: { id: string }) {
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="flex flex-col gap-1">
               <CardTitle>订单概要</CardTitle>
-              <CardDescription>金额与收款来源。</CardDescription>
+              <CardDescription>金额与交易来源。</CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <PayStatusBadge meta={PAY_PAYMENT_STATUS[order.paymentStatus as PayPaymentStatus] ?? { tone: "neutral", label: order.paymentStatus }} raw={order.paymentStatus} />
