@@ -11845,7 +11845,7 @@
         "additionalProperties": false,
         "properties": {
           "apiSecret": {
-            "description": "一次性 API 密钥明文（仅此处出现）",
+            "description": "API 密钥明文（创建响应返回；之后可在详情页按 pay:secrets 按需查看）",
             "type": "string"
           },
           "app": {
@@ -11857,7 +11857,7 @@
             "type": "string"
           },
           "webhookSecret": {
-            "description": "一次性通知签名密钥明文",
+            "description": "通知签名密钥明文（创建响应返回；之后可在详情页按 pay:secrets 按需查看）",
             "type": "string"
           }
         },
@@ -12148,6 +12148,51 @@
         ],
         "type": "object"
       },
+      "PayChannelConfigPatchBody": {
+        "additionalProperties": false,
+        "properties": {
+          "alipayAppId": {
+            "description": "支付宝应用 ID（留空保持已存值）",
+            "type": "string"
+          },
+          "alipayPublicKeyPem": {
+            "description": "支付宝公钥（PEM；留空保持已存值；只写，密封存储）",
+            "type": "string"
+          },
+          "alipayRootCertSn": {
+            "description": "支付宝根证书 SN（留空保持已存值）",
+            "type": "string"
+          },
+          "amountQrCodes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "按金额收款码库（金额分十进制键 → 收款码内容；省略保持既有码库，{} 清空，最多 1000 条；只写，密封存储）",
+            "type": "object"
+          },
+          "appCertSn": {
+            "description": "支付宝应用公钥证书 SN（留空保持已存值）",
+            "type": "string"
+          },
+          "endpoint": {
+            "description": "支付宝网关地址（留空保持已存值）",
+            "type": "string"
+          },
+          "expectedAlipayCertSn": {
+            "description": "期望的支付宝公钥证书 SN（留空保持已存值）",
+            "type": "string"
+          },
+          "privateKeyPem": {
+            "description": "支付宝应用私钥（PEM；留空保持已存值；只写，密封存储）",
+            "type": "string"
+          },
+          "qrCodePayload": {
+            "description": "支付宝收款码内容（留空保持已存值）",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "PayChannelCreateInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -12318,7 +12363,8 @@
         "additionalProperties": false,
         "properties": {
           "config": {
-            "$ref": "#/components/schemas/PayChannelConfigBody"
+            "$ref": "#/components/schemas/PayChannelConfigPatchBody",
+            "description": "局部渠道配置（省略字段保持已存值；amountQrCodes 省略保持码库、{} 清空）"
           },
           "cooldownMs": {
             "format": "int64",
@@ -48062,7 +48108,7 @@
         "x-hive-name": "hive pay apps list"
       },
       "post": {
-        "description": "需要 pay:operate 或 pay:admin；写入 pay.app.created 审计；返回一次性明文密钥。",
+        "description": "需要 pay:operate 或 pay:admin；写入 pay.app.created 审计；响应返回密钥明文（之后可在详情页按 pay:secrets 按需查看）。",
         "operationId": "pay-apps-create",
         "requestBody": {
           "content": {

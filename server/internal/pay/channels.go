@@ -456,25 +456,51 @@ func (s *Store) UpdateChannel(ctx context.Context, id string, patch ChannelPatch
 
 		var sealedCipher []byte
 		if patch.Config != nil {
-			// Omitted amountQrCodes (JSON nil) preserves the existing library so a
-			// normal config edit does not silently wipe per-amount codes; an
-			// explicit empty object ({}) clears it.
-			if patch.Config.AmountQRCodes == nil {
-				var currentSealed []byte
-				if err := tx.QueryRow(ctx, `SELECT sealed_config FROM pay_channels WHERE id = $1::uuid`, id).Scan(&currentSealed); err != nil {
-					return errInternal("读取渠道配置失败")
-				}
-				plain, oerr := open(s.key, currentSealed, aadChannel(id, "config"))
-				if oerr != nil {
-					return oerr
-				}
-				var currentCfg ChannelConfig
-				if err := json.Unmarshal(plain, &currentCfg); err != nil {
-					return errInternal("解析渠道配置失败")
-				}
-				patch.Config.AmountQRCodes = currentCfg.AmountQRCodes
+			// Update semantics are partial: omitted fields keep their sealed
+			// values so an owner can rotate the per-amount QR library (or one
+			// credential) without re-entering everything. amountQrCodes follows
+			// the same rule: nil (omitted) preserves, {} clears.
+			var currentSealed []byte
+			if err := tx.QueryRow(ctx, `SELECT sealed_config FROM pay_channels WHERE id = $1::uuid`, id).Scan(&currentSealed); err != nil {
+				return errInternal("读取渠道配置失败")
 			}
-			cfg, meta, perr := s.validateChannelConfig(current.Kind, *patch.Config)
+			plain, oerr := open(s.key, currentSealed, aadChannel(id, "config"))
+			if oerr != nil {
+				return oerr
+			}
+			var currentCfg ChannelConfig
+			if err := json.Unmarshal(plain, &currentCfg); err != nil {
+				return errInternal("解析渠道配置失败")
+			}
+			merged := *patch.Config
+			if strings.TrimSpace(merged.AlipayAppID) == "" {
+				merged.AlipayAppID = currentCfg.AlipayAppID
+			}
+			if strings.TrimSpace(merged.PrivateKeyPEM) == "" {
+				merged.PrivateKeyPEM = currentCfg.PrivateKeyPEM
+			}
+			if strings.TrimSpace(merged.AlipayPublicKeyPEM) == "" {
+				merged.AlipayPublicKeyPEM = currentCfg.AlipayPublicKeyPEM
+			}
+			if strings.TrimSpace(merged.QRCodePayload) == "" {
+				merged.QRCodePayload = currentCfg.QRCodePayload
+			}
+			if merged.AmountQRCodes == nil {
+				merged.AmountQRCodes = currentCfg.AmountQRCodes
+			}
+			if strings.TrimSpace(merged.Endpoint) == "" {
+				merged.Endpoint = currentCfg.Endpoint
+			}
+			if merged.AppCertSN == "" {
+				merged.AppCertSN = currentCfg.AppCertSN
+			}
+			if merged.AlipayRootCertSN == "" {
+				merged.AlipayRootCertSN = currentCfg.AlipayRootCertSN
+			}
+			if merged.ExpectedAlipayCertSN == "" {
+				merged.ExpectedAlipayCertSN = currentCfg.ExpectedAlipayCertSN
+			}
+			cfg, meta, perr := s.validateChannelConfig(current.Kind, merged)
 			if perr != nil {
 				return perr
 			}

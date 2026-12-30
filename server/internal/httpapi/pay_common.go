@@ -488,7 +488,7 @@ func registerPay(humaAPI huma.API, a *api) {
 	}, a.payAppsList)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-apps-create", Method: http.MethodPost, Path: "/api/pay/apps",
-		Summary: "创建交易应用", Description: "需要 pay:operate 或 pay:admin；写入 pay.app.created 审计；返回一次性明文密钥。",
+		Summary: "创建交易应用", Description: "需要 pay:operate 或 pay:admin；写入 pay.app.created 审计；响应返回密钥明文（之后可在详情页按 pay:secrets 按需查看）。",
 		Tags: []string{"pay"}, DefaultStatus: http.StatusCreated, Middlewares: noStore, Errors: []int{400, 401, 403, 422, 409, 500, 503},
 	}, a.payAppCreate)
 	huma.Register(humaAPI, huma.Operation{

@@ -3,7 +3,7 @@
 // 结构：PageHeader（主操作「新建应用」，需全局 pay:operate）→ 桌面 Table / 移动卡片
 // → 空态引导（还没有应用 → 新建入口）。列表字段：名称/appid/归属/角色/状态/创建时间。
 // 五态：骨架 / 空态 / 错误可重试 / 权限不足（403）/ 成功。
-// 创建成功弹 OneTimeSecretDialog 展示 appid + 一次性 API 密钥 + 通知签名密钥（关闭即失）。
+// 创建成功弹 OneTimeSecretDialog 展示 appid + API 密钥 + 通知签名密钥（此后可在详情页按需查看）。
 import { useState } from "react";
 import { Link } from "react-router";
 import { PlusIcon, RefreshCcwIcon, WalletIcon } from "lucide-react";
@@ -136,7 +136,7 @@ function CreateAppDialog({
         <DialogHeader>
           <DialogTitle>新建交易应用</DialogTitle>
           <DialogDescription>
-            创建后返回 appid 与一次性 API 密钥、通知签名密钥；密钥只显示一次，请立即保存。
+            创建后返回 appid、API 密钥与通知签名密钥；密钥之后也可在应用详情页按需查看（需要「查看交易密钥」能力）。
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">
@@ -210,7 +210,9 @@ function CreatedSecretsDialog({
         if (!open) onClose();
       }}
       title="交易应用已创建"
-      description={`应用「${created?.app.name ?? ""}」已创建；以下凭据仅显示一次。`}
+      description={`应用「${created?.app.name ?? ""}」已创建；以下凭据之后可在应用详情页按需再次查看。`}
+      alertTitle="请妥善保存"
+      note="关闭后仍可在应用详情页「密钥」区按需查看明文（需要「查看交易密钥」能力；明文短时展示后自动清除）。"
       fields={
         created
           ? [

@@ -147,7 +147,8 @@ export type PayChannelCreateInput = {
 export type PayChannelUpdateInput = {
   label?: string;
   status?: PayAppStatus;
-  config?: PayChannelConfigInput;
+  /** 局部更新：省略或留空的配置字段保持已存密文；amountQrCodes 省略保留、{} 清空。 */
+  config?: Partial<PayChannelConfigInput>;
   scanIntervalSeconds?: number;
   cooldownMs?: number;
   payWindowSeconds?: number;

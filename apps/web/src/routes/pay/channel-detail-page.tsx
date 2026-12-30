@@ -204,16 +204,17 @@ function ChannelDetailView({ id }: { id: string }) {
       }
       amountQrCodes = parsedAmount.value;
     }
-    const config: PayChannelConfigInput = {
-      alipayAppId: alipayAppId.trim(),
-      privateKeyPem: privateKeyPem.trim(),
-      alipayPublicKeyPem: alipayPublicKeyPem.trim(),
-      qrCodePayload: qrCodePayload.trim(),
-      ...(amountQrCodes ? { amountQrCodes } : {}),
+    // 局部更新：只提交本次填写的字段，留空项由服务端保持已存密文（amountQrCodes 省略保留、{} 清空）。
+    const config: Partial<PayChannelConfigInput> = {
+      ...(alipayAppId.trim() ? { alipayAppId: alipayAppId.trim() } : {}),
+      ...(privateKeyPem.trim() ? { privateKeyPem: privateKeyPem.trim() } : {}),
+      ...(alipayPublicKeyPem.trim() ? { alipayPublicKeyPem: alipayPublicKeyPem.trim() } : {}),
+      ...(qrCodePayload.trim() ? { qrCodePayload: qrCodePayload.trim() } : {}),
+      ...(amountQrCodes !== undefined ? { amountQrCodes } : {}),
       ...(endpoint.trim() ? { endpoint: endpoint.trim() } : {}),
     };
-    if (!config.alipayAppId || !config.privateKeyPem || !config.alipayPublicKeyPem || !config.qrCodePayload) {
-      setConfigError("四项渠道配置均需填写：应用 ID、应用私钥、支付宝公钥、收款码内容");
+    if (Object.keys(config).length === 0) {
+      setConfigError("请至少填写一项要修改的配置；留空的项保持不变");
       return;
     }
     setConfigError(null);
@@ -467,7 +468,7 @@ function ChannelDetailView({ id }: { id: string }) {
                     placeholder="粘贴新的应用私钥 PEM（只写）"
                     onChange={(event) => setPrivateKeyPem(event.target.value)}
                   />
-                  <FieldDescription>已存私钥不回显；填写并保存将整体替换渠道配置。</FieldDescription>
+                  <FieldDescription>已存私钥不回显；留空保持不变，填写则替换该项。</FieldDescription>
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="pay-ch-edit-pub">支付宝公钥（PEM）</FieldLabel>
@@ -505,7 +506,7 @@ function ChannelDetailView({ id }: { id: string }) {
                   <FieldDescription>
                     {typeof meta.amountQrCount === "number" && meta.amountQrCount > 0
                       ? `已配 ${meta.amountQrCount} 条；留空保持不变，填写则整体替换，勾选下方可清空`
-                      : "每行「金额=二维码链接」；保存后不回显"}
+                      : "每行「金额=二维码链接」；保存后不回显；只改金额码时其余四项留空即可"}
                   </FieldDescription>
                   {typeof meta.amountQrCount === "number" && meta.amountQrCount > 0 ? (
                     <label htmlFor="pay-ch-edit-clear-amount-qr" className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">

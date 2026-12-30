@@ -386,6 +386,86 @@ func TestAmountQRCodesValidation(t *testing.T) {
 	}
 }
 
+func TestUpdateChannelPartialConfigMerge(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	cfg := testChannelConfig(t)
+	ch, err := env.store.CreateChannel(ctx, ChannelCreateInput{
+		OwnerAccountID: env.acctA, Kind: ChannelKindStaticQRAlipay, Label: "局部配置渠道", Config: cfg,
+	}, env.actor)
+	if err != nil {
+		t.Fatalf("CreateChannel: %v", err)
+	}
+	original, err := env.store.channelConfig(ctx, ch.ID)
+	if err != nil {
+		t.Fatalf("channelConfig: %v", err)
+	}
+
+	// Only amountQrCodes supplied: existing four credentials + default payload stay.
+	amountOnly := ChannelConfig{AmountQRCodes: map[string]string{"1003": "https://qr.alipay.com/fkx12439wgql77xurttpl4d"}}
+	if _, err := env.store.UpdateChannel(ctx, ch.ID, ChannelPatch{Config: &amountOnly}, env.actor); err != nil {
+		t.Fatalf("UpdateChannel amount only: %v", err)
+	}
+	merged, err := env.store.channelConfig(ctx, ch.ID)
+	if err != nil {
+		t.Fatalf("channelConfig after amount only: %v", err)
+	}
+	if merged.AlipayAppID != original.AlipayAppID || merged.PrivateKeyPEM != original.PrivateKeyPEM ||
+		merged.AlipayPublicKeyPEM != original.AlipayPublicKeyPEM || merged.QRCodePayload != original.QRCodePayload {
+		t.Fatalf("partial update leaked/replaced stored credentials: %+v", merged)
+	}
+	if merged.AmountQRCodes["1003"] != "https://qr.alipay.com/fkx12439wgql77xurttpl4d" {
+		t.Fatalf("amount library not saved: %+v", merged.AmountQRCodes)
+	}
+	if payload, err := env.store.ChannelCodePayloadForAmount(ctx, ch.ID, 1000); err != nil || payload != original.QRCodePayload {
+		t.Fatalf("fallback payload = %q, %v; want preserved default", payload, err)
+	}
+
+	// Only qrCodePayload supplied: credentials and amount library stay.
+	newPayload := "https://qr.alipay.com/fkx199408nxiqtix9svw5a6"
+	qrOnly := ChannelConfig{QRCodePayload: newPayload}
+	if _, err := env.store.UpdateChannel(ctx, ch.ID, ChannelPatch{Config: &qrOnly}, env.actor); err != nil {
+		t.Fatalf("UpdateChannel qr only: %v", err)
+	}
+	merged, err = env.store.channelConfig(ctx, ch.ID)
+	if err != nil {
+		t.Fatalf("channelConfig after qr only: %v", err)
+	}
+	if merged.PrivateKeyPEM != original.PrivateKeyPEM || merged.AlipayAppID != original.AlipayAppID {
+		t.Fatalf("qr-only update replaced credentials: %+v", merged)
+	}
+	if merged.QRCodePayload != newPayload || merged.AmountQRCodes["1003"] != "https://qr.alipay.com/fkx12439wgql77xurttpl4d" {
+		t.Fatalf("qr-only update = %+v", merged)
+	}
+
+	// Explicit empty amount map clears the library while keeping everything else.
+	clearOnly := ChannelConfig{AmountQRCodes: map[string]string{}}
+	if _, err := env.store.UpdateChannel(ctx, ch.ID, ChannelPatch{Config: &clearOnly}, env.actor); err != nil {
+		t.Fatalf("UpdateChannel clear only: %v", err)
+	}
+	merged, err = env.store.channelConfig(ctx, ch.ID)
+	if err != nil {
+		t.Fatalf("channelConfig after clear: %v", err)
+	}
+	if len(merged.AmountQRCodes) != 0 || merged.QRCodePayload != newPayload || merged.PrivateKeyPEM != original.PrivateKeyPEM {
+		t.Fatalf("clear-only update = %+v", merged)
+	}
+
+	// An all-empty config patch is a no-op merge (keeps every stored value).
+	empty := ChannelConfig{}
+	if _, err := env.store.UpdateChannel(ctx, ch.ID, ChannelPatch{Config: &empty}, env.actor); err != nil {
+		t.Fatalf("UpdateChannel empty config: %v", err)
+	}
+	merged, err = env.store.channelConfig(ctx, ch.ID)
+	if err != nil {
+		t.Fatalf("channelConfig after empty: %v", err)
+	}
+	if merged.AlipayAppID != original.AlipayAppID || merged.QRCodePayload != newPayload {
+		t.Fatalf("empty config patch mutated stored values: %+v", merged)
+	}
+}
+
 func TestUpdateChannelAmountQRCodeLibrary(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()

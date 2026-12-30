@@ -493,6 +493,20 @@ func TestPayChannelAmountQRCodesHTTP(t *testing.T) {
 		t.Fatalf("omitted amountQrCodes did not preserve library: %v", preserved)
 	}
 
+	// PUT with only amountQrCodes (owner only edits the library in the UI):
+	// four credentials and default payload are preserved by the partial merge.
+	amountOnly := assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/pay/channels/"+channelID,
+		mustJSON(t, map[string]any{"config": map[string]any{
+			"amountQrCodes": map[string]any{"1003": "https://qr.alipay.com/fkx12439wgql77xurttpl4d"},
+		}}), nil), http.StatusOK)
+	amountOnlyChannel := objectField(t, amountOnly, "channel")
+	if got, ok := objectField(t, amountOnlyChannel, "configMeta")["amountQrCount"].(float64); !ok || got != 1 {
+		t.Fatalf("amount-only PUT result = %v", amountOnly)
+	}
+	if stringField(t, objectField(t, amountOnlyChannel, "configMeta"), "qrCodeId") == "" {
+		t.Fatalf("amount-only PUT lost default QR metadata: %v", amountOnly)
+	}
+
 	// PUT with explicit empty object clears the library.
 	cleared := assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/pay/channels/"+channelID,
 		mustJSON(t, map[string]any{"config": withCodes(map[string]any{})}), nil), http.StatusOK)

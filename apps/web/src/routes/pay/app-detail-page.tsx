@@ -198,7 +198,7 @@ function SecretsCard({ app, canManage, canSecrets }: {
           setRevealed({
             view: result,
             title: "密钥已轮换",
-            description: "新密钥明文仅显示这一次，请立即更新应用配置。",
+            description: "新密钥已生效；关闭后仍可按需再次查看。",
           });
         },
         onError: (error) => toast.error(errorMessage(error)),
@@ -226,7 +226,7 @@ function SecretsCard({ app, canManage, canSecrets }: {
       label: "易支付凭据配置",
       mask: app.epayPid ? `商户号 ${app.epayPid}` : "未配置",
       fingerprint: "—",
-      note: "只写存储，不回显。",
+      note: "按需查看明文；更新请在下方易支付凭据区写入。",
     },
   ];
 
@@ -302,8 +302,8 @@ function SecretsCard({ app, canManage, canSecrets }: {
         title={rotateTarget === "api" ? "轮换 API 密钥？" : "轮换通知签名密钥？"}
         description={
           rotateTarget === "api"
-            ? "旧 API 密钥将立即失效；所有使用旧密钥的签名请求会被拒绝。新密钥只显示一次。"
-            : "新签名密钥立即生效；旧 key 在 24 小时宽限期内仍可验签在途重试，到期失效。新密钥只显示一次。"
+            ? "旧 API 密钥将立即失效；所有使用旧密钥的签名请求会被拒绝。新密钥在轮换响应返回，之后可随时按需查看。"
+            : "新签名密钥立即生效；旧 key 在 24 小时宽限期内仍可验签在途重试，到期失效。新密钥在轮换响应返回，之后可随时按需查看。"
         }
         confirmLabel={rotateTarget === "api" ? "轮换 API 密钥" : "轮换通知签名密钥"}
         pending={rotate.isPending}

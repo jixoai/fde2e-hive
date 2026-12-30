@@ -89,9 +89,9 @@ type payAppCreatedOutput struct {
 	Status       int
 	Body         struct {
 		App           payAppDTO `json:"app" doc:"交易应用"`
-		APISecret     string    `json:"apiSecret" doc:"一次性 API 密钥明文（仅此处出现）"`
+		APISecret     string    `json:"apiSecret" doc:"API 密钥明文（创建响应返回；之后可在详情页按 pay:secrets 按需查看）"`
 		WebhookKeyID  string    `json:"webhookKeyId" doc:"通知签名密钥 key_id"`
-		WebhookSecret string    `json:"webhookSecret" doc:"一次性通知签名密钥明文"`
+		WebhookSecret string    `json:"webhookSecret" doc:"通知签名密钥明文（创建响应返回；之后可在详情页按 pay:secrets 按需查看）"`
 	}
 }
 
@@ -263,6 +263,35 @@ func (b *payChannelConfigBody) domain() pay.ChannelConfig {
 	}
 }
 
+// payChannelConfigPatchBody is the partial-update config body: every field is
+// optional, empty/omitted fields preserve the stored sealed values (see
+// pay.Store.UpdateChannel). Kept separate from payChannelConfigBody so create
+// still documents the four required credentials.
+type payChannelConfigPatchBody struct {
+	AlipayAppID          string            `json:"alipayAppId,omitempty" doc:"支付宝应用 ID（留空保持已存值）"`
+	PrivateKeyPEM        string            `json:"privateKeyPem,omitempty" doc:"支付宝应用私钥（PEM；留空保持已存值；只写，密封存储）"`
+	AlipayPublicKeyPEM   string            `json:"alipayPublicKeyPem,omitempty" doc:"支付宝公钥（PEM；留空保持已存值；只写，密封存储）"`
+	QRCodePayload        string            `json:"qrCodePayload,omitempty" doc:"支付宝收款码内容（留空保持已存值）"`
+	AmountQRCodes        map[string]string `json:"amountQrCodes,omitempty" doc:"按金额收款码库（金额分十进制键 → 收款码内容；省略保持既有码库，{} 清空，最多 1000 条；只写，密封存储）"`
+	Endpoint             string            `json:"endpoint,omitempty" doc:"支付宝网关地址（留空保持已存值）"`
+	AppCertSN            string            `json:"appCertSn,omitempty" doc:"支付宝应用公钥证书 SN（留空保持已存值）"`
+	AlipayRootCertSN     string            `json:"alipayRootCertSn,omitempty" doc:"支付宝根证书 SN（留空保持已存值）"`
+	ExpectedAlipayCertSN string            `json:"expectedAlipayCertSn,omitempty" doc:"期望的支付宝公钥证书 SN（留空保持已存值）"`
+}
+
+func (b *payChannelConfigPatchBody) domain() pay.ChannelConfig {
+	if b == nil {
+		return pay.ChannelConfig{}
+	}
+	return pay.ChannelConfig{
+		AlipayAppID: b.AlipayAppID, PrivateKeyPEM: b.PrivateKeyPEM,
+		AlipayPublicKeyPEM: b.AlipayPublicKeyPEM, QRCodePayload: b.QRCodePayload,
+		AmountQRCodes: b.AmountQRCodes,
+		Endpoint:      b.Endpoint, AppCertSN: b.AppCertSN,
+		AlipayRootCertSN: b.AlipayRootCertSN, ExpectedAlipayCertSN: b.ExpectedAlipayCertSN,
+	}
+}
+
 type payChannelCreateInput struct {
 	Body struct {
 		Kind                string                `json:"kind" enum:"static_qr_alipay,alipay_merchant" doc:"渠道类型（首期仅 static_qr_alipay）"`
@@ -281,12 +310,12 @@ type payChannelIDInput struct {
 type payChannelUpdateInput struct {
 	ID   string `path:"id" doc:"渠道 id"`
 	Body struct {
-		Label               *string               `json:"label,omitempty"`
-		Status              *string               `json:"status,omitempty" enum:"active,paused,disabled"`
-		Config              *payChannelConfigBody `json:"config,omitempty"`
-		ScanIntervalSeconds *int                  `json:"scanIntervalSeconds,omitempty"`
-		CooldownMs          *int64                `json:"cooldownMs,omitempty"`
-		PayWindowSeconds    *int                  `json:"payWindowSeconds,omitempty"`
+		Label               *string                    `json:"label,omitempty"`
+		Status              *string                    `json:"status,omitempty" enum:"active,paused,disabled"`
+		Config              *payChannelConfigPatchBody `json:"config,omitempty" doc:"局部渠道配置（省略字段保持已存值；amountQrCodes 省略保持码库、{} 清空）"`
+		ScanIntervalSeconds *int                       `json:"scanIntervalSeconds,omitempty"`
+		CooldownMs          *int64                     `json:"cooldownMs,omitempty"`
+		PayWindowSeconds    *int                       `json:"payWindowSeconds,omitempty"`
 	}
 }
 
