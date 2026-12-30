@@ -42,28 +42,47 @@ tables.forEach((table, index) => {
   }
 });
 
-// 2) 卡片/详情汇总与数量：共 N 条、已送达、失败、分段
-const subs = [...html.matchAll(/<div class="trace-stat-sub">(.*?)<\/div>/gs)].map((m) => m[1]);
-const subPairs = subs.map((inner) => ({
-  total: Number(inner.match(/共 <b>(\d+)<\/b> 条/)?.[1]),
-  delivered: Number(inner.match(/已送达 <b[^>]*>(\d+)<\/b>/)?.[1]),
-  failed: Number(inner.match(/失败 <b[^>]*>(\d+)<\/b>/)?.[1]),
-  segments: Number(inner.match(/分段 <b>(\d+)<\/b>/)?.[1]),
-}));
-// order in file: ops card sub, mkt card sub (both in the channel panels), then
-// ops detail sub, mkt detail sub (both dialogs at the end).
-const subExpected = [
-  { total: 46, delivered: 44, failed: 2, segments: 48 },
-  { total: 12, delivered: 11, failed: 1, segments: 14 },
+// 2) 卡片（<span class="trace-stat-sub">）与详情（<div class="trace-stat-sub">）汇总：
+//    卡片含「已送达率 X%」与 已送达/失败/分段（不写「共 N 条」）；详情含「共 N 条」。
+// 卡片 sub 块：<span class="trace-stat-sub">…</span> 紧接迷你图 <svg class="trace-mini">。
+const cardBlocks = [...html.matchAll(/<span class="trace-stat-sub">(.*?)<\/span>\s*<svg class="trace-mini"/gs)].map(
+  (m) => m[1],
+);
+const detailBlocks = [...html.matchAll(/<div class="trace-stat-sub">(.*?)<\/div>/gs)].map((m) => m[1]);
+if (cardBlocks.length !== 2) fail(`expected 2 card summary blocks, got ${cardBlocks.length}`);
+if (detailBlocks.length !== 2) fail(`expected 2 detail summary blocks, got ${detailBlocks.length}`);
+const num = (inner, re) => {
+  const m = inner.match(re);
+  return m ? Number(m[1]) : Number.NaN;
+};
+const detailExpected = [
   { total: 46, delivered: 44, failed: 2, segments: 48 },
   { total: 12, delivered: 11, failed: 1, segments: 14 },
 ];
-subPairs.forEach((actual, index) => {
-  const want = subExpected[index];
+const cardExpected = [
+  { rate: "95.7%", delivered: 44, failed: 2, segments: 48 },
+  { rate: "91.7%", delivered: 11, failed: 1, segments: 14 },
+];
+cardBlocks.forEach((inner, index) => {
+  const want = cardExpected[index];
   if (!want) return;
-  for (const key of ["total", "delivered", "failed", "segments"]) {
-    if (actual[key] !== want[key]) fail(`sub ${index} ${key}=${actual[key]} want=${want[key]}`);
-  }
+  const rate = inner.match(/已送达率 <b>(\d+(?:\.\d+)?%)<\/b>/)?.[1];
+  if (rate !== want.rate) fail(`card ${index} rate=${rate} want=${want.rate}`);
+  if (num(inner, /已送达 <b[^>]*>(\d+)<\/b>/) !== want.delivered) fail(`card ${index} delivered mismatch`);
+  if (num(inner, /失败 <b[^>]*>(\d+)<\/b>/) !== want.failed) fail(`card ${index} failed mismatch`);
+  if (num(inner, /分段 <b>(\d+)<\/b>/) !== want.segments) fail(`card ${index} segments mismatch`);
+  // 卡片已送达率必须与明细表汇总自洽：delivered / total（四舍五入 1 位，保留尾随 0）
+  const detail = detailExpected[index];
+  const computed = `${((detail.delivered / detail.total) * 100).toFixed(1)}%`;
+  if (rate !== computed) fail(`card ${index} rate=${rate} != delivered/total ${computed}`);
+});
+detailBlocks.forEach((inner, index) => {
+  const want = detailExpected[index];
+  if (!want) return;
+  if (num(inner, /共 <b>(\d+)<\/b> 条/) !== want.total) fail(`detail ${index} total mismatch`);
+  if (num(inner, /已送达 <b[^>]*>(\d+)<\/b>/) !== want.delivered) fail(`detail ${index} delivered mismatch`);
+  if (num(inner, /失败 <b[^>]*>(\d+)<\/b>/) !== want.failed) fail(`detail ${index} failed mismatch`);
+  if (num(inner, /分段 <b>(\d+)<\/b>/) !== want.segments) fail(`detail ${index} segments mismatch`);
 });
 
 // 3) 迷你图：ops 7 根柱（12-24..12-30），每根柱 delivered+failed 高度与表值比例一致（同一 max=12）

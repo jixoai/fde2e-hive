@@ -21,3 +21,4 @@
 - A 轴（规格/契约）：OpenAPI emit/check、lint-cli、`hive gen --check`、openapi 生成表无漂移。
 - B 轴（安全/权限）：usage 权限/分组隔离、无价格字段、无明文。
 - C 轴（体验/一致性）：统计卡只在有 series 时渲染、`series` 求和一致、设计圣稿与实现同标准。
+- [x] 4.5 二轮 delta 复核 PASS 后的 P2 清零：README 迁移号 0049；verify 脚本覆盖卡片/详情 4 个汇总并做负向验证；KPI 请求带 `to`（与 `from` 同挂载时刻）并补 URL 断言；用量 tab 固定 366 日窗口且 `usageSeriesWindowFromEndpoints` 超限时从末端锚定。

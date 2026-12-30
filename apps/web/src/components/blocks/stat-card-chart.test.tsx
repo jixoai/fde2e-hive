@@ -81,4 +81,19 @@ describe("buildUsageSeriesWindow", () => {
     expect(a[0].day).toBe("2026-12-24");
     expect(a[6].day).toBe("2026-12-30");
   });
+
+  it("usageSeriesWindowFromEndpoints 超过 maxDays 时从末端锚定，保留最新日期", () => {
+    const points = usageSeriesWindowFromEndpoints(
+      [
+        { day: "2024-01-01", total: 1, sent: 0, delivered: 1, failed: 0, deliveryFailed: 0, segments: 1 },
+        { day: "2026-12-30", total: 9, sent: 0, delivered: 9, failed: 0, deliveryFailed: 0, segments: 9 },
+      ],
+      400,
+    );
+    expect(points).toHaveLength(400);
+    expect(points[points.length - 1].day).toBe("2026-12-30");
+    expect(points[points.length - 1].total).toBe(9);
+    // 首日是末端往前 399 天，不是 2024-01-01
+    expect(points[0].day).not.toBe("2024-01-01");
+  });
 });

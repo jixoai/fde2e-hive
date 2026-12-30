@@ -191,7 +191,7 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   幂等重放在所有前置校验之前解析；号码去重键为部署密钥派生 HMAC-SHA256；上游错误文本只映射固定
   文案不原样回显/落库（`NoPermission`/`isp.RAM_PERMISSION_DENY` →「AccessKey 权限不足」）。
 - 签名/模板上游申请与审核同步（change `feat-hive-sms-provider-application`，迁移
-  `0047_sms_provider_application.sql` 把 `sms_templates.status` 扩展为
+  `0050_sms_provider_application.sql` 把 `sms_templates.status` 扩展为
   `draft|submitted|approved|rejected|disabled`）：`POST /api/sms/signatures/{id}/submit`（draft 走阿里云
   CreateSmsSign，rejected 重提走 UpdateSmsSign，body `qualificationId`/`signSource`/可选 `signType`/`remark`；
   签名名须 2–18 字且不含【】()[]/空格，否则 400）、`/sync`（GetSmsSign）、

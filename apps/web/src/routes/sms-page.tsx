@@ -147,6 +147,8 @@ import { cn } from "@/lib/utils";
 const PAGE_TITLE = "短信服务";
 const KPI_WINDOW_DAYS = 7;
 const KPI_DAY_MS = 24 * 60 * 60 * 1000;
+/** 用量 tab 的按天窗口上限：与 usageSeriesWindowFromEndpoints 的 maxDays 同值。 */
+const USAGE_WINDOW_DAYS = 366;
 
 const GROUP_STATUS_LABEL: Record<string, { tone: "success" | "neutral"; label: string }> = {
   active: { tone: "success", label: "生效中" },
@@ -2611,8 +2613,17 @@ export function SmsPage() {
     },
     Boolean(groupId),
   );
+  // 用量 tab 同样固定一个 UTC 日窗口（今日 UTC 零点往前 365 天，共 366 日），
+  // 与按天图/表的连续窗口上限一致，summary 合计恒等于按天表合计。
+  const usageFrom = useMemo(
+    () =>
+      new Date(
+        utcDayStartMs(new Date()) - (USAGE_WINDOW_DAYS - 1) * KPI_DAY_MS,
+      ).toISOString(),
+    [],
+  );
   const usageQuery = useSmsUsage(
-    { groupId: groupId ?? undefined, bucket: "day" },
+    { groupId: groupId ?? undefined, from: usageFrom, bucket: "day" },
     Boolean(groupId),
   );
   // 统计窗口与图表窗口必须同一边界（UTC 日）：同一个挂载时刻 now 同时派生
@@ -2627,8 +2638,15 @@ export function SmsPage() {
       end: now,
     };
   }, []);
+  // to = 挂载时刻（不含边界）：后端 summary/series 同受此上界约束，跨 UTC 午夜后
+  // refetch 也不会把次日事件算进 summary 却落出 7 日窗口之外。
   const kpiUsageQuery = useSmsUsage(
-    { groupId: groupId ?? undefined, from: kpiWindow.from, bucket: "day" },
+    {
+      groupId: groupId ?? undefined,
+      from: kpiWindow.from,
+      to: kpiWindow.end.toISOString(),
+      bucket: "day",
+    },
     Boolean(groupId),
   );
   const kpiSeries = useMemo(

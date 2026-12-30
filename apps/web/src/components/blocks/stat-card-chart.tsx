@@ -91,9 +91,10 @@ export function usageSeriesWindowFromEndpoints(
 ): UsageSeriesPoint[] {
   if (series.length === 0) return [];
   const sorted = [...series].sort((a, b) => a.day.localeCompare(b.day));
-  const start = utcDayMs(sorted[0].day);
   const end = utcDayMs(sorted[sorted.length - 1].day);
-  const span = Math.min(maxDays, Math.floor((end - start) / DAY_MS) + 1);
+  // 超过 maxDays 时从末端向前锚定（保留最新日期，而不是从最早日截断丢最新数据）。
+  const start = Math.max(utcDayMs(sorted[0].day), end - (maxDays - 1) * DAY_MS);
+  const span = Math.floor((end - start) / DAY_MS) + 1;
   const byDay = new Map(sorted.map((bucket) => [bucket.day, bucket]));
   const points: UsageSeriesPoint[] = [];
   for (let offset = 0; offset < span; offset++) {
