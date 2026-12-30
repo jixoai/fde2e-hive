@@ -131,12 +131,16 @@ export function AccountsHomePage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col items-center gap-1.5 py-6 pb-2 text-center">
-        <Avatar size="lg" className="size-18">
-          <AvatarFallback className="text-2xl font-medium">{initialsOf(displayName)}</AvatarFallback>
+      <div className="flex w-full max-w-full min-w-0 flex-col items-center gap-1.5 px-2 py-6 pb-2 text-center">
+        <Avatar size="xl">
+          <AvatarFallback className="font-medium">{initialsOf(displayName)}</AvatarFallback>
         </Avatar>
-        <h1 className="cn-font-heading text-2xl leading-snug font-semibold">{displayName}</h1>
-        <span className="text-sm text-muted-foreground break-all">{account.username ?? ""}</span>
+        <h1 className="cn-font-heading max-w-full min-w-0 text-2xl leading-snug font-semibold break-words">
+          {displayName}
+        </h1>
+        <span className="max-w-full text-sm text-muted-foreground break-all">
+          {account.username ?? ""}
+        </span>
       </div>
 
       <section aria-labelledby="home-apps-title" className="flex flex-col gap-3">

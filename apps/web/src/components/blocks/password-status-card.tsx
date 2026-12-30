@@ -4,7 +4,7 @@
 // 确认新密码表单（更新密码/取消）；成功后就地显示「密码已更新」。校验规则与
 // ChangePasswordForm 同源（10–128 位、两次一致、不得与当前密码相同）。
 // 强制改密场景仍走独立 /change-password 页（ChangePasswordForm forced 不变）。
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { CircleCheckIcon, LockIcon } from "lucide-react";
@@ -56,6 +56,12 @@ export function PasswordStatusCard() {
   const [succeeded, setSucceeded] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const passwordUpdatedAt = me.data?.account.passwordUpdatedAt ?? null;
+  /* 改密成功触发 auth 失效与 me 移除重取，期间 me.data 短暂为空：保留最近一次已知
+     时间戳，避免「上次更新于」闪现「—」；新值返回后立即覆盖。 */
+  const [shownUpdatedAt, setShownUpdatedAt] = useState<string | null>(passwordUpdatedAt);
+  useEffect(() => {
+    if (passwordUpdatedAt) setShownUpdatedAt(passwordUpdatedAt);
+  }, [passwordUpdatedAt]);
   const form = useForm<ChangePasswordValues>({
     resolver: zodResolver(schema),
     defaultValues: { oldPassword: "", newPassword: "", confirmPassword: "" },
@@ -189,7 +195,7 @@ export function PasswordStatusCard() {
         ) : (
           <>
             <p className="text-sm text-muted-foreground">
-              上次更新于 {formatDateTime(passwordUpdatedAt)}
+              上次更新于 {formatDateTime(shownUpdatedAt ?? passwordUpdatedAt)}
             </p>
             <div>
               <Button

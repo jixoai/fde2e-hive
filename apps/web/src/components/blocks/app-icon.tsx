@@ -7,15 +7,7 @@ import { useEffect, useState } from "react";
 import { appGlyphFor, appIconUrl, ICON_LIBRARY_KEYS } from "@/lib/app-icon";
 import { cn } from "@/lib/utils";
 
-export function AppIcon({
-  appKey,
-  className,
-}: {
-  appKey: string;
-  /** 保留给调用方语义（tile 固定 40px，按 2× 取 64 档母图）。 */
-  size?: number;
-  className?: string;
-}) {
+export function AppIcon({ appKey, className }: { appKey: string; className?: string }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     setFailed(false);

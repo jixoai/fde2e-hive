@@ -1,6 +1,7 @@
 // FDE2E Hive web —— 通行密钥管理卡单测
 // 覆盖五态：加载 / 不支持 / 出错 / 空 / 成功；添加、内联重命名、AlertDialog 删除。
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 
@@ -210,6 +211,50 @@ describe("PasskeyManager 动作", () => {
 
     await waitFor(() => expect(screen.getByText("已取消添加通行密钥")).toBeInTheDocument());
     expect(registerFinish).not.toHaveBeenCalled();
+  });
+
+  it("展开中：按 Escape 若注册未在进行则收起", () => {
+    renderPage(<PasskeyManager />, { route: "/account" });
+    fireEvent.click(screen.getByRole("button", { name: /添加通行密钥/ }));
+    const input = screen.getByLabelText("新通行密钥名称（可选）");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByLabelText("新通行密钥名称（可选）")).not.toBeInTheDocument();
+  });
+
+  it("注册进行中：按 Escape 不收起添加表单（与禁用的取消按钮一致，防竞态）", async () => {
+    const pending = { resolve: undefined as ((value: { ceremonyId: string; options: Record<string, unknown> }) => void) | undefined };
+    const beginCalls: unknown[][] = [];
+    /* 模拟 react-query 的 isPending：mutateAsync 开始后组件重渲染为 pending。 */
+    hooks.useWebAuthnRegisterBegin.mockImplementation(() => {
+      const [isPending, setPending] = useState(false);
+      return {
+        isPending,
+        mutateAsync: (...args: unknown[]) => {
+          beginCalls.push(args);
+          setPending(true);
+          return new Promise((resolve) => {
+            pending.resolve = resolve;
+          });
+        },
+      };
+    });
+    browser.createAttestationCredential.mockResolvedValue({ id: "new-cred" });
+    renderPage(<PasskeyManager />, { route: "/account" });
+
+    fireEvent.click(screen.getByRole("button", { name: /添加通行密钥/ }));
+    const input = screen.getByLabelText("新通行密钥名称（可选）");
+    fireEvent.change(input, { target: { value: "办公室 YubiKey" } });
+    fireEvent.click(screen.getByRole("button", { name: "开始添加" }));
+
+    /* 注册请求挂起：取消按钮禁用、Escape 也不收起表单 */
+    await waitFor(() => expect(screen.getByRole("button", { name: "取消" })).toBeDisabled());
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.getByLabelText("新通行密钥名称（可选）")).toBeInTheDocument();
+    expect(beginCalls).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /开始添加/ })).toBeDisabled();
+
+    pending.resolve?.({ ceremonyId: "c-1", options: { challenge: "AQID" } });
+    await waitFor(() => expect(registerFinish).toHaveBeenCalledTimes(1));
   });
 
   it("已有凭据时头部提供「添加通行密钥」入口，展开后仅表单可见", async () => {

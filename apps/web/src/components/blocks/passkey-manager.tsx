@@ -43,7 +43,6 @@ import {
   ItemContent,
   ItemDescription,
   ItemGroup,
-  ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -239,7 +238,7 @@ export function PasskeyManager() {
                   event.preventDefault();
                   if (!registerPending) void addPasskey();
                 }
-                if (event.key === "Escape") closeAddForm();
+                if (event.key === "Escape" && !registerPending) closeAddForm();
               }}
             />
             <Button
@@ -327,9 +326,12 @@ export function PasskeyManager() {
                   title={credential.name || "未命名通行密钥"}
                   className="flex-col items-stretch sm:flex-row sm:items-center"
                 >
-                  <ItemMedia variant="icon" className="self-start sm:self-center">
-                    <KeyRoundIcon />
-                  </ItemMedia>
+                  <span
+                    aria-hidden="true"
+                    className="glass-control flex size-9 shrink-0 items-center justify-center self-start rounded-xl bg-(--glass-control) text-foreground sm:self-center"
+                  >
+                    <KeyRoundIcon className="size-4" aria-hidden="true" />
+                  </span>
                   <ItemContent className="min-w-0">
                     {editing ? (
                       <div className="flex flex-wrap items-center gap-2">

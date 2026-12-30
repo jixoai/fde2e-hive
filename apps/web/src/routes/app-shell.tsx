@@ -3,7 +3,7 @@
 // 一套壳服务同一入口下所有登录后页面。hive：侧栏分组导航 + 顶栏（抽屉/作用域/⌘K/通知/主题/账户）；
 // accounts：侧栏扁平一级导航，顶栏无作用域切换器，品牌为 FDE2E。
 import type * as React from "react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Outlet, useLocation } from "react-router";
 
 import { AccountMenu } from "@/components/blocks/account-menu";
@@ -29,7 +29,7 @@ import { ScopeProvider, isAdminAccount } from "@/lib/scope";
 
 export function AppShell() {
   const me = useMe();
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
   const entry = useEntry();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
@@ -37,8 +37,26 @@ export function AppShell() {
   const account = me.data?.account;
   const isAdmin = isAdminAccount(account?.role);
   const meta = routeMetaFor(pathname, entry);
+  const hasAccount = Boolean(account);
   /* Webmail 是阅读型三栏：内容区不加页面 padding / 面包屑，自己铺满剩余视口高度。 */
   const isWebmail = pathname === "/mail" || pathname === "/mail/";
+
+  /* 锚点滚动：React Router 的数据路由不做 hash 滚动；首页「修改密码/通行密钥」形如
+     `/account/security#password`，在挂载（直接加载）与 hash/pathname 变化时滚到目标。
+     子路由内容在父级 effect 之前已提交，`getElementById` 可见到目标。 */
+  useEffect(() => {
+    if (!hasAccount || !hash || hash.length <= 1) return;
+    const raw = hash.slice(1);
+    let id = raw;
+    try {
+      id = decodeURIComponent(raw);
+    } catch {
+      /* 非法百分号编码：保留原值 */
+    }
+    if (!id) return;
+    const target = document.getElementById(id);
+    target?.scrollIntoView?.({ block: "start" });
+  }, [pathname, hash, hasAccount]);
 
   /* 壳层只在已登录时渲染（RequireAuth 已保证 me.data 存在）；保守兜底不落白屏。 */
   if (!account) {

@@ -267,6 +267,30 @@ describe("accounts 用户端页面", () => {
     expect(links).toContain("/account/security#passkey");
   });
 
+  it("首页：hero 头像为 xl 72px 变体，长显示名与用户名不撑破 390（断行类）", async () => {
+    const longName = "超长显示名".repeat(12) + "ABCDEFGHIJKLMNOP";
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).startsWith("/api/auth/me")) {
+        return json(makeMe({ displayName: longName, username: "alice-long-handle" }));
+      }
+      if (String(input).startsWith("/api/me/apps")) return json({ items: [] });
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWith(<AccountsHomePage />);
+
+    const heading = await screen.findByRole("heading", { name: longName });
+    expect(heading.className).toContain("break-words");
+    expect(heading.className).toContain("max-w-full");
+    const avatar = document.querySelector('[data-slot="avatar"]');
+    expect(avatar).toHaveAttribute("data-size", "xl");
+    expect(avatar?.className).toContain("data-[size=xl]:size-18");
+    const fallback = document.querySelector('[data-slot="avatar-fallback"]');
+    expect(fallback?.className).toContain("group-data-[size=xl]/avatar:text-2xl");
+    const username = screen.getByText("alice-long-handle");
+    expect(username.className).toContain("break-all");
+  });
+
   it("首页：我的应用快捷卡（图标 tile + 名称 + chevron）按 accounts 解析链接；不可用/未知不渲染", async () => {
     fetchMock.mockImplementation(async (input) => {
       if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "external" }));
