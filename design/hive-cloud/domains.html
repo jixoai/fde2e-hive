@@ -209,6 +209,7 @@ h1, h2, h3, p { margin: 0; }
   display: flex; flex-direction: column; gap: 16px;
   scrollbar-width: thin;
 }
+[data-variant]:not([hidden]) { display: flex; flex-direction: column; gap: 16px; }
 .breadcrumb { display: flex; align-items: center; gap: 6px; height: 16px; font-size: 12px; color: var(--muted); }
 .breadcrumb svg { width: 12px; height: 12px; }
 .breadcrumb .crumb-current { color: var(--fg-2); }
@@ -788,6 +789,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
   .topbar .cmd-btn .cmd-text, .topbar .cmd-btn .kbd { display: none; }
   .topbar .scope-btn .scope-text { max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .content { padding: 14px 16px 20px; gap: 12px; }
+  [data-variant]:not([hidden]) { gap: 12px; }
   .breadcrumb { display: none; }
   .page-head { flex-direction: column; gap: 10px; }
   .page-title-row h1 { font-size: 22px; }
