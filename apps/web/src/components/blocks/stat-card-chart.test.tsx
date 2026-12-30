@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildUsageSeriesWindow,
   usagePointsFromSeries,
+  usageSeriesWindowFromEndpoints,
   utcDayKey,
   utcDayStartMs,
 } from "@/components/blocks/stat-card-chart";
@@ -54,5 +55,30 @@ describe("buildUsageSeriesWindow", () => {
     expect(points).toEqual([
       { day: "2026-12-20", label: "12-20", total: 3, delivered: 2, failed: 1, segments: 4 },
     ]);
+  });
+
+  it("usageSeriesWindowFromEndpoints 在最小~最大日期之间补零（坐标轴不跳过空日）", () => {
+    const points = usageSeriesWindowFromEndpoints([
+      { day: "2026-12-24", total: 2, sent: 0, delivered: 2, failed: 0, deliveryFailed: 0, segments: 2 },
+      { day: "2026-12-27", total: 3, sent: 0, delivered: 2, failed: 0, deliveryFailed: 1, segments: 4 },
+    ]);
+    expect(points.map((p) => p.day)).toEqual([
+      "2026-12-24",
+      "2026-12-25",
+      "2026-12-26",
+      "2026-12-27",
+    ]);
+    expect(points[1]).toMatchObject({ total: 0, delivered: 0, failed: 0, segments: 0 });
+    expect(points[3]).toMatchObject({ total: 3, delivered: 2, failed: 1, segments: 4 });
+    expect(usageSeriesWindowFromEndpoints([])).toEqual([]);
+  });
+
+  it("窗口终点显式传入时跨日不漂移（同一 end 得到同一窗口）", () => {
+    const end = new Date("2026-12-30T23:59:00Z");
+    const a = buildUsageSeriesWindow([], 7, end)!;
+    const b = buildUsageSeriesWindow([], 7, end)!;
+    expect(a.map((p) => p.day)).toEqual(b.map((p) => p.day));
+    expect(a[0].day).toBe("2026-12-24");
+    expect(a[6].day).toBe("2026-12-30");
   });
 });

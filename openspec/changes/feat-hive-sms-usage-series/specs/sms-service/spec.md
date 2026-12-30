@@ -5,11 +5,11 @@
 ### Requirement: 用量的按天分桶时序
 
 `GET /api/sms/usage` SHALL 支持可选查询参数 `bucket=day`，返回与汇总同口径的按 UTC 日分桶序列
-`series`，供控制台统计卡渲染迷你图与下钻明细。序列 MUST 由 `sms_usage_events` append-only 事件表
-按 `date_trunc('day', created_at AT TIME ZONE 'UTC')` 聚合；每条消息（`COALESCE(message_id::text, id::text)`）
-在窗口内 MUST 只归属一个桶：窗口内**最早事件**的 UTC 日（通常即发送日），outcome 与分段取该消息窗口内
-**最新事件**（与汇总 `latest_events` 的 `ORDER BY created_at DESC, id DESC` 同口径，并列按 id 决胜）；
-因此各桶求和 MUST 恒等于同窗口 `summary`。空桶 MUST 省略（不伪造 0 点），数组按 `day` 升序，`day` 为 `YYYY-MM-DD`。
+`series`（`day` 为 `YYYY-MM-DD`，字段 `total/sent/delivered/failed/deliveryFailed/segments`）。
+序列 MUST 由 `sms_usage_events` 聚合：每条消息（`COALESCE(message_id, id)`）只归属一个桶——窗口内最早
+事件的 UTC 日——outcome 与分段取窗口内最新事件（与 `summary` 的 `ORDER BY created_at DESC, id DESC` 同口径）；
+各桶求和 MUST 恒等于同窗口 `summary`。`summary`/`items`/`series` MUST 读自同一可重复读事务快照。
+空桶 MUST 省略，数组按 `day` 升序；窗口无事件时仍 MUST 返回 `series: []`。
 
 #### Scenario: 按天序列与汇总一致
 - GIVEN 某分组窗口内有 3 条消息（2 条当日送达、1 条次日失败）以及 1 条跨天消息（首日发送、次日送达）
@@ -18,7 +18,17 @@
 
 #### Scenario: 无 bucket 参数保持原响应
 - WHEN 调用 `GET /api/sms/usage` 未带 `bucket`
-- THEN 响应不含 `series` 字段（或为空），`summary` 与 `items` 语义不变。
+- THEN 响应不含 `series` 字段，`summary` 与 `items` 语义不变。
+
+#### Scenario: 空窗口仍返回 series 空数组
+- GIVEN 分组在请求窗口内没有任何计量事件
+- WHEN 调用 `GET /api/sms/usage?groupId={id}&bucket=day&from=...&to=...`
+- THEN 响应含 `series: []`（非省略），`summary` 各计数为 0；前端据此渲染全 0 的 7 日窗口（不误判为「后端无时序」）。
+
+#### Scenario: 快照一致性
+- GIVEN 读取期间有并发发送提交了新计量事件
+- WHEN 调用 `bucket=day`
+- THEN `summary` 与 `series` 来自同一重复读快照：未提交/晚于快照的事件不出现在任一方，各桶求和恒等于 `summary`。
 
 #### Scenario: 非法 bucket 与权限
 - WHEN `bucket` 不是 `day`，或调用方无该分组读取权限
@@ -27,8 +37,6 @@
 #### Scenario: 序列不含价格且不泄露明文
 - WHEN 调用 `bucket=day`
 - THEN 响应不出现 price/amount/cost/cents 字段，也不含号码/正文/参数等明文（仅聚合计数与分段）。
-
-## ADDED Requirements
 
 ### Requirement: 发送记录状态筛选口径
 

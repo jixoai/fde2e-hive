@@ -14306,14 +14306,11 @@
             ]
           },
           "series": {
-            "description": "bucket=day 时返回的按 UTC 日分桶序列（空桶省略，升序；求和等于 summary）",
+            "description": "bucket=day 时返回的按 UTC 日分桶序列（空桶省略，升序；求和等于 summary；无数据时为空数组）",
             "items": {
               "$ref": "#/components/schemas/UsageDayBucket"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "summary": {
             "$ref": "#/components/schemas/UsageSummary",

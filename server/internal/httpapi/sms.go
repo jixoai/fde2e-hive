@@ -864,9 +864,9 @@ type smsUsageInput struct {
 type smsUsageOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
-		Summary sms.UsageSummary     `json:"summary" doc:"用量汇总（仅条数与分段，不含价格）"`
-		Items   []sms.UsageBreakdown `json:"items" doc:"按 provider/group/outcome 分组明细"`
-		Series  []sms.UsageDayBucket `json:"series,omitempty" doc:"bucket=day 时返回的按 UTC 日分桶序列（空桶省略，升序；求和等于 summary）"`
+		Summary sms.UsageSummary      `json:"summary" doc:"用量汇总（仅条数与分段，不含价格）"`
+		Items   []sms.UsageBreakdown  `json:"items" doc:"按 provider/group/outcome 分组明细"`
+		Series  *[]sms.UsageDayBucket `json:"series,omitempty" doc:"bucket=day 时返回的按 UTC 日分桶序列（空桶省略，升序；求和等于 summary；无数据时为空数组）"`
 	}
 }
 
@@ -2894,7 +2894,7 @@ func (a *api) smsUsage(ctx context.Context, in *smsUsageInput) (*smsUsageOutput,
 	if bucket != "" && bucket != "day" {
 		return nil, smsValidationError("bucket 只支持 day", "query.bucket")
 	}
-	summary, items, err := a.sms.Usage(ctx, groupIDs, from, to)
+	summary, items, series, err := a.sms.UsageWithSeries(ctx, groupIDs, from, to, bucket == "day")
 	if err != nil {
 		return nil, smsMapError(a, "usage", err)
 	}
@@ -2905,14 +2905,10 @@ func (a *api) smsUsage(ctx context.Context, in *smsUsageInput) (*smsUsageOutput,
 		out.Body.Items = []sms.UsageBreakdown{}
 	}
 	if bucket == "day" {
-		series, err := a.sms.UsageSeries(ctx, groupIDs, from, to)
-		if err != nil {
-			return nil, smsMapError(a, "usage series", err)
-		}
 		if series == nil {
 			series = []sms.UsageDayBucket{}
 		}
-		out.Body.Series = series
+		out.Body.Series = &series
 	}
 	return out, nil
 }

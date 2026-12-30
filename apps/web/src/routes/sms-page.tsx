@@ -39,7 +39,7 @@ import {
   UsageSeriesChart,
   UsageSeriesTable,
   buildUsageSeriesWindow,
-  usagePointsFromSeries,
+  usageSeriesWindowFromEndpoints,
   utcDayStartMs,
 } from "@/components/blocks/stat-card-chart";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
@@ -140,7 +140,6 @@ import type {
   SmsRamAccount,
   SmsSignature,
   SmsTemplate,
-  SmsUsageDayBucket,
   SmsUsageSummary,
 } from "@/lib/sms-api";
 import { cn } from "@/lib/utils";
@@ -2482,6 +2481,7 @@ function ChannelFacts({
   channelCount,
   channelsState,
   pending,
+  pendingState,
   templatesPending,
   signaturesPending,
 }: {
@@ -2489,6 +2489,7 @@ function ChannelFacts({
   channelCount: number;
   channelsState: "pending" | "error" | "ready";
   pending: number | null;
+  pendingState: "pending" | "error" | "ready";
   templatesPending: number | null;
   signaturesPending: number | null;
 }) {
@@ -2527,6 +2528,8 @@ function ChannelFacts({
             </span>
             <span>模板 {templatesPending} · 签名 {signaturesPending}</span>
           </>
+        ) : pendingState === "pending" ? (
+          <span>加载中…</span>
         ) : (
           <span>加载失败</span>
         )}
@@ -2551,14 +2554,6 @@ function StatCardSkeleton() {
 function deliveryRateText(summary: SmsUsageSummary | undefined): string {
   if (!summary || summary.total <= 0) return "—";
   return `${((summary.delivered / summary.total) * 100).toFixed(1)}%`;
-}
-
-/** 统计卡/用量面板共用的按天窗口（近 7 天，UTC 日；后端无 series → undefined → 不渲染卡）。 */
-function useUsageWindowSeries(
-  series: SmsUsageDayBucket[] | undefined,
-  days: number,
-): ReturnType<typeof buildUsageSeriesWindow> {
-  return useMemo(() => buildUsageSeriesWindow(series, days), [series, days]);
 }
 
 // ---------------------------------------------------------------------------
@@ -2620,20 +2615,26 @@ export function SmsPage() {
     { groupId: groupId ?? undefined, bucket: "day" },
     Boolean(groupId),
   );
-  // 统计窗口与图表窗口必须同一边界（UTC 日）：from = 今日 UTC 零点往前 6 天，
-  // 共 7 个 UTC 日；这样 summary（同 from..now）的合计恒等于 7 根柱子的合计。
-  const kpiFrom = useMemo(
-    () =>
-      new Date(
-        utcDayStartMs(new Date()) - (KPI_WINDOW_DAYS - 1) * KPI_DAY_MS,
+  // 统计窗口与图表窗口必须同一边界（UTC 日）：同一个挂载时刻 now 同时派生
+  // from（今日 UTC 零点往前 6 天）与 7 日窗口终点，避免跨 UTC 午夜后请求 from 与
+  // 图表窗口脱节导致汇总合计 ≠ 柱子合计。
+  const kpiWindow = useMemo(() => {
+    const now = new Date();
+    return {
+      from: new Date(
+        utcDayStartMs(now) - (KPI_WINDOW_DAYS - 1) * KPI_DAY_MS,
       ).toISOString(),
-    [],
-  );
+      end: now,
+    };
+  }, []);
   const kpiUsageQuery = useSmsUsage(
-    { groupId: groupId ?? undefined, from: kpiFrom, bucket: "day" },
+    { groupId: groupId ?? undefined, from: kpiWindow.from, bucket: "day" },
     Boolean(groupId),
   );
-  const kpiSeries = useUsageWindowSeries(kpiUsageQuery.data?.series, KPI_WINDOW_DAYS);
+  const kpiSeries = useMemo(
+    () => buildUsageSeriesWindow(kpiUsageQuery.data?.series, KPI_WINDOW_DAYS, kpiWindow.end),
+    [kpiUsageQuery.data?.series, kpiWindow.end],
+  );
   const send = useSmsSend();
   const syncMessage = useSyncSmsMessage();
 
@@ -2823,6 +2824,13 @@ export function SmsPage() {
                       : "ready"
                 }
                 pending={pendingKpi}
+                pendingState={
+                  templatesQuery.isPending || signaturesQuery.isPending
+                    ? "pending"
+                    : templatesQuery.isError || signaturesQuery.isError
+                      ? "error"
+                      : "ready"
+                }
                 templatesPending={templatesPending}
                 signaturesPending={signaturesPending}
               />
@@ -2831,13 +2839,13 @@ export function SmsPage() {
 
           {selectedGroup ? (
             <>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
                 {kpiUsageQuery.isPending ? (
                   <StatCardSkeleton />
                 ) : kpiUsageQuery.isError ? (
-                  <Card size="sm" className="p-4">
-                    <span className="text-sm text-muted-foreground">近 7 天发送 · 加载失败</span>
-                  </Card>
+                  <div role="status" className="text-xs text-muted-foreground">
+                    近 7 天发送暂时无法加载
+                  </div>
                 ) : (
                   <ChartStatCard
                     label="近 7 天发送"
@@ -3209,10 +3217,12 @@ export function SmsPage() {
                             </CardHeader>
                             <CardContent className="flex flex-col gap-3">
                               <UsageSeriesChart
-                                points={usagePointsFromSeries(usageQuery.data.series)}
+                                points={usageSeriesWindowFromEndpoints(usageQuery.data.series)}
                                 ariaLabel="按天用量图表"
                               />
-                              <UsageSeriesTable points={usagePointsFromSeries(usageQuery.data.series)} />
+                              <UsageSeriesTable
+                                points={usageSeriesWindowFromEndpoints(usageQuery.data.series)}
+                              />
                             </CardContent>
                           </Card>
                         ) : null}

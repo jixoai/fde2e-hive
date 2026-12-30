@@ -990,6 +990,20 @@ VALUES ($1::uuid, $2::uuid, 'aliyun', $3, $4, $5)`, groupID, messageID, segments
 	if _, ok := plain["series"]; ok {
 		t.Errorf("usage without bucket returned series: %v", plain)
 	}
+	// bucket=day with an empty window MUST still include "series": [] (distinct
+	// from the no-series legacy shape) so the client can render an all-zero card.
+	emptyFrom := url.QueryEscape(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339))
+	emptyTo := url.QueryEscape(time.Date(2027, 1, 8, 0, 0, 0, 0, time.UTC).Format(time.RFC3339))
+	emptyRes := adminEnv.do(t, http.MethodGet,
+		"/api/sms/usage?groupId="+groupID+"&bucket=day&from="+emptyFrom+"&to="+emptyTo, "", nil)
+	empty := assertStatus(t, emptyRes, http.StatusOK)
+	rawEmpty := string(emptyRes.body)
+	if !strings.Contains(rawEmpty, `"series":[]`) {
+		t.Fatalf("empty bucket=day response missing series:[]: %s", rawEmpty)
+	}
+	if emptySeries, ok := empty["series"].([]any); !ok || len(emptySeries) != 0 {
+		t.Fatalf("empty window series = %v, want []", empty["series"])
+	}
 	// Invalid bucket → 400 validation.
 	assertErrorCode(t, assertStatus(t, adminEnv.do(t, http.MethodGet,
 		"/api/sms/usage?groupId="+groupID+"&bucket=week", "", nil), http.StatusBadRequest), "E_VALIDATION")

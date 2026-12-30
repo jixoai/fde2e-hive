@@ -10,7 +10,11 @@
 - [x] 2.4 Web 测试：`sms-page.test.tsx` 断言统计卡迷你图存在、点击展开 Dialog 明细、无 `series` 不渲染卡、快照计数非卡片；`tsc --noEmit`、scoped `vp lint` 绿。
 - [x] 1.5 复核 P1-4：`GET /api/sms/messages?status=failed` 同时包含 `failed` 与 `delivery_failed`（与 KPI/用量「失败」同口径）；HTTP 测试断言筛选/总数/精确状态；OpenAPI 与 CLI help 同步。
 - [x] 3.1 设计稿：`design/hive-cloud/sms.html` 统计区按新规范重设计（去快照卡、一张统计卡含 7 天迷你柱状图、点击打开详情 Dialog）；README/brief 记录数据来源；重截截图。
-- [ ] 3.2 通知 NSH-Solid-Glass 巡检会话：新统计卡/迷你图/详情图组件形态与规范，供做原生实现。
+- [x] 4.1 复核 P1-1：`series` 改指针字段（`bucket=day` 空窗口返回 `series: []`，无 bucket 仍无 series）；补 HTTP 空窗口测试；OpenAPI re-emit（V2 首轮复核后补齐）。
+- [x] 4.2 复核 P1-2：`Store.UsageWithSeries` 在单个 repeatable-read 只读事务内读 summary+series（测试用注入钩子在两次查询间提交并发写入，断言不可见且求和一致）；HTTP 复用单快照。
+- [x] 4.3 复核 P1-3：设计稿逐日 fixture 重生成——运营 `46/44/2/48`、营销 `12/11/1/14` 逐日合计恒等（含分段），迷你图/详情柱与按天表同源几何；营销详情汇总 `共 12 条`；README 数字/口径/截图计数修正。
+- [x] 4.4 复核 P2：ChannelFacts pending/error 三态；统计接口失败改非卡片行内提示；kpiFrom 与 windowEnd 同 memo；用量 tab 按 min~max 补零连续窗口；筛选/对话断言按表格作用域与数值；accounts 入口 RamFieldLink 测试；迷你/详情图关闭 accessibilityLayer；设计稿补筛选空态；生产单卡容器对齐 `22rem`。
+- [x] 3.2 通知 NSH-Solid-Glass 巡检会话（会话消息不可达 → SG issue #190）：新统计卡/迷你图/详情图组件形态与规范，供做原生实现。
 
 ## 审查门禁
 

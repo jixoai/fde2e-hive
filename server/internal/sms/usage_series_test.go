@@ -162,4 +162,47 @@ VALUES ($1::uuid, $2::uuid, 'aliyun', $3, $4, $5)`, group, messageID, segments, 
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("empty groupIDs series = %+v, %v; want empty nil", empty, err)
 	}
+
+	// UsageWithSeries reads summary and series from ONE repeatable-read snapshot:
+	// a concurrent committed append injected between the two queries must not
+	// make the bucket sum diverge from the summary.
+	var concurrentID string
+	usageSeriesBetweenQueriesHook = func() {
+		concurrentID = insertMsg(groupID, day2.Add(3*time.Hour), '9')
+		insertEvent(groupID, concurrentID, StatusDelivered, 5, day2.Add(3*time.Hour))
+	}
+	t.Cleanup(func() { usageSeriesBetweenQueriesHook = nil })
+	snapSummary, _, snapSeries, err := store.UsageWithSeries(ctx, []string{groupID}, &from, &to, true)
+	usageSeriesBetweenQueriesHook = nil
+	if err != nil {
+		t.Fatalf("UsageWithSeries: %v", err)
+	}
+	if concurrentID == "" {
+		t.Fatal("hook did not run")
+	}
+	if len(snapSeries) != 2 {
+		t.Fatalf("snapshot series = %+v, want 2 buckets (concurrent append must be invisible)", snapSeries)
+	}
+	var snapSum UsageDayBucket
+	for _, b := range snapSeries {
+		snapSum.Total += b.Total
+		snapSum.Sent += b.Sent
+		snapSum.Delivered += b.Delivered
+		snapSum.Failed += b.Failed
+		snapSum.DeliveryFailed += b.DeliveryFailed
+		snapSum.Segments += b.Segments
+	}
+	if snapSum.Total != snapSummary.Total || snapSum.Segments != snapSummary.Segments ||
+		snapSum.Delivered != snapSummary.Delivered || snapSum.Failed != snapSummary.Failed ||
+		snapSum.DeliveryFailed != snapSummary.DeliveryFailed {
+		t.Fatalf("snapshot series sum %+v != summary %+v (summary/series are not one snapshot)", snapSum, snapSummary)
+	}
+	if snapSummary.Total != 4 {
+		t.Fatalf("snapshot summary total = %d, want 4 (concurrent append must be invisible)", snapSummary.Total)
+	}
+	// Without withSeries the series stays nil and no snapshot error occurs.
+	noSeriesSummary, _, noSeries, err := store.UsageWithSeries(ctx, []string{groupID}, &from, &to, false)
+	if err != nil || noSeries != nil || noSeriesSummary.Total != 5 {
+		t.Fatalf("UsageWithSeries(withSeries=false) = summary %+v series %v err %v; want total=5 (now includes concurrent write) and nil series", noSeriesSummary, noSeries, err)
+	}
 }

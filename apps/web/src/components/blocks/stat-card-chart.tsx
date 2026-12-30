@@ -77,6 +77,40 @@ export function usagePointsFromSeries(series: SmsUsageDayBucket[]): UsageSeriesP
   }));
 }
 
+function utcDayMs(day: string): number {
+  return Date.parse(`${day}T00:00:00Z`);
+}
+
+/**
+ * 按后端 series 的最小~最大日期构造连续 UTC 日窗口（空桶补 0 高度），用于
+ * 用量面板的按天图/表：坐标轴不跳过无数据日期，不伪造数据点。空 series → []。
+ */
+export function usageSeriesWindowFromEndpoints(
+  series: SmsUsageDayBucket[],
+  maxDays = 366,
+): UsageSeriesPoint[] {
+  if (series.length === 0) return [];
+  const sorted = [...series].sort((a, b) => a.day.localeCompare(b.day));
+  const start = utcDayMs(sorted[0].day);
+  const end = utcDayMs(sorted[sorted.length - 1].day);
+  const span = Math.min(maxDays, Math.floor((end - start) / DAY_MS) + 1);
+  const byDay = new Map(sorted.map((bucket) => [bucket.day, bucket]));
+  const points: UsageSeriesPoint[] = [];
+  for (let offset = 0; offset < span; offset++) {
+    const day = utcDayKey(new Date(start + offset * DAY_MS));
+    const bucket = byDay.get(day);
+    points.push({
+      day,
+      label: day.slice(5),
+      total: bucket?.total ?? 0,
+      delivered: bucket?.delivered ?? 0,
+      failed: (bucket?.failed ?? 0) + (bucket?.deliveryFailed ?? 0),
+      segments: bucket?.segments ?? 0,
+    });
+  }
+  return points;
+}
+
 /**
  * 把后端的按天序列（空桶省略）铺进最近 N 个 UTC 日的连续坐标轴：
  * 无数据的日子是 0 高度（不伪造数据点），保证「近 N 天」的窗口语义完整。
@@ -144,7 +178,11 @@ export function UsageSeriesChart({
       aria-label={ariaLabel}
       className={cn("aspect-auto h-56 w-full", className)}
     >
-      <BarChart accessibilityLayer data={points} margin={{ top: 8, right: 4, bottom: 0, left: -16 }}>
+      <BarChart
+        accessibilityLayer={false}
+        data={points}
+        margin={{ top: 8, right: 4, bottom: 0, left: -16 }}
+      >
         <CartesianGrid vertical={false} />
         <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} />
         <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={36} />
@@ -193,7 +231,11 @@ function MiniUsageBars({ points, ariaLabel }: { points: UsageSeriesPoint[]; aria
       aria-label={ariaLabel}
       className="aspect-auto h-10 w-full"
     >
-      <BarChart accessibilityLayer data={points} margin={{ top: 2, right: 0, bottom: 0, left: 0 }}>
+      <BarChart
+        accessibilityLayer={false}
+        data={points}
+        margin={{ top: 2, right: 0, bottom: 0, left: 0 }}
+      >
         <StackedBars />
       </BarChart>
     </ChartContainer>

@@ -2002,14 +2002,16 @@ VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7)`,
 // usage
 // ---------------------------------------------------------------------------
 
-// Usage returns the append-only metering summary for the accessible groups.
-func (s *Store) Usage(ctx context.Context, groupIDs []string, from, to *time.Time) (UsageSummary, []UsageBreakdown, error) {
+// usageQuerier is implemented by both *pgxpool.Pool and pgx.Tx so the summary
+// and series queries can run in one snapshot.
+type usageQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func usageWhereArgs(groupIDs []string, from, to *time.Time) (string, []any) {
 	where := []string{"1=1"}
 	args := []any{}
 	if groupIDs != nil {
-		if len(groupIDs) == 0 {
-			return UsageSummary{}, []UsageBreakdown{}, nil
-		}
 		args = append(args, groupIDs)
 		where = append(where, fmt.Sprintf("group_id = ANY($%d::uuid[])", len(args)))
 	}
@@ -2021,8 +2023,12 @@ func (s *Store) Usage(ctx context.Context, groupIDs []string, from, to *time.Tim
 		args = append(args, *to)
 		where = append(where, fmt.Sprintf("created_at < $%d", len(args)))
 	}
-	clause := " WHERE " + strings.Join(where, " AND ")
-	rows, err := s.pool.Query(ctx, `
+	return " WHERE " + strings.Join(where, " AND "), args
+}
+
+func usageSummaryQuery(ctx context.Context, q usageQuerier, groupIDs []string, from, to *time.Time) (UsageSummary, []UsageBreakdown, error) {
+	clause, args := usageWhereArgs(groupIDs, from, to)
+	rows, err := q.Query(ctx, `
 WITH latest_events AS (
   SELECT DISTINCT ON (COALESCE(message_id::text, id::text)) message_id, provider, group_id, outcome, segments
   FROM sms_usage_events`+clause+`
@@ -2063,34 +2069,9 @@ ORDER BY provider, group_id, outcome`, args...)
 	return summary, items, nil
 }
 
-// UsageSeries returns the per-UTC-day usage series for the accessible groups.
-// Each message in the window is assigned to exactly one bucket — the UTC day of
-// its earliest event in the window (normally the send day) — and classified by
-// its latest outcome in the window (same latest-event semantics as Usage).
-// Because the buckets partition the same message keys and outcomes as the
-// summary, summing every bucket field equals Usage's summary for the same
-// window and group set. Empty days are omitted (no fabricated zeros); buckets
-// are ordered by day ascending.
-func (s *Store) UsageSeries(ctx context.Context, groupIDs []string, from, to *time.Time) ([]UsageDayBucket, error) {
-	where := []string{"1=1"}
-	args := []any{}
-	if groupIDs != nil {
-		if len(groupIDs) == 0 {
-			return []UsageDayBucket{}, nil
-		}
-		args = append(args, groupIDs)
-		where = append(where, fmt.Sprintf("group_id = ANY($%d::uuid[])", len(args)))
-	}
-	if from != nil {
-		args = append(args, *from)
-		where = append(where, fmt.Sprintf("created_at >= $%d", len(args)))
-	}
-	if to != nil {
-		args = append(args, *to)
-		where = append(where, fmt.Sprintf("created_at < $%d", len(args)))
-	}
-	clause := " WHERE " + strings.Join(where, " AND ")
-	rows, err := s.pool.Query(ctx, `
+func usageSeriesQuery(ctx context.Context, q usageQuerier, groupIDs []string, from, to *time.Time) ([]UsageDayBucket, error) {
+	clause, args := usageWhereArgs(groupIDs, from, to)
+	rows, err := q.Query(ctx, `
 WITH filtered AS (
   SELECT COALESCE(message_id::text, id::text) AS message_key, id, created_at, outcome, segments
   FROM sms_usage_events`+clause+`
@@ -2146,6 +2127,70 @@ ORDER BY bucket_day ASC, last_outcome ASC`, args...)
 		return nil, err
 	}
 	return series, nil
+}
+
+// usageSeriesBetweenQueriesHook lets tests inject a concurrent committed write
+// between the summary and series queries to prove both read one snapshot.
+var usageSeriesBetweenQueriesHook func()
+
+// Usage returns the append-only metering summary for the accessible groups.
+func (s *Store) Usage(ctx context.Context, groupIDs []string, from, to *time.Time) (UsageSummary, []UsageBreakdown, error) {
+	if groupIDs != nil && len(groupIDs) == 0 {
+		return UsageSummary{}, []UsageBreakdown{}, nil
+	}
+	return usageSummaryQuery(ctx, s.pool, groupIDs, from, to)
+}
+
+// UsageSeries returns the per-UTC-day usage series for the accessible groups.
+// Each message in the window is assigned to exactly one bucket — the UTC day of
+// its earliest event in the window (normally the send day) — and classified by
+// its latest outcome in the window (same latest-event semantics as Usage).
+// Because the buckets partition the same message keys and outcomes as the
+// summary, summing every bucket field equals Usage's summary for the same
+// window and group set. Empty days are omitted (no fabricated zeros); buckets
+// are ordered by day ascending.
+func (s *Store) UsageSeries(ctx context.Context, groupIDs []string, from, to *time.Time) ([]UsageDayBucket, error) {
+	if groupIDs != nil && len(groupIDs) == 0 {
+		return []UsageDayBucket{}, nil
+	}
+	return usageSeriesQuery(ctx, s.pool, groupIDs, from, to)
+}
+
+// UsageWithSeries returns the summary, breakdown and (when withSeries is true)
+// the per-day series from a single repeatable-read read-only transaction, so
+// the series buckets always sum to the returned summary even while concurrent
+// sends append events. The series is non-nil when requested (empty slice when
+// the window has no events).
+func (s *Store) UsageWithSeries(ctx context.Context, groupIDs []string, from, to *time.Time, withSeries bool) (UsageSummary, []UsageBreakdown, []UsageDayBucket, error) {
+	if groupIDs != nil && len(groupIDs) == 0 {
+		return UsageSummary{}, []UsageBreakdown{}, []UsageDayBucket{}, nil
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return UsageSummary{}, nil, nil, fmt.Errorf("sms: usage snapshot begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	summary, items, err := usageSummaryQuery(ctx, tx, groupIDs, from, to)
+	if err != nil {
+		return UsageSummary{}, nil, nil, err
+	}
+	if hook := usageSeriesBetweenQueriesHook; hook != nil {
+		hook()
+	}
+	var series []UsageDayBucket
+	if withSeries {
+		series, err = usageSeriesQuery(ctx, tx, groupIDs, from, to)
+		if err != nil {
+			return UsageSummary{}, nil, nil, err
+		}
+		if series == nil {
+			series = []UsageDayBucket{}
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return UsageSummary{}, nil, nil, fmt.Errorf("sms: usage snapshot commit: %w", err)
+	}
+	return summary, items, series, nil
 }
 
 func nullableActorID(actor Actor) any {
