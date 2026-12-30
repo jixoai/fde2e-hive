@@ -55,10 +55,15 @@ func randomBytes(n int) ([]byte, error) {
 
 // AAD builders. Each namespace is distinct so a ciphertext from one row or
 // purpose cannot be replayed onto another.
-func aadChannel(id, part string) string   { return "pay-channel/" + id + "/" + part }
-func aadApp(id, part string) string       { return "pay-app/" + id + "/" + part }
-func aadSigningKey(keyID string) string   { return "pay-key/" + keyID + "/secret" }
-func aadOrderToken(orderID string) string { return "pay-order/" + orderID + "/checkout-token" }
+// AAD ids are lowercased: Postgres uuid comparison is case-insensitive but a
+// caller may pass an uppercase path id; the sealed row must still open from
+// both spellings.
+func aadChannel(id, part string) string { return "pay-channel/" + strings.ToLower(id) + "/" + part }
+func aadApp(id, part string) string     { return "pay-app/" + strings.ToLower(id) + "/" + part }
+func aadSigningKey(keyID string) string { return "pay-key/" + strings.ToLower(keyID) + "/secret" }
+func aadOrderToken(orderID string) string {
+	return "pay-order/" + strings.ToLower(orderID) + "/checkout-token"
+}
 
 var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 

@@ -69,7 +69,9 @@ Hive 个人账号（read/operate/manage）。渠道 `kind` 枚举预留 `static_
 - **WHEN** 非 admin 账号被分配某应用 manage/operate 角色（无全局 `pay:operate`）
 - **THEN** 该账号可在该应用执行对应角色的写操作（编辑配置、绑定渠道、分配账号、关单、重试通知），
   前端以 `myRole`（或 `pay:admin`）判定；全局 `pay:operate` 不替代应用 read 角色（非 owner 无更高
-  分配时应用内写操作仍 403）；密钥明文/人工对账仍额外要求全局 `pay:secrets`/`pay:reconcile`；
+  分配时应用内写操作仍 403）；**写路由的全局能力门对浏览器会话同样生效**：仅持 `pay:read` 或
+  `pay:secrets` 的 owner 访问写路由（`PUT/DELETE /api/pay/apps/{id}`、绑定/分配 PUT、关单、通知重试等）
+  返回 403（owner 只读时 `myRole` 投影为 `read`）；`pay:secrets`/`pay:reconcile` 仍额外要求全局显式授予；
   被分配 manage 的账号调用 `PUT /api/pay/apps/{id}`、渠道绑定/分配替换与 `DELETE` 返回 200 而非 403；
   被分配 operate+ 的账号可只读归属者渠道详情（渠道变更仍需归属账号且全局 `pay:operate`）
 
@@ -193,6 +195,11 @@ MUST 按 IP 限流；超限 SHALL 返回 429 且带 `Retry-After`。
 
 - **WHEN** 持 `pay:read` 或应用 read 角色的账号调用 `POST /api/pay/apps/{id}/secrets/{kind}/view`
 - **THEN** 返回 403；响应只含密钥指纹/掩码；审计记录失败
+
+#### Scenario: 机器凭据不能查看密钥明文
+
+- **WHEN** 持 `pay:secrets` scope 的 API 令牌（PAT/CLI 令牌）调用 `POST /api/pay/apps/{id}/secrets/{kind}/view`
+- **THEN** 返回 403（browser-only 披露）并记失败审计；响应不含 `pp_api_` 明文
 
 ### Requirement: 控制面实时事件流
 

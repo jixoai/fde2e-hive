@@ -1163,6 +1163,9 @@ func TestProviderChecksAndJobQueue(t *testing.T) {
 	if err != nil || doneJob.Status != "done" || doneJob.FinishedAt == nil {
 		t.Fatalf("job after process = %+v, %v", doneJob, err)
 	}
+	if env.auditCount(t, "pay.job.completed", job.ID) != 1 {
+		t.Fatal("pay.job.completed audit missing")
+	}
 	gotCh, err := env.store.GetChannel(ctx, ch.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -1192,6 +1195,9 @@ func TestProviderChecksAndJobQueue(t *testing.T) {
 	failedJob, _ := env.store.GetJob(ctx, job2.ID)
 	if failedJob.Status != "failed" || failedJob.Error == nil {
 		t.Fatalf("failed job = %+v", failedJob)
+	}
+	if env.auditCount(t, "pay.job.failed", job2.ID) != 1 {
+		t.Fatal("pay.job.failed audit missing")
 	}
 	failedCh, _ := env.store.GetChannel(ctx, ch.ID)
 	if failedCh.LastScanOK == nil || *failedCh.LastScanOK || failedCh.LastScanError == nil {
@@ -1312,6 +1318,11 @@ func TestIdleSchedulerHousekeepingDoesNotNotify(t *testing.T) {
 	}
 	if _, err := env.store.CleanupNonces(ctx); err != nil {
 		t.Fatalf("cleanup nonces: %v", err)
+	}
+	// Idle job claim must also skip the UPDATE entirely (a zero-row UPDATE
+	// still fires the statement-level trigger).
+	if n, err := env.store.ProcessJobs(ctx, 10); err != nil || n != 0 {
+		t.Fatalf("idle ProcessJobs = %d, %v; want 0, nil", n, err)
 	}
 	if payload := <-got; payload != "" {
 		t.Fatalf("idle housekeeping emitted pay_events notification %q", payload)

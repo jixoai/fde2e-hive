@@ -469,6 +469,13 @@ func (s *Store) CreateOrder(ctx context.Context, in OrderCreateInput, actor Acto
 			return err
 		}
 		_ = appOwner
+		if err := s.auditTx(ctx, tx, actor, "pay.order.created", "创建交易订单", "pay_order", order.ID, audit.SeverityInfo, map[string]any{
+			"orderId": order.ID, "appId": order.AppID, "channelId": order.ChannelID,
+			"merchantOrderNo": order.MerchantOrderNo, "requestedCents": order.RequestedCents,
+			"payableCents": order.PayableCents,
+		}); err != nil {
+			return err
+		}
 		created = OrderCreated{Order: order, CheckoutToken: token}
 		return nil
 	})
@@ -898,6 +905,11 @@ func (s *Store) ExpireOrders(ctx context.Context, limit int) (int, error) {
 			}
 			if _, err := tx.Exec(ctx, `UPDATE pay_orders SET checkout_status = 'EXPIRED', closed_at = $2 WHERE id = $1::uuid`, p.id, p.expiresAt); err != nil {
 				return errInternal("标记订单过期失败")
+			}
+			if err := s.auditTx(ctx, tx, SystemActor(), "pay.order.expired", "交易订单过期", "pay_order", p.id, audit.SeverityInfo, map[string]any{
+				"orderId": p.id,
+			}); err != nil {
+				return err
 			}
 			expired++
 		}

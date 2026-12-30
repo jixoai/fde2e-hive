@@ -8,7 +8,11 @@
 //   - 应用级分配：pay_app_assignments.role（read/operate/manage）；
 //     owner 视作 manage。非 admin 的「入口能力」＝全局对应能力 或 分配派生的
 //     pay.app:<appid>:<role>（/me 同步派生）；之后再过资源级角色检查。
-//   - 密钥明文额外要求 pay:secrets；人工对账额外要求 pay:reconcile；全局列表/系统任务要求 pay:admin。
+//   - 路由自身的全局能力门对浏览器会话同样生效：pay:operate 路由需全局 pay:operate
+//     或任一 operate+ 分配（只读 owner 的 myRole 投影为 read）；pay:read 路由需全局 pay:read
+//     或任一分配；pay:secrets / pay:reconcile / pay:admin 为全局显式门（处理函数内判定并审计）。
+//   - 密钥明文查看仅浏览器会话（机器凭据即使带 pay:secrets 也 403）；人工对账要求 pay:reconcile；
+//     pay:admin 的自助 PAT 拒绝（仅浏览器管理员会话或 CLI 授权令牌）。
 //   - 越权：非 owner 且无分配 → 404（不泄露存在性）；有分配但角色不足 → 403 并记失败审计。
 package httpapi
 
@@ -20,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -115,17 +120,24 @@ func payNotFound(what string) *apierr.Error {
 
 // payAccessFor resolves the caller: session + token scope + effective
 // capabilities + assignment summary. scope is the global pay:* scope a machine
-// token must carry (browser sessions always pass because requireScope only
-// narrows machine credentials).
+// token must carry (browser sessions always pass requireScope because their
+// authority is the capability model; requirePayEntry then enforces the route's
+// global capability or a matching assignment scope).
 func (a *api) payAccessFor(ctx context.Context, scope string) (payAccess, *apierr.Error) {
 	snap, apiErr := requireSession(ctx)
 	if apiErr != nil {
 		return payAccess{}, apiErr
 	}
-	if scope != "" {
-		if scopeErr := requireScope(ctx, scope); scopeErr != nil {
-			return payAccess{}, scopeErr
-		}
+	return a.payAccessForSnapshot(ctx, snap, scope)
+}
+
+// payAccessForSnapshot resolves the pay access for an explicit snapshot (the
+// request snapshot, or a freshly re-read one for long-lived SSE streams).
+func (a *api) payAccessForSnapshot(ctx context.Context, snap session.Snapshot, scope string) (payAccess, *apierr.Error) {
+	if scope != "" && !snap.HasScope(scope) {
+		return payAccess{}, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此令牌没有该操作的权限").
+			WithHint("令牌作用域为 " + strings.Join(snap.TokenScopes, ", ")).
+			WithAction("请新建包含 " + scope + " 的令牌")
 	}
 	acc := payAccess{snap: snap, admin: isAdmin(snap), assignments: map[string]int{}}
 	if !acc.admin {
@@ -268,8 +280,36 @@ func withPayRetryAfter(err error) error {
 // resource-level checks
 // ---------------------------------------------------------------------------
 
+// scopeAllowed reports whether the caller may exercise the route's scope for
+// browser sessions. The module entry gate (canEnter: any pay capability or
+// assignment) is NOT enough: a route requiring pay:operate needs global
+// pay:operate or an operate+ app assignment, and a route requiring pay:read
+// needs global pay:read or any assignment (assignments derive pay.app:*).
+// pay:secrets / pay:reconcile / pay:admin are global-only.
+func (acc payAccess) scopeAllowed(scope string) bool {
+	if acc.admin || acc.hasGlobal(scope) {
+		return true
+	}
+	switch scope {
+	case capPayRead:
+		return len(acc.assignments) > 0
+	case capPayOperate:
+		for _, rank := range acc.assignments {
+			if rank >= payAppRoleRank[pay.RoleOperate] {
+				return true
+			}
+		}
+		return false
+	default:
+		// pay:secrets / pay:reconcile / pay:admin are enforced (and audited)
+		// inside the handlers that own those disclosures; they stay explicit.
+		return true
+	}
+}
+
 // requirePayEntry enforces the entry gate for non-admin callers: any global
-// pay capability or assignment. Returns the session + access.
+// pay capability or assignment, plus the route's own scope (global capability
+// or a matching app assignment). Returns the session + access.
 func (a *api) requirePayEntry(ctx context.Context, scope string) (payAccess, *apierr.Error) {
 	acc, apiErr := a.payAccessFor(ctx, scope)
 	if apiErr != nil {
@@ -282,6 +322,14 @@ func (a *api) requirePayEntry(ctx context.Context, scope string) (payAccess, *ap
 	}
 	if !acc.admin && !acc.canEnter() {
 		return acc, payForbidden("没有交易服务的访问权限", "账号未被授予任何 pay:* 能力，也没有被分配到交易应用")
+	}
+	if scope == capPayAdmin && acc.snap.Machine() && acc.snap.TokenIssuedVia != session.IssuedViaCLI {
+		return acc, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "交易管理操作不支持自助 API 令牌").
+			WithHint("自服务 API 令牌只能访问个人资源").
+			WithAction("请使用浏览器会话，或经 `hive auth login` 授权的 CLI 令牌")
+	}
+	if scope != "" && !acc.scopeAllowed(scope) {
+		return acc, payForbidden("此操作需要交易能力："+scope, "当前账号缺少 "+scope)
 	}
 	return acc, nil
 }
@@ -673,12 +721,34 @@ func payUUIDPattern(value string) bool {
 	return true
 }
 
+// payCSVSafe neutralizes spreadsheet formulas before encoding. A cell whose
+// first non-whitespace/non-control rune is = + - @ would be evaluated by
+// Excel/Sheets; a leading apostrophe keeps it literal (same rule as
+// internal/contact/csv.go csvSafe).
+func payCSVSafe(raw string) string {
+	trimmed := strings.TrimLeftFunc(raw, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	})
+	if trimmed == "" {
+		return raw
+	}
+	switch trimmed[0] {
+	case '=', '+', '-', '@':
+		return "'" + raw
+	}
+	return raw
+}
+
 func payWriteCSV(rows [][]string) ([]byte, error) {
 	var builder strings.Builder
 	_, _ = builder.WriteString("\ufeff")
 	w := csv.NewWriter(&builder)
 	for _, row := range rows {
-		if err := w.Write(row); err != nil {
+		safe := make([]string, len(row))
+		for i, cell := range row {
+			safe[i] = payCSVSafe(cell)
+		}
+		if err := w.Write(safe); err != nil {
 			return nil, err
 		}
 	}

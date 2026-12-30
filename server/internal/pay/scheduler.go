@@ -222,21 +222,27 @@ func (s *Store) ProcessJobs(ctx context.Context, limit int) (int, error) {
 	for i := 0; i < limit; i++ {
 		var jobID, channelID string
 		err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			err := tx.QueryRow(ctx, `
-				UPDATE pay_jobs
-				   SET status = 'running', started_at = $1
-				 WHERE id = (
-				     SELECT id FROM pay_jobs
-				      WHERE status = 'queued' OR (status = 'running' AND started_at < $2)
-				      ORDER BY created_at
-				      LIMIT 1
-				      FOR UPDATE SKIP LOCKED
-				 )
-				RETURNING id::text, COALESCE(channel_id::text, '')`, now, now.Add(-10*time.Minute)).Scan(&jobID, &channelID)
-			if errors.Is(err, pgx.ErrNoRows) {
+			// Pick a candidate first: the claim UPDATE must not run when no job
+			// is queued, because the statement-level pay_events trigger fires on
+			// a zero-row UPDATE too (idle 5s ticks would notify every console).
+			var candidate string
+			serr := tx.QueryRow(ctx, `
+				SELECT id::text FROM pay_jobs
+				 WHERE status = 'queued' OR (status = 'running' AND started_at < $1)
+				 ORDER BY created_at
+				 LIMIT 1
+				 FOR UPDATE SKIP LOCKED`, now.Add(-10*time.Minute)).Scan(&candidate)
+			if errors.Is(serr, pgx.ErrNoRows) {
 				return errNoJob
 			}
-			if err != nil {
+			if serr != nil {
+				return errInternal("读取待处理任务失败")
+			}
+			if err := tx.QueryRow(ctx, `
+				UPDATE pay_jobs
+				   SET status = 'running', started_at = $2
+				 WHERE id = $1::uuid
+				RETURNING id::text, COALESCE(channel_id::text, '')`, candidate, now).Scan(&jobID, &channelID); err != nil {
 				return errInternal("领取任务失败")
 			}
 			return nil
@@ -259,13 +265,39 @@ func (s *Store) ProcessJobs(ctx context.Context, limit int) (int, error) {
 			if msg == "" {
 				msg = "查账失败"
 			}
-			_, _ = s.pool.Exec(ctx, `UPDATE pay_jobs SET status = 'failed', finished_at = $2, error = $3 WHERE id = $1::uuid`, jobID, finish, msg)
+			if ferr := s.finishJob(ctx, jobID, channelID, "failed", finish, map[string]any{"jobId": jobID, "channelId": channelID, "reason": msg}); ferr != nil {
+				return processed, ferr
+			}
 		} else {
-			_, _ = s.pool.Exec(ctx, `UPDATE pay_jobs SET status = 'done', finished_at = $2, error = NULL WHERE id = $1::uuid`, jobID, finish)
+			if ferr := s.finishJob(ctx, jobID, channelID, "done", finish, map[string]any{"jobId": jobID, "channelId": channelID}); ferr != nil {
+				return processed, ferr
+			}
 		}
 		processed++
 	}
 	return processed, nil
+}
+
+// finishJob writes the terminal job state and its audit row in one tx.
+func (s *Store) finishJob(ctx context.Context, jobID, channelID, status string, finish time.Time, meta map[string]any) error {
+	eventType := "pay.job.completed"
+	summary := "手动查账完成"
+	severity := audit.SeverityInfo
+	if status == "failed" {
+		eventType = "pay.job.failed"
+		summary = "手动查账失败"
+		severity = audit.SeverityWarning
+	}
+	return s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var errArg any
+		if status == "failed" {
+			errArg = meta["reason"]
+		}
+		if _, err := tx.Exec(ctx, `UPDATE pay_jobs SET status = $2, finished_at = $3, error = $4 WHERE id = $1::uuid`, jobID, status, finish, errArg); err != nil {
+			return errInternal("回写任务状态失败")
+		}
+		return s.auditTx(ctx, tx, SystemActor(), eventType, summary, "pay_job", jobID, severity, meta)
+	})
 }
 
 var errNoJob = errors.New("pay: no job")

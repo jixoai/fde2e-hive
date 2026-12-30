@@ -39,16 +39,24 @@ type payAppDTO struct {
 
 func payAppDTOSync(app pay.App, acc payAccess) payAppDTO {
 	role := "manage"
-	if !acc.admin && !acc.hasGlobal(capPayAdmin) && app.OwnerAccountID != acc.snap.AccountID {
-		switch acc.assignments[app.ID] {
-		case payAppRoleRank[pay.RoleManage]:
-			role = pay.RoleManage
-		case payAppRoleRank[pay.RoleOperate]:
-			role = pay.RoleOperate
-		case payAppRoleRank[pay.RoleRead]:
+	if !acc.admin && !acc.hasGlobal(capPayAdmin) {
+		if app.OwnerAccountID != acc.snap.AccountID {
+			switch acc.assignments[app.ID] {
+			case payAppRoleRank[pay.RoleManage]:
+				role = pay.RoleManage
+			case payAppRoleRank[pay.RoleOperate]:
+				role = pay.RoleOperate
+			case payAppRoleRank[pay.RoleRead]:
+				role = pay.RoleRead
+			default:
+				role = ""
+			}
+		} else if !acc.scopeAllowed(capPayOperate) {
+			// Owner resolves to manage, but writes still require the operate
+			// scope (global pay:operate or an operate+ assignment): a read-only
+			// owner is projected as read so the console does not offer writes
+			// the server will refuse.
 			role = pay.RoleRead
-		default:
-			role = ""
 		}
 	}
 	return payAppDTO{
@@ -652,6 +660,17 @@ func (a *api) payAppSecretView(ctx context.Context, in *paySecretInput) (*paySec
 	}
 	if a.pay == nil {
 		return nil, payUnconfigured()
+	}
+	// Browser-only disclosure: the CLI projection marks this operation
+	// browser(reason); machine credentials must not pull plaintext into shell
+	// history or logs even when they carry pay:secrets.
+	if acc.snap.Machine() {
+		a.recordPayFailureAudit(ctx, acc.snap, "pay.app.secret.viewed", "查看交易应用密钥被拒绝", "pay_app", in.ID, map[string]any{
+			"appId": in.ID, "secretKind": in.Kind, "reason": "machine_credential",
+		})
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "查看密钥明文只能在浏览器会话中完成").
+			WithHint("机器凭据不得读取密钥明文").
+			WithAction("请在浏览器打开交易应用详情页查看；轮换请使用 `hive pay apps rotate-secret`")
 	}
 	if _, apiErr := a.requirePayAppRole(ctx, acc, in.ID, pay.RoleRead); apiErr != nil {
 		return nil, apiErr

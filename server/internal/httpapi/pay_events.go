@@ -259,11 +259,14 @@ func (a *api) payStreamSessionAlive(ctx context.Context, snap session.Snapshot) 
 	if err != nil || fresh.AccountID != snap.AccountID || fresh.Account.Banned() {
 		return false
 	}
-	acc, apiErr := a.payAccessFor(checkCtx, payScopeRead)
-	if apiErr != nil || (!acc.admin && !acc.canEnter()) {
+	// Re-evaluate against the freshly re-read account snapshot (role, realm,
+	// status), not the snapshot captured when the stream opened: a demoted
+	// admin or changed realm must lose access on the next 30s check.
+	acc, apiErr := a.payAccessForSnapshot(checkCtx, fresh, payScopeRead)
+	if apiErr != nil || (!acc.admin && !acc.canEnter()) || !acc.scopeAllowed(payScopeRead) {
 		return false
 	}
-	if gateErr := a.enforceAppGate(checkCtx, acc.snap, "pay"); gateErr != nil {
+	if gateErr := a.enforceAppGate(checkCtx, fresh, "pay"); gateErr != nil {
 		return false
 	}
 	return true

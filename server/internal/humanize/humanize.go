@@ -310,12 +310,16 @@ var eventTypeLabels = map[string]string{
 	"pay.app.secret.viewed":             "查看交易应用密钥",
 	"pay.app.assignment.granted":        "授予交易应用角色",
 	"pay.app.assignment.revoked":        "撤销交易应用角色",
+	"pay.order.created":                 "创建交易订单",
 	"pay.order.closed":                  "关闭交易订单",
+	"pay.order.expired":                 "交易订单过期",
 	"pay.order.reconciled":              "确认收款",
 	"pay.order.reversed":                "撤销收款确认",
 	"pay.notification.retried":          "重试交易通知",
 	"pay.notification.resent":           "补发交易通知",
 	"pay.job.requested":                 "请求手动查账",
+	"pay.job.completed":                 "手动查账完成",
+	"pay.job.failed":                    "手动查账失败",
 }
 
 // reasonLabels maps login/other audit reasons to Chinese.

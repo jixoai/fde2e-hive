@@ -178,8 +178,17 @@ func TestPayAuthorizationMatrix(t *testing.T) {
 			t.Fatalf("non-owner update status = %d, want 404", res.status)
 		}
 	}
-	if res := otherEnv.do(t, http.MethodPut, "/api/pay/apps/"+appID, mustJSON(t, map[string]any{"name": "x"}), nil); res.status != http.StatusNotFound {
-		t.Fatalf("non-owner update status = %d, want 404 (body %s)", res.status, res.body)
+	// Without pay:operate the capability gate answers 403 before any
+	// resource lookup (no existence oracle either way).
+	if res := otherEnv.do(t, http.MethodPut, "/api/pay/apps/"+appID, mustJSON(t, map[string]any{"name": "x"}), nil); res.status != http.StatusForbidden {
+		t.Fatalf("non-owner read-only update status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	// With global pay:operate but no relationship the answer is 404.
+	grantCapability(t, pool, otherID, "pay:operate", nil)
+	otherOpsEnv := payEnv(t, pool)
+	loginOK(t, otherOpsEnv, otherName, "pay test password 123")
+	if res := otherOpsEnv.do(t, http.MethodPut, "/api/pay/apps/"+appID, mustJSON(t, map[string]any{"name": "x"}), nil); res.status != http.StatusNotFound {
+		t.Fatalf("non-owner operate update status = %d, want 404 (body %s)", res.status, res.body)
 	}
 
 	// 4) Owner with pay:operate but no pay:secrets: secret view refused 403 and
@@ -497,6 +506,168 @@ func TestPayChannelsAndAssignmentsCrud(t *testing.T) {
 	assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/pay/apps/"+appID,
 		mustJSON(t, map[string]any{"name": "分配 CRUD 改", "status": "paused"}), nil), http.StatusOK)
 	assertStatus(t, adminEnv.do(t, http.MethodDelete, "/api/pay/apps/"+appID, "", nil), http.StatusOK)
+}
+
+// TestPayBrowserWriteRequiresOperateScope proves a browser session cannot
+// reach app writes through the module entry gate alone: an owner holding only
+// pay:read (or only pay:secrets) is refused 403 on PUT app / DELETE app /
+// channel binding / assignments, while an assigned manage member can write.
+func TestPayBrowserWriteRequiresOperateScope(t *testing.T) {
+	pool := requireDatabase(t)
+	adminID, adminName := paySeedAccount(t, pool, "pbw", true)
+	_ = adminID
+	adminEnv := payEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "pay test password 123")
+	appCreated := payCreateAppViaAPI(t, adminEnv, "只读归属应用")
+	appID := stringField(t, objectField(t, appCreated, "app"), "id")
+
+	// Owner with pay:read + pay:operate creates an owned app, then loses
+	// pay:operate leaving only pay:read.
+	ownerID, ownerName := paySeedAccount(t, pool, "pbwo", false)
+	grantCapability(t, pool, ownerID, "pay:read", nil)
+	grantCapability(t, pool, ownerID, "pay:operate", nil)
+	ownerOpsEnv := payEnv(t, pool)
+	loginOK(t, ownerOpsEnv, ownerName, "pay test password 123")
+	ownCreated := payCreateAppViaAPI(t, ownerOpsEnv, "只读归属应用")
+	ownAppID := stringField(t, objectField(t, ownCreated, "app"), "id")
+	if _, err := pool.Exec(context.Background(), `DELETE FROM capability_grants WHERE account_id=$1::uuid AND capability_slug='pay:operate'`, ownerID); err != nil {
+		t.Fatalf("revoke operate: %v", err)
+	}
+	readEnv := payEnv(t, pool)
+	loginOK(t, readEnv, ownerName, "pay test password 123")
+	// Sanity: the read-only owner can still read its own app.
+	assertStatus(t, readEnv.do(t, http.MethodGet, "/api/pay/apps/"+ownAppID, "", nil), http.StatusOK)
+	if res := readEnv.do(t, http.MethodPut, "/api/pay/apps/"+ownAppID, mustJSON(t, map[string]any{"name": "x"}), nil); res.status != http.StatusForbidden {
+		t.Fatalf("owner read-only PUT app status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if res := readEnv.do(t, http.MethodDelete, "/api/pay/apps/"+ownAppID, "", nil); res.status != http.StatusForbidden {
+		t.Fatalf("owner read-only DELETE app status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if res := readEnv.do(t, http.MethodPut, "/api/pay/apps/"+ownAppID+"/channels", mustJSON(t, map[string]any{"bindings": []map[string]any{}}), nil); res.status != http.StatusForbidden {
+		t.Fatalf("owner read-only bindings PUT status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if res := readEnv.do(t, http.MethodPut, "/api/pay/apps/"+ownAppID+"/assignments", mustJSON(t, map[string]any{"assignments": []map[string]any{}}), nil); res.status != http.StatusForbidden {
+		t.Fatalf("owner read-only assignments PUT status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	// Owner with pay:secrets only (no operate) is likewise refused writes.
+	if _, err := pool.Exec(context.Background(), `DELETE FROM capability_grants WHERE account_id=$1::uuid AND capability_slug='pay:read'`, ownerID); err != nil {
+		t.Fatal(err)
+	}
+	grantCapability(t, pool, ownerID, "pay:secrets", nil)
+	secEnv := payEnv(t, pool)
+	loginOK(t, secEnv, ownerName, "pay test password 123")
+	if res := secEnv.do(t, http.MethodPut, "/api/pay/apps/"+ownAppID, mustJSON(t, map[string]any{"name": "x"}), nil); res.status != http.StatusForbidden {
+		t.Fatalf("owner secrets-only PUT app status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	// Assigned manage member (global pay:read only) can still edit the app.
+	memberID, memberName := paySeedAccount(t, pool, "pbwm", false)
+	grantCapability(t, pool, memberID, "pay:read", nil)
+	assign := adminEnv.do(t, http.MethodPut, "/api/pay/apps/"+appID+"/assignments",
+		mustJSON(t, map[string]any{"assignments": []map[string]any{{"accountId": memberID, "role": "manage"}}}), nil)
+	assertStatus(t, assign, http.StatusOK)
+	memberEnv := payEnv(t, pool)
+	loginOK(t, memberEnv, memberName, "pay test password 123")
+	if res := memberEnv.do(t, http.MethodPut, "/api/pay/apps/"+appID, mustJSON(t, map[string]any{"name": "成员改名"}), nil); res.status != http.StatusOK {
+		t.Fatalf("assigned manage PUT app status = %d, want 200 (body %s)", res.status, res.body)
+	}
+}
+
+// TestPayMachineTokenCannotViewSecretPlaintext proves pay-app-secret-view is
+// browser-only at runtime: a PAT carrying pay:secrets is refused 403 and no
+// plaintext leaks.
+// TestPayOrdersCSVNeutralizesFormulas proves exported CSV cells from
+// gateway-supplied fields cannot execute as spreadsheet formulas.
+func TestPayOrdersCSVNeutralizesFormulas(t *testing.T) {
+	pool := requireDatabase(t)
+	_, adminName := paySeedAccount(t, pool, "pcsv", true)
+	adminEnv := payEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "pay test password 123")
+	appCreated := payCreateAppViaAPI(t, adminEnv, "公式注入应用")
+	appID := stringField(t, objectField(t, appCreated, "app"), "id")
+	channelID := payCreateChannelViaAPI(t, adminEnv, "公式渠道")
+	assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/pay/apps/"+appID+"/channels",
+		mustJSON(t, map[string]any{"bindings": []map[string]any{{"channelId": channelID}}}), nil), http.StatusOK)
+	store, err := pay.NewStore(pool, testAuthSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.AllowLocalhostCallbacks = true
+	formulaProduct := "=HYPERLINK(\"http://evil.example\")"
+	formulaNote := "+1+1"
+	if _, _, err := store.CreateOrder(context.Background(), pay.OrderCreateInput{
+		AppRowID: appID, MerchantOrderNo: "CSV-1001", RequestedCents: 500,
+		ProductName: &formulaProduct, Note: &formulaNote,
+	}, pay.SystemActor()); err != nil {
+		t.Fatalf("CreateOrder: %v", err)
+	}
+	res := adminEnv.do(t, http.MethodGet, "/api/pay/orders/export?appId="+appID, "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("export status = %d", res.status)
+	}
+	body := string(res.body)
+	if strings.Contains(body, ",=HYPERLINK") || strings.Contains(body, ",+1+1") {
+		t.Fatalf("csv contains unneutralized formula cell: %.300s", body)
+	}
+	if !strings.Contains(body, "'=HYPERLINK") || !strings.Contains(body, "'+1+1") {
+		t.Fatalf("csv formula cells not apostrophe-neutralized: %.300s", body)
+	}
+}
+
+// TestPayUppercaseUUIDPathSecretRotateView proves an uppercase UUID path id
+// produces a secret decryptable from the canonical lowercase id (AAD is
+// normalized; Postgres uuid comparison is case-insensitive).
+func TestPayUppercaseUUIDPathSecretRotateView(t *testing.T) {
+	pool := requireDatabase(t)
+	_, adminName := paySeedAccount(t, pool, "puuid", true)
+	adminEnv := payEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "pay test password 123")
+	appCreated := payCreateAppViaAPI(t, adminEnv, "大写路径应用")
+	appID := stringField(t, objectField(t, appCreated, "app"), "id")
+	upper := strings.ToUpper(appID)
+	rotate := adminEnv.do(t, http.MethodPost, "/api/pay/apps/"+upper+"/secrets/api/rotate", "", nil)
+	if rotate.status != http.StatusOK {
+		t.Fatalf("uppercase rotate status = %d (body %s)", rotate.status, rotate.body)
+	}
+	rotated := stringField(t, decode(t, rotate.body), "secret")
+	view := adminEnv.do(t, http.MethodPost, "/api/pay/apps/"+appID+"/secrets/api/view", "", nil)
+	if view.status != http.StatusOK {
+		t.Fatalf("lowercase view after uppercase rotate status = %d (body %s)", view.status, view.body)
+	}
+	if got := stringField(t, decode(t, view.body), "secret"); got != rotated {
+		t.Fatalf("view secret mismatch after uppercase rotate")
+	}
+}
+
+func TestPayMachineTokenCannotViewSecretPlaintext(t *testing.T) {
+	pool := requireDatabase(t)
+	adminID, adminName := paySeedAccount(t, pool, "pms", true)
+	adminEnv := payEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "pay test password 123")
+	appCreated := payCreateAppViaAPI(t, adminEnv, "机器凭据密钥应用")
+	appID := stringField(t, objectField(t, appCreated, "app"), "id")
+
+	suffix := randomSuffix(t)
+	token := "hive_pat_paysecret_" + suffix
+	seedPAT(t, pool, adminID, token, "{pay:secrets,pay:read}")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM api_tokens WHERE token_hash = $1`, sha256HexOf(token))
+	})
+	res := adminEnv.doToken(t, http.MethodPost, "/api/pay/apps/"+appID+"/secrets/api/view", "", token)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("machine token secret view status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if strings.Contains(string(res.body), "pp_api_") {
+		t.Fatal("machine token response leaked secret plaintext")
+	}
+	var failAudit int
+	if err := pool.QueryRow(context.Background(), `
+		SELECT COUNT(*) FROM audit_events
+		 WHERE event_type = 'pay.app.secret.viewed' AND target_id = $1 AND meta->>'reason' = 'machine_credential'`, appID).Scan(&failAudit); err != nil {
+		t.Fatalf("count machine secret audit: %v", err)
+	}
+	if failAudit == 0 {
+		t.Fatal("machine credential secret view refusal not audited")
+	}
 }
 
 func TestPaySecretViewAuditFailure(t *testing.T) {

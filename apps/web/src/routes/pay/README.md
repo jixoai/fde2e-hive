@@ -21,7 +21,7 @@
 - 入口：`pay:read` 或任一分配派生 `pay.app:<appid>:<role>`（`PayEntryGate`，`can` 支持 `:*` 前缀通配）；
   双入口均可进入（hive 管理端与 accounts 用户端），企业 external 账号可被授予 `pay:read/operate/secrets/reconcile`
   （`realm_scope=both`）或被分配应用角色，`pay:admin` 仅 internal。
-- 写动作：建应用/渠道与渠道配置需全局 `pay:operate`；应用内动作按「全局 `pay:operate` 或应用 `myRole` 达到要求」二者满足其一（manage 可编辑配置/绑定/分配/轮换密钥、operate 可关单/重试通知）；`pay:secrets`（查看/轮换密钥明文，60s 自动清除、`visibilitychange` 隐藏清除、关闭清除）；`pay:reconcile`（人工认款/撤销确认，带 `operation_id` 幂等键与 `expectedVersion` 乐观锁）；`pay:admin`（手动查账、审计、全局视图）。
+- 写动作：建应用/渠道与渠道配置需全局 `pay:operate`；应用内写路由需「全局 `pay:operate` 或任一 operate+ 分配」且 `myRole` 达到要求（manage 可编辑配置/绑定/分配/轮换密钥、operate 可关单/重试通知；只读 owner 的 `myRole` 由服务端投影为 `read`，不显示写入口）；`pay:secrets`（查看/轮换密钥明文；**查看明文仅浏览器会话**，机器凭据 403；60s 自动清除、`visibilitychange` 隐藏清除、关闭清除）；`pay:reconcile`（人工认款/撤销确认，带 `operation_id` 幂等键与 `expectedVersion` 乐观锁）；`pay:admin`（手动查账、审计、全局视图）。
 - 实时：`GET /api/pay/events/stream`（SSE，PG NOTIFY `pay_events` 触发器驱动，覆盖 `hive serve pay` 独立进程写入）；`PayApp` 容器挂流，连通时关闭轮询，断线/不支持时 15s 轮询兜底。
 
 ## 五态与令牌

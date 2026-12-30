@@ -207,9 +207,12 @@ AES-256-GCM 加密，AAD 绑定 `pay-channel/<id>/config`、`pay-app/<id>/api-se
 - **能力门与归属同时满足**：控制面路由先过「入口能力」判定——管理员直通；非 admin 须持全局对应能力
   （`pay:read`/`pay:operate`/…）**或**由分配派生的应用级能力 `pay.app:<appid>:<role>`（`/me` 同步派生，
   分配记录本身可进入该应用）——再过应用级角色检查（`read` 只读、`operate` 写、`manage` 配置；owner 视作
-  manage）；密钥明文永远额外要求 `pay:secrets`；人工对账额外要求 `pay:reconcile`；全局列表/系统任务要求
-  `pay:admin`。应用内写动作按应用角色判定：全局 `pay:operate` 不替代应用 read 角色（非 owner 无更高
-  分配时写操作仍 403）；被分配 operate+ 可只读归属者渠道与流水。
+  manage）；密钥明文永远额外要求 `pay:secrets` 且仅浏览器会话（机器凭据即使带 `pay:secrets` 也 403）；
+  人工对账额外要求 `pay:reconcile`；全局列表/系统任务要求 `pay:admin`。**写路由的全局能力门对浏览器
+  会话同样生效**：`pay:operate` 路由需全局 `pay:operate` 或任一 operate+ 分配（仅持 `pay:read`/`pay:secrets`
+  的 owner 写操作 403，`myRole` 投影为 `read`）；`pay:read` 路由需全局 `pay:read` 或任一分配；应用内
+  写动作仍按应用角色判定：全局 `pay:operate` 不替代应用 read 角色（非 owner 无更高分配时写操作仍 403）；
+  被分配 operate+ 可只读归属者渠道与流水。
 - **账号 realm**（对齐主仓 #27 账号域重构，旧 `kind`/子账号模型已删除）：internal 员工与企业
   external 账号（含组织成员）均可被分配应用角色；effective capabilities 沿用现有
   `ListEffectiveCapabilities`（自身 direct grants ∪ 所属 active 组织 grants），但 `pay:*` 默认不随
@@ -252,8 +255,8 @@ AES-256-GCM 加密，AAD 绑定 `pay-channel/<id>/config`、`pay-app/<id>/api-se
 - **实时事件流**：`GET /api/pay/events/stream`（SSE，`pay-entry` 能力门）；每 API 进程一个共享 LISTEN
   连接（`ensureListener` 单飞，独立 1-conn pgxpool，不占 API 请求池；断线重连）监听 `pay_events`，内存 fan-out 给所有浏览器流；
   `Server.Shutdown` 调用 `payEvents.shutdown()` 关闭监听并终止已打开的 SSE 流（流循环 select `h.stop`）；
-  推送 `ready` 与 `change`（250ms 合并），每 20s 心跳、每 30s 复核会话与入口能力；前端 SSE 不可用/断线
-  时 15s 轮询兜底。
+  推送 `ready` 与 `change`（250ms 合并），每 20s 心跳、每 30s 以**重新读取的会话快照**复核会话、
+  realm 与入口能力（降权/换 realm/停用应用即断流）；前端 SSE 不可用/断线时 15s 轮询兜底。
 
 - 所有操作经 `sessionMiddleware` fail-closed + originGuard + 能力门/归属；写操作审计 fail-closed。
 - 路由（`authz` 标注：R=`pay:read`/分配 read+，O=`pay:operate`/操作角色，S=`pay:secrets`，
