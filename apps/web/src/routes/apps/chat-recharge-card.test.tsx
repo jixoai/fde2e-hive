@@ -179,6 +179,9 @@ describe("ChatRechargeCard", () => {
     await waitFor(() => expect(save.disabled).toBe(false));
     fireEvent.click(save);
     expect(await screen.findByText(/未配置「回跳域」/)).toBeInTheDocument();
-    expect(stored.enabled).toBe(false);
+    // 保存失败保持未保存态：开关仍为启用、页脚仍显示未保存、未写入新配置
+    expect(screen.getByRole("switch", { name: "启用积分充值" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("chat-recharge-status")).toHaveTextContent("积分充值有未保存的修改");
+    expect(calledRequests().filter((item) => item.method === "PUT")).toHaveLength(1);
   });
 });

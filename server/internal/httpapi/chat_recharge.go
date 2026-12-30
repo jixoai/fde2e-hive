@@ -507,8 +507,10 @@ func scanChatRechargeOrder(row pgx.Row) (chatRechargeOrderRow, error) {
 
 func (a *api) chatRechargeOrderDTO(ctx context.Context, row chatRechargeOrderRow, payOrderID string) chatRechargeOrderDTO {
 	checkoutURL := ""
-	if token, err := a.pay.CheckoutToken(ctx, payOrderID); err == nil && token != "" {
-		checkoutURL = a.payPublicBase() + "/checkout/" + token
+	if a.pay != nil {
+		if token, err := a.pay.CheckoutToken(ctx, payOrderID); err == nil && token != "" {
+			checkoutURL = a.payPublicBase() + "/checkout/" + token
+		}
 	}
 	return chatRechargeOrderDTOFromRow(row, checkoutURL)
 }
@@ -527,31 +529,24 @@ func (a *api) chatRechargeOrderCreate(ctx context.Context, in *chatRechargeOrder
 			"Chat 积分充值尚未启用").
 			WithAction("请联系管理员在 FDE2E Chat 应用配置中启用积分充值")
 	}
+	if a.pay == nil {
+		return nil, payUnconfigured()
+	}
 	packID := strings.TrimSpace(in.Body.PackID)
-	var pack *chatRechargePack
-	for i := range cfg.Packs {
-		if cfg.Packs[i].ID == packID {
-			pack = &cfg.Packs[i]
-			break
-		}
-	}
-	if pack == nil {
-		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "参数校验失败：积分包不存在").
-			WithDetails(apierr.Detail{Message: "积分包不存在", Location: "body.packId"})
-	}
 	idemKey := strings.TrimSpace(in.Body.IdempotencyKey)
 	if utf8.RuneCountInString(idemKey) > 128 {
 		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "参数校验失败：幂等键过长（上限 128）").
 			WithDetails(apierr.Detail{Message: "幂等键过长", Location: "body.idempotencyKey"})
 	}
-	if a.pay == nil {
-		return nil, payUnconfigured()
-	}
+	// Idempotency resolves before pack lookup: a retry of an already-created
+	// order returns that same order even after the pack is renamed, repriced or
+	// removed from the current config. A different pack under the same key is a
+	// conflict.
 	if idemKey != "" {
 		existing, err := scanChatRechargeOrder(a.pool.QueryRow(ctx,
 			chatRechargeOrderSelect+` WHERE r.account_id = $1::uuid AND r.idempotency_key = $2`, snap.AccountID, idemKey))
 		if err == nil {
-			if existing.PackID != pack.ID || existing.PriceCents != pack.PriceCents || existing.CreditsCents != pack.CreditsCents {
+			if existing.PackID != packID {
 				return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "幂等键已用于其它充值订单").
 					WithHint("同一 idempotencyKey 只能对应同一积分包")
 			}
@@ -562,6 +557,17 @@ func (a *api) chatRechargeOrderCreate(ctx context.Context, in *chatRechargeOrder
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return nil, internalError(a.logger, "chat recharge lookup idempotent order", err)
 		}
+	}
+	var pack *chatRechargePack
+	for i := range cfg.Packs {
+		if cfg.Packs[i].ID == packID {
+			pack = &cfg.Packs[i]
+			break
+		}
+	}
+	if pack == nil {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "参数校验失败：积分包不存在").
+			WithDetails(apierr.Detail{Message: "积分包不存在", Location: "body.packId"})
 	}
 	app, appErr := a.pay.GetApp(ctx, cfg.PayAppID)
 	if appErr != nil {
@@ -808,8 +814,12 @@ func (a *api) chatRechargePayWebhook(w http.ResponseWriter, r *http.Request) {
 	row, rowErr := scanChatRechargeOrder(a.pool.QueryRow(ctx,
 		chatRechargeOrderSelect+` WHERE r.pay_order_id = $1::uuid`, ev.OrderID))
 	if errors.Is(rowErr, pgx.ErrNoRows) {
+		// The recharge row is committed before the checkout URL is returned, so
+		// an unknown order is normally not ours. Answer retryable (5xx) rather
+		// than 404 so a rejected 4xx never marks a still-committing paid order
+		// permanently dead on the PAY side.
 		a.logger.Warn("chat recharge webhook unknown order", "order_id", ev.OrderID)
-		writeRechargeWebhookError(w, http.StatusNotFound, "order_not_found", "充值订单不存在")
+		writeRechargeWebhookError(w, http.StatusServiceUnavailable, "order_not_found", "充值订单不存在或尚未就绪")
 		return
 	}
 	if rowErr != nil {
@@ -879,10 +889,11 @@ func (a *api) chatRechargePayWebhook(w http.ResponseWriter, r *http.Request) {
 		writeAck()
 		return
 	}
-	// Re-verify the authoritative PAY order state inside the lock.
+	// Re-verify the authoritative PAY order state inside the lock; FOR UPDATE
+	// serializes against a concurrent ReverseOrder flipping it to DISPUTED.
 	var payStatus string
 	var payReceived pgtype.Int8
-	if err := tx.QueryRow(ctx, `SELECT payment_status, received_cents FROM pay_orders WHERE id = $1::uuid AND app_id = $2::uuid`,
+	if err := tx.QueryRow(ctx, `SELECT payment_status, received_cents FROM pay_orders WHERE id = $1::uuid AND app_id = $2::uuid FOR UPDATE`,
 		row.PayOrderID, row.PayAppID).Scan(&payStatus, &payReceived); err != nil {
 		a.logger.Error("chat recharge webhook load pay order failed", "error", err)
 		writeRechargeWebhookError(w, http.StatusInternalServerError, "internal_error", "服务暂时不可用")

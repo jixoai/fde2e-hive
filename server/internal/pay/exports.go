@@ -333,7 +333,9 @@ func (s *Store) WebhookSigningSecret(ctx context.Context, keyID string) ([]byte,
 	if err != nil {
 		return nil, "", errInternal("读取签名密钥失败")
 	}
-	if status == "retired" && expiresAt.Valid && !expiresAt.Time.After(s.now()) {
+	if status == "retired" && (!expiresAt.Valid || !expiresAt.Time.After(s.now())) {
+		// A retired key must carry a grace expiry; missing expiry is treated
+		// as expired rather than accepted forever.
 		return nil, "", errNotFound("签名密钥")
 	}
 	secret, oerr := open(s.key, sealed, aadSigningKey(keyID))

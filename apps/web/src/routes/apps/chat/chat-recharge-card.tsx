@@ -42,7 +42,7 @@ import { PAY_TOUCH_BUTTON } from "@/routes/pay/pay-shared";
 
 const PACK_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{1,31}$/;
 const MAX_CREDITS = 100000000;
-const MAX_PRICE = 9_999_999_998;
+const MAX_PRICE = 9_999_999_998; // matches pay_orders.requested_cents / chat_recharge_orders.price_cents bigint CHECK
 
 type PackRow = { id: string; title: string; creditsCents: string; priceCents: string };
 

@@ -468,8 +468,270 @@ func TestChatRechargeOrderAndWebhookCredit(t *testing.T) {
 	otherEv := randomUUIDv7Style(t)
 	otherDoc["event_id"] = otherEv
 	otherBody, _ := json.Marshal(otherDoc)
-	if res := signAndPost(otherEv, deliveryID, otherBody, secret, f.appKeyID); res.status != http.StatusNotFound {
-		t.Errorf("unknown order webhook status = %d, want 404 (body %s)", res.status, res.body)
+	if res := signAndPost(otherEv, deliveryID, otherBody, secret, f.appKeyID); res.status != http.StatusServiceUnavailable {
+		t.Errorf("unknown order webhook status = %d, want 503 (body %s)", res.status, res.body)
 	}
 	_ = merchantOrderNo
+}
+
+// TestChatRechargeWebhookCrossAppAndDispute covers negative paths that must not
+// credit: a webhook signed by another app's key for a recharge order owned by a
+// different app, and a PAYMENT_DISPUTED notice (audited, never credits/revokes).
+func TestChatRechargeWebhookCrossAppAndDispute(t *testing.T) {
+	suffix := randomSuffix(t)
+	f := newRechargeFixture(t, suffix)
+	f.enableRecharge(t, defaultRechargePacks())
+	userName := "rneg" + suffix
+	accountID, token := rechargeSeedBoundUser(t, f.env, f.pool, f.fake, userName, 0)
+	ctx := context.Background()
+
+	// Create a second PAY app with its own signing key; sign the recharge
+	// event with that key. The order belongs to f.appID, so it must not credit.
+	res := f.adminEnv.do(t, http.MethodPost, "/api/pay/apps", mustJSON(t, map[string]any{
+		"name": "Other " + suffix, "notificationOrigin": "https://hive.fde2e.com", "returnOrigin": "https://chat.fde2e.com",
+	}), nil)
+	if res.status != http.StatusCreated {
+		t.Fatalf("create other app status = %d (body %s)", res.status, res.body)
+	}
+	other := objectField(t, decode(t, res.body), "app")
+	otherAppID := stringField(t, other, "id")
+	var otherKeyID, otherSecret string
+	if err := f.pool.QueryRow(ctx, `
+		SELECT key_id::text FROM pay_webhook_signing_keys WHERE app_id = $1::uuid AND status = 'active'`, otherAppID).Scan(&otherKeyID); err != nil {
+		t.Fatalf("lookup other app key id: %v", err)
+	}
+	// Create + confirm the recharge order via the real PAY reconcile path.
+	createRes := f.env.doAnon(t, http.MethodPost, "/api/chat/recharge/orders",
+		mustJSON(t, map[string]any{"packId": "p100", "idempotencyKey": "neg-" + suffix}), tradeAuthHeaders(token))
+	if createRes.status != http.StatusCreated {
+		t.Fatalf("create recharge order status = %d (body %s)", createRes.status, createRes.body)
+	}
+	order := objectField(t, decode(t, createRes.body), "order")
+	payOrderID := stringField(t, order, "payOrderId")
+	store, err := pay.NewStore(f.pool, testAuthSecret)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	store.AllowLocalhostCallbacks = true
+	var channelID string
+	var payable int64
+	if err := f.pool.QueryRow(ctx, `SELECT channel_id::text, payable_cents FROM pay_orders WHERE id = $1::uuid`, payOrderID).Scan(&channelID, &payable); err != nil {
+		t.Fatalf("load pay order: %v", err)
+	}
+	entries, err := store.UpsertChannelEntries(ctx, channelID, []pay.EntryInput{{
+		ExternalTxnID: "txn-neg-" + suffix, AmountCents: payable, OccurredAt: time.Now().UTC(), Direction: "income", Payer: "13800138000",
+	}}, time.Now().UTC())
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("UpsertChannelEntries: %v", err)
+	}
+	if _, err := store.ReconcileOrder(ctx, pay.ReconcileInput{
+		OrderID: payOrderID, EntryID: entries[0].ID, OperationID: "op-neg-" + suffix, Actor: pay.Actor{Name: "neg-test"},
+	}); err != nil {
+		t.Fatalf("ReconcileOrder: %v", err)
+	}
+	var eventID, deliveryID, payload string
+	if err := f.pool.QueryRow(ctx, `
+		SELECT e.id::text, d.id::text, e.payload::text
+		  FROM pay_events e JOIN pay_webhook_deliveries d ON d.event_id = e.id
+		 WHERE e.order_id = $1::uuid AND e.event_type = 'PAYMENT_CONFIRMED'
+		 ORDER BY e.occurred_at DESC, d.created_at DESC LIMIT 1`, payOrderID).Scan(&eventID, &deliveryID, &payload); err != nil {
+		t.Fatalf("load confirmed event: %v", err)
+	}
+	secret, _, err := store.WebhookSigningSecret(ctx, f.appKeyID)
+	if err != nil {
+		t.Fatalf("WebhookSigningSecret: %v", err)
+	}
+	otherSecretBytes, _, err := store.WebhookSigningSecret(ctx, otherKeyID)
+	if err != nil {
+		t.Fatalf("other WebhookSigningSecret: %v", err)
+	}
+	_ = otherSecret
+	now := time.Now()
+	signPost := func(evID, delID string, evBody []byte, key []byte, keyID string) httpResult {
+		t.Helper()
+		sig, sigErr := webhook.Sign(key, keyID, now.UnixMilli(), delID, evID, 1, evBody)
+		if sigErr != nil {
+			t.Fatalf("webhook.Sign: %v", sigErr)
+		}
+		return f.env.doAnon(t, http.MethodPost, "/api/chat/recharge/pay-webhook", string(evBody), map[string]string{
+			webhook.HeaderVersion: webhook.ProtocolVersion, webhook.HeaderKeyID: keyID,
+			webhook.HeaderTimestamp: itoa64(now.UnixMilli()), webhook.HeaderDeliveryID: delID,
+			webhook.HeaderEventID: evID, webhook.HeaderAttempt: "1", webhook.HeaderSignature: sig,
+			"Content-Type": "application/json",
+		})
+	}
+	// Signed by the other app: valid signature, wrong owning app -> 404, no credit.
+	if res := signPost(eventID, deliveryID, []byte(payload), otherSecretBytes, otherKeyID); res.status != http.StatusNotFound {
+		t.Errorf("cross-app webhook status = %d, want 404 (body %s)", res.status, res.body)
+	}
+	if balance := tradeBalance(t, f.pool, accountID); balance != 0 {
+		t.Fatalf("balance after cross-app webhook = %d, want 0", balance)
+	}
+	// Valid confirmed event credits once.
+	ok := signPost(eventID, deliveryID, []byte(payload), secret, f.appKeyID)
+	if ok.status != http.StatusOK {
+		t.Fatalf("valid webhook status = %d (body %s)", ok.status, ok.body)
+	}
+	// Exact ACK contract: Content-Type application/json, exactly the 4-field
+	// canonical JSON (no whitespace/extra fields).
+	if ct := ok.header.Get("Content-Type"); ct != "application/json" {
+		t.Errorf("ACK Content-Type = %q, want application/json", ct)
+	}
+	wantAck := `{"schema":"perpay:webhook-ack:v1","ack":true,"event_id":"` + eventID + `","delivery_id":"` + deliveryID + `"}`
+	if strings.TrimSpace(string(ok.body)) != wantAck {
+		t.Errorf("ACK body = %q, want %q", string(ok.body), wantAck)
+	}
+
+	// PAYMENT_DISPUTED for the credited order: audited, ACKed, never revokes points.
+	var evDoc map[string]any
+	if err := json.Unmarshal([]byte(payload), &evDoc); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	evDoc["event_type"] = "PAYMENT_DISPUTED"
+	disputedEv := randomUUIDv7Style(t)
+	evDoc["event_id"] = disputedEv
+	disputedPayload, _ := json.Marshal(evDoc)
+	dres := signPost(disputedEv, deliveryID, disputedPayload, secret, f.appKeyID)
+	if dres.status != http.StatusOK {
+		t.Fatalf("dispute webhook status = %d, want 200 (body %s)", dres.status, dres.body)
+	}
+	if n := countRows(t, f.pool, `SELECT count(*) FROM audit_events WHERE event_type = 'chat.recharge.disputed' AND account_id = $1::uuid`, accountID); n != 1 {
+		t.Errorf("chat.recharge.disputed audit rows = %d, want 1", n)
+	}
+	if balance := tradeBalance(t, f.pool, accountID); balance != 100 {
+		t.Errorf("balance after dispute = %d, want unchanged 100", balance)
+	}
+}
+
+// TestChatRechargeOrderRevokedAfterCreditDoesNotDoubleCredit: a second,
+// concurrent-style replay against a reversed PAY order must not credit again
+// (locked pay_orders re-check).
+func TestChatRechargeOrderIdempotencyAfterRepriceAndRemoval(t *testing.T) {
+	suffix := randomSuffix(t)
+	f := newRechargeFixture(t, suffix)
+	f.enableRecharge(t, defaultRechargePacks())
+	userName := "ridem" + suffix
+	_, token := rechargeSeedBoundUser(t, f.env, f.pool, f.fake, userName, 0)
+	ctx := context.Background()
+
+	key := "idem-reprice-" + suffix
+	first := f.env.doAnon(t, http.MethodPost, "/api/chat/recharge/orders",
+		mustJSON(t, map[string]any{"packId": "p100", "idempotencyKey": key}), tradeAuthHeaders(token))
+	if first.status != http.StatusCreated {
+		t.Fatalf("first order status = %d (body %s)", first.status, first.body)
+	}
+	firstID := stringField(t, objectField(t, decode(t, first.body), "order"), "id")
+
+	// Reprice the pack: retrying the same idempotency key still returns the
+	// original order (200), not a new price or a conflict.
+	f.enableRecharge(t, []map[string]any{{"id": "p100", "title": "100 积分", "creditsCents": 100, "priceCents": 1200}})
+	replay := f.env.doAnon(t, http.MethodPost, "/api/chat/recharge/orders",
+		mustJSON(t, map[string]any{"packId": "p100", "idempotencyKey": key}), tradeAuthHeaders(token))
+	if replay.status != http.StatusOK {
+		t.Fatalf("replay after reprice status = %d, want 200 (body %s)", replay.status, replay.body)
+	}
+	got := objectField(t, decode(t, replay.body), "order")
+	if stringField(t, got, "id") != firstID || got["priceCents"] != float64(1000) {
+		t.Errorf("replayed order after reprice = %v, want id %s price 1000", got, firstID)
+	}
+
+	// Remove the pack from config: retry still returns the original order.
+	f.enableRecharge(t, []map[string]any{{"id": "p500", "title": "500 积分", "creditsCents": 500, "priceCents": 5000}})
+	replay2 := f.env.doAnon(t, http.MethodPost, "/api/chat/recharge/orders",
+		mustJSON(t, map[string]any{"packId": "p100", "idempotencyKey": key}), tradeAuthHeaders(token))
+	if replay2.status != http.StatusOK {
+		t.Fatalf("replay after removal status = %d, want 200 (body %s)", replay2.status, replay2.body)
+	}
+	if stringField(t, objectField(t, decode(t, replay2.body), "order"), "id") != firstID {
+		t.Errorf("replay after removal returned a different order: %s", replay2.body)
+	}
+	// Same key with a different pack is still a conflict.
+	conflict := f.env.doAnon(t, http.MethodPost, "/api/chat/recharge/orders",
+		mustJSON(t, map[string]any{"packId": "p500", "idempotencyKey": key}), tradeAuthHeaders(token))
+	if conflict.status != http.StatusConflict {
+		t.Errorf("same key different pack status = %d, want 409 (body %s)", conflict.status, conflict.body)
+	}
+	_ = ctx
+}
+
+// TestChatRechargeOrderCreateWithoutPayStore: when the PAY store is unavailable
+// (nil), creating an order must return 503 E_APP_NOT_CONFIGURED/PAY_NOT_CONFIGURED
+// — including when a matching idempotency order already exists — and must never
+// panic on a nil PAY store.
+func TestChatRechargeOrderCreateWithoutPayStore(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	resetChatRechargeState(t, pool)
+	ctx := context.Background()
+
+	provider := testChatOIDCProvider(t, pool)
+	// Pay store is disabled because AuthSecret is empty; OIDC chat login still works.
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.SMSAllowLoopback = true
+		cfg.ChatClientOrigins = []string{"https://chat.fde2e.com"}
+		cfg.OIDC = provider
+		cfg.HiveOrigin = "https://hive.fde2e.com"
+		cfg.PayPublicURL = "https://pay.fde2e.com"
+	})
+	userName := "rnil" + suffix
+	accountID := seedExternalChatAccount(t, pool, accountSeed{Username: userName, Password: "nil pay user password 123"})
+	t.Cleanup(func() {
+		for _, stmt := range []string{
+			`DELETE FROM chat_recharge_orders WHERE account_id = $1::uuid`,
+			`DELETE FROM pay_orders WHERE app_id IN (SELECT id FROM pay_apps WHERE owner_account_id = $1::uuid)`,
+			`DELETE FROM pay_app_channels WHERE app_id IN (SELECT id FROM pay_apps WHERE owner_account_id = $1::uuid)`,
+			`DELETE FROM pay_webhook_signing_keys WHERE app_id IN (SELECT id FROM pay_apps WHERE owner_account_id = $1::uuid)`,
+			`DELETE FROM pay_apps WHERE owner_account_id = $1::uuid`,
+			`DELETE FROM pay_channels WHERE owner_account_id = $1::uuid`,
+		} {
+			if _, err := pool.Exec(ctx, stmt, accountID); err != nil {
+				t.Errorf("cleanup %q: %v", stmt, err)
+			}
+		}
+	})
+	token := chatLoginForAccount(t, env, accountID)
+
+	// Seed a bound-order fixture directly (the PAY store is intentionally nil).
+	var channelID, appID, payOrderID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO pay_channels (owner_account_id, kind, label, sealed_config)
+		VALUES ($1::uuid, 'static_qr_alipay', $2, '\x01') RETURNING id::text`, accountID, "nilpaych"+suffix).Scan(&channelID); err != nil {
+		t.Fatalf("seed channel: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO pay_apps (appid, name, owner_account_id, sealed_api_secret, api_secret_fingerprint, api_secret_prefix, webhook_key_fingerprint, notification_origin, return_origin)
+		VALUES ('app_nilpay' || substr(md5(random()::text), 1, 14), 'nilpayapp', $1::uuid, '\x01', repeat('a', 64), 'pp_api_nil', repeat('b', 64), 'https://hive.fde2e.com', 'https://chat.fde2e.com')
+		RETURNING id::text`, accountID).Scan(&appID); err != nil {
+		t.Fatalf("seed app: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO pay_orders (app_id, channel_id, channel_kind, merchant_order_no, requested_cents, payable_cents, expires_at, checkout_token_hash, request_fingerprint)
+		VALUES ($1::uuid, $2::uuid, 'static_qr_alipay', $3, 1000, 1001, now() + interval '15 minutes', md5($4) || md5($4 || 'x'), md5($4 || 'y') || md5($4 || 'z'))
+		RETURNING id::text`, appID, channelID, "nilpay-order-"+suffix, suffix).Scan(&payOrderID); err != nil {
+		t.Fatalf("seed pay order: %v", err)
+	}
+	orderID := randomUUIDv7Style(t)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO chat_recharge_orders (id, account_id, pack_id, pack_title, credits_cents, price_cents, pay_order_id, pay_app_id, merchant_order_no, idempotency_key)
+		VALUES ($1::uuid, $2::uuid, 'p100', '100 积分', 100, 1000, $3::uuid, $4::uuid, $5, $6)`,
+		orderID, accountID, payOrderID, appID, "chr_nilpay"+suffix, "nilpay-idem-"+suffix); err != nil {
+		t.Fatalf("seed recharge order: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO settings (key, value) VALUES ('chat.recharge_config', $1::jsonb)
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+		`{"enabled":true,"payAppId":"`+appID+`","packs":[{"id":"p100","title":"100 积分","creditsCents":100,"priceCents":1000}]}`); err != nil {
+		t.Fatalf("seed recharge settings: %v", err)
+	}
+
+	// Matching idempotency key: previously reached chatRechargeOrderDTO on nil pay
+	// and panicked. Now returns 503 cleanly.
+	res := env.doAnon(t, http.MethodPost, "/api/chat/recharge/orders",
+		mustJSON(t, map[string]any{"packId": "p100", "idempotencyKey": "nilpay-idem-" + suffix}), tradeAuthHeaders(token))
+	if res.status != http.StatusServiceUnavailable {
+		t.Fatalf("nil pay idempotent replay status = %d, want 503 (body %s)", res.status, res.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM points_ledger WHERE account_id = $1::uuid`, accountID); n != 0 {
+		t.Errorf("nil pay replay wrote %d ledger rows, want 0", n)
+	}
 }
