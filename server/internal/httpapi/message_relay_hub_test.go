@@ -177,24 +177,27 @@ func TestTradeEventHubDeliverByteBudget(t *testing.T) {
 		t.Fatal("register failed")
 	}
 	defer h.unregister(conn)
-	chunk := 4 << 20
-	for i := 0; i < 5; i++ { // 5 x 4MB = 20MB > 8MB per-connection/global budget
+	chunk := 2 << 20
+	for i := 0; i < 5; i++ { // 5 x 2MiB = 10MiB > 4MiB per-account budget
 		h.deliver("acct-b", tradeEventFrame{Seq: int64(i + 1), Topic: "account:acct-b", Data: json.RawMessage(strings.Repeat("y", chunk))})
 	}
 	if queued := conn.queuedBytes.Load(); queued > tradeConnMaxQueuedBytes {
 		t.Fatalf("queued trade-event bytes = %d, exceeds cap %d", queued, tradeConnMaxQueuedBytes)
 	}
+	if queued := conn.queuedBytes.Load(); queued > tradeMaxQueuedBytesPerAccount {
+		t.Fatalf("queued trade-event bytes = %d, exceeds per-account cap %d", queued, tradeMaxQueuedBytesPerAccount)
+	}
 	if len(conn.frames) != 2 {
-		t.Fatalf("queued trade-event frames = %d, want 2 (8MB / 4MB cap)", len(conn.frames))
+		t.Fatalf("queued trade-event frames = %d, want 2 (4MiB / 2MiB per-account cap)", len(conn.frames))
 	}
 	// Dequeueing without releasing keeps the budget charged: the new frame
-	// (which would push 12MB > 8MB) is dropped.
+	// (which would push 6MiB > 4MiB per-account cap) is dropped.
 	first := <-conn.frames
 	h.deliver("acct-b", tradeEventFrame{Seq: 99, Topic: "account:acct-b", Data: json.RawMessage(strings.Repeat("y", chunk))})
 	if len(conn.frames) != 1 {
 		t.Fatalf("queued after blocked dequeue = %d, want 1 (dequeued frame still charged)", len(conn.frames))
 	}
-	// After release-after-write the new frame fits again (4MB + 4MB = 8MB).
+	// After release-after-write the new frame fits again (2MiB + 2MiB = 4MiB).
 	h.releaseQueuedBytes(conn, first)
 	h.deliver("acct-b", tradeEventFrame{Seq: 100, Topic: "account:acct-b", Data: json.RawMessage(strings.Repeat("y", chunk))})
 	if len(conn.frames) != 2 {
@@ -259,12 +262,13 @@ func TestTradeEventHubUnregisterReleasesQueuedBytes(t *testing.T) {
 	}
 }
 
-// TestTradeEventHubRelayFanoutSharedBytes verifies fan-out accounting: one
-// shared Data slice delivered to every connection of the target account is
-// charged once per connection counter but once per account/process (the
-// backing buffer exists once), so a maximum frame reaches all 4 connections
-// and two maximum frames still fit the 2x process/account budgets.
-func TestTradeEventHubRelayFanoutSharedBytes(t *testing.T) {
+// TestTradeEventHubRelayFanoutChargesPerConnection verifies relay fan-out
+// accounting: every connection that accepts a frame is charged the frame's
+// bytes in the per-connection, per-account and process budgets (the SSE writer
+// can block while holding the streaming frame reference). A maximum frame
+// therefore reaches at most 2 connections (2x process budget) and blocks the
+// rest; delivered=true reports partial fan-out (>=1 connection accepted).
+func TestTradeEventHubRelayFanoutChargesPerConnection(t *testing.T) {
 	h := newTradeEventHub()
 	var conns []*tradeEventConn
 	for i := 0; i < tradeEventMaxConnsPerAccount; i++ {
@@ -282,81 +286,225 @@ func TestTradeEventHubRelayFanoutSharedBytes(t *testing.T) {
 	size := int64(dmRelayMaxRelayEnvelopeBytes)
 	frame1 := tradeEventFrame{EventName: dmRelayEventName, Seq: 1, Topic: dmRelayTopic, From: "dm:a", Data: json.RawMessage(strings.Repeat("x", int(size))), CreatedAt: time.Now().UTC()}
 	if !h.deliverRelay("acct-fan", frame1) {
-		t.Fatal("first max relay frame should be delivered")
+		t.Fatal("first max relay frame should be delivered to at least one connection")
 	}
-	for i, c := range conns {
-		if len(c.relayFrames) != 1 {
-			t.Fatalf("conn %d queued frames = %d, want 1 (fan-out must reach all connections)", i, len(c.relayFrames))
+	accepted := 0
+	for _, c := range conns {
+		if len(c.relayFrames) == 1 {
+			accepted++
+			if got := c.relayQueuedBytes.Load(); got != size {
+				t.Errorf("accepted conn queued bytes = %d, want %d", got, size)
+			}
+		} else if len(c.relayFrames) != 0 {
+			t.Errorf("conn queued frames = %d, want 0 or 1", len(c.relayFrames))
 		}
-		if got := c.relayQueuedBytes.Load(); got != size {
-			t.Errorf("conn %d queued bytes = %d, want %d", i, got, size)
-		}
 	}
-	if got := h.relayQueuedTotal.Load(); got != size {
-		t.Errorf("global relay queued bytes after fan-out = %d, want %d (shared payload counted once)", got, size)
-	}
-	if got := h.relayQueuedByAccount["acct-fan"]; got != size {
-		t.Errorf("per-account relay queued bytes after fan-out = %d, want %d", got, size)
-	}
-	// Second shared max frame: still fits (2x process/account budget) and
-	// reaches all connections; a third is DROPPED on all connections.
-	frame2 := tradeEventFrame{EventName: dmRelayEventName, Seq: 2, Topic: dmRelayTopic, From: "dm:a", Data: json.RawMessage(strings.Repeat("y", int(size))), CreatedAt: time.Now().UTC()}
-	if !h.deliverRelay("acct-fan", frame2) {
-		t.Fatal("second max relay frame should be delivered")
-	}
-	for i, c := range conns {
-		if len(c.relayFrames) != 2 {
-			t.Fatalf("conn %d queued frames after second = %d, want 2", i, len(c.relayFrames))
-		}
+	if accepted != 2 {
+		t.Fatalf("first max frame reached %d connections, want 2 (2x process budget, per-delivery charge)", accepted)
 	}
 	if got := h.relayQueuedTotal.Load(); got != 2*size {
-		t.Errorf("global relay queued bytes after two frames = %d, want %d", got, 2*size)
+		t.Errorf("global relay queued bytes after fan-out = %d, want %d (charged per delivered connection)", got, 2*size)
 	}
-	frame3 := tradeEventFrame{EventName: dmRelayEventName, Seq: 3, Topic: dmRelayTopic, From: "dm:a", Data: json.RawMessage(strings.Repeat("z", int(size))), CreatedAt: time.Now().UTC()}
-	if h.deliverRelay("acct-fan", frame3) {
-		t.Fatal("third max relay frame must be DROPPED by the 2x account/process budget")
+	if got := h.relayQueuedByAccount["acct-fan"]; got != 2*size {
+		t.Errorf("per-account relay queued bytes after fan-out = %d, want %d", got, 2*size)
 	}
-	for i, c := range conns {
-		if len(c.relayFrames) != 2 {
-			t.Errorf("conn %d queued frames after dropped third = %d, want 2", i, len(c.relayFrames))
+	// Process budget is full: a second max frame is DROPPED everywhere.
+	frame2 := tradeEventFrame{EventName: dmRelayEventName, Seq: 2, Topic: dmRelayTopic, From: "dm:a", Data: json.RawMessage(strings.Repeat("y", int(size))), CreatedAt: time.Now().UTC()}
+	if h.deliverRelay("acct-fan", frame2) {
+		t.Fatal("second max relay frame must be DROPPED while the 2x process budget is full")
+	}
+	// Partial fan-out: release one accepted connection's frame (write finished).
+	// The process budget now has room for one connection; frame2 fans out to
+	// exactly one connection and reports delivered=true.
+	var released *tradeEventConn
+	for _, c := range conns {
+		if len(c.relayFrames) == 1 {
+			f := <-c.relayFrames
+			h.releaseRelayQueuedBytes(c, f)
+			released = c
+			break
 		}
 	}
-	// Partial fan-out: release one conn's first frame, but the process budget
-	// is still full (frame2 on all conns) so frame3 remains dropped until
-	// enough references are released; once the second frame is released on
-	// all conns the shared entry is gone and frame3 fits again.
-	first := <-conns[0].relayFrames
-	h.releaseRelayQueuedBytes(conns[0], first)
-	if h.deliverRelay("acct-fan", frame3) {
-		t.Fatal("frame3 must stay dropped while frame2 occupies the process budget")
+	if released == nil {
+		t.Fatal("no accepted connection to release")
 	}
-	for i, c := range conns {
+	if !h.deliverRelay("acct-fan", frame2) {
+		t.Fatal("partial fan-out (one connection with budget room) must report delivered=true")
+	}
+	queuedFrames := 0
+	for _, c := range conns {
+		queuedFrames += len(c.relayFrames)
+	}
+	if queuedFrames != 2 {
+		t.Errorf("total queued frames after partial fan-out = %d, want 2 (1 original + 1 new on one connection)", queuedFrames)
+	}
+	if got := h.relayQueuedTotal.Load(); got != 2*size {
+		t.Errorf("global relay queued bytes after partial fan-out = %d, want %d", got, 2*size)
+	}
+	// A third frame is dropped again until budget frees up.
+	frame3 := tradeEventFrame{EventName: dmRelayEventName, Seq: 3, Topic: dmRelayTopic, From: "dm:a", Data: json.RawMessage(strings.Repeat("z", int(size))), CreatedAt: time.Now().UTC()}
+	if h.deliverRelay("acct-fan", frame3) {
+		t.Fatal("third max relay frame must be DROPPED while the process budget is full")
+	}
+	for _, c := range conns {
 		for len(c.relayFrames) > 0 {
 			f := <-c.relayFrames
 			h.releaseRelayQueuedBytes(c, f)
 		}
-		if i == 0 {
-			// conn0's first frame was already released above.
-		}
 	}
-	if h.relayQueuedTotal.Load() != 0 || len(h.relayShared) != 0 {
-		t.Fatalf("after drain: relayQueuedTotal=%d shared=%d, want 0/0", h.relayQueuedTotal.Load(), len(h.relayShared))
+	if h.relayQueuedTotal.Load() != 0 {
+		t.Fatalf("after drain: relayQueuedTotal=%d, want 0", h.relayQueuedTotal.Load())
 	}
 	if _, ok := h.relayQueuedByAccount["acct-fan"]; ok {
 		t.Fatalf("per-account relay accounting not cleared: %v", h.relayQueuedByAccount)
 	}
+	for _, c := range conns {
+		if c.relayQueuedBytes.Load() != 0 {
+			t.Fatalf("per-connection relay accounting not cleared: %d", c.relayQueuedBytes.Load())
+		}
+	}
 }
 
-// TestTradeEventHubTradeEventFairness verifies a slow account cannot silently
-// evict another account's realtime trade-event from the global fair-share
+// TestTradeEventHubRelayPartialFanoutQueueFull verifies partial fan-out with
+// one disconnected/full connection and one healthy connection: delivered=true
+// and the healthy connection receives the frame, while the full connection
+// drops it.
+func TestTradeEventHubRelayPartialFanoutQueueFull(t *testing.T) {
+	h := newTradeEventHub()
+	full, ok := h.register("acct-part")
+	if !ok {
+		t.Fatal("register full conn failed")
+	}
+	healthy, ok := h.register("acct-part")
+	if !ok {
+		t.Fatal("register healthy conn failed")
+	}
+	defer func() {
+		h.unregister(full)
+		h.unregister(healthy)
+	}()
+	// Fill `full`'s relay queue with tiny frames; `healthy` stays empty. A full
+	// connection's queue rejects the next frame while healthy accepts it.
+	for i := 0; i < dmRelayQueueSlots; i++ {
+		if !h.deliverRelay("acct-part", tradeEventFrame{EventName: dmRelayEventName, Seq: int64(i + 1), Topic: dmRelayTopic, Data: json.RawMessage(`{"x":1}`)}) {
+			t.Fatalf("tiny frame %d should fit", i)
+		}
+	}
+	// Drain healthy's queue so it is empty while `full` stays saturated.
+	for len(healthy.relayFrames) > 0 {
+		f := <-healthy.relayFrames
+		h.releaseRelayQueuedBytes(healthy, f)
+	}
+	if len(full.relayFrames) != dmRelayQueueSlots || len(healthy.relayFrames) != 0 {
+		t.Fatalf("setup: full=%d healthy=%d, want full=%d healthy=0", len(full.relayFrames), len(healthy.relayFrames), dmRelayQueueSlots)
+	}
+	partial := tradeEventFrame{EventName: dmRelayEventName, Seq: 100, Topic: dmRelayTopic, Data: json.RawMessage(`{"partial":true}`)}
+	if !h.deliverRelay("acct-part", partial) {
+		t.Fatal("partial fan-out must report delivered=true when the healthy connection accepts")
+	}
+	if len(full.relayFrames) != dmRelayQueueSlots {
+		t.Errorf("full connection frames = %d, want %d (must not accept beyond queue slots)", len(full.relayFrames), dmRelayQueueSlots)
+	}
+	if len(healthy.relayFrames) != 1 {
+		t.Fatalf("healthy connection frames = %d, want 1 (must receive the frame)", len(healthy.relayFrames))
+	}
+	got := <-healthy.relayFrames
+	if string(got.Data) != `{"partial":true}` || got.Seq != 100 {
+		t.Errorf("healthy connection frame = seq %d data %s, want seq 100 partial", got.Seq, got.Data)
+	}
+	h.releaseRelayQueuedBytes(healthy, got)
+	// A connection that disconnects before delivery is simply not a candidate.
+	h.unregister(full)
+	if !h.deliverRelay("acct-part", partial) {
+		t.Fatal("delivery to the remaining connected conn must report delivered=true")
+	}
+	for len(healthy.relayFrames) > 0 {
+		f := <-healthy.relayFrames
+		h.releaseRelayQueuedBytes(healthy, f)
+	}
+	if h.relayQueuedTotal.Load() != 0 {
+		t.Fatalf("relay queued total after drain = %d, want 0", h.relayQueuedTotal.Load())
+	}
+}
+
+// TestTradeEventHubRelayPartialFanoutAllFail verifies delivered=false when
+// every connection cannot accept the frame: either their queues are full or
+// the byte budgets are exhausted.
+func TestTradeEventHubRelayPartialFanoutAllFail(t *testing.T) {
+	h := newTradeEventHub()
+	connA, ok := h.register("acct-fail")
+	if !ok {
+		t.Fatal("register connA failed")
+	}
+	connB, ok := h.register("acct-fail")
+	if !ok {
+		t.Fatal("register connB failed")
+	}
+	defer func() {
+		h.unregister(connA)
+		h.unregister(connB)
+	}()
+	// Fill connA's relay queue slots (8 tiny frames) so it rejects new frames,
+	// then saturate connB's per-connection byte budget (2 max frames) so only
+	// connB's budget blocks the next max frame -> all connections fail.
+	for i := 0; i < dmRelayQueueSlots; i++ {
+		if !h.deliverRelay("acct-fail", tradeEventFrame{EventName: dmRelayEventName, Seq: int64(i + 1), Topic: dmRelayTopic, Data: json.RawMessage(`{"x":1}`)}) {
+			t.Fatalf("filling tiny frame %d should fit", i)
+		}
+	}
+	// Now both connections are full at the queue-slot level -> delivered=false.
+	if h.deliverRelay("acct-fail", tradeEventFrame{EventName: dmRelayEventName, Seq: 50, Topic: dmRelayTopic, Data: json.RawMessage(`{"x":2}`)}) {
+		t.Fatal("deliverRelay must report delivered=false when all connection queues are full")
+	}
+	// Drain and verify queues can accept a frame again.
+	for _, c := range []*tradeEventConn{connA, connB} {
+		for len(c.relayFrames) > 0 {
+			f := <-c.relayFrames
+			h.releaseRelayQueuedBytes(c, f)
+		}
+	}
+	if h.relayQueuedTotal.Load() != 0 {
+		t.Fatalf("relay queued total after drain = %d, want 0", h.relayQueuedTotal.Load())
+	}
+
+	// Budget-only failure: two max frames fill connA's per-connection budget
+	// (2x max frame) while connB is disconnected between online() and
+	// deliverRelay(). Simulate by registering only connA after unregistering
+	// connB: a third max frame is rejected by connA's budget -> delivered=false.
+	h.unregister(connB)
+	size := int64(dmRelayMaxRelayEnvelopeBytes)
+	maxFrame := func(seq int64) tradeEventFrame {
+		return tradeEventFrame{EventName: dmRelayEventName, Seq: seq, Topic: dmRelayTopic, Data: json.RawMessage(strings.Repeat("q", int(size)))}
+	}
+	if !h.deliverRelay("acct-fail", maxFrame(60)) {
+		t.Fatal("first max frame should be accepted")
+	}
+	// Process budget is 2x, connA holds 1x: the second max frame fits on connA
+	// but exits connA's per-connection budget once charged? connA = 1x + 1x = 2x
+	// allowed; total = 2x allowed.
+	if !h.deliverRelay("acct-fail", maxFrame(61)) {
+		t.Fatal("second max frame should be accepted (2x per-connection/process budget)")
+	}
+	if h.deliverRelay("acct-fail", maxFrame(62)) {
+		t.Fatal("third max frame must be rejected (per-connection/process budget)")
+	}
+	// All queued frames dropped by unregister clears all counters.
+	h.unregister(connA)
+	if h.relayQueuedTotal.Load() != 0 || h.relayQueuedByAccount["acct-fail"] != 0 {
+		t.Fatalf("after unregister: total=%d byAccount=%v", h.relayQueuedTotal.Load(), h.relayQueuedByAccount)
+	}
+}
+
+// TestTradeEventHubTradeEventFairness verifies slow accounts cannot silently
+// evict an innocent account's realtime trade-event from the global fair-share
 // budget: per-account queued bytes are capped at tradeMaxQueuedBytesPerAccount
-// (8MiB), the process total is 16MiB, and shared payloads are charged once
-// per account/process.
+// (4MiB = a quarter of the 16MiB process total), so even two slow accounts
+// together hold at most 8MiB and a third account always has headroom; shared
+// payloads are charged once per account/process.
 func TestTradeEventHubTradeEventFairness(t *testing.T) {
 	h := newTradeEventHub()
-	// Account A has two slow connections and saturates its 8MiB per-account
-	// budget with distinct 2MiB payloads (4 payloads x 2MiB; each payload is
-	// fan-out to both connections and charged once per account/process).
+	// Account A: two slow connections, one 4MiB payload fans out to both (shared
+	// payload charged once per account/process) and saturates its own 4MiB cap.
 	connsA := []*tradeEventConn{}
 	for i := 0; i < 2; i++ {
 		c, ok := h.register("acct-a")
@@ -365,17 +513,12 @@ func TestTradeEventHubTradeEventFairness(t *testing.T) {
 		}
 		connsA = append(connsA, c)
 	}
-	const chunk = 2 << 20
-	accepted := 0
-	for i := 0; i < 6; i++ {
-		data := json.RawMessage(strings.Repeat("a", chunk))
-		h.deliver("acct-a", tradeEventFrame{Seq: int64(i + 1), Topic: "account:acct-a", Data: data})
-		if len(connsA[0].frames) > accepted {
-			accepted = len(connsA[0].frames)
-		}
-	}
-	if accepted != 4 {
-		t.Fatalf("acct-a accepted %d payloads, want 4 (per-account 8MiB cap, shared payload charged once)", accepted)
+	const chunk = 4 << 20
+	aFrame := tradeEventFrame{Seq: 1, Topic: "account:acct-a", Data: json.RawMessage(strings.Repeat("a", chunk))}
+	h.deliver("acct-a", aFrame)
+	h.deliver("acct-a", tradeEventFrame{Seq: 2, Topic: "account:acct-a", Data: json.RawMessage(strings.Repeat("b", chunk))})
+	if len(connsA[0].frames) != 1 || len(connsA[1].frames) != 1 {
+		t.Fatalf("acct-a queued frames = %d/%d, want 1/1 (per-account 4MiB cap)", len(connsA[0].frames), len(connsA[1].frames))
 	}
 	if got := h.tradeQueuedByAccount["acct-a"]; got != tradeMaxQueuedBytesPerAccount {
 		t.Fatalf("acct-a queued bytes = %d, want %d", got, tradeMaxQueuedBytesPerAccount)
@@ -383,44 +526,51 @@ func TestTradeEventHubTradeEventFairness(t *testing.T) {
 	if got := h.tradeQueuedTotal.Load(); got != tradeMaxQueuedBytesPerAccount {
 		t.Fatalf("process trade queued bytes after acct-a saturation = %d, want %d", got, tradeMaxQueuedBytesPerAccount)
 	}
-	// Innocent account B's small realtime trade-event must still be admitted
-	// (8MiB per-account cap leaves half of the 16MiB process budget free).
-	connB, ok := h.register("acct-b")
-	if !ok {
-		t.Fatal("register acct-b failed")
-	}
-	evB := tradeEventFrame{Seq: 42, Topic: "account:acct-b", Data: json.RawMessage(`{"ok":true}`)}
-	h.deliver("acct-b", evB)
-	if len(connB.frames) != 1 {
-		t.Fatalf("acct-b realtime trade-event dropped while acct-a saturated its own cap (frames=%d)", len(connB.frames))
-	}
-	// Release B's frame (written); another account C can then use the remaining
-	// half of the global budget (8MiB of 16MiB): 4 x 2MiB fit, a 5th is dropped
-	// by the 16MiB process cap.
-	fB := <-connB.frames
-	h.releaseQueuedBytes(connB, fB)
+
+	// Account C: second slow account also holds its own 4MiB share (total 8MiB).
 	connC, ok := h.register("acct-c")
 	if !ok {
 		t.Fatal("register acct-c failed")
 	}
-	for i := 0; i < 5; i++ {
-		h.deliver("acct-c", tradeEventFrame{Seq: int64(100 + i), Topic: "account:acct-c", Data: json.RawMessage(strings.Repeat("c", chunk))})
+	h.deliver("acct-c", tradeEventFrame{Seq: 100, Topic: "account:acct-c", Data: json.RawMessage(strings.Repeat("c", chunk))})
+	if len(connC.frames) != 1 {
+		t.Fatalf("acct-c queued frames = %d, want 1", len(connC.frames))
 	}
-	if len(connC.frames) != 4 {
-		t.Fatalf("acct-c accepted %d payloads, want 4 (remaining global budget 8MiB)", len(connC.frames))
+	if got := h.tradeQueuedTotal.Load(); got != 2*tradeMaxQueuedBytesPerAccount {
+		t.Fatalf("process trade queued bytes after acct-a+acct-c = %d, want %d", got, 2*tradeMaxQueuedBytesPerAccount)
+	}
+
+	// Innocent account D's small realtime trade-event must still be admitted:
+	// two slow accounts (2 x 4MiB = 8MiB) leave half of the 16MiB global budget.
+	connD, ok := h.register("acct-d")
+	if !ok {
+		t.Fatal("register acct-d failed")
+	}
+	h.deliver("acct-d", tradeEventFrame{Seq: 42, Topic: "account:acct-d", Data: json.RawMessage(`{"ok":true}`)})
+	if len(connD.frames) != 1 {
+		t.Fatalf("acct-d realtime trade-event dropped while acct-a+acct-c saturated their caps (frames=%d)", len(connD.frames))
 	}
 	if got := h.tradeQueuedTotal.Load(); got > tradeMaxQueuedBytesTotal {
 		t.Fatalf("process trade queued bytes = %d exceeds cap %d", got, tradeMaxQueuedBytesTotal)
 	}
-	// Releasing one C frame frees global bytes; a new small frame then fits.
-	fC := <-connC.frames
-	h.releaseQueuedBytes(connC, fC)
-	h.deliver("acct-c", tradeEventFrame{Seq: 200, Topic: "account:acct-c", Data: json.RawMessage(`{"ok":true}`)})
-	if len(connC.frames) != 4 {
-		t.Fatalf("acct-c frames after release = %d queued, want 4", len(connC.frames))
+
+	// A third slow account E can still use its own 4MiB share; a second 4MiB
+	// payload is rejected by E's per-account cap (total stays <= 16MiB).
+	connE, ok := h.register("acct-e")
+	if !ok {
+		t.Fatal("register acct-e failed")
 	}
+	h.deliver("acct-e", tradeEventFrame{Seq: 300, Topic: "account:acct-e", Data: json.RawMessage(strings.Repeat("e", chunk))})
+	h.deliver("acct-e", tradeEventFrame{Seq: 301, Topic: "account:acct-e", Data: json.RawMessage(strings.Repeat("e", chunk))})
+	if len(connE.frames) != 1 {
+		t.Fatalf("acct-e frames = %d, want 1 (per-account 4MiB cap)", len(connE.frames))
+	}
+	if got := h.tradeQueuedTotal.Load(); got > tradeMaxQueuedBytesTotal {
+		t.Fatalf("process trade queued bytes = %d exceeds cap %d after acct-e fill", got, tradeMaxQueuedBytesTotal)
+	}
+
 	// Full drain returns all counters to zero and removes shared entries.
-	for _, c := range append(connsA, connB, connC) {
+	for _, c := range append(append(connsA, connC, connD), connE) {
 		for len(c.frames) > 0 {
 			f := <-c.frames
 			h.releaseQueuedBytes(c, f)

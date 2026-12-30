@@ -14,6 +14,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
@@ -135,7 +136,7 @@ type relayMemSample struct {
 	status          int
 	delivered       bool
 	bodyBytes       int
-	frameBytes      int
+	responseBytes   int
 	responseSnippet string
 }
 
@@ -188,6 +189,7 @@ func measureRelayRequest(t *testing.T, router http.Handler, conn *tradeEventConn
 		peakGrowthMiB:   float64(peak)/float64(1<<20) - float64(before.HeapAlloc)/float64(1<<20),
 		status:          w.Code,
 		bodyBytes:       len(body),
+		responseBytes:   w.Body.Len(),
 		responseSnippet: truncateSnippet(w.Body.String(), 200),
 	}
 	if w.Code == http.StatusOK {
@@ -197,16 +199,17 @@ func measureRelayRequest(t *testing.T, router http.Handler, conn *tradeEventConn
 		_ = json.Unmarshal(w.Body.Bytes(), &out)
 		sample.delivered = out.Delivered
 	}
-	if w.Code == http.StatusOK && sample.delivered {
-		var frameLen int
-		// The queued relay frame was drained above; capture its payload size via
-		// the second pass is unnecessary — frameBytes is filled by callers when
-		// needed from the request factory.
-		frameLen = len(body)
-		sample.frameBytes = frameLen
-	}
 	_ = drained
 	return sample
+}
+
+func decodeTestJSON(t *testing.T, body []byte) map[string]any {
+	t.Helper()
+	var out map[string]any
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("decode JSON: %v (body %.200s)", err, body)
+	}
+	return out
 }
 
 func truncateSnippet(s string, n int) string {
@@ -405,8 +408,8 @@ func TestDMRelayIncomingBodyMemory(t *testing.T) {
 		} else {
 			whiteSample = sample
 		}
-		t.Logf("%s: body=%d frame=%d status=%d delivered=%v TotalAlloc delta=%.2f MiB, peak heap growth=%.2f MiB",
-			tc.name, sample.bodyBytes, tc.frameBytes, sample.status, sample.delivered, sample.totalAllocMiB, sample.peakGrowthMiB)
+		t.Logf("%s: body=%d status=%d delivered=%v TotalAlloc delta=%.2f MiB, peak heap growth=%.2f MiB",
+			tc.name, sample.bodyBytes, sample.status, sample.delivered, sample.totalAllocMiB, sample.peakGrowthMiB)
 		if sample.status != tc.wantStatus || sample.delivered != tc.wantDelivered {
 			t.Fatalf("%s: status=%d delivered=%v, want %d/%v (body %.200s)", tc.name, sample.status, sample.delivered, tc.wantStatus, tc.wantDelivered, sample.responseSnippet)
 		}
@@ -458,5 +461,259 @@ func TestDMRelayIncomingBodyMemory(t *testing.T) {
 		overBodySample.bodyBytes, overBodySample.status, overBodySample.totalAllocMiB, overBodySample.peakGrowthMiB)
 	if overBodySample.status != http.StatusRequestEntityTooLarge {
 		t.Errorf("oversized body status = %d, want 413 (body %.200s)", overBodySample.status, overBodySample.responseSnippet)
+	}
+}
+
+// relayBlockingWriter is a fake SSE response body for a blocked connection:
+// it accepts the first Write and then blocks until release is closed, holding
+// the caller's frame reference (and any per-connection buffer) while blocked.
+type relayBlockingWriter struct {
+	started chan<- struct{}
+	release <-chan struct{}
+	once    sync.Once
+}
+
+func (w *relayBlockingWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { w.started <- struct{}{} })
+	<-w.release
+	return len(p), nil
+}
+
+// maxRawRelayFrame returns a valid JSON frame of exactly dmRelayMaxFrameBytes.
+func maxRawRelayFrame(messageID string) string {
+	head := `{"type":"dm.message","messageId":"` + messageID + `","data":{"x":"`
+	tail := `"}}`
+	pad := dmRelayMaxFrameBytes - len(head) - len(tail)
+	if pad <= 0 {
+		panic("max relay frame head too large")
+	}
+	return head + strings.Repeat("a", pad) + tail
+}
+
+// TestDMRelayUnknownKeyMemory is the P1-NEW-2 regression: a maximum-size body
+// whose top-level object has a multi-MB unknown key must be rejected 422 with
+// a tiny fixed error response (never echoing the key) and bounded memory.
+func TestDMRelayUnknownKeyMemory(t *testing.T) {
+	router, _, _, _, hub, conn := newProductionRelayTestServer(t)
+	// Warm up the huma buffer pool.
+	for i := 0; i < 3; i++ {
+		body := []byte(`{"toAccountId":"66666666-7777-8888-9999-aaaaaaaaaaaa","frame":{}}`)
+		req := httptest.NewRequest(http.MethodPost, "/api/chat/dm/relay", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(httptest.NewRecorder(), req)
+		drainRelayConn(conn, hub)
+	}
+	if !testBuildRace {
+		oldLimit := debug.SetMemoryLimit(24 << 20)
+		oldGC := debug.SetGCPercent(50)
+		defer func() {
+			debug.SetMemoryLimit(oldLimit)
+			debug.SetGCPercent(oldGC)
+		}()
+	}
+	// 6MiB unknown key: body stays under dmRelayMaxBodyBytes.
+	unknownKey := strings.Repeat("k", 6*1024*1024)
+	body := []byte(`{"` + unknownKey + `":1,"toAccountId":"66666666-7777-8888-9999-aaaaaaaaaaaa","frame":{}}`)
+	if len(body) > dmRelayMaxBodyBytes {
+		t.Fatalf("unknown-key body %d exceeds cap %d", len(body), dmRelayMaxBodyBytes)
+	}
+	sample := measureRelayRequest(t, router, conn, hub, func() []byte { return body })
+	t.Logf("6MiB unknown top-level key: body=%d status=%d responseBytes=%d TotalAlloc delta=%.2f MiB, peak heap growth=%.2f MiB",
+		sample.bodyBytes, sample.status, sample.responseBytes, sample.totalAllocMiB, sample.peakGrowthMiB)
+	if sample.status != http.StatusUnprocessableEntity {
+		t.Errorf("unknown huge key status = %d, want 422 (body %.200s)", sample.status, sample.responseSnippet)
+	}
+	if sample.responseBytes > 4096 {
+		t.Errorf("unknown huge key response = %d bytes, want <= 4096 (must not echo the key)", sample.responseBytes)
+	}
+	if strings.Contains(sample.responseSnippet, strings.Repeat("k", 32)) {
+		t.Errorf("unknown huge key response echoed the key: %.200s", sample.responseSnippet)
+	}
+	if !testBuildRace {
+		// Baseline (~47.8 MiB TotalAlloc / ~23.7 MiB peak, matching the old
+		// 7aba4e4 scale) comes from huma reading the 6MiB body; the old buggy
+		// key-echo path reached ~86.6 MiB TotalAlloc / ~40.7 MiB peak.
+		if sample.totalAllocMiB > 60 {
+			t.Errorf("unknown huge key TotalAlloc delta %.2f MiB exceeds 60 MiB budget", sample.totalAllocMiB)
+		}
+		if sample.peakGrowthMiB > 30 {
+			t.Errorf("unknown huge key peak heap growth %.2f MiB exceeds 30 MiB budget", sample.peakGrowthMiB)
+		}
+	}
+}
+
+// TestDMRelayFanoutBlockedConnectionsMemory is the P1-NEW-3 regression: one
+// target account with 4 blocked SSE connections receiving maximum frames. The
+// streaming SSE writer must not build a per-connection ~6MiB copy, and the
+// per-delivery relay byte budgets limit how many blocked connections can hold
+// the frame at once (2x max frame process-wide -> 2 connections for frame 1,
+// frame 2 DROPPED), so live heap stays well below the 48m container budget.
+func TestDMRelayFanoutBlockedConnectionsMemory(t *testing.T) {
+	router, _, _, targetID, hub, first := newProductionRelayTestServer(t)
+	conns := []*tradeEventConn{first}
+	for i := 1; i < tradeEventMaxConnsPerAccount; i++ {
+		c, ok := hub.register(targetID)
+		if !ok {
+			t.Fatalf("register extra fan-out conn %d failed", i)
+		}
+		conns = append(conns, c)
+	}
+	defer func() {
+		for _, c := range conns {
+			hub.unregister(c)
+		}
+	}()
+	// Warm up.
+	smallBody := []byte(`{"toAccountId":"` + targetID + `","frame":{"type":"dm.ping"}}`)
+	for i := 0; i < 3; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/chat/dm/relay", bytes.NewReader(smallBody))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(httptest.NewRecorder(), req)
+		for _, c := range conns {
+			drainRelayConn(c, hub)
+		}
+	}
+	if !testBuildRace {
+		oldLimit := debug.SetMemoryLimit(24 << 20)
+		oldGC := debug.SetGCPercent(50)
+		defer func() {
+			debug.SetMemoryLimit(oldLimit)
+			debug.SetGCPercent(oldGC)
+		}()
+	}
+	frameRaw := maxRawRelayFrame("max")
+	if len(frameRaw) != dmRelayMaxFrameBytes {
+		t.Fatalf("max raw frame = %d, want %d", len(frameRaw), dmRelayMaxFrameBytes)
+	}
+	makeBody := func() []byte {
+		return []byte(`{"toAccountId":"` + targetID + `","frame":` + frameRaw + `}`)
+	}
+	if body := makeBody(); len(body) > dmRelayMaxBodyBytes {
+		t.Fatalf("max relay body %d exceeds cap %d", len(body), dmRelayMaxBodyBytes)
+	}
+	// Start 4 blocked writers consuming the target's relay queues, mimicking 4
+	// stalled SSE connections (each writer blocks on its first Write until
+	// release is closed, holding the dequeued frame reference; release happens
+	// only after the write returns, like the real SSE loop).
+	release := make(chan struct{})
+	started := make(chan struct{}, len(conns))
+	var accepted atomic.Int32
+	var writers sync.WaitGroup
+	for _, c := range conns {
+		writers.Add(1)
+		go func(c *tradeEventConn) {
+			defer writers.Done()
+			select {
+			case f := <-c.relayFrames:
+				accepted.Add(1)
+				w := &relayBlockingWriter{started: started, release: release}
+				_ = writeRelaySSEEvent(w, dmRelayEventName, f)
+				hub.releaseRelayQueuedBytes(c, f)
+			case <-time.After(300 * time.Millisecond):
+			}
+		}(c)
+	}
+
+	body1 := makeBody()
+	runtime.GC()
+	debug.FreeOSMemory()
+	var before runtime.MemStats
+	runtime.ReadMemStats(&before)
+	stop := make(chan struct{})
+	var peak uint64
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			if m.HeapAlloc > peak {
+				peak = m.HeapAlloc
+			}
+			time.Sleep(500 * time.Microsecond)
+		}
+	}()
+	send := func(body []byte) (int, []byte) {
+		req := httptest.NewRequest(http.MethodPost, "/api/chat/dm/relay", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w.Code, w.Body.Bytes()
+	}
+	// Frame 1: fanned out to at most 2 blocked connections (2x process budget),
+	// delivered=true.
+	status1, resp1 := send(body1)
+	if status1 != http.StatusOK {
+		t.Fatalf("frame1 status = %d (body %.200s)", status1, resp1)
+	}
+	if got := decodeTestJSON(t, resp1)["delivered"]; got != true {
+		t.Fatalf("frame1 delivered = %v, want true (partial fan-out)", got)
+	}
+	// Frame 2: process budget is full (2 blocked connections still hold frame1)
+	// -> DROPPED.
+	status2, resp2 := send(makeBody())
+	if status2 != http.StatusOK {
+		t.Fatalf("frame2 status = %d (body %.200s)", status2, resp2)
+	}
+	body2 := decodeTestJSON(t, resp2)
+	if body2["delivered"] != false || body2["online"] != true || body2["reason"] != "DROPPED" {
+		t.Fatalf("frame2 body = %v, want delivered=false online=true reason=DROPPED", body2)
+	}
+	// Wait until both accepted writers are blocked holding their frames.
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("blocked writer %d never started", i)
+		}
+	}
+	if got := accepted.Load(); got != 2 {
+		t.Errorf("accepted blocked connections = %d, want 2 (2x process relay budget)", got)
+	}
+	close(stop)
+	wg.Wait()
+	var after runtime.MemStats
+	runtime.ReadMemStats(&after)
+	totalAllocMiB := float64(after.TotalAlloc-before.TotalAlloc) / (1 << 20)
+	peakGrowthMiB := float64(peak)/float64(1<<20) - float64(before.HeapAlloc)/float64(1<<20)
+	// Live heap while 2 blocked connections still hold frame1 (GC + OS release).
+	runtime.GC()
+	debug.FreeOSMemory()
+	var live runtime.MemStats
+	runtime.ReadMemStats(&live)
+	liveGrowthMiB := float64(live.HeapAlloc)/float64(1<<20) - float64(before.HeapAlloc)/float64(1<<20)
+	t.Logf("4 blocked SSE conns + 2 max frames: live heap growth=%.2f MiB, peak heap growth=%.2f MiB, TotalAlloc delta=%.2f MiB",
+		liveGrowthMiB, peakGrowthMiB, totalAllocMiB)
+	if !testBuildRace {
+		// 2 blocked connections hold the shared 6MiB wrapped frame (plus the
+		// handler's 6MiB read buffer ended closer to GC); the old buggy
+		// per-connection bytes.Buffer path held 4 x 6MiB copies and measured
+		// live heap ~67MiB (~50MiB growth).
+		if liveGrowthMiB > 20 {
+			t.Errorf("blocked fan-out live heap growth = %.2f MiB, want <= 20 MiB (no per-connection 6MiB write copies)", liveGrowthMiB)
+		}
+		if peakGrowthMiB > 40 {
+			t.Errorf("blocked fan-out peak heap growth = %.2f MiB, want <= 40 MiB", peakGrowthMiB)
+		}
+		if totalAllocMiB > 64 {
+			t.Errorf("blocked fan-out TotalAlloc delta = %.2f MiB, want <= 64 MiB", totalAllocMiB)
+		}
+	}
+	close(release)
+	writers.Wait()
+	for _, c := range conns {
+		for len(c.relayFrames) > 0 {
+			f := <-c.relayFrames
+			hub.releaseRelayQueuedBytes(c, f)
+		}
+	}
+	if hub.relayQueuedTotal.Load() != 0 {
+		t.Fatalf("relay queued total after blocked writers released = %d, want 0", hub.relayQueuedTotal.Load())
 	}
 }

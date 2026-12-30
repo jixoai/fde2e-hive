@@ -516,31 +516,11 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 			}
 			if frame.isRelay() {
 				// Relay frames carry pre-built raw JSON data (built from client
-				// frame bytes verbatim in the relay handler). Emit the fixed
-				// ASCII envelope around it directly so the frame stays
-				// byte-for-byte (no HTML escaping / U+2028 U+2029 re-encoding,
-				// no map decode, single buffer copy).
-				head, err := json.Marshal(struct {
-					Seq   int64  `json:"seq"`
-					Topic string `json:"topic"`
-					Subid string `json:"subid"`
-					From  string `json:"from"`
-				}{Seq: frame.Seq, Topic: frame.Topic, Subid: frame.Subid, From: frame.From})
-				if err != nil {
-					return err
-				}
-				created, err := json.Marshal(frame.CreatedAt)
-				if err != nil {
-					return err
-				}
-				var buf bytes.Buffer
-				buf.Grow(len(head) + len(frame.Data) + len(created) + 32)
-				buf.Write(head[:len(head)-1]) // drop closing '}'
-				buf.WriteString(`,"data":`)
-				buf.Write(frame.Data)
-				buf.WriteString(`,"createdAt":`)
-				buf.Write(created)
-				buf.WriteByte('}')
+				// frame bytes verbatim in the relay handler). The wire envelope
+				// and multi-line SSE data framing are written straight to the
+				// response writer (streaming, no full-frame bytes.Buffer copy):
+				// a blocked socket does not pin a ~6MiB per-connection copy on
+				// the Go heap. Only the ~200B envelope header is built.
 				// Transient DM relay frames deliberately omit the `id:` line:
 				// browser EventSource records any `id:` as lastEventId and would
 				// resend a process-local relay seq as Last-Event-Id, poisoning
@@ -552,7 +532,7 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 				// clients join the lines with LF; emit one data: line per
 				// payload line so the reassembled JSON stays byte-exact at LF /
 				// CRLF boundaries (a line ends at CR, LF or CRLF).
-				if err := writeSSEEventData(writer, eventName, buf.Bytes()); err != nil {
+				if err := writeRelaySSEEvent(writer, eventName, frame); err != nil {
 					return err
 				}
 			} else {
@@ -698,6 +678,130 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 	}}, nil
 }
 
+// writeRelaySSEEvent writes a transient dm-relay SSE event without building
+// the full serialized payload in memory. The fixed envelope (seq/topic/subid/
+// from/data/createdAt) and the raw client frame are streamed through an SSE
+// multi-line data writer, so a slow/blocked connection holds only the frame's
+// shared Data slice (already budgeted once per delivered connection in the
+// hub), not a second ~6MiB per-connection bytes.Buffer copy.
+func writeRelaySSEEvent(w io.Writer, eventName string, frame tradeEventFrame) error {
+	head, err := json.Marshal(struct {
+		Seq   int64  `json:"seq"`
+		Topic string `json:"topic"`
+		Subid string `json:"subid"`
+		From  string `json:"from"`
+	}{Seq: frame.Seq, Topic: frame.Topic, Subid: frame.Subid, From: frame.From})
+	if err != nil {
+		return err
+	}
+	created, err := json.Marshal(frame.CreatedAt)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "event: %s\n", eventName); err != nil {
+		return err
+	}
+	sw := &sseDataWriter{w: w}
+	sw.write(head[:len(head)-1]) // drop closing '}'
+	sw.writeString(`,"data":`)
+	sw.write(frame.Data)
+	sw.writeString(`,"createdAt":`)
+	sw.write(created)
+	sw.writeString("}")
+	return sw.finish()
+}
+
+// sseDataWriter streams a multi-line SSE `data:` payload: it emits `data: `
+// once per line, treating CR, LF and CRLF as one line break and normalizing
+// the payload's line endings to LF on the wire (SSE clients rejoin data lines
+// with LF). It never allocates a copy of the payload.
+type sseDataWriter struct {
+	w         io.Writer
+	lineOpen  bool // `data: ` already emitted for the current line
+	pendingCR bool // previous chunk ended with CR: swallow a leading LF next
+}
+
+func (d *sseDataWriter) write(p []byte) error {
+	for len(p) > 0 {
+		if d.pendingCR {
+			d.pendingCR = false
+			if p[0] == '\n' {
+				p = p[1:]
+				continue
+			}
+		}
+		i := bytes.IndexAny(p, "\r\n")
+		if i < 0 {
+			if err := d.writeChunk(p); err != nil {
+				return err
+			}
+			return nil
+		}
+		if i > 0 {
+			if err := d.writeChunk(p[:i]); err != nil {
+				return err
+			}
+		}
+		if err := d.endLine(); err != nil {
+			return err
+		}
+		if p[i] == '\r' {
+			if i+1 < len(p) {
+				if p[i+1] == '\n' {
+					p = p[i+2:]
+				} else {
+					p = p[i+1:]
+				}
+			} else {
+				d.pendingCR = true
+				return nil
+			}
+		} else {
+			p = p[i+1:]
+		}
+	}
+	return nil
+}
+
+// writeChunk writes bytes with no line breaks, prefixing `data: ` when a new
+// logical line starts.
+func (d *sseDataWriter) writeChunk(p []byte) error {
+	if !d.lineOpen {
+		if _, err := io.WriteString(d.w, "data: "); err != nil {
+			return err
+		}
+		d.lineOpen = true
+	}
+	_, err := d.w.Write(p)
+	return err
+}
+
+// endLine terminates the current logical line with LF (emitting an empty
+// `data: ` line if the current line has no content).
+func (d *sseDataWriter) endLine() error {
+	if !d.lineOpen {
+		if _, err := io.WriteString(d.w, "data: "); err != nil {
+			return err
+		}
+	}
+	if _, err := io.WriteString(d.w, "\n"); err != nil {
+		return err
+	}
+	d.lineOpen = false
+	return nil
+}
+
+func (d *sseDataWriter) writeString(s string) error { return d.write([]byte(s)) }
+
+func (d *sseDataWriter) finish() error {
+	// Terminate the final (possibly empty) line and the event block.
+	if err := d.endLine(); err != nil {
+		return err
+	}
+	_, err := io.WriteString(d.w, "\n")
+	return err
+}
+
 // writeSSEEventData writes an SSE event whose data payload may span multiple
 // lines (SSE spec §9.2.6: each line of a multi-line data field is a separate
 // `data:` field; clients concatenate them with LF after stripping one optional
@@ -710,31 +814,9 @@ func writeSSEEventData(w io.Writer, eventName string, data []byte) error {
 	if _, err := fmt.Fprintf(w, "event: %s\n", eventName); err != nil {
 		return err
 	}
-	start := 0
-	for i := 0; i < len(data); i++ {
-		switch data[i] {
-		case '\r', '\n':
-			if _, err := io.WriteString(w, "data: "); err != nil {
-				return err
-			}
-			if _, err := w.Write(data[start:i]); err != nil {
-				return err
-			}
-			if _, err := io.WriteString(w, "\n"); err != nil {
-				return err
-			}
-			if data[i] == '\r' && i+1 < len(data) && data[i+1] == '\n' {
-				i++
-			}
-			start = i + 1
-		}
-	}
-	if _, err := io.WriteString(w, "data: "); err != nil {
+	sw := &sseDataWriter{w: w}
+	if err := sw.write(data); err != nil {
 		return err
 	}
-	if _, err := w.Write(data[start:]); err != nil {
-		return err
-	}
-	_, err := io.WriteString(w, "\n\n")
-	return err
+	return sw.finish()
 }

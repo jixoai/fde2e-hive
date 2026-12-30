@@ -14,11 +14,19 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
 )
 
 // relayTestMaxBody mirrors the production relay body cap (raw frame 6MiB +
 // 64KiB wrapper slack) for tests in this external package.
 const relayTestMaxBody = 6*1024*1024 + 64*1024
+
+// relayTestMaxFrame / relayTestMaxLines mirror the production frame byte cap
+// and SSE line-amplification limit for tests in this external package.
+const relayTestMaxFrame = 6 * 1024 * 1024
+const relayTestMaxLines = 1024
+const relayTestRateBurst = 60
 
 // messageKeyBody builds a valid register/rotate body for key + its fingerprint.
 func messageKeyBody(t *testing.T, key tradeTestKey) map[string]any {
@@ -351,6 +359,37 @@ func TestDMRelayTransient(t *testing.T) {
 		assertErrorCode(t, decode(t, res.body), "E_VALIDATION")
 	}
 
+	// Empty Content-Type is treated as application/json (documented): a valid
+	// relay body with no Content-Type header still parses (200 OFFLINE here).
+	emptyCTReq, ctErr := http.NewRequest(http.MethodPost, env.server.URL+"/api/chat/dm/relay",
+		strings.NewReader(`{"toAccountId":"`+idB+`","frame":{"type":"dm.message","messageId":"no-ct"}}`))
+	if ctErr != nil {
+		t.Fatalf("build no-content-type request: %v", ctErr)
+	}
+	emptyCTReq.Header.Set("Authorization", headersA["Authorization"])
+	emptyCTReq.Header.Del("Content-Type")
+	emptyCTResp, ctDoErr := (&http.Client{Timeout: 10 * time.Second}).Do(emptyCTReq)
+	if ctDoErr != nil {
+		t.Fatalf("no-content-type request: %v", ctDoErr)
+	}
+	emptyCTBody, _ := io.ReadAll(emptyCTResp.Body)
+	emptyCTResp.Body.Close()
+	if emptyCTResp.StatusCode != http.StatusOK || decode(t, emptyCTBody)["reason"] != "OFFLINE" {
+		t.Errorf("missing Content-Type status = %d body %.200s, want 200 OFFLINE (treated as application/json)", emptyCTResp.StatusCode, string(emptyCTBody))
+	}
+	// Unknown top-level key: 422 with a fixed message (must NOT echo the key).
+	// (The 6MiB-key memory case lives in message_relay_memory_test.go.)
+	unknownKeyResp := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay",
+		`{"toAccountId":"`+idB+`","frame":{"type":"dm.message"},"secretKeyName":{"x":1}}`, headersA)
+	if unknownKeyResp.status != http.StatusUnprocessableEntity {
+		t.Errorf("unknown top-level key status = %d, want 422 (body %.200s)", unknownKeyResp.status, string(unknownKeyResp.body))
+	} else {
+		assertErrorCode(t, decode(t, unknownKeyResp.body), "E_VALIDATION")
+		if strings.Contains(string(unknownKeyResp.body), "secretKeyName") {
+			t.Errorf("unknown top-level key response echoed the key name: %.200s", string(unknownKeyResp.body))
+		}
+	}
+
 	// Anonymous request with an over-cap body must be rejected 401 BEFORE body
 	// parsing (auth middleware runs ahead of huma's body read).
 	bigRaw := []byte(`{"toAccountId":"` + idB + `","frame":{"type":"dm.message","data":{"x":"` + strings.Repeat("x", relayTestMaxBody+1024) + `"}}}`)
@@ -528,6 +567,82 @@ func TestDMRelayTransient(t *testing.T) {
 			t.Errorf("multiline frame inner data = %v", pData)
 		}
 	}
+
+	// CR / CRLF / blank-line pretty frames: SSE client reassembles data lines
+	// with LF, so the payload's line endings normalize to LF and the JSON stays
+	// valid. Wire-level: every payload line is `data: `-prefixed.
+	for _, tc := range []struct {
+		name  string
+		body  string
+		msgID string
+	}{
+		{
+			name:  "CR-only pretty frame",
+			body:  "{\r\"type\": \"dm.message\",\r\"messageId\": \"cr-1\",\r\"data\": {\r\"n\": 3\r}\r}",
+			msgID: "cr-1",
+		},
+		{
+			name:  "CRLF pretty frame",
+			body:  "{\r\n\"type\": \"dm.message\",\r\n\"messageId\": \"crlf-1\",\r\n\"data\": {\r\n\"n\": 4\r\n}\r\n}",
+			msgID: "crlf-1",
+		},
+		{
+			name:  "blank lines inside pretty frame",
+			body:  "{\n\n  \"type\": \"dm.message\",\n\n  \"messageId\": \"blank-1\",\n  \"data\": {\"n\": 5}\n\n}",
+			msgID: "blank-1",
+		},
+	} {
+		body := `{"toAccountId":"` + idB + `","frame":` + tc.body + `}`
+		res := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", body, headersA)
+		if res.status != http.StatusOK || decode(t, res.body)["delivered"] != true {
+			t.Fatalf("%s relay = %d %.300s", tc.name, res.status, res.body)
+		}
+		seq := int64(decode(t, res.body)["relaySeq"].(float64))
+		out := tradeReadSSEEvent(t, scannerB, "dm-relay")
+		if out.Data["seq"] != float64(seq) {
+			t.Fatalf("%s seq = %v, want %d", tc.name, out.Data["seq"], seq)
+		}
+		if strings.Contains(out.RawData, "\r") {
+			t.Errorf("%s wire data still contains CR (must normalize line ends to LF): %q", tc.name, out.RawData)
+		}
+		pRelay, _ := out.Data["data"].(map[string]any)
+		pInner, _ := pRelay["frame"].(map[string]any)
+		if pInner["type"] != "dm.message" || pInner["messageId"] != tc.msgID {
+			t.Errorf("%s inner frame = %v, want messageId %s", tc.name, pInner, tc.msgID)
+		}
+	}
+
+	// SSE newline amplification limit: a frame full of newline whitespace would
+	// otherwise emit a `data: ` line per line break (~7x wire) and burn CPU.
+	// Frames with more than 1024 line breaks (CR/LF/CRLF) are rejected 400
+	// E_VALIDATION before JSON validation; the valid 1024-line boundary passes.
+	for _, tc := range []struct {
+		name   string
+		frame  string
+		status int
+	}{
+		{"all LF near 6MiB", "{\"a\":1" + strings.Repeat("\n", relayTestMaxFrame-10) + "}", http.StatusBadRequest},
+		{"all CR near 6MiB", "{\"a\":1" + strings.Repeat("\r", relayTestMaxFrame-10) + "}", http.StatusBadRequest},
+		{"all CRLF near 6MiB", "{\"a\":1" + strings.Repeat("\r\n", (relayTestMaxFrame-10)/2) + "}", http.StatusBadRequest},
+		{"valid JSON over line limit", "{\"a\":1" + strings.Repeat("\n", relayTestMaxLines) + "}", http.StatusBadRequest},
+		{"valid JSON at line limit", "{" + strings.Repeat("\n", relayTestMaxLines-2) + "\"type\":\"dm.ping\"}", http.StatusOK},
+	} {
+		if len(tc.frame) > relayTestMaxFrame {
+			t.Fatalf("%s frame len %d exceeds max frame", tc.name, len(tc.frame))
+		}
+		body := `{"toAccountId":"` + idB + `","frame":` + tc.frame + `}`
+		res := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", body, headersA)
+		if res.status != tc.status {
+			t.Errorf("%s status = %d, want %d (body %.200s)", tc.name, res.status, tc.status, string(res.body))
+			continue
+		}
+		if tc.status == http.StatusBadRequest {
+			assertErrorCode(t, decode(t, res.body), "E_VALIDATION")
+		}
+	}
+	// The at-limit frame above returns 200 (B is online) and queues one
+	// dm-relay frame on B's stream; later reads filter by messageId/frame
+	// content, so the extra queued frame is harmless.
 
 	// Still zero dm rows in event_log; total event_log unchanged by relays.
 	if got := countRows(t, pool, `SELECT count(*) FROM event_log`); got != eventLogBefore {
@@ -939,9 +1054,45 @@ func TestDMRelayRateLimitDroppedAndIsolation(t *testing.T) {
 		t.Errorf("429 Retry-After = %q, want positive seconds", retryAfter)
 	}
 	// Invalid requests also consume the budget, and the limiter runs in the
-	// auth middleware BEFORE body read/schema validation: after exhaustion even
-	// schema-invalid JSON / missing frame / over-cap body get 429 + Retry-After.
+	// auth middleware BEFORE body read/schema validation. The production bucket
+	// refills 10 tokens/s (one per 100ms), so a -race run can refill one token
+	// between requests: a 429 is deterministic only when the bucket is empty
+	// and no token has refilled. Dedicated envs with a slow refill (1/分, burst
+	// 60) make the attempt deterministic: once 429 is seen the bucket is empty
+	// for ~60s, so every follow-up invalid request MUST be 429.
+	slowEnv := newTestEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = testAuthSecret
+		cfg.OIDC = env.oidc
+		cfg.ChatClientOrigins = []string{"https://chat.fde2e.com", "http://localhost:8090"}
+		cfg.DMRelayRateLimitPerMinute = 1
+		cfg.DMRelayRateLimitBurst = relayTestRateBurst
+	})
+	userE := "rle" + suffix
+	_, tokenE := tradeSeedBoundUser(t, slowEnv, pool, fake, userE, 0)
+	slowHeaders := tradeAuthHeaders(tokenE)
 	overBody := strings.Repeat("x", relayTestMaxBody+1024)
+	var slow429 bool
+	var slowRetryAfter string
+	for i := 0; i < relayTestRateBurst+25; i++ {
+		res := slowEnv.doAnon(t, http.MethodPost, "/api/chat/dm/relay", `{"toAccountId":"`+idB+`","frame":{"type":"dm.ping"}}`, slowHeaders)
+		if res.status == http.StatusTooManyRequests {
+			slow429 = true
+			slowRetryAfter = res.header.Get("Retry-After")
+			assertErrorCode(t, decode(t, res.body), "E_RATE_LIMITED")
+			break
+		}
+		if res.status != http.StatusOK {
+			t.Fatalf("slow-limit probe %d status = %d, want 200 or 429 (body %.200s)", i, res.status, string(res.body))
+		}
+	}
+	if !slow429 {
+		t.Fatal("slow-refill relay env never returned 429 after burst budget exhausted")
+	}
+	if slowRetryAfter == "" || slowRetryAfter == "0" {
+		t.Errorf("slow-refill 429 Retry-After = %q, want positive seconds", slowRetryAfter)
+	}
+	// With a 1/min refill the bucket stays empty: after exhaustion even
+	// schema-invalid JSON / missing frame / over-cap body get 429 + Retry-After.
 	for _, tc := range []struct {
 		name string
 		body string
@@ -953,7 +1104,7 @@ func TestDMRelayRateLimitDroppedAndIsolation(t *testing.T) {
 		{"malformed json", `{"toAccountId":"` + idB + `","frame":{bad}}`},
 		{"over cap body", `{"toAccountId":"` + idB + `","frame":{"pad":"` + overBody + `"}}`},
 	} {
-		res := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", tc.body, rateHeaders)
+		res := slowEnv.doAnon(t, http.MethodPost, "/api/chat/dm/relay", tc.body, slowHeaders)
 		if res.status != http.StatusTooManyRequests {
 			t.Errorf("%s after budget exhaustion status = %d, want 429 (body %.200s)", tc.name, res.status, string(res.body))
 			continue
@@ -969,15 +1120,16 @@ func TestDMRelayRateLimitDroppedAndIsolation(t *testing.T) {
 		t.Errorf("anonymous after sender quota exhaustion status = %d, want 401 (body %s)", res.status, res.body)
 	}
 
-	// A fresh sender: schema-invalid requests consume the quota BEFORE
-	// exhaustion too. Fire invalid "missing frame" requests (burst 60); the 61st
-	// must be 429 even though every one is 422.
+	// A fresh sender on the slow-refill env: schema-invalid requests consume the
+	// quota BEFORE exhaustion too. Fire invalid "missing frame" requests (burst
+	// 60); with a 1/min refill the 61st is deterministically 429 even though
+	// every prior one is 422.
 	userD := "rld" + suffix
-	_, tokenD := tradeSeedBoundUser(t, env, pool, fake, userD, 0)
+	_, tokenD := tradeSeedBoundUser(t, slowEnv, pool, fake, userD, 0)
 	headersD := tradeAuthHeaders(tokenD)
 	var invalid429 bool
 	for i := 0; i < 75; i++ {
-		res := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", `{"toAccountId":"`+idB+`"}`, headersD)
+		res := slowEnv.doAnon(t, http.MethodPost, "/api/chat/dm/relay", `{"toAccountId":"`+idB+`"}`, headersD)
 		if res.status == http.StatusTooManyRequests {
 			invalid429 = true
 			if res.header.Get("Retry-After") == "" {

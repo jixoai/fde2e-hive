@@ -21,13 +21,15 @@
 //
 // 内存预算（API 容器 GOMEMLIMIT=24MiB / mem_limit 48m）：
 //   - 鉴权/限流/单请求并发门都在 huma 读取 body 之前执行；同一时刻最多 1 个
-//     relay 请求读取 body（其余 429 + Retry-After），避免 8MB 缓冲叠加。
+//     relay 请求读取 body（其余 429 + Retry-After），避免多个 6MiB 缓冲叠加。
 //   - 读 body 上限 6MiB+64KiB（huma readBody）；SkipValidateBody=true 避免 huma 把整
 //     body 解码成 map[string]any（6MB 密集 key frame 会吃 ~58MB 堆）。body 只被
 //     json.Unmarshal 成固定 struct，frame 保持原始字节切片（RawBody 延长 huma
 //     缓冲生命周期，零拷贝；不做 map 全量解码）。
 //   - frame 原始字节上限 6MiB（不压缩空白，避免 json.Compact 生成整份 6MB 副本）；
-//     顶层只允许 toAccountId/frame 两个键（byte 级扫描校验，不分配），额外字段 422。
+//     顶层只允许 toAccountId/frame 两个键（byte 级扫描校验，不分配 key 字符串），
+//     额外字段 422 且不回显未知 key 原文；frame 行数上限 1024 行（换行空白超出
+//     400 E_VALIDATION，避免 SSE 多行 data 前缀放大 wire 体积）。
 //   - 封装后的 relay 帧（客户端 frame 原样字节 + ~150B 固定 ASCII 外壳）按实际
 //     字节数计入在途/每连接排队/全局排队预算；超出即 DROPPED。SSE 输出按 SSE
 //     规范把 data 拆成多行 `data: `（frame 可含换行空白，客户端按规范以 \n 连接）。
@@ -59,13 +61,25 @@ const (
 	dmRelayMaxFrameBytes = 6 * 1024 * 1024
 	// dmRelayMaxBodyBytes caps the whole request body at the raw frame cap
 	// plus 64KiB slack for the {toAccountId, frame} wrapper and top-level
-	// whitespace. Keeping the huma read buffer within ~6.06MiB (instead of
-	// 8MiB) bounds a single request's read allocation under GOMEMLIMIT=24MiB
-	// and mem_limit 48m; larger bodies are rejected 413 before parsing.
+	// whitespace. Keeping the huma read buffer within ~6.06MiB bounds a single
+	// request's read allocation under GOMEMLIMIT=24MiB and mem_limit 48m;
+	// larger bodies are rejected 413 before parsing.
 	dmRelayMaxBodyBytes = dmRelayMaxFrameBytes + 64*1024
+	// dmRelayMaxFrameLines bounds the SSE-framing line amplification of a raw
+	// frame: each line break in the frame becomes its own `data: ` SSE line, so
+	// a frame made of newline whitespace would otherwise amplify ~7x on the wire
+	// and burn CPU. Pretty-printed JSON stays well under 1024 lines (a 4-space
+	// pretty 6MiB frame is far fewer); frames exceeding the limit are rejected
+	// 400 E_VALIDATION before json.Valid so the scan is O(limit).
+	dmRelayMaxFrameLines = 1024
 	// dmRelayBusyWait bounds how long a concurrent relay request waits for the
 	// single-request relay gate before answering 429.
 	dmRelayBusyWait = 150 * time.Millisecond
+	// dmRelayRateLimitPerMinute / dmRelayRateLimitBurst are the production
+	// per-sender rate-limit defaults (600 frames/min, burst 60). Config may
+	// override them (tests use a slow refill for deterministic quota checks).
+	dmRelayRateLimitPerMinute = 600
+	dmRelayRateLimitBurst     = 60
 	// dmRelayTopic is the frame topic for all transient DM relay frames.
 	dmRelayTopic = "dm"
 	// dmRelayFromPrefix marks relay frames so clients can route them to DM
@@ -81,7 +95,7 @@ func registerDMRelayOperations(humaAPI huma.API, a *api) {
 		Method:       http.MethodPost,
 		Path:         "/api/chat/dm/relay",
 		Summary:      "临时 DM 中继（不落库、仅在线直投）",
-		Description:  "chat Bearer（鉴权/限流/并发门均先于 body 读取：匿名请求即使携带超限 body 也先返回 401；同一时刻仅 1 个 relay 请求读取 body，其余 429 + Retry-After）。请求 {toAccountId, frame}：toAccountId 为目标账号 UUID（存在、active、不得为本人），frame 为必填 JSON 对象（OpenAPI type=object；原始字节 ≤6MiB，不做空白压缩，超限 400 E_VALIDATION；请求体上限 6MiB+64KiB 超限 413；顶层仅允许 toAccountId/frame 两键且不得重复，额外字段 422 E_VALIDATION；Content-Type 非 application/json 415 E_VALIDATION；null/非对象 body 422 E_VALIDATION；服务端不解密不解释内层，frame 原始字节透传，含换行空白的 frame 由 SSE 多行 data 承载，客户端按 SSE 规范以 LF 重拼后 JSON 语义不变；U+2028/U+2029 原字节保留）。每账号限流 600 帧/分（burst 60）超限 429 E_RATE_LIMITED + Retry-After，配额在 body 读取/schema 校验前扣除（无效/超限请求同样计数）。服务端不写 event_log/任何表，只向目标账号当前活跃 SSE 连接（/api/chat/events/stream）投递 `event: dm-relay` 帧：**不输出 SSE `id:` 行**，data={seq(进程内临时值，不持久、不跨重连),topic:\"dm\",subid:\"\",from:\"dm:<senderAccountId>\",data:{type:\"dm.relay\",fromAccountId:<sender>,toAccountId:<target>,frame:<客户端帧>},createdAt}；客户端必须按 SSE event 名 `dm-relay` 分发且不得把 data.seq 写入 lastEventId/lastSeq。内存预算：每连接排队/写阻塞 relay 字节 2×最大帧、每目标账号排队 2×最大帧（共享 payload 只计一份）、进程全局排队 2×最大帧（共享 payload 只计一份）、每目标/全局在途字节各 2×最大帧（最大帧=6MiB frame 实测 136B 外壳，预算按 6MiB+512B 计）；多连接 fan-out 为逐连接尽力投递，delivered=true 表示至少 1 条连接已入队（个别慢/满连接可被该连接丢弃）；全部连接均超出/队列满/瞬间断开返回 {delivered:false,online:true,reason:\"DROPPED\"}；对方无活跃 SSE 连接时 200 {delivered:false,online:false,reason:\"OFFLINE\"}。返回成功 {delivered:true,online:true,relaySeq}。frame 缺失/非对象/非法 JSON 422 E_VALIDATION；toAccountId 不存在/非 active/非法/发给本人 400 E_VALIDATION。",
+		Description:  "chat Bearer（鉴权/限流/并发门均先于 body 读取：匿名请求即使携带超限 body 也先返回 401；同一时刻仅 1 个 relay 请求读取 body，其余 429 + Retry-After）。请求 {toAccountId, frame}：toAccountId 为目标账号 UUID（存在、active、不得为本人），frame 为必填 JSON 对象（OpenAPI type=object；原始字节 ≤6MiB，不做空白压缩，超限 400 E_VALIDATION；行数上限 1024 行（CR/LF/CRLF 计一行），超出 400 E_VALIDATION；请求体上限 6MiB+64KiB 超限 413；顶层仅允许 toAccountId/frame 两键且不得重复，额外字段 422 E_VALIDATION（错误消息固定，不回显未知字段名）；Content-Type 缺失时按 application/json 处理，非 application/json（或 +json）415 E_VALIDATION；null/非对象 body 422 E_VALIDATION；服务端不解密不解释内层，frame 原始字节透传，含换行空白的 frame 由 SSE 多行 data 承载，客户端按 SSE 规范以 LF 重拼后 JSON 语义不变；U+2028/U+2029 原字节保留）。每账号限流 600 帧/分（burst 60）超限 429 E_RATE_LIMITED + Retry-After，配额在 body 读取/schema 校验前扣除（无效/超限请求同样计数）。服务端不写 event_log/任何表，只向目标账号当前活跃 SSE 连接（/api/chat/events/stream）投递 `event: dm-relay` 帧：**不输出 SSE `id:` 行**，data={seq(进程内临时值，不持久、不跨重连),topic:\"dm\",subid:\"\",from:\"dm:<senderAccountId>\",data:{type:\"dm.relay\",fromAccountId:<sender>,toAccountId:<target>,frame:<客户端帧>},createdAt}；客户端必须按 SSE event 名 `dm-relay` 分发且不得把 data.seq 写入 lastEventId/lastSeq。内存预算：relay 排队/写阻塞字节按**每条成功入队连接**各计一份（每条 SSE 连接在写阻塞期间持有自己的已序列化写入缓冲），每连接排队/写阻塞 2×最大帧、每目标账号排队 2×最大帧、进程全局排队 2×最大帧、每目标/全局在途字节各 2×最大帧（最大帧=6MiB frame 实测 136B 外壳，预算按 6MiB+512B 计）；最大帧同时最多投递给 2 条阻塞连接，其余连接被丢弃；多连接 fan-out 为逐连接尽力投递，delivered=true 表示至少 1 条连接已入队（个别慢/满/字节预算不足连接可被该连接丢弃）；全部连接均超出/队列满/瞬间断开返回 {delivered:false,online:true,reason:\"DROPPED\"}；对方无活跃 SSE 连接时 200 {delivered:false,online:false,reason:\"OFFLINE\"}。返回成功 {delivered:true,online:true,relaySeq}。frame 缺失/非对象/非法 JSON 422 E_VALIDATION；toAccountId 不存在/非 active/非法/发给本人 400 E_VALIDATION。",
 		Tags:         []string{"chat", "dm"},
 		Middlewares:  huma.Middlewares{a.chatDMRelayAuthMiddleware, noStoreMiddleware},
 		MaxBodyBytes: dmRelayMaxBodyBytes,
@@ -189,7 +203,7 @@ type chatDMOnlineOutput struct {
 //  2. per-account rate limit -> 429 + Retry-After (invalid/oversized requests
 //     still consume tokens; quota is charged before schema validation/body read)
 //  3. single-request relay gate -> 429 + Retry-After when another relay request
-//     is currently reading/processing its body (bounds concurrent 8MB buffers)
+//     is currently reading/processing its body (bounds concurrent 6MiB buffers)
 //
 // chatDMRelayAuthMiddleware runs before huma reads/parses the body: it
 // authenticates (401), consumes the per-account rate-limit token (429 +
@@ -206,12 +220,15 @@ func (a *api) chatDMRelayAuthMiddleware(ctx huma.Context, next func(huma.Context
 		writeHumaWrappedError(ctx, limitErr)
 		return
 	}
+	// Missing Content-Type is treated as application/json (huma's default body
+	// media type); only an explicit non-JSON Content-Type is rejected 415.
 	if ct := strings.TrimSpace(ctx.Header("Content-Type")); ct != "" {
 		mt, _, err := mime.ParseMediaType(ct)
 		if err != nil || (mt != "application/json" && !strings.HasSuffix(mt, "+json")) {
+			// Do not echo an arbitrary (potentially huge) header value back.
 			writeHumaError(ctx, apierr.New(http.StatusUnsupportedMediaType, apierr.CodeValidation,
 				"请求参数校验失败：Content-Type 必须是 application/json").
-				WithDetails(apierr.Detail{Message: "unsupported content type " + ct, Location: "header.Content-Type"}))
+				WithDetails(apierr.Detail{Message: "unsupported content type", Location: "header.Content-Type"}))
 			return
 		}
 	}
@@ -347,6 +364,9 @@ func (a *api) chatDMRelay(ctx context.Context, in *chatDMRelayInput) (*chatDMRel
 	if !json.Valid(trimmed) {
 		return nil, dmRelayShapeError("frame 必须是合法 JSON 对象")
 	}
+	if frameExceedsLineLimit(trimmed, dmRelayMaxFrameLines) {
+		return nil, dmRelayTooLargeError("frame 行数超过上限（最多 1024 行，含换行空白）", "body.frame")
+	}
 	frameRaw := trimmed
 
 	// Target must exist and be active; a missing target is a validation error
@@ -419,6 +439,11 @@ func (a *api) chatDMRelay(ctx context.Context, in *chatDMRelayInput) (*chatDMRel
 // data. It byte-scans the already-validated JSON (huma's struct unmarshal
 // rejects syntax errors before the handler) and returns 422 E_VALIDATION on
 // violation (matching the OpenAPI schema additionalProperties:false + required).
+var (
+	dmRelayKeyToAccountID = []byte(`"toAccountId"`)
+	dmRelayKeyFrame       = []byte(`"frame"`)
+)
+
 func checkDMRelayTopLevel(raw []byte) *apierr.Error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -451,11 +476,20 @@ func checkDMRelayTopLevel(raw []byte) *apierr.Error {
 		if !ok {
 			return dmRelayShapeError("请求体必须是合法 JSON 对象")
 		}
-		var key string
-		if err := json.Unmarshal(trimmed[i:keyEnd], &key); err != nil {
-			return dmRelayShapeError("请求体必须是合法 JSON 对象")
-		}
+		// Compare the raw JSON string token against the two allowed keys without
+		// decoding it into a Go string: an attacker-supplied multi-MB key must
+		// neither allocate a copy nor be echoed into the error response.
+		key := trimmed[i:keyEnd]
 		i = keyEnd
+		// Reject an unknown top-level key BEFORE scanning its value: the body
+		// was already syntax-validated by huma's struct unmarshal, so a huge
+		// unknown key (or value) costs nothing more than the key scan. Never
+		// echo the attacker-controlled key into the error response (a 6MB key
+		// would otherwise be reflected twice and spike the heap).
+		if !bytes.Equal(key, dmRelayKeyToAccountID) && !bytes.Equal(key, dmRelayKeyFrame) {
+			return apierr.New(http.StatusUnprocessableEntity, apierr.CodeValidation, "请求参数校验失败：请求包含不支持的顶层字段").
+				WithDetails(apierr.Detail{Message: "unexpected top-level property", Location: "body"})
+		}
 		skipWS()
 		if i >= len(trimmed) || trimmed[i] != ':' {
 			return dmRelayShapeError("请求体必须是合法 JSON 对象")
@@ -467,22 +501,18 @@ func checkDMRelayTopLevel(raw []byte) *apierr.Error {
 			return dmRelayShapeError("请求体必须是合法 JSON 对象")
 		}
 		i = valEnd
-		switch key {
-		case "toAccountId":
+		if bytes.Equal(key, dmRelayKeyToAccountID) {
 			if seenTo {
 				return apierr.New(http.StatusUnprocessableEntity, apierr.CodeValidation, "请求参数校验失败：重复字段 toAccountId").
 					WithDetails(apierr.Detail{Message: "duplicate property toAccountId", Location: "body"})
 			}
 			seenTo = true
-		case "frame":
+		} else {
 			if seenFrame {
 				return apierr.New(http.StatusUnprocessableEntity, apierr.CodeValidation, "请求参数校验失败：重复字段 frame").
 					WithDetails(apierr.Detail{Message: "duplicate property frame", Location: "body"})
 			}
 			seenFrame = true
-		default:
-			return apierr.New(http.StatusUnprocessableEntity, apierr.CodeValidation, "请求参数校验失败：不支持的字段 "+key).
-				WithDetails(apierr.Detail{Message: "unexpected property " + key, Location: "body"})
 		}
 		skipWS()
 		if i < len(trimmed) && trimmed[i] == ',' {
@@ -508,6 +538,31 @@ func checkDMRelayTopLevel(raw []byte) *apierr.Error {
 			WithDetails(apierr.Detail{Message: "expected required property frame to be present", Location: "body"})
 	}
 	return nil
+}
+
+// frameExceedsLineLimit reports whether raw contains at least maxLines line
+// breaks (CR, LF, or CRLF counting as one) — i.e. more than maxLines SSE data
+// lines. It stops scanning as soon as the limit is reached, so a 6MiB
+// newline-padded frame costs O(maxLines) and allocates nothing.
+func frameExceedsLineLimit(raw []byte, maxLines int) bool {
+	breaks := 0
+	for i := 0; i < len(raw); i++ {
+		switch raw[i] {
+		case '\n':
+			breaks++
+		case '\r':
+			breaks++
+			if i+1 < len(raw) && raw[i+1] == '\n' {
+				i++
+			}
+		default:
+			continue
+		}
+		if breaks >= maxLines {
+			return true
+		}
+	}
+	return false
 }
 
 // skipJSONString returns the index just past the JSON string starting at i
@@ -575,8 +630,9 @@ func dmRelayShapeError(message string) *apierr.Error {
 		WithDetails(apierr.Detail{Message: message, Location: "body.frame"})
 }
 
-// dmRelayTooLargeError returns 400 E_VALIDATION for an oversized frame
-// (the 8MB request body cap is enforced by huma and returns 413).
+// dmRelayTooLargeError returns 400 E_VALIDATION for an oversized frame or one
+// exceeding the line limit (the 6MiB+64KiB request body cap is enforced by huma
+// and returns 413).
 func dmRelayTooLargeError(message, location string) *apierr.Error {
 	return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "请求参数校验失败："+message).
 		WithDetails(apierr.Detail{Message: message, Location: location})
@@ -584,7 +640,7 @@ func dmRelayTooLargeError(message, location string) *apierr.Error {
 
 // buildDMRelayData builds the wrapped relay data JSON:
 //
-//	{"type":"dm.relay","fromAccountId":...,"toAccountId":...,"frame":<compact frame>}
+//	{"type":"dm.relay","fromAccountId":...,"toAccountId":...,"frame":<raw client frame>}
 //
 // It copies the frame bytes verbatim between fixed server-built ASCII wrapper
 // fields: no HTML escaping, no JSON re-encoding of the client frame (so
