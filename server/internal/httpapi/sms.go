@@ -2381,7 +2381,7 @@ func (a *api) smsSend(ctx context.Context, in *smsSendInput) (*smsSendOutput, er
 	if tpl.Status != sms.TemplateApproved {
 		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "模板未审核通过，不能发送").
 			WithHint("当前模板状态：" + tpl.Status).
-			WithAction("请先审核通过模板并配置上游 templateCode")
+			WithAction("请先将模板提交阿里云审核并同步通过（approved）")
 	}
 	templateCode := ""
 	if tpl.ProviderRefs.Aliyun != nil {
@@ -2389,7 +2389,7 @@ func (a *api) smsSend(ctx context.Context, in *smsSendInput) (*smsSendOutput, er
 	}
 	if templateCode == "" {
 		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "模板缺少上游 templateCode 映射").
-			WithAction("请审核通过模板并填写 providerRefs.aliyun.templateCode")
+			WithAction("请先提交模板到阿里云审核，通过后同步保存 providerRefs.aliyun.templateCode")
 	}
 
 	// Signature: explicit id → name (request / template ref / channel default) → earliest approved.
@@ -2419,10 +2419,10 @@ func (a *api) smsSend(ctx context.Context, in *smsSendInput) (*smsSendOutput, er
 		if errors.Is(err, sms.ErrNotFound) {
 			if sigName != "" {
 				return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "未找到已审核通过的签名："+sigName).
-					WithAction("请在签名管理中登记并标记为 approved")
+					WithAction("请在签名管理中提交签名到阿里云审核并同步通过（approved）")
 			}
 			return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "该分组没有已审核通过的签名").
-				WithAction("请在签名管理中登记签名并标记为 approved")
+				WithAction("请在签名管理中登记签名并提交阿里云审核，审核通过后同步状态")
 		}
 		if err != nil {
 			return nil, smsMapError(a, "resolve signature", err)
