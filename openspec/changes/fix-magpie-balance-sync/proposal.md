@@ -1,0 +1,42 @@
+# Proposal: fix-magpie-balance-sync
+
+## Why
+
+Owner 2026-12-30 指出两处后台问题：
+
+1. **后台对「余额」有误解**：`magpie_user_keys.balance_cents` 实际是 Hive 通过 Magpie `limit-key` 下发的 **total cost 额度上限**，不是余额；Hive 从未读取 Magpie 返回的 `used`（`cost`/`costLimit`/`costLeft`/`spent`）与 `spend`，也没有定时把真实用量/余额同步回本地缓存，余额只在写路径（绑定/分发）时变动，用户消费后不会更新。
+2. **Hive 在 Magpie 上创建的专属 Key 未开启「可看额度」**（Magpie `quotas-key` → `Key.Quotas`）：`AddCallerKey` 只发 `{name}`，没有设置 `quotas`，因此这些受限 Key 调 `/v1/magpie/quotas`、`/v1/magpie/accounts` 等会被拒（`scopeQuotas`）；Owner 预期该开关应开启。
+3. **文案错位**：commit `693a581` 把 `/apps/magpie` 管理页的「余额」文案统一改成了「积分」（与 `/apps/points` 积分交易概念混淆）；Magpie 的 cost 上限/余额不是积分，界面显示「积分上限」误导。
+
+## What Changes
+
+1. **Magpie Key 开启「可看额度」（quotas）**：
+   - 新增 Magpie 管理客户端方法 `SetQuotas(ctx, keyID, enabled)` → `POST /api/caller-keys/quotas-key {key, quotas}`。
+   - Hive 创建专属 Key（首次绑定 `/api/chat/key/ensure` 与改绑 rebind）在 `limit-key`/`off-key` 之后 MUST 调 `quotas-key` 开启 `quotas=true`；失败按现有孤儿 Key 清理/回滚路径处理。
+   - 定时同步时如发现绑定的 Key 的 Magpie `quotas` 为 false，MUST 补设 `quotas-key=true`（存量 11 个 Key 自愈）；结果缓存到 `magpie_user_keys.quotas_enabled`。
+2. **余额/用量本地缓存 + 定时同步**：
+   - 迁移 `0050_magpie_usage_sync.sql`：`magpie_user_keys` 增 `quotas_enabled boolean NOT NULL DEFAULT false`、`used_cents integer NOT NULL DEFAULT 0 CHECK (used_cents >= 0)`、`remaining_cents integer CHECK (remaining_cents IS NULL OR remaining_cents >= 0)`、`usage_synced_at timestamptz`。金额均由 Magpie `used.cost`/`used.costLeft`（USD）按分四舍五入（`math.Round(v*100)`）换算；`used` 缺失时用于 `spend.total.cost` 兜底，`remaining_cents` 保持 NULL（未知/无限）。
+   - `magpie.AdminKey` 增 `Quotas bool`（`quotas`）与 `Spend`（`spend.today/month/total`）解码；`CallerKeys` 保留完整字段。
+   - 后台同步任务：`serve` 启动即跑一轮，之后按间隔（`MAGPIE_SYNC_INTERVAL_SECONDS`，默认 300，范围 30–86400）定时；逐启用服务解密 Web Key → `CallerKeys` → 按 `magpie_key_id` 匹配本地绑定 → 更新缓存列（并补 `quotas-key`）。单服务失败仅 Warn 日志、不影响其它服务与 API；不写每轮审计。
+   - 管理面只读透出：`GET /api/apps/magpie/bindings`、`/api/apps/magpie/accounts`（以及绑定更新响应）返回 `quotasEnabled`、`usedCents`、`remainingCents`（nullable）、`usageSyncedAt`（nullable）；`balanceCents` 保留为「下发上限」语义并补充文档说明「即 Magpie total cost 上限，不等于余额」。
+3. **修正文案（回退 693a581 的 Magpie 误改）**：`/apps/magpie` 管理页可见文案「积分」→「余额/额度」（默认余额额度、余额上限、批量分发余额、分发余额 等），导航关键词与 `chat-app` 提示同步；`/apps/points` 积分管理页与 trade 积分概念保持不动。管理页绑定表新增「已用」「余额」（缓存字段，未同步显示 `—`）与说明；分组/绑定编辑仍改「余额上限（即 Magpie total cost 上限）」。
+
+## Capabilities
+
+### Modified Capabilities
+- `magpie-service`: 新增「Magpie Key 可看额度（quotas）」与「余额/用量本地缓存与定时同步」Requirement；用户专属 Key 绑定与余额分发补 `quotas-key` 与缓存字段说明。
+- `chat-app`: 首次绑定/改绑 Key MUST 开启 Magpie `quotas-key` 并保持原有回滚语义。
+
+## Impact
+
+- 数据库：迁移 `0050_magpie_usage_sync.sql`（4 列 + CHECK，可回滚 Down）。
+- 后端：`server/internal/magpie/admin_client.go`（SetQuotas、AdminKey.Quotas/Spend）、`server/internal/config/config.go`（`MAGPIE_SYNC_INTERVAL_SECONDS`）、`server/internal/httpapi/apps_magpie.go`（DTO/响应字段）、`server/internal/httpapi/chat_auth.go`（创建/改绑时 SetQuotas + `quotas_enabled`）、新同步逻辑（`server/internal/httpapi/magpie_sync.go`）与 `server/cmd/hive/main.go` serve 循环挂载、sqlc 查询与重新生成、OpenAPI emit。
+- 前端：`apps/web/src/routes/apps/magpie-manage-page.tsx`、`magpie-manage-page.test.tsx`、`apps/web/src/components/blocks/nav-items.ts`、`nav-items.test.ts`、`apps/web/src/routes/apps/chat-app.tsx`、`apps/web/src/lib/api.ts`（MagpieBinding/AccountOption 可选缓存字段）。
+- 文档：`deploy/hive/env.example`（`MAGPIE_SYNC_INTERVAL_SECONDS`）、README/相关文档如有。
+
+## Non-Goals
+
+- 不改 Magpie 产品本身（上游 `yetone/magpie`）；只使用其 Web API（`caller-keys`、`quotas-key`、`limit-key` 等）。
+- 不在 Chat 前端仓库（`fde2e-chat-client`）改余额展示；本 change 只让 Hive 后台缓存并同步真实余额与用量。
+- 不改 `balance_cents` 列名/`balanceCents` JSON 字段（保持兼容），只修正文案与新增缓存字段。
+- 不做 `/v1/magpie/quotas` 代理或供应商额度卡片透传（后续需要再立项）。
