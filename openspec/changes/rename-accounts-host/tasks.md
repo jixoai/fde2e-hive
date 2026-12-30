@@ -2,9 +2,9 @@
 
 ## S. 规格契约
 
-- [ ] S1 13 个 capability 的 delta MODIFIED（account-realms/console-ux/webauthn/oidc-provider/oidc-admin-ui/hive-cli/hive-env/email-identity/password-reset/customer-management/chat-app/token-api/auth-worker）逐条替换 `accounts.fde2e.com`→`account.fde2e.com`
-- [ ] S2 `account-realms` 增加旧域 `accounts.fde2e.com` 302 → `account.fde2e.com` 且不服务登录/API/OIDC/会话的 Requirement/Scenario
-- [ ] S3 `openspec validate rename-accounts-host --strict`（warning 与基线 parity），不引入新的 >500 字 WARNING
+- [x] S1 13 个 capability 的 delta MODIFIED（account-realms/console-ux/webauthn/oidc-provider/oidc-admin-ui/hive-cli/hive-env/email-identity/password-reset/customer-management/chat-app/token-api/auth-worker）逐条替换 `accounts.fde2e.com`→`account.fde2e.com`
+- [x] S2 `account-realms` 增加旧域 `accounts.fde2e.com` 302 → `account.fde2e.com` 且不服务登录/API/OIDC/会话的 Requirement/Scenario
+- [x] S3 `openspec validate rename-accounts-host --strict`（warning 与基线 parity），不引入新的 >500 字 WARNING
 
 ## C. 核心（server / cli / scripts / 迁移）
 
