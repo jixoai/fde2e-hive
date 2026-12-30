@@ -1,7 +1,8 @@
 // FDE2E Hive web —— hive 域旧认证/授权路径折叠到 accounts 域（change hive-account-domains §1/§3）
 //
-// /login、/register、/forgot-password、/oauth/authorize/consent、/cli/authorize 在 hive 域
+// /register、/forgot-password、/oauth/authorize/consent、/cli/authorize 在 hive 域
 // 不再渲染独立页面；SPA 直访时整页替换到 accounts 域对应路径（nginx 层另有 302/410）。
+// hive /login 为本地独立登录页（Hive 管理端品牌 + 「使用 FDE2E 账户登录」），不走本组件。
 import { useEffect } from "react";
 import { useLocation } from "react-router";
 

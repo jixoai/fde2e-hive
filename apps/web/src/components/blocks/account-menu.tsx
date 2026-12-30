@@ -1,7 +1,8 @@
 // FDE2E Hive web —— 账户菜单（顶栏与侧栏页脚共用的**同一份**菜单内容）
 //
 // 组合官方件：DropdownMenu + Avatar + Button。身份区显示用户名/显示名，动作区给
-// 按入口给菜单：hive＝员工列表（仅 admin）/ 审计日志；accounts＝我的账号 / 关联的应用。
+// 按入口给菜单：hive＝我的 WebRTC / 员工列表（仅 admin）/ 审计日志；accounts＝账号信息 /
+// 关联的应用 / Hive 管理端（仅 internal admin，同源一跳 `/?redirectTo=<hive>` 自动签发 sso_code）。
 // 「退出登录」destructive（确认后结束会话；hive 域退出后经守卫回 accounts 登录）。
 // 单一实现两处呈现（顶栏头像菜单 / 侧栏页脚 NavUser），避免两份菜单各自漂移。
 // 「我的 WebRTC」入口为 spec webrtc-turn-selfservice「我的 WebRTC 页面」所要求
@@ -11,13 +12,14 @@ import { Link, useNavigate } from "react-router";
 import {
   ChevronsUpDownIcon,
   CircleUserRoundIcon,
+  ExternalLinkIcon,
   FingerprintIcon,
   LogOutIcon,
   ScrollTextIcon,
   UsersIcon,
 } from "lucide-react";
 
-import { accountsLoginUrl } from "@/lib/entry";
+import { accountsLoginUrl, hiveOrigin } from "@/lib/entry";
 import { useEntry } from "@/lib/entry-context";
 import { replaceExternal } from "@/lib/external-nav";
 
@@ -97,6 +99,16 @@ function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: b
                 <FingerprintIcon />
                 关联的应用
               </DropdownMenuItem>
+              {isAdmin && (
+                <DropdownMenuItem
+                  render={
+                    <Link to={`/?redirectTo=${encodeURIComponent(`${hiveOrigin()}/`)}`} />
+                  }
+                >
+                  <ExternalLinkIcon />
+                  Hive 管理端
+                </DropdownMenuItem>
+              )}
             </>
           ) : (
             <>

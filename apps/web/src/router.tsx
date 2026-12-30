@@ -1,9 +1,10 @@
 // FDE2E Hive web —— 路由表（react-router 8 createBrowserRouter；按 Host 分流两套入口）
 //
 // hive.fde2e.com（内部管理端）：员工管理 / 客户管理 / 企业管理 / 应用 / 权限模板 / 系统，
-// 全部管理路由 RequireAdmin；未登录跳 accounts 登录（redirectTo=当前 hive URL）。
+// 全部管理路由 RequireAdmin；未登录跳本地 /login（Hive 管理端品牌页，redirectTo=当前 hive URL）。
 // account.fde2e.com（统一登录中心与用户端）：登录/注册/找回/改密 + 扁平用户端导航
-// （首页/我的应用/账号信息/登录与安全/关联的应用/我的组织）。
+// （首页/我的应用/账号信息/登录与安全/关联的应用/我的组织）；已登录带 redirectTo 自动签发
+// sso_code 回跳 hive。
 //
 // 懒加载：非首屏页 React.lazy 分包。
 import { Suspense, lazy } from "react";
@@ -18,6 +19,7 @@ import { ChangePasswordPage } from "@/routes/change-password-page";
 import { CliAuthorizePage } from "@/routes/cli-authorize-page";
 import { DashboardPage } from "@/routes/dashboard-page";
 import { ExternalRedirect, HiveLegacyRedirect } from "@/routes/external-redirect";
+import { HiveLoginPage } from "@/routes/hive-login-page";
 import {
   FullPageLoading,
   NotFoundPage,
@@ -195,10 +197,9 @@ const HIVE_ADMIN_LEGACY: Array<{ path: string; to?: string }> = [
   { path: "/admin/tunnels", to: "/tunnels?mode=tunnel" },
 ];
 
-/** hive 入口：独立登录/注册/找回/授权页全部折叠到 accounts 域（整页替换）。 */
+/** hive 入口：注册/找回/授权页折叠到 accounts 域（整页替换）；/login 为本地品牌登录页。 */
 function hiveAuthRoutes() {
   return [
-    { path: "/login", element: <HiveLegacyRedirect /> },
     { path: "/register", element: <HiveLegacyRedirect /> },
     { path: "/forgot-password", element: <HiveLegacyRedirect /> },
     { path: "/oauth/authorize/consent", element: <HiveLegacyRedirect /> },
@@ -382,6 +383,7 @@ function hiveRoutes() {
       path: rule.path,
       element: <LegacyRedirect to={rule.to ?? "/users"} />,
     })),
+    { path: "/login", element: <HiveLoginPage /> },
     ...hiveAuthRoutes(),
     {
       path: "/change-password",
@@ -392,6 +394,8 @@ function hiveRoutes() {
 }
 
 function accountsRoutes() {
+  /* 双入口：/tunnels /webrtc /domains /mail /mail/settings /tokens /pay 仍保留在 accounts 域可达
+     （我的应用卡片按 accounts 路由解析 + 登录与安全卡片链接），导航层不再把它们放进用户端侧栏。 */
   const shell = (
     <RequireAuth>
       <AppShell />
