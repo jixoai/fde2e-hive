@@ -36,4 +36,3 @@
 - 归档校验：`openspec archive fix-hive-login-entry -y` → 0 added + 15 modified（10 capability）；`openspec validate --specs` 50/50、22 warnings（基线持平）；`validate <touched> --type spec --strict` 仅保留基线既有 Purpose 占位 warning（console-ux/hive-cli/hive-env/tunnel-ui 与基线一致）。
 - 门禁（`1657af8`）：web 99 files / 1055 tests、typecheck、build 全绿；`node --test deploy/hive/nginx/nginx-config.test.mjs` 10/10；`scripts/hive-login.test.mjs` 4/4；`bash -n` 四脚本 OK；`openspec validate fix-hive-login-entry --strict` valid 0 issues；`git diff --check` clean。
 - 未验证：部署后线上登录链路（hive 登录页 → 「使用 FDE2E 账户登录」→ accounts → sso_code 回 `hive.fde2e.com/users`；accounts 导航 6 项；旧 302 消失）在 V2 部署步骤验证；`design/accounts-domains` 原型其它演示文案未逐一改（仅改 admin-console README 登录描述）。
-
