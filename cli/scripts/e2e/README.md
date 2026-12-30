@@ -5,7 +5,7 @@
 
 ## 环境要求
 
-- Docker（本仓 dev PG：`docker compose -f docker-compose.dev.yml up -d db`，127.0.0.1:15432）
+- 本机 PostgreSQL 18（127.0.0.1:15432；本仓 dev PG 默认由本机原生 PG 提供，不要起 Docker 容器；可用 `PG_URL` 覆盖）
 - Go 工具链；`python3`、`curl`、`jq` 非必需（脚本用 python3）
 - 端口：13850（serve），可用 `PORT=` 覆盖（脚本内统一用 `$ORIGIN`）
 
