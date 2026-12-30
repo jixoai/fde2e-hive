@@ -121,5 +121,5 @@
 
 - 合并提交：`f5274505`（PR #28，rebase/squash 到 main `0f52637` #29 之上）。
 - 复核：A/B/C 三轴独立子代理在最终 head `1029c83` 均 MERGE；遗留非阻断项：旧 pre-rebase pay 开发库
-  需重建（Alpha 零兼容）、`render` 之外的若干 API 描述/系统路径审计可继续补齐、`alpha-pay` 部署演练
-  见 V5。
+  需重建（Alpha 零兼容）、系统路径（查账流水写入/投递状态/调度扫描）审计覆盖可继续补齐、
+  `payAppSecretRotate` 的自助 PAT 策略待 Owner 确认、`alpha-pay` 部署演练见 V5。
