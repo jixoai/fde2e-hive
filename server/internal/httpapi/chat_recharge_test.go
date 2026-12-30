@@ -36,7 +36,7 @@ func resetChatRechargeState(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	cleanup := func() {
 		ctx := context.Background()
-		for _, table := range []string{"chat_recharge_orders", "points_ledger", "event_log"} {
+		for _, table := range []string{"chat_recharge_orders", "points_ledger"} {
 			if _, err := pool.Exec(ctx, "DELETE FROM "+table); err != nil {
 				t.Errorf("reset %s: %v", table, err)
 			}
@@ -437,9 +437,6 @@ func TestChatRechargeOrderAndWebhookCredit(t *testing.T) {
 	}
 	if n := countRows(t, f.pool, `SELECT count(*) FROM audit_events WHERE event_type = 'chat.recharge.credited' AND account_id = $1::uuid`, accountID); n != 1 {
 		t.Errorf("chat.recharge.credited audit rows = %d, want 1", n)
-	}
-	if n := countRows(t, f.pool, `SELECT count(*) FROM event_log WHERE topic = $1 AND account_scope = $2::uuid`, "account:"+accountID, accountID); n != 1 {
-		t.Errorf("account recharge event_log rows = %d, want 1", n)
 	}
 	// Magpie gateway was raised to the new cap and the key left on.
 	if key, ok := tradeFakeKey(t, f.fake, "mk-"+userName); !ok {
