@@ -72,6 +72,9 @@ var publicAPIPaths = map[string]bool{
 	"/api/chat/events/subscriptions": true,
 	"/api/chat/events/publish":       true,
 	"/api/chat/events/stream":        true,
+	"/api/chat/message-keys":         true,
+	"/api/chat/dm/relay":             true,
+	"/api/chat/dm/online":            true,
 }
 
 // routePatterns matches concrete request paths against huma patterns, where a

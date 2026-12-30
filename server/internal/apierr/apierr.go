@@ -118,6 +118,9 @@ const (
 	// submit an org_creation_request reviewed by an internal admin
 	// (change hive-account-domains delta; reason org_creation_requires_review).
 	CodeOrgCreationRequiresReview Code = "E_ORG_CREATION_REQUIRES_REVIEW"
+	// Contacts / E2EE messaging codes (change chat-contacts-e2ee-messaging).
+	CodeMessageKeyExists Code = "E_MESSAGE_KEY_EXISTS"
+	CodeKeyNotRegistered Code = "E_KEY_NOT_REGISTERED"
 )
 
 // AllCodes is the published catalog (order is the order shown in OpenAPI).
@@ -191,6 +194,8 @@ var AllCodes = []Code{
 	CodePayRateLimited,
 	CodePayInternal,
 	CodeOrgCreationRequiresReview,
+	CodeMessageKeyExists,
+	CodeKeyNotRegistered,
 }
 
 // Detail is one machine-readable validation/structure detail.

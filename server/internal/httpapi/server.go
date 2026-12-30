@@ -124,6 +124,12 @@ type Config struct {
 	// in oidc_ratelimit.go).
 	OIDCRateLimits OIDCRateLimitConfig
 
+	// DMRelayRateLimitPerMinute / DMRelayRateLimitBurst configure the transient
+	// DM relay per-sender budget. Zero uses the production defaults
+	// (600/min, burst 60).
+	DMRelayRateLimitPerMinute int
+	DMRelayRateLimitBurst     int
+
 	// WebAuthN configures the Relying Party for Passkeys. WebAuthNRPID empty
 	// (or an unusable config, or an empty AuthSecret) disables the passkey
 	// endpoints (readable 503 E_UNAVAILABLE).
@@ -250,6 +256,14 @@ type api struct {
 	// payEvents is the shared LISTEN hub for /api/pay/events/stream (one DB
 	// connection per API process, fanned out to all browser streams).
 	payEvents *payEventHub
+
+	// dmRelayLimiter bounds transient DM relay publishes per sender account
+	// (per-minute, burst). nil in directly constructed test api values.
+	dmRelayLimiter *oidcRateLimiter
+	// dmRelayGate is a capacity-1 semaphore serializing relay request body
+	// reads/processing so concurrent 6MiB body buffers cannot stack in the 48m
+	// API container. nil in directly constructed test api values.
+	dmRelayGate chan struct{}
 }
 
 // New builds the HTTP server. A nil pool is only acceptable for OpenAPI
@@ -333,6 +347,15 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	a.tokenAPIHub = newTokenAPIHub()
 	a.tradeEvents = newTradeEventHub()
 	a.payEvents = newPayEventHub()
+	relayPerMinute, relayBurst := cfg.DMRelayRateLimitPerMinute, cfg.DMRelayRateLimitBurst
+	if relayPerMinute <= 0 {
+		relayPerMinute = dmRelayRateLimitPerMinute
+	}
+	if relayBurst <= 0 {
+		relayBurst = dmRelayRateLimitBurst
+	}
+	a.dmRelayLimiter = newOIDCRateLimiter(relayPerMinute, relayBurst)
+	a.dmRelayGate = make(chan struct{}, dmRelayMaxConcurrentRequests)
 	a.tokenAPIUsageLimiter = newOIDCRateLimiter(120, 20)
 	a.tokenAPIMagpieClients = map[string]*magpie.Client{}
 	a.tokenAPIWSLimiter = newOIDCRateLimiter(600, 60)

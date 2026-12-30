@@ -171,6 +171,77 @@ argon2id 常量时间校验 → loginType 与账号类型匹配（user=kind=user
 
 命名/返回形态沿用本切片约定：人话字段 + `technical` 子对象 + 统一错误体 + 审计同事务。
 
+## 5.1 抗量子 E2EE 与临时 DM 中继（change `chat-contacts-e2ee-messaging`）
+
+算法族：**ML-KEM-768**（FIPS 203，encapsulation key 1184B / ciphertext 1088B）+
+**ML-DSA-65**（FIPS 204，public key 1952B / signature 3309B）+ **SHA3-256** +
+**HKDF-SHA3-256** + **AES-256-GCM**。所有公钥/签名/密文跨 HTTP 边界一律 **base64url 无 padding**。
+算法标识：`MLKEM768-MLDSA65-SHA3-AES256GCM`；指纹
+`keyFingerprint = base64url(sha3-256(kemRaw || signRaw))[:16]`（22 字符）。
+旧 P-256 实现已移除（Alpha 零兼容）；迁移 `0052` 重建 `trade_account_keys` 并放宽
+`trade_products.public_key_enc` CHECK，清除旧商品/订单/pending 意图，保留积分余额与既有账本。
+
+### 交易协议 v2（破坏性升级）
+
+- 信封（`buyerInputCipher` / `deliveryCipher` / 任意 trade 密文，≤64KB）：
+  `{v:2, alg:"MLKEM768-HKDF-SHA3-AES256GCM", kemCt:<1088B b64u>, iv:<12B b64u>, ct:<AES-GCM ct+tag b64u>}`；
+  AAD 与 KDF info 均为 `fde2e-trade-envelope-v2`；
+  `HKDF-SHA3-256(secret=sharedSecret, salt=kemCt||recipientKemPub, info, 32)` → KEK（AES-256-GCM）。
+- 确认规范串：`fde2e-trade-confirm-v2\n<intentId>\n<kind>\n<fromAccountId>\n<toAccountId>\n<amountCents>\n<confirmNonce>`；
+  签名 = ML-DSA-65 对规范串 UTF-8 字节的 3309 字节签名（noble `extraEntropy:false` 确定性；Go 验证同时接受随机化签名）。
+- 轮换规范串：`fde2e-trade-rotate-v2\n<accountId>\n<newPublicKeyEnc>\n<newPublicKeySign>`，用旧 ML-DSA-65 sign 公钥验证。
+- 服务端只校验形状：公钥长度 + `mlkem.NewEncapsulationKey768` / `mldsa.NewPublicKey(MLDSA65)` 可解析；
+  不解密、不验签正文（确认/轮换签名除外）。
+
+### 消息公钥目录
+
+- `POST /api/chat/message-keys`（chat Bearer）：`{kemPublicKey, signPublicKey, keyFingerprint}`；
+  校验 1184B/1952B 公钥与指纹一致；首次 201 `created=true`，相同公钥幂等 200 `created=false`，
+  不同 409 `E_MESSAGE_KEY_EXISTS`，非法 400 `E_VALIDATION`。
+- `PUT /api/chat/message-keys`：同 body 直接覆盖/轮换本人公钥（首次也创建 201；已存在 200 `created=false`；
+  身份由 chat Bearer 会话保证，无旧钥签名要求）。
+- `GET /api/chat/message-keys/{accountId}`：返回 `{accountId, username, displayName, kemPublicKey,
+  signPublicKey, keyFingerprint, algorithm, updatedAt}`；未注册/不存在 404 `E_KEY_NOT_REGISTERED`。
+
+### 临时 DM 中继（服务端不存储）
+
+- `POST /api/chat/dm/relay`（chat Bearer，body 上限 6MiB+64KiB）：`{toAccountId, frame}`，`frame` 为客户端 JSON 对象
+  （原始字节 ≤6MiB，不做空白压缩；内层字段完全不解释）；`fromAccountId` 由服务端从会话取，不可伪造；不得发给本人。
+  顶层只允许 `toAccountId` / `frame` 两个键（不得重复、无额外字段；额外字段 422 `E_VALIDATION` 且错误消息固定、不回显未知字段名）；
+  `Content-Type` 缺失按 `application/json` 处理，非 `application/json`（或 `+json`）415；
+  `null` / 非对象 body 422；缺失/非对象/非法 JSON `frame` 422 `E_VALIDATION`；`frame` 原始字节 >6MiB 400 `E_VALIDATION`；
+  `frame` 行数（CR/LF/CRLF 计一行）>1024 行 400 `E_VALIDATION`（限制 SSE 多行 `data:` 的 wire 放大）；
+  body >6MiB+64KiB 413（huma `readBody` 读上限，解析前拒绝）。
+  仅当目标账号有活跃 SSE 连接（`GET /api/chat/events/stream`）时通过内存 hub 直投，**不写 event_log、不落任何表**；
+  返回 200 `{delivered, online, relaySeq?, reason?}`：至少一条连接接受 `{delivered:true,online:true,relaySeq}`，
+  目标离线 `{delivered:false,online:false,reason:"OFFLINE"}`，连接队列/字节预算满/瞬间断开
+  `{delivered:false,online:true,reason:"DROPPED"}`（均不排队、不存储）。
+  多连接 fan-out 为逐连接尽力投递：`delivered:true` 表示 ≥1 条连接已入队（个别慢/满/字节预算不足连接可被该连接丢弃，属部分投递）；
+  relay 排队字节按每条成功入队连接各计一份（每连接写阻塞期间各自持有写入缓冲，见下）。
+  匿名请求即使带超限 body 也先 401（鉴权/限流/并发门都在 body 读取之前）。
+  每账号 600 帧/分（burst 60）超限 429 `E_RATE_LIMITED` + `Retry-After`，配额在 body 读取/schema 校验前扣除（无效/超限请求同样计数）；
+  同一时刻仅处理 1 个 relay 请求（其余 429 + `Retry-After: 1`）。
+  内存预算（API 容器 GOMEMLIMIT=24MiB / mem_limit 48m）：入站 body 不做 map[string]any 全量解码（`SkipValidateBody` +
+  `RawBody` 零拷贝，frame 原始字节透传，不执行 `json.Compact` 整份复制）；封装后实际字节（6MiB frame 实测外壳 136B，
+  上限按 6MiB+512B 计）按**每条成功入队连接各计一份**（每条 SSE 连接在写阻塞期间持有自己的已序列化写入缓冲）计入：
+  每连接排队/写阻塞 ≤2×最大帧、每目标账号排队 ≤2×最大帧、进程全局排队 ≤2×最大帧、
+  每目标在途 ≤2×最大帧、全局在途 ≤2×最大帧；因此一帧最大 frame 同时最多投递给 2 条阻塞连接，其余连接被该连接丢弃；
+  排队字节在 SSE writer 写完该帧后才释放；每账号最多 4 条、进程最多 128 条 SSE 连接（超限 429 `E_RATE_LIMITED` + `Retry-After: 1`）。
+  持久 `trade-event` 队列与 relay 队列独立，relay 饱和不会挤占/丢弃 `trade-event` 帧：trade-event 字节预算为
+  每连接 ≤8MiB、每账号 ≤4MiB（慢账号只占全局 16MiB 的四分之一份额，两个慢账号也无法耗尽全局）、进程全局 ≤16MiB，
+  同一共享事件 payload 按每账号/每进程只计一份；超出额度时该连接/账号帧被实时丢弃（事件仍在 event_log，重连可按 seq 补发）。
+  持久 `trade-event` 帧保持基线 HTML 转义（SSE wire 为 `\u003c` 等）。
+- SSE 帧（独立事件名 `event: dm-relay`，与 `trade-event` 分离）：
+  **不输出 SSE `id:` 行**（浏览器 EventSource 会把任意 id 记为 lastEventId；客户端也不得把 `data.seq` 写入
+  `lastEventId/lastSeq`，`seq` 为进程内临时值 `1_000_000_000+n`，不持久、不跨重连），
+  `data: {"seq":<relaySeq>,"topic":"dm","subid":"","from":"dm:<senderAccountId>","data":{"type":"dm.relay","fromAccountId","toAccountId","frame":<客户端帧>},"createdAt"}`。
+  客户端 frame 原始字节按原样透传（`<`/`>`/`&`/U+2028/U+2029 均不重编码、不膨胀；byte-exact）。
+  frame 若含 JSON 空白换行（pretty-print），SSE 输出把 payload 按换行拆成多条 `data: ` 行（每行前缀 `data: `，
+  符合 SSE §9.2.6；客户端按规范以 LF 拼回 `data`，JSON 语义不变、字节边界为 LF）。
+- `/api/chat/events/stream` 的 `Last-Event-Id`/`?since=` 若超过当前 `event_log` 最大 seq，会被钳制到当前最大 seq，
+  因此即使旧客户端带着被污染的 relaySeq 重连，也仍能收到真实 `trade-event`。
+- `GET /api/chat/dm/online?accountId=<uuid>`：返回 `{accountId, online}`（基于活跃 SSE 连接；非法 400，账号不存在 404）。
+
 ## 6. 契约单源与漂移门
 
 - **单一信源＝Go 代码**（huma 注册 + struct 标签）；`server/api/openapi.json` 是**导出产物**（committed）。

@@ -178,6 +178,17 @@ func (q *Queries) GetEventSubscriptionBySubid(ctx context.Context, arg GetEventS
 	return i, err
 }
 
+const getMaxEventLogSeq = `-- name: GetMaxEventLogSeq :one
+SELECT COALESCE(MAX(seq), 0)::bigint AS max_seq FROM event_log
+`
+
+func (q *Queries) GetMaxEventLogSeq(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, getMaxEventLogSeq)
+	var max_seq int64
+	err := row.Scan(&max_seq)
+	return max_seq, err
+}
+
 const getPendingTradeIntentByFrom = `-- name: GetPendingTradeIntentByFrom :one
 SELECT i.id::text AS id, i.kind, i.status,
   i.from_account_id::text AS from_account_id, fa.username AS from_username, fa.display_name AS from_display_name,

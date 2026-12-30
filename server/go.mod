@@ -1,6 +1,6 @@
 module github.com/jixoai/fde2e-hive/server
 
-go 1.26.4
+go 1.27.0
 
 require (
 	github.com/coder/websocket v1.8.17
