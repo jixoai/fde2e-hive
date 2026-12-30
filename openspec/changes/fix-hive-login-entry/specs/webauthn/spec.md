@@ -23,3 +23,19 @@ account.fde2e.com 登录页 SHALL 在浏览器支持 WebAuthn 时显示「使用
 - GIVEN 未登录 internal admin 访问 hive.fde2e.com
 - WHEN 打开 Hive 登录页
 - THEN 仅见「使用 FDE2E 账户登录」入口（跳 `https://account.fde2e.com/login?redirectTo=<当前 hive URL 编码>`）；hive 域不渲染 Passkey/密码表单，Passkey 登录在 accounts 登录页完成后经 `?sso_code=` 回跳换取 hive 管理会话。
+
+### Requirement: Passkey 登录受众与 hive 换票
+
+internal human、external human 与 internal agent 账号均可注册并使用 Passkey；hive 管理端仅通过 accounts 登录（含 Passkey）后经一次 code 换取 host-only hive 会话，hive 自身 MUST NOT 提供 Passkey 端点；`realm` 与角色约束仍 MUST 由 accounts 会话与后续换票校验。
+
+#### Scenario: 普通用户与企业账号都可用
+
+- GIVEN `realm='external'` 人类客户账号与 `realm='internal'` 员工账号各自在 accounts 域注册 Passkey
+- WHEN 各自使用 Passkey 登录
+- THEN 均返回 200 并建立 accounts 域会话；internal admin 账号可按既有登录跳转换取 hive 管理会话，external 客户不获得 hive 管理会话。
+
+#### Scenario: Hive 登录跳转经 accounts Passkey
+
+- GIVEN 未登录 internal admin 访问 hive.fde2e.com 且浏览器支持 WebAuthn
+- WHEN hive 登录页点击「使用 FDE2E 账户登录」跳转 accounts 登录页并用 Passkey 完成登录
+- THEN accounts 按回跳白名单签发一次性 `sso_code` 回跳 hive（`?sso_code=<code>`），hive `POST /api/auth/sso/exchange` 换取 host-only 管理会话；external 或非 admin 账号即使 Passkey 登录成功也不得换取 hive 会话

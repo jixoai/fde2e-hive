@@ -8,7 +8,9 @@
 - [x] S4 `domain-management` delta：MODIFIED「CLI 与控制台平价」（域名管理条目只在 hive 应用组）
 - [x] S5 `webauthn` delta：MODIFIED「登录页与账户安全页的 Passkey UI」（hive 登录页仅入口跳转，Passkey 在 accounts）
 - [x] S6 `hive-env` delta：MODIFIED「管理员登录可恢复」（登录 URL 可指向 hive 登录页或 accounts 带 redirectTo）
-- [x] S7 `openspec validate fix-hive-login-entry --strict --json` 有效且零 issue；`git diff --check` 通过
+- [x] S7 复核补丁（P1-3/P2-5/P2-6）：`webauthn` 追加 MODIFIED「Passkey 登录受众与 hive 换票」（Hive 登录页 → accounts Passkey → `?sso_code=` → exchange，external/非 admin 不得换票）；`hive-cli` MODIFIED「CLI 登录 origin 与账密流」（登录端点 404/405；`GET hive /login` 200 渲染 Hive 登录入口页）；`webrtc-turn-selfservice` MODIFIED「「我的 WebRTC」页面」、`tunnel-ui` MODIFIED「入口与可发现性」、`pay-platform` MODIFIED「能力目录与 /me 派生」（accounts 用户端无控制台导航项，hive 应用组保留条目与能力门）
+- [x] S8 `console-ux`/`nav-capability` delta 文案修正：「应用」组不含 API 令牌（API 令牌/OIDC 应用/审计日志/注册策略在「系统」组），作用域切换器仅管理端（hive）顶栏，accounts 顶栏仅搜索/通知/主题/账户菜单
+- [x] S9 `openspec validate fix-hive-login-entry --strict --json` 有效且零 issue；`openspec validate --specs --json` 仍 50/50、22 warnings；`git diff --check` 通过
 
 ## W. 前端与入口
 
