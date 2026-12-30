@@ -2,10 +2,9 @@ package httpapi
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
+	"crypto/mlkem"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -185,13 +184,28 @@ func tradeGatewayTestSuffix(t *testing.T) string {
 	return fmt.Sprintf("%x", buf)
 }
 
-func tradeGatewayTestPub(t *testing.T, priv *ecdsa.PrivateKey) string {
+// tradeGatewayTestPQKey generates a post-quantum ML-KEM-768 + ML-DSA-65 test
+// key pair (v2 E2EE contract) and returns its base64url public keys and signer.
+func tradeGatewayTestPQKey(t *testing.T) (pubEnc, pubSign string, signPriv *mldsa.PrivateKey) {
 	t.Helper()
-	raw := make([]byte, 65)
-	raw[0] = 0x04
-	priv.PublicKey.X.FillBytes(raw[1:33])
-	priv.PublicKey.Y.FillBytes(raw[33:65])
-	return base64.RawURLEncoding.EncodeToString(raw)
+	encSeed := make([]byte, mlkem.SeedSize)
+	if _, err := rand.Read(encSeed); err != nil {
+		t.Fatalf("gen kem seed: %v", err)
+	}
+	dk, err := mlkem.NewDecapsulationKey768(encSeed)
+	if err != nil {
+		t.Fatalf("gen kem key: %v", err)
+	}
+	sigSeed := make([]byte, mldsa.PrivateKeySize)
+	if _, err := rand.Read(sigSeed); err != nil {
+		t.Fatalf("gen sign seed: %v", err)
+	}
+	signPriv, err = mldsa.NewPrivateKey(mldsa.MLDSA65(), sigSeed)
+	if err != nil {
+		t.Fatalf("gen sign key: %v", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(dk.EncapsulationKey().Bytes()),
+		base64.RawURLEncoding.EncodeToString(signPriv.PublicKey().Bytes()), signPriv
 }
 
 // TestTradeConfirmCachePersistFailureRollsBackGateway is the P1-2 regression:
@@ -270,24 +284,16 @@ VALUES ($1::uuid, $2::uuid, $3, $3, 'sk-…to', $4, 'normal', 0)`, toID, service
 
 	// Register a trade signing key for the sender and seed a pending transfer
 	// of 120 cents.
-	signPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("gen sign key: %v", err)
-	}
-	encPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("gen enc key: %v", err)
-	}
+	pubEnc, pubSign, signPriv := tradeGatewayTestPQKey(t)
 	mustExec(`INSERT INTO trade_account_keys (account_id, public_key_enc, public_key_sign, key_fingerprint)
-VALUES ($1::uuid, $2, $3, 'fp-trade-gateway-test')`, fromID, tradeGatewayTestPub(t, encPriv), tradeGatewayTestPub(t, signPriv))
+VALUES ($1::uuid, $2, $3, 'fp-trade-gateway-test')`, fromID, pubEnc, pubSign)
 
 	nonce := "nonce-trade-gateway-test"
 	mustExec(`INSERT INTO trade_intents (id, kind, status, from_account_id, to_account_id, amount_cents, memo, confirm_nonce, expires_at)
 VALUES ($1::uuid, 'transfer', 'pending', $2::uuid, $3::uuid, 120, '', $4, now() + interval '10 minutes')`, intentID, fromID, toID, nonce)
 
 	canonical := tradeConfirmCanonical(intentID, "transfer", fromID, toID, 120, nonce)
-	digest := sha256.Sum256([]byte(canonical))
-	sig, err := ecdsa.SignASN1(rand.Reader, signPriv, digest[:])
+	sig, err := signPriv.SignDeterministic([]byte(canonical), nil)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
