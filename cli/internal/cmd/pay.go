@@ -561,7 +561,7 @@ func newPayChannelsCreateCommand(a *App) *cobra.Command {
 		Use:   "create",
 		Short: "创建交易渠道（POST /api/pay/channels；首期仅 static_qr_alipay）",
 		Long: "渠道配置从 --config 文件或内联 JSON 读取（敏感字段只写，密封存储）：" +
-			`{"alipayAppId":"…","privateKeyPem":"…","alipayPublicKeyPem":"…","qrCodePayload":"https://qr.alipay.com/…"}`,
+			`{"alipayAppId":"…","privateKeyPem":"…","alipayPublicKeyPem":"…","qrCodePayload":"https://qr.alipay.com/…","amountQrCodes":{"1003":"https://qr.alipay.com/…"}}`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(label) == "" || strings.TrimSpace(configJSON) == "" {
@@ -598,7 +598,7 @@ func newPayChannelsCreateCommand(a *App) *cobra.Command {
 	}
 	command.Flags().StringVar(&kind, "kind", "static_qr_alipay", "渠道类型：static_qr_alipay（首期仅此）")
 	command.Flags().StringVar(&label, "label", "", "渠道名称（1–80，必填）")
-	command.Flags().StringVar(&configJSON, "config", "", "渠道配置 JSON（必填；含 alipayAppId/privateKeyPem/alipayPublicKeyPem/qrCodePayload）")
+	command.Flags().StringVar(&configJSON, "config", "", "渠道配置 JSON（必填；含 alipayAppId/privateKeyPem/alipayPublicKeyPem/qrCodePayload；可选 amountQrCodes：金额分→收款码链接）")
 	addYesFlag(command, &yes)
 	return command
 }
@@ -679,7 +679,7 @@ func newPayChannelsUpdateCommand(a *App) *cobra.Command {
 	}
 	command.Flags().StringVar(&label, "label", "", "新名称")
 	command.Flags().StringVar(&status, "status", "", "新状态：active|paused|disabled")
-	command.Flags().StringVar(&configJSON, "config", "", "新渠道配置 JSON")
+	command.Flags().StringVar(&configJSON, "config", "", "新渠道配置 JSON（整体替换；省略 amountQrCodes 保持既有按金额码库，显式 \"amountQrCodes\":{} 清空）")
 	addYesFlag(command, &yes)
 	return command
 }

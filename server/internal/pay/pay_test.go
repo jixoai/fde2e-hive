@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -316,5 +317,127 @@ func cleanupPayData(ctx context.Context, pool *pgxpool.Pool, accountIDs ...strin
 		_, _ = pool.Exec(ctx, `DELETE FROM pay_reconciliations WHERE reversed_by = $1::uuid OR actor_account_id = $1::uuid`, id)
 		_, _ = pool.Exec(ctx, `DELETE FROM pay_orders WHERE id IN (SELECT id FROM pay_orders WHERE app_id IN (SELECT id FROM pay_apps WHERE owner_account_id = $1::uuid))`, id)
 		_, _ = pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1::uuid`, id)
+	}
+}
+
+func TestAmountQRCodesValidation(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	cfg := testChannelConfig(t)
+	cfg.AmountQRCodes = map[string]string{
+		"1000":  "https://qr.alipay.com/fkx199408nxiqtix9svw5a6",
+		"01003": "https://qr.alipay.com/fkx12439wgql77xurttpl4d",
+	}
+	ch, err := env.store.CreateChannel(ctx, ChannelCreateInput{
+		OwnerAccountID: env.acctA, Kind: ChannelKindStaticQRAlipay, Label: "按金额码渠道", Config: cfg,
+	}, env.actor)
+	if err != nil {
+		t.Fatalf("CreateChannel amountQrCodes: %v", err)
+	}
+	if got := ch.ConfigMeta["amountQrCount"]; got != float64(2) && got != 2 {
+		t.Fatalf("amountQrCount = %v, want 2", got)
+	}
+	if raw, _ := json.Marshal(ch.ConfigMeta); strings.Contains(string(raw), "qr.alipay.com") {
+		t.Fatalf("config meta leaked payload: %s", raw)
+	}
+	payload, err := env.store.ChannelCodePayloadForAmount(ctx, ch.ID, 1000)
+	if err != nil || payload != "https://qr.alipay.com/fkx199408nxiqtix9svw5a6" {
+		t.Fatalf("payload for 1000 = %q, %v", payload, err)
+	}
+	payload, err = env.store.ChannelCodePayloadForAmount(ctx, ch.ID, 1003)
+	if err != nil || payload != "https://qr.alipay.com/fkx12439wgql77xurttpl4d" {
+		t.Fatalf("canonical key 01003 payload = %q, %v", payload, err)
+	}
+	payload, err = env.store.ChannelCodePayloadForAmount(ctx, ch.ID, 2000)
+	if err != nil || payload != testChannelQR {
+		t.Fatalf("fallback payload = %q, %v; want default %q", payload, err, testChannelQR)
+	}
+
+	badCases := []map[string]string{
+		{"0": testChannelQR},
+		{"-1": testChannelQR},
+		{"abc": testChannelQR},
+		{"1001": "https://example.com/not-alipay"},
+		{"1001": "   "},
+		{"01003": "https://qr.alipay.com/fkx199408nxiqtix9svw5a6", "1003": "https://qr.alipay.com/fkx12439wgql77xurttpl4d"},
+		{" 1003 ": "https://qr.alipay.com/fkx199408nxiqtix9svw5a6", "1003": "https://qr.alipay.com/fkx12439wgql77xurttpl4d"},
+	}
+	for i, bad := range badCases {
+		cfg := testChannelConfig(t)
+		cfg.AmountQRCodes = bad
+		_, err := env.store.CreateChannel(ctx, ChannelCreateInput{
+			OwnerAccountID: env.acctA, Kind: ChannelKindStaticQRAlipay, Label: fmt.Sprintf("非法金额码 %d", i), Config: cfg,
+		}, env.actor)
+		if err == nil || !IsCode(err, CodeInvalid) {
+			t.Fatalf("bad case %d (%v): err = %v, want validation error", i, bad, err)
+		}
+	}
+	tooMany := make(map[string]string, amountQRCodesMaxCount+1)
+	for i := 1; i <= amountQRCodesMaxCount+1; i++ {
+		tooMany[strconv.Itoa(i)] = testChannelQR
+	}
+	cfgTooMany := testChannelConfig(t)
+	cfgTooMany.AmountQRCodes = tooMany
+	if _, err := env.store.CreateChannel(ctx, ChannelCreateInput{
+		OwnerAccountID: env.acctA, Kind: ChannelKindStaticQRAlipay, Label: "超上限", Config: cfgTooMany,
+	}, env.actor); err == nil {
+		t.Fatalf("more than %d codes accepted", amountQRCodesMaxCount)
+	}
+}
+
+func TestUpdateChannelAmountQRCodeLibrary(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	cfg := testChannelConfig(t)
+	cfg.AmountQRCodes = map[string]string{"1003": "https://qr.alipay.com/fkx12439wgql77xurttpl4d"}
+	ch, err := env.store.CreateChannel(ctx, ChannelCreateInput{
+		OwnerAccountID: env.acctA, Kind: ChannelKindStaticQRAlipay, Label: "更新金额码渠道", Config: cfg,
+	}, env.actor)
+	if err != nil {
+		t.Fatalf("CreateChannel: %v", err)
+	}
+
+	// Omitted amountQrCodes (nil) preserves the existing library on config edit.
+	updatedCfg := testChannelConfig(t)
+	updatedCfg.QRCodePayload = testChannelQR
+	if _, err := env.store.UpdateChannel(ctx, ch.ID, ChannelPatch{Config: &updatedCfg}, env.actor); err != nil {
+		t.Fatalf("UpdateChannel preserve: %v", err)
+	}
+	payload, err := env.store.ChannelCodePayloadForAmount(ctx, ch.ID, 1003)
+	if err != nil || payload != "https://qr.alipay.com/fkx12439wgql77xurttpl4d" {
+		t.Fatalf("preserve payload = %q, %v", payload, err)
+	}
+	got, err := env.store.GetChannel(ctx, ch.ID)
+	if err != nil || got.ConfigMeta["amountQrCount"] != float64(1) {
+		t.Fatalf("preserve meta = %v, %v", got.ConfigMeta, err)
+	}
+
+	// Non-empty amountQrCodes replaces the library.
+	replacedCfg := testChannelConfig(t)
+	replacedCfg.AmountQRCodes = map[string]string{"1000": "https://qr.alipay.com/fkx199408nxiqtix9svw5a6"}
+	if _, err := env.store.UpdateChannel(ctx, ch.ID, ChannelPatch{Config: &replacedCfg}, env.actor); err != nil {
+		t.Fatalf("UpdateChannel replace: %v", err)
+	}
+	if payload, err = env.store.ChannelCodePayloadForAmount(ctx, ch.ID, 1003); err != nil || payload != testChannelQR {
+		t.Fatalf("replace old key payload = %q, %v; want fallback", payload, err)
+	}
+	if payload, err = env.store.ChannelCodePayloadForAmount(ctx, ch.ID, 1000); err != nil || payload != "https://qr.alipay.com/fkx199408nxiqtix9svw5a6" {
+		t.Fatalf("replace new key payload = %q, %v", payload, err)
+	}
+
+	// Explicit empty map ({}) clears the library.
+	clearedCfg := testChannelConfig(t)
+	clearedCfg.AmountQRCodes = map[string]string{}
+	if _, err := env.store.UpdateChannel(ctx, ch.ID, ChannelPatch{Config: &clearedCfg}, env.actor); err != nil {
+		t.Fatalf("UpdateChannel clear: %v", err)
+	}
+	if payload, err = env.store.ChannelCodePayloadForAmount(ctx, ch.ID, 1000); err != nil || payload != testChannelQR {
+		t.Fatalf("clear payload = %q, %v; want fallback", payload, err)
+	}
+	got, err = env.store.GetChannel(ctx, ch.ID)
+	if err != nil || got.ConfigMeta["amountQrCount"] != float64(0) {
+		t.Fatalf("clear meta = %v, %v", got.ConfigMeta, err)
 	}
 }

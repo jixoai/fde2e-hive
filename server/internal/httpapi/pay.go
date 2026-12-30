@@ -239,14 +239,15 @@ type payChannelOutput struct {
 // type because huma derives OpenAPI schema names from Go type names and a
 // second ChannelConfig (sms) already occupies that name in the document.
 type payChannelConfigBody struct {
-	AlipayAppID          string `json:"alipayAppId" doc:"支付宝应用 ID"`
-	PrivateKeyPEM        string `json:"privateKeyPem" doc:"支付宝应用私钥（PEM；只写，密封存储）"`
-	AlipayPublicKeyPEM   string `json:"alipayPublicKeyPem" doc:"支付宝公钥（PEM；只写，密封存储）"`
-	QRCodePayload        string `json:"qrCodePayload" doc:"支付宝收款码内容（qr.alipay.com 链接或 alipays:// 启动 URL）"`
-	Endpoint             string `json:"endpoint,omitempty" doc:"支付宝网关地址（缺省官方生产地址）"`
-	AppCertSN            string `json:"appCertSn,omitempty" doc:"支付宝应用公钥证书 SN"`
-	AlipayRootCertSN     string `json:"alipayRootCertSn,omitempty" doc:"支付宝根证书 SN"`
-	ExpectedAlipayCertSN string `json:"expectedAlipayCertSn,omitempty" doc:"期望的支付宝公钥证书 SN"`
+	AlipayAppID          string            `json:"alipayAppId" doc:"支付宝应用 ID"`
+	PrivateKeyPEM        string            `json:"privateKeyPem" doc:"支付宝应用私钥（PEM；只写，密封存储）"`
+	AlipayPublicKeyPEM   string            `json:"alipayPublicKeyPem" doc:"支付宝公钥（PEM；只写，密封存储）"`
+	QRCodePayload        string            `json:"qrCodePayload" doc:"支付宝收款码内容（qr.alipay.com 链接或 alipays:// 启动 URL）"`
+	AmountQRCodes        map[string]string `json:"amountQrCodes,omitempty" doc:"按金额收款码库（金额分十进制键 → 收款码内容；可选，最多 1000 条；只写，密封存储）"`
+	Endpoint             string            `json:"endpoint,omitempty" doc:"支付宝网关地址（缺省官方生产地址）"`
+	AppCertSN            string            `json:"appCertSn,omitempty" doc:"支付宝应用公钥证书 SN"`
+	AlipayRootCertSN     string            `json:"alipayRootCertSn,omitempty" doc:"支付宝根证书 SN"`
+	ExpectedAlipayCertSN string            `json:"expectedAlipayCertSn,omitempty" doc:"期望的支付宝公钥证书 SN"`
 }
 
 func (b *payChannelConfigBody) domain() pay.ChannelConfig {
@@ -256,7 +257,8 @@ func (b *payChannelConfigBody) domain() pay.ChannelConfig {
 	return pay.ChannelConfig{
 		AlipayAppID: b.AlipayAppID, PrivateKeyPEM: b.PrivateKeyPEM,
 		AlipayPublicKeyPEM: b.AlipayPublicKeyPEM, QRCodePayload: b.QRCodePayload,
-		Endpoint: b.Endpoint, AppCertSN: b.AppCertSN,
+		AmountQRCodes: b.AmountQRCodes,
+		Endpoint:      b.Endpoint, AppCertSN: b.AppCertSN,
 		AlipayRootCertSN: b.AlipayRootCertSN, ExpectedAlipayCertSN: b.ExpectedAlipayCertSN,
 	}
 }

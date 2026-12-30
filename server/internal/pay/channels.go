@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -31,14 +32,18 @@ const (
 
 // ChannelConfig is the sealed configuration of a static_qr_alipay channel.
 type ChannelConfig struct {
-	AlipayAppID          string `json:"alipayAppId"`
-	PrivateKeyPEM        string `json:"privateKeyPem"`
-	AlipayPublicKeyPEM   string `json:"alipayPublicKeyPem"`
-	QRCodePayload        string `json:"qrCodePayload"`
-	Endpoint             string `json:"endpoint,omitempty"`
-	AppCertSN            string `json:"appCertSn,omitempty"`
-	AlipayRootCertSN     string `json:"alipayRootCertSn,omitempty"`
-	ExpectedAlipayCertSN string `json:"expectedAlipayCertSn,omitempty"`
+	AlipayAppID        string `json:"alipayAppId"`
+	PrivateKeyPEM      string `json:"privateKeyPem"`
+	AlipayPublicKeyPEM string `json:"alipayPublicKeyPem"`
+	QRCodePayload      string `json:"qrCodePayload"`
+	// AmountQRCodes maps payable amount (cents, decimal string key) to a
+	// per-amount Alipay collection-code payload. Optional; when the order's
+	// payable_cents has an entry the checkout QR uses it instead of QRCodePayload.
+	AmountQRCodes        map[string]string `json:"amountQrCodes,omitempty"`
+	Endpoint             string            `json:"endpoint,omitempty"`
+	AppCertSN            string            `json:"appCertSn,omitempty"`
+	AlipayRootCertSN     string            `json:"alipayRootCertSn,omitempty"`
+	ExpectedAlipayCertSN string            `json:"expectedAlipayCertSn,omitempty"`
 }
 
 // Channel is the non-sensitive projection of a pay_channels row.
@@ -97,6 +102,7 @@ const (
 	defaultCooldownMs          = 300000
 	defaultPayWindowSeconds    = 600
 	defaultAlipayEndpoint      = "https://openapi.alipay.com"
+	amountQRCodesMaxCount      = 1000
 )
 
 // validateChannelConfig checks the shape of a channel config before sealing.
@@ -125,6 +131,11 @@ func (s *Store) validateChannelConfig(kind string, cfg ChannelConfig) (ChannelCo
 	if qerr != nil {
 		return cfg, nil, errInvalid("收款码内容无效")
 	}
+	amountCodes, aerr := validateAmountQRCodes(cfg.AmountQRCodes)
+	if aerr != nil {
+		return cfg, nil, aerr
+	}
+	cfg.AmountQRCodes = amountCodes
 	if cfg.Endpoint == "" {
 		cfg.Endpoint = defaultAlipayEndpoint
 	}
@@ -139,9 +150,41 @@ func (s *Store) validateChannelConfig(kind string, cfg ChannelConfig) (ChannelCo
 		"qrKind":            string(payload.Kind),
 		"alipayKeyReady":    true,
 		"qrPayloadPresent":  true,
+		"amountQrCount":     len(amountCodes),
 		"lastScanErrorKind": "",
 	}
 	return cfg, meta, nil
+}
+
+// validateAmountQRCodes normalizes and validates the optional per-amount QR
+// library: keys are canonical decimal cents in [1, 9999999999], values are
+// valid Alipay collection payloads, at most 1000 entries. Errors never echo
+// payload values.
+func validateAmountQRCodes(raw map[string]string) (map[string]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if len(raw) > amountQRCodesMaxCount {
+		return nil, errInvalid("按金额收款码数量不能超过 1000 条")
+	}
+	out := make(map[string]string, len(raw))
+	for key, value := range raw {
+		trimmedKey := strings.TrimSpace(key)
+		cents, perr := strconv.ParseInt(trimmedKey, 10, 64)
+		if perr != nil || cents < 1 || cents > 9999999999 {
+			return nil, errInvalid("按金额收款码的金额无效")
+		}
+		canonical := strconv.FormatInt(cents, 10)
+		if _, exists := out[canonical]; exists {
+			return nil, errInvalid("按金额收款码金额重复")
+		}
+		payload, qerr := kitqr.ValidatePayload(strings.TrimSpace(value))
+		if qerr != nil {
+			return nil, errInvalid("按金额收款码内容无效")
+		}
+		out[canonical] = payload.Value
+	}
+	return out, nil
 }
 
 // validateProviderEndpoint allows only the official production gateway, or a
@@ -413,6 +456,24 @@ func (s *Store) UpdateChannel(ctx context.Context, id string, patch ChannelPatch
 
 		var sealedCipher []byte
 		if patch.Config != nil {
+			// Omitted amountQrCodes (JSON nil) preserves the existing library so a
+			// normal config edit does not silently wipe per-amount codes; an
+			// explicit empty object ({}) clears it.
+			if patch.Config.AmountQRCodes == nil {
+				var currentSealed []byte
+				if err := tx.QueryRow(ctx, `SELECT sealed_config FROM pay_channels WHERE id = $1::uuid`, id).Scan(&currentSealed); err != nil {
+					return errInternal("读取渠道配置失败")
+				}
+				plain, oerr := open(s.key, currentSealed, aadChannel(id, "config"))
+				if oerr != nil {
+					return oerr
+				}
+				var currentCfg ChannelConfig
+				if err := json.Unmarshal(plain, &currentCfg); err != nil {
+					return errInternal("解析渠道配置失败")
+				}
+				patch.Config.AmountQRCodes = currentCfg.AmountQRCodes
+			}
 			cfg, meta, perr := s.validateChannelConfig(current.Kind, *patch.Config)
 			if perr != nil {
 				return perr

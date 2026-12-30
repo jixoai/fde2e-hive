@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -771,5 +772,90 @@ func TestNativeCreateRejectsCrossOriginWebhookAndHTTPS(t *testing.T) {
 	okHeaders := signedNativeRequestAt(t, secret, created.App.AppID, http.MethodPost, "/api/v1/orders", okBody, now)
 	if rec := doCheap(t, h, http.MethodPost, "/api/v1/orders", okBody, okHeaders); rec.Code != http.StatusCreated {
 		t.Fatalf("same-host notify_url status = %d; body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCheckoutQRSVGSelectsAmountQRCode(t *testing.T) {
+	env := newGWEnv(t)
+	// Create a channel whose per-amount QR library has a distinct code for the
+	// order's exact payable amount; the default code is different.
+	priv, pub := gwRSAKeys(t)
+	defaultPayload := "https://qr.alipay.com/fkx1234567890"
+	amountPayload := "https://qr.alipay.com/fkx199408nxiqtix9svw5a6"
+	ch, err := env.store.CreateChannel(context.Background(), pay.ChannelCreateInput{
+		OwnerAccountID: env.acct,
+		Kind:           pay.ChannelKindStaticQRAlipay,
+		Label:          "按金额码渠道",
+		Config: pay.ChannelConfig{
+			AlipayAppID:        "2026000000000001",
+			PrivateKeyPEM:      priv,
+			AlipayPublicKeyPEM: pub,
+			QRCodePayload:      defaultPayload,
+			AmountQRCodes:      map[string]string{"1003": amountPayload},
+			Endpoint:           "https://openapi.alipay.com",
+		},
+	}, env.actor)
+	if err != nil {
+		t.Fatalf("CreateChannel: %v", err)
+	}
+	created := env.createApp(t, "按金额码应用")
+	env.bind(t, created.App.ID, ch.ID)
+
+	order, _, err := env.store.CreateOrder(context.Background(), pay.OrderCreateInput{
+		AppRowID: created.App.ID, MerchantOrderNo: "AMT-1", RequestedCents: 1000,
+		ProductName: gwStr("按金额码商品"), NotifyURL: gwStr("https://notify.example.com/n"),
+		ReturnURL: gwStr("https://notify.example.com/r"),
+	}, env.actor)
+	if err != nil {
+		t.Fatalf("CreateOrder: %v", err)
+	}
+	if order.Order.PayableCents < 1001 || order.Order.PayableCents > 1099 {
+		t.Fatalf("payable = %d, want 1001..1099 (tail slot allocated)", order.Order.PayableCents)
+	}
+	// Make the per-amount code correspond to the actually allocated payable.
+	updatedCfg := pay.ChannelConfig{
+		AlipayAppID:        "2026000000000001",
+		PrivateKeyPEM:      priv,
+		AlipayPublicKeyPEM: pub,
+		QRCodePayload:      defaultPayload,
+		AmountQRCodes:      map[string]string{fmt.Sprintf("%d", order.Order.PayableCents): amountPayload},
+		Endpoint:           "https://openapi.alipay.com",
+	}
+	if _, err := env.store.UpdateChannel(context.Background(), ch.ID, pay.ChannelPatch{Config: &updatedCfg}, env.actor); err != nil {
+		t.Fatalf("UpdateChannel: %v", err)
+	}
+
+	g := env.gateway(t, nil)
+	h := g.Router()
+	token := order.CheckoutToken
+	recDefault := doCheap(t, h, http.MethodGet, "/api/public/v1/checkouts/"+token+"/qr.svg", nil, nil)
+	if recDefault.Code != http.StatusOK {
+		t.Fatalf("qr.svg status = %d; body %s", recDefault.Code, recDefault.Body.String())
+	}
+
+	// Compare against a control channel/order that has only the default code.
+	ctrl := env.createChannel(t, "默认码渠道")
+	ctrlApp := env.createApp(t, "默认码应用")
+	env.bind(t, ctrlApp.App.ID, ctrl.ID)
+	ctrlOrder, _, err := env.store.CreateOrder(context.Background(), pay.OrderCreateInput{
+		AppRowID: ctrlApp.App.ID, MerchantOrderNo: "AMT-CTRL", RequestedCents: 1000,
+		ProductName: gwStr("默认码商品"), NotifyURL: gwStr("https://notify.example.com/n"),
+		ReturnURL: gwStr("https://notify.example.com/r"),
+	}, env.actor)
+	if err != nil {
+		t.Fatalf("CreateOrder ctrl: %v", err)
+	}
+	if ctrlOrder.Order.PayableCents != order.Order.PayableCents {
+		t.Fatalf("control payable = %d, want %d", ctrlOrder.Order.PayableCents, order.Order.PayableCents)
+	}
+	recCtrl := doCheap(t, h, http.MethodGet, "/api/public/v1/checkouts/"+ctrlOrder.CheckoutToken+"/qr.svg", nil, nil)
+	if recCtrl.Code != http.StatusOK {
+		t.Fatalf("ctrl qr.svg status = %d", recCtrl.Code)
+	}
+	if recDefault.Body.String() == recCtrl.Body.String() {
+		t.Fatalf("amount QR svg equals default QR svg; per-amount payload not used")
+	}
+	if !strings.Contains(recDefault.Body.String(), "<svg") {
+		t.Fatal("amount qr.svg is not SVG")
 	}
 }
