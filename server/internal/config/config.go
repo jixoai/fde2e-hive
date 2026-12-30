@@ -204,7 +204,7 @@ type Mail struct {
 // when a signing key is configured (inline PEM or a 0600 file); otherwise every
 // /oauth and /.well-known endpoint stays unregistered.
 type OIDC struct {
-	// Issuer is OIDC_ISSUER (default https://accounts.fde2e.com). It is published
+	// Issuer is OIDC_ISSUER (default https://account.fde2e.com). It is published
 	// in every token and must stay stable once clients have integrated.
 	Issuer string
 	// IssuerInsecure permits a plain-http issuer (development only).
@@ -287,7 +287,7 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 		r.failf("CONTACT_MAILBOX", "%s", problem)
 	}
 
-	oidcIssuer := r.str("OIDC_ISSUER", "https://accounts.fde2e.com")
+	oidcIssuer := r.str("OIDC_ISSUER", "https://account.fde2e.com")
 	webAuthNCfg := deriveWebAuthNConfig(r, oidcIssuer)
 
 	cfg := &Config{
@@ -457,10 +457,13 @@ func validateWebAuthNOrigins(w WebAuthN, env string) []error {
 	if !w.Enabled || w.RPID == "" {
 		return nil
 	}
-	if len(w.RPOrigins) == 0 {
-		return []error{fmt.Errorf("WEBAUTHN_RP_ORIGINS is required when WEBAUTHN_RP_ID is set")}
-	}
 	var errs []error
+	if strings.EqualFold(w.RPID, "accounts.fde2e.com") || strings.HasSuffix(strings.ToLower(w.RPID), ".accounts.fde2e.com") {
+		errs = append(errs, fmt.Errorf("WEBAUTHN_RP_ID %q targets the legacy redirect-only accounts host; use account.fde2e.com", w.RPID))
+	}
+	if len(w.RPOrigins) == 0 {
+		return append(errs, fmt.Errorf("WEBAUTHN_RP_ORIGINS is required when WEBAUTHN_RP_ID is set"))
+	}
 	for _, raw := range w.RPOrigins {
 		parsed, err := url.Parse(raw)
 		if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
@@ -476,6 +479,9 @@ func validateWebAuthNOrigins(w WebAuthN, env string) []error {
 		}
 		if host == "hive.fde2e.com" || strings.HasSuffix(host, ".hive.fde2e.com") {
 			errs = append(errs, fmt.Errorf("WEBAUTHN_RP_ORIGINS entry %q must target the accounts domain, not hive", raw))
+		}
+		if host == "accounts.fde2e.com" || strings.HasSuffix(host, ".accounts.fde2e.com") {
+			errs = append(errs, fmt.Errorf("WEBAUTHN_RP_ORIGINS entry %q targets the legacy redirect-only accounts host; use account.fde2e.com", raw))
 		}
 	}
 	return errs

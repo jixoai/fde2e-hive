@@ -7,7 +7,7 @@
 
 ### Requirement: 邮箱验证码找回密码
 
-未登录用户 SHALL 能在统一登录中心 `accounts.fde2e.com` 的 `/forgot-password` 使用已绑定邮箱
+未登录用户 SHALL 能在统一登录中心 `account.fde2e.com` 的 `/forgot-password` 使用已绑定邮箱
 接收 6 位验证码并设置新密码（hive 管理端不提供独立找回页；内部账号找回后跳回 accounts/回跳
 hive 由登录流程处理）。发送阶段 MUST 使用反枚举文案，不暴露邮箱是否绑定；新密码 MUST 为
 10–128 位并要求二次确认。重置成功 MUST 回到 accounts 登录页，服务端 MUST 吊销该账号旧会话与

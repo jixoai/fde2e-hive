@@ -18,27 +18,34 @@ import {
 } from "@/lib/entry";
 
 describe("Host → 入口分流", () => {
-  it("accounts.fde2e.com 走 accounts 入口；hive.fde2e.com 与 localhost 走 hive 入口", () => {
-    expect(resolveEntry("accounts.fde2e.com")).toBe("accounts");
-    expect(resolveEntry("alpha-accounts.fde2e.com")).toBe("accounts");
+  it("account.fde2e.com 走 accounts 入口；hive.fde2e.com 与 localhost 走 hive 入口", () => {
+    expect(resolveEntry("account.fde2e.com")).toBe("accounts");
+    expect(resolveEntry("alpha-account.fde2e.com")).toBe("accounts");
+    expect(resolveEntry("local-account.fde2e.com")).toBe("accounts");
     expect(resolveEntry("hive.fde2e.com")).toBe("hive");
     expect(resolveEntry("localhost")).toBe("hive");
     expect(resolveEntry("127.0.0.1")).toBe("hive");
   });
 
+  // 兜底：旧域请求若未经边缘 302 落到 SPA，仍按 accounts 入口渲染。
+  it("旧域 accounts.fde2e.com / alpha-accounts.fde2e.com 兜底仍走 accounts 入口", () => {
+    expect(resolveEntry("accounts.fde2e.com")).toBe("accounts");
+    expect(resolveEntry("alpha-accounts.fde2e.com")).toBe("accounts");
+  });
+
   it("env 覆盖优先且大小写不敏感；未知值回退 hostname", () => {
     expect(resolveEntry("hive.fde2e.com", "accounts")).toBe("accounts");
-    expect(resolveEntry("accounts.fde2e.com", "hive")).toBe("hive");
-    expect(resolveEntry("accounts.fde2e.com", "other")).toBe("accounts");
+    expect(resolveEntry("account.fde2e.com", "hive")).toBe("hive");
+    expect(resolveEntry("account.fde2e.com", "other")).toBe("accounts");
   });
 
   it("normalizeHost 去空白/小写/尾点", () => {
-    expect(normalizeHost(" Accounts.FDE2E.com. ")).toBe("accounts.fde2e.com");
+    expect(normalizeHost(" Account.FDE2E.com. ")).toBe("account.fde2e.com");
   });
 });
 
 describe("登录 URL 构造", () => {
-  it("accounts 登录页默认 origin 为 https://accounts.fde2e.com；带 redirectTo 时 URL 编码", () => {
+  it("accounts 登录页默认 origin 为 https://account.fde2e.com；带 redirectTo 时 URL 编码", () => {
     const url = accountsLoginUrl(`${HIVE_DEFAULT_ORIGIN}/users?search=a b`);
     expect(url.startsWith(`${ACCOUNTS_DEFAULT_ORIGIN}/login?redirectTo=`)).toBe(true);
     const redirect = new URL(url).searchParams.get("redirectTo");
@@ -46,7 +53,7 @@ describe("登录 URL 构造", () => {
   });
 
   it("无 redirectTo 时返回纯 /login；可覆盖 accounts origin", () => {
-    expect(accountsLoginUrl(null)).toBe("https://accounts.fde2e.com/login");
+    expect(accountsLoginUrl(null)).toBe("https://account.fde2e.com/login");
     expect(accountsLoginUrl("https://hive.fde2e.com/", "http://localhost:15434/")).toBe(
       "http://localhost:15434/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F",
     );
@@ -114,10 +121,10 @@ describe("sso_code 读取/追加/清除", () => {
 });
 
 describe("hive 域旧认证路径折叠到 accounts", () => {
-  const base = "https://accounts.fde2e.com";
+  const base = "https://account.fde2e.com";
   it("login / register / forgot / oauth consent / cli authorize 折叠", () => {
     expect(accountsTargetForLegacyPath("/login", "", base)).toBe(
-      "https://accounts.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F",
+      "https://account.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F",
     );
     expect(accountsTargetForLegacyPath("/register", "?invite=x", base)).toBe(
       `${base}/register?invite=x`,

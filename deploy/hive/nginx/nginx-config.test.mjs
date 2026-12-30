@@ -3,8 +3,9 @@
 // 运行：node --test deploy/hive/nginx/nginx-config.test.mjs
 //
 // 本机若没有 nginx，仍以纯文本断言 location/路由规则（不依赖系统 nginx -t）：
-//   - accounts.fde2e.com.conf：SPA/API/OIDC/CLI 路由、/api/admin/* 404、host-only cookie 无改写；
-//   - hive.fde2e.com.conf：旧 OIDC 端点移除（410）、未登录页面 302 accounts ?redirectTo=、
+//   - account.fde2e.com.conf：SPA/API/OIDC/CLI 路由、/api/admin/* 404、host-only cookie 无改写；
+//   - accounts.fde2e.com.conf：旧域纯 302 重定向到 account.fde2e.com（无 proxy_pass/Set-Cookie）；
+//   - hive.fde2e.com.conf：旧 OIDC 端点移除（410）、未登录页面 302 account ?redirectTo=、
 //     不再 302 /api/*、保留 WS/SSE 特殊 location、旧管理台路径 308 收敛。
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -14,7 +15,8 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HIVE_CONF = path.join(HERE, "hive.fde2e.com.conf");
-const ACCOUNTS_CONF = path.join(HERE, "accounts.fde2e.com.conf");
+const ACCOUNTS_CONF = path.join(HERE, "account.fde2e.com.conf");
+const ACCOUNTS_LEGACY_CONF = path.join(HERE, "accounts.fde2e.com.conf");
 
 const read = (file) => fs.readFileSync(file, "utf8");
 /** 去掉注释行（# 开头）后用于反向断言，避免把解释性注释误当配置。 */
@@ -41,9 +43,16 @@ function locationBlock(conf, header) {
   return null;
 }
 
-test("accounts conf: 存在且 host/证书/SPA 根与既有 conf 约定一致", () => {
+test("account conf: 存在且 host/证书/SPA 根与既有 conf 约定一致", () => {
   const conf = read(ACCOUNTS_CONF);
-  assert.match(conf, /server_name\s+accounts\.fde2e\.com;/);
+  const ac = active(conf);
+  // 80 与 443 两个 server 块都声明新主域 server_name
+  const serverNames = [...ac.matchAll(/server_name\s+account\.fde2e\.com;/g)];
+  assert.equal(serverNames.length, 2, "account conf 应在 80/443 两个 server 块声明 account.fde2e.com");
+  assert.match(ac, /listen 80;[\s\S]*?server_name\s+account\.fde2e\.com;/);
+  assert.match(ac, /listen 443 ssl http2;[\s\S]*?server_name\s+account\.fde2e\.com;/);
+  // 新主域 conf 不得残留旧域 server_name（旧域只允许由 accounts.fde2e.com.conf 做 302）
+  assert.doesNotMatch(ac, /server_name\s+accounts\.fde2e\.com/);
   assert.match(conf, /ssl_certificate\s+\/www\/alpha\/_ssl\/fullchain\.pem;/);
   assert.match(conf, /ssl_certificate_key\s+\/www\/alpha\/_ssl\/privkey\.pem;/);
   assert.match(conf, /root\s+\/www\/hive\/web;/);
@@ -51,7 +60,7 @@ test("accounts conf: 存在且 host/证书/SPA 根与既有 conf 约定一致", 
   assert.match(conf, /listen 80;[\s\S]*?return 301 https:\/\/\$host\$request_uri;/);
 });
 
-test("accounts conf: /api/admin 不代理（404），/api/ 与 /healthz 反代到同一 API 进程", () => {
+test("account conf: /api/admin 不代理（404），/api/ 与 /healthz 反代到同一 API 进程", () => {
   const conf = read(ACCOUNTS_CONF);
   const adminExact = locationBlock(conf, "location = /api/admin");
   const adminPrefix = locationBlock(conf, "location ^~ /api/admin/");
@@ -70,7 +79,7 @@ test("accounts conf: /api/admin 不代理（404），/api/ 与 /healthz 反代�
   assert.match(health, /proxy_pass http:\/\/127\.0\.0\.1:8804\/healthz;/);
 });
 
-test("accounts conf: OIDC 协议端点直达 API，consent 页与 /cli/authorize 走 SPA，/api/cli/token 反代", () => {
+test("account conf: OIDC 协议端点直达 API，consent 页与 /cli/authorize 走 SPA，/api/cli/token 反代", () => {
   const conf = read(ACCOUNTS_CONF);
   const discovery = locationBlock(conf, "location = /.well-known/openid-configuration");
   const jwks = locationBlock(conf, "location = /.well-known/jwks.json");
@@ -103,7 +112,7 @@ test("accounts conf: OIDC 协议端点直达 API，consent 页与 /cli/authorize
   assert.match(cliToken, /add_header Cache-Control "no-store"/);
 });
 
-test("accounts conf: SPA 回退、WS/SSE 透传、CORS 由 API 处理、host-only cookie 无改写", () => {
+test("account conf: SPA 回退、WS/SSE 透传、CORS 由 API 处理、host-only cookie 无改写", () => {
   const conf = read(ACCOUNTS_CONF);
   const spa = locationBlock(conf, "location / {");
   assert.ok(spa, "缺少 SPA location /");
@@ -159,7 +168,7 @@ test("hive conf: 旧 OIDC 协议端点已移除（410），不再直达 API", ()
   }
 });
 
-test("hive conf: 未登录页面 302 到 accounts ?redirectTo=，且仅页面请求（API 不 302）", () => {
+test("hive conf: 未登录页面 302 到 account ?redirectTo=，且仅页面请求（API 不 302）", () => {
   const conf = read(HIVE_CONF);
   // 未登录探针 + 401 重定向
   const probe = locationBlock(conf, "location = /_hive_auth_probe");
@@ -174,7 +183,7 @@ test("hive conf: 未登录页面 302 到 accounts ?redirectTo=，且仅页面请
   // redirectTo 用 scheme://host+request_uri 并做 URL 编码
   const redirect = locationBlock(conf, "location @hive_login_redirect");
   assert.ok(redirect, "缺少 @hive_login_redirect");
-  assert.match(redirect, /https:\/\/accounts\.fde2e\.com\/\?redirectTo=/);
+  assert.match(redirect, /https:\/\/account\.fde2e\.com\/\?redirectTo=/);
   assert.match(redirect, /ngx\.var\.scheme/);
   assert.match(redirect, /ngx\.var\.host/);
   assert.match(redirect, /ngx\.var\.request_uri/);
@@ -241,4 +250,23 @@ test("hive conf: 旧管理台路径 308 收敛到 console-ux canonical 路径", 
   // 旧 /admin/subaccounts 不再指向已收敛的 /subaccounts
   const sub = locationBlock(conf, "location = /admin/subaccounts {");
   assert.ok(sub && !/return 308 \/subaccounts;/.test(sub));
+});
+
+test("legacy accounts conf: 旧域纯 302 到 account，保留 path+query，无 proxy_pass/Set-Cookie", () => {
+  assert.ok(fs.existsSync(ACCOUNTS_LEGACY_CONF), "缺少旧域重定向 conf");
+  const conf = read(ACCOUNTS_LEGACY_CONF);
+  const lc = active(conf);
+  // 80 与 443 两个 server 块都声明旧域 server_name
+  const serverNames = [...conf.matchAll(/server_name\s+accounts\.fde2e\.com;/g)];
+  assert.equal(serverNames.length, 2, "旧域 conf 应在 80/443 两个 server 块声明 accounts.fde2e.com");
+  // 两个 server 块都在 server 级 return 302 到新域并保留 $request_uri
+  const returns = [...lc.matchAll(/return 302 https:\/\/account\.fde2e\.com\$request_uri;/g)];
+  assert.equal(returns.length, 2, "旧域 conf 80/443 都应 return 302 https://account.fde2e.com$request_uri;");
+  // 不代理、不写 cookie、没有 location 块
+  assert.doesNotMatch(lc, /proxy_pass/);
+  assert.doesNotMatch(lc, /Set-Cookie/i);
+  assert.doesNotMatch(lc, /location\s/);
+  // 证书复用泛证书
+  assert.match(conf, /ssl_certificate\s+\/www\/alpha\/_ssl\/fullchain\.pem;/);
+  assert.match(conf, /ssl_certificate_key\s+\/www\/alpha\/_ssl\/privkey\.pem;/);
 });

@@ -7,7 +7,7 @@
 
 ### Requirement: Passkey 登录
 
-统一登录中心 accounts.fde2e.com SHALL 提供匿名 `POST /api/auth/webauthn/login/begin`（可选 `identifier`；为空走 discoverable 凭证，非空按用户名/邮箱下发 allowCredentials）与 `POST /api/auth/webauthn/login/finish`（body `{ceremonyId, credential, identifier?}`）。begin MUST 返回 no-store 的 `ceremonyId` 与 `CredentialAssertion` 选项；ceremony MUST 仅存哈希、加密 SessionData、5 分钟过期、一次性消费。finish MUST 校验签名、凭据归属、signCount 回退拒绝与账号 active（含初始密码过期门）；成功 MUST 建立 accounts 域会话并同事务写 `login.webauthn.ok` 审计，失败统一 401 并写 `login.fail`。
+统一登录中心 account.fde2e.com SHALL 提供匿名 `POST /api/auth/webauthn/login/begin`（可选 `identifier`；为空走 discoverable 凭证，非空按用户名/邮箱下发 allowCredentials）与 `POST /api/auth/webauthn/login/finish`（body `{ceremonyId, credential, identifier?}`）。begin MUST 返回 no-store 的 `ceremonyId` 与 `CredentialAssertion` 选项；ceremony MUST 仅存哈希、加密 SessionData、5 分钟过期、一次性消费。finish MUST 校验签名、凭据归属、signCount 回退拒绝与账号 active（含初始密码过期门）；成功 MUST 建立 accounts 域会话并同事务写 `login.webauthn.ok` 审计，失败统一 401 并写 `login.fail`。
 
 #### Scenario: Passkey 注册后登录
 - GIVEN 账号已在 accounts 域注册一个 Passkey 凭据
@@ -57,7 +57,7 @@ internal human、external human 与 internal agent 账号均可注册并使用 P
 
 ### Requirement: Passkey 凭据管理
 
-accounts.fde2e.com SHALL 提供需会话的 `GET /api/auth/webauthn/credentials`（字段 id/name/createdAt/lastUsedAt/transports/backupEligible/backupState/凭据前缀，空数组非 null）与 `POST /api/auth/webauthn/register/begin|finish`、`POST .../credentials/{id}/rename`、`DELETE .../credentials/{id}`。写操作 MUST 校验凭据归属（他人或不存在 404）、名称 ≤64 字符并写审计；凭据管理 MUST 拒绝 API 令牌（403），仅接受 accounts 域浏览器会话（`sessions.audience='accounts'` 且请求 Host 为 accounts 域，hive 域会话调用返回 403）。
+account.fde2e.com SHALL 提供需会话的 `GET /api/auth/webauthn/credentials`（字段 id/name/createdAt/lastUsedAt/transports/backupEligible/backupState/凭据前缀，空数组非 null）与 `POST /api/auth/webauthn/register/begin|finish`、`POST .../credentials/{id}/rename`、`DELETE .../credentials/{id}`。写操作 MUST 校验凭据归属（他人或不存在 404）、名称 ≤64 字符并写审计；凭据管理 MUST 拒绝 API 令牌（403），仅接受 accounts 域浏览器会话（`sessions.audience='accounts'` 且请求 Host 为 accounts 域，hive 域会话调用返回 403）。
 
 #### Scenario: 列出、命名与删除自己的凭据
 - GIVEN 已登录 accounts 域的账号有两个 Passkey
@@ -76,16 +76,16 @@ accounts.fde2e.com SHALL 提供需会话的 `GET /api/auth/webauthn/credentials`
 
 ### Requirement: WebAuthn RP 配置与禁用
 
-WebAuthn Relying Party 默认由 `OIDC_ISSUER`（`https://accounts.fde2e.com`）派生（RPID=accounts host、RPOrigins=accounts origin），显式 `WEBAUTHN_RP_ID`/`WEBAUTHN_RP_ORIGINS` 仅作开发/覆盖，MUST 指向 accounts 域而非 hive 域；`WEBAUTHN_ENABLED=false` 时接口返回可读 503。
+WebAuthn Relying Party 默认由 `OIDC_ISSUER`（`https://account.fde2e.com`）派生（RPID=accounts host、RPOrigins=accounts origin），显式 `WEBAUTHN_RP_ID`/`WEBAUTHN_RP_ORIGINS` 仅作开发/覆盖，MUST 指向 accounts 域而非 hive 域；`WEBAUTHN_ENABLED=false` 时接口返回可读 503。
 
 #### Scenario: RP 配置与禁用
-- GIVEN 默认配置（RP 由 `OIDC_ISSUER=https://accounts.fde2e.com` 派生，RPID=accounts host，RPOrigins=accounts origin）
+- GIVEN 默认配置（RP 由 `OIDC_ISSUER=https://account.fde2e.com` 派生，RPID=accounts host，RPOrigins=accounts origin）
 - WHEN 管理员设 `WEBAUTHN_ENABLED=false`，或显式 `WEBAUTHN_RP_ID` 且提供 `WEBAUTHN_RP_ORIGINS`（开发支持 localhost）
 - THEN 禁用时 Passkey 接口返回可读 503 E_UNAVAILABLE；显式 RPOrigins 非法/越出 RPID 作用域或指向 hive 域时启动校验报错而非静默禁用。
 
 ### Requirement: 登录页与账户安全页的 Passkey UI
 
-accounts.fde2e.com 登录页 SHALL 在浏览器支持 WebAuthn 时显示「使用通行密钥（Passkey）登录」，
+account.fde2e.com 登录页 SHALL 在浏览器支持 WebAuthn 时显示「使用通行密钥（Passkey）登录」，
 不支持时给出明确原因并禁用；accounts 用户端账户安全页 SHALL 提供「通行密钥」管理卡（加载/空/
 错误/不支持/成功五态），支持添加、内联重命名与带确认的删除，并展示名称、创建时间、最后使用
 时间与备份徽标。hive.fde2e.com 不提供独立 Passkey 登录页，未登录访问 MUST 302 到 accounts

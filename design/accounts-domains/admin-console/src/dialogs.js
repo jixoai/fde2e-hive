@@ -93,7 +93,7 @@
     const body = formOpen('customer-toggle') +
       '<div class="dialog-subject-row"><div class="dialog-subject-main">' + HC.avatar(c.name, { icon: 'user-round' }) + '<span class="cell-strong">' + esc(c.name) + '</span><span class="cell-muted mono">' + esc(c.username) + '</span></div>' + HC.badge('外部客户', '') + '</div>' +
       (banning
-        ? '<div class="alert alert-danger">' + icon('triangle-alert') + '<div class="alert-body"><div>禁用后该客户立即无法登录 accounts.fde2e.com 与所有已授权应用；其组织成员身份保留但无法使用；跨入口传播（Chat、TokenAPI、Dive 拒绝登录）。</div></div></div>'
+        ? '<div class="alert alert-danger">' + icon('triangle-alert') + '<div class="alert-body"><div>禁用后该客户立即无法登录 account.fde2e.com 与所有已授权应用；其组织成员身份保留但无法使用；跨入口传播（Chat、TokenAPI、Dive 拒绝登录）。</div></div></div>'
         : '<div class="alert alert-success">' + icon('circle-check') + '<div class="alert-body"><div>解禁后该客户可以重新登录并恢复已授权应用访问（需重新建立会话）。</div></div></div>') +
       foot('取消', banning ? '禁用客户' : '解禁客户', banning ? 'ban' : 'user-check', banning) + '</form>';
     return { title: (banning ? '禁用' : '解禁') + '客户 ' + c.name, desc: '', body: body, size: 'narrow' };

@@ -597,8 +597,8 @@ func (a *api) tokenAPIMemberLogin(ctx context.Context, in *tokenAPIMemberLoginIn
 			return nil, auditErr
 		}
 		return nil, apierr.New(http.StatusForbidden, apierr.CodePasswordChangeRequired,
-			"首次登录须先在 accounts.fde2e.com 修改初始密码").
-			WithAction("请先在 accounts.fde2e.com 完成首次改密，再登录 Token API")
+			"首次登录须先在 account.fde2e.com 修改初始密码").
+			WithAction("请先在 account.fde2e.com 完成首次改密，再登录 Token API")
 	}
 
 	tx, qtx, apiErr := a.tokenAPIBegin(ctx)

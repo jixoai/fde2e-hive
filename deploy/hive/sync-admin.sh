@@ -8,7 +8,7 @@
 # actor_kind='human'、role='admin'；已存在账号 realm != 'internal' 或 actor_kind != 'human'
 # 时 MUST 拒绝提升为 admin 并报错提示，不得产生越权 admin 账号。FDE2E 账号没有 email
 # 列，邮箱身份由 account_emails 维护（用户名只是登录标识，不合成 email）。
-# 登录与改密都在 accounts.fde2e.com 统一登录中心（ACCOUNTS_ORIGIN）完成；hive 管理端
+# 登录与改密都在 account.fde2e.com 统一登录中心（ACCOUNTS_ORIGIN）完成；hive 管理端
 # 只经 accounts 登录后一次性 sso_code 回跳换取 host-only 管理会话，不接受密码直输。
 #
 # 用法：
@@ -19,8 +19,8 @@
 #   SERVER_ALIAS      ssh 别名（默认 fde2e-cloud）
 #   REMOTE_ROOT       服务器 hive 根目录（默认 /opt/fde2e/hive）
 #   PUBLIC_HOST       验活域名（默认 hive.fde2e.com）
-#   ACCOUNTS_HOST     统一登录中心域名（默认 accounts.fde2e.com）
-#   ACCOUNTS_ORIGIN   统一登录中心 origin（默认 https://accounts.fde2e.com）
+#   ACCOUNTS_HOST     统一登录中心域名（默认 account.fde2e.com）
+#   ACCOUNTS_ORIGIN   统一登录中心 origin（默认 https://account.fde2e.com）
 #   SOURCE_USERNAME   库内存在多个 admin 时，显式指定要重命名哪一个（默认不猜）
 #
 # 行为（幂等）：
@@ -63,7 +63,7 @@ SERVER_ALIAS=${SERVER_ALIAS:-fde2e-cloud}
 REMOTE_ROOT=${REMOTE_ROOT:-/opt/fde2e/hive}
 PUBLIC_HOST=${PUBLIC_HOST:-hive.fde2e.com}
 PUBLIC_ORIGIN=${PUBLIC_ORIGIN:-"https://${PUBLIC_HOST}"}
-ACCOUNTS_HOST=${ACCOUNTS_HOST:-accounts.fde2e.com}
+ACCOUNTS_HOST=${ACCOUNTS_HOST:-account.fde2e.com}
 ACCOUNTS_ORIGIN=${ACCOUNTS_ORIGIN:-"https://${ACCOUNTS_HOST}"}
 PG_CONTAINER=${PG_CONTAINER:-fde2e-hive-pg}
 PG_USER=${PG_USER:-hive}
@@ -222,7 +222,7 @@ state_get() {
 
 public_smoke() {
   local accounts_root accounts_health hive_health hive_root
-  # accounts 统一登录中心首页与健康检查必须 200；hive 未登录页面按新规则 302 到 accounts，
+  # account 统一登录中心首页与健康检查必须 200；hive 未登录页面按新规则 302 到 account，
   # hive /healthz 仍 200（不跟随重定向，直接看状态码）。
   accounts_root=$(curl -s --noproxy '*' --max-time 20 -o /dev/null -w '%{http_code}' "https://${ACCOUNTS_HOST}/" || true)
   accounts_health=$(curl -s --noproxy '*' --max-time 20 -o /dev/null -w '%{http_code}' "https://${ACCOUNTS_HOST}/healthz" || true)
@@ -340,10 +340,10 @@ preflight() {
   remote 'true' >/dev/null || die "无法 ssh ${SERVER_ALIAS}（检查 ~/.ssh/config）"
 
   PUBLIC_SMOKE_BEFORE=$(public_smoke)
-  log "前置 smoke：accounts /、accounts /healthz、hive /healthz、hive / -> ${PUBLIC_SMOKE_BEFORE}"
+  log "前置 smoke：account /、account /healthz、hive /healthz、hive / -> ${PUBLIC_SMOKE_BEFORE}"
   case "$PUBLIC_SMOKE_BEFORE" in
     200:200:200:302|200:200:200:200) ;;
-    *) die "前置 smoke 失败（期望 accounts 200:200、hive healthz 200、hive 根 302/200），中止" ;;
+    *) die "前置 smoke 失败（期望 account 200:200、hive healthz 200、hive 根 302/200），中止" ;;
   esac
 
   API_HEALTH_BEFORE=$(api_health)
@@ -717,7 +717,7 @@ verify_all() {
 postcheck() {
   local smoke after
   smoke=$(public_smoke)
-  log "后置 smoke：accounts /、accounts /healthz、hive /healthz、hive / -> ${smoke}"
+  log "后置 smoke：account /、account /healthz、hive /healthz、hive / -> ${smoke}"
   case "$smoke" in
     200:200:200:302|200:200:200:200) ;;
     *) log "WARN: 后置 smoke 异常（${smoke}），请人工核查" ;;
@@ -777,7 +777,7 @@ summary() {
   log "密码对齐方式：${PASSWORD_MODE}"
   log "secret 文件：${REMOTE_ROOT}/secrets/admin-initial（600 root:root，内容哈希匹配）"
   log "备份：${BACKUP_SECRET} / ${BACKUP_ENV}"
-  log "验证：新凭据在 accounts 登录 200 + role=admin/realm=internal/actor_kind=human；旧用户名登录失败；非目标账号未变"
+  log "验证：新凭据在 account 登录 200 + role=admin/realm=internal/actor_kind=human；旧用户名登录失败；非目标账号未变"
 }
 
 main() {

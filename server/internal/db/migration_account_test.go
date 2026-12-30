@@ -522,6 +522,9 @@ func TestAccountDomainsMigrationBackfillAndConstraints(t *testing.T) {
 	if n := queryInt(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'oidc.issuer.migrate'`); n != 1 {
 		t.Errorf("oidc issuer migration audit rows = %d, want 1", n)
 	}
+	if got := queryString(t, pool, `SELECT meta->>'newIssuer' FROM audit_events WHERE event_type = 'oidc.issuer.migrate'`); got != "https://account.fde2e.com" {
+		t.Errorf("oidc issuer migration meta.newIssuer = %q, want https://account.fde2e.com", got)
+	}
 	if n := queryInt(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'oidc.client.realm_scope'`); n != 2 {
 		t.Errorf("oidc client realm_scope audit rows = %d, want 2", n)
 	}

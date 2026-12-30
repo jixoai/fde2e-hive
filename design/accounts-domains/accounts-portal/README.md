@@ -1,4 +1,4 @@
-# FDE2E 账号 — 设计原型（accounts.fde2e.com 用户端 + 认证页）
+# FDE2E 账号 — 设计原型（account.fde2e.com 用户端 + 认证页）
 
 > 归属：`openspec/changes/hive-account-domains` 的设计物（**不写生产代码、不改 openspec、不提交**）。
 > 产物：本目录 `portal.html`（自包含单文件，file:// 可直接打开）+ `screens/` 截图证据 + 本 README。
@@ -11,7 +11,7 @@
 ## 1. 信息架构（IA）
 
 ```
-accounts.fde2e.com（统一登录中心 + 用户端；所有人类账号都在这里登录）
+account.fde2e.com（统一登录中心 + 用户端；所有人类账号都在这里登录）
 ├─ 未登录 · 认证页（不区分 realm，同一套表单与文案）
 │   ├─ /login                    登录 FDE2E：用户名+密码 / 通行密钥（支持/不支持态）/ 注册入口（仅按公开注册策略）/ 忘记密码
 │   │   └─ ?redirectTo=…         来自 Hive 跳转的登录页仍是「登录 FDE2E」，只附最小上下文「登录后返回 hive.fde2e.com」

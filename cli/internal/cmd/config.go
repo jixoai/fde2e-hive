@@ -19,7 +19,7 @@ func newConfigCommand(a *App) *cobra.Command {
   output                     默认输出格式（table|json|yaml）
   timeout                    默认请求超时（例如 30s、2m）
   profiles.<name>.origin     Hive API 地址（默认 https://hive.fde2e.com）
-  profiles.<name>.accounts_origin  统一登录中心地址（默认 https://accounts.fde2e.com）
+  profiles.<name>.accounts_origin  统一登录中心地址（默认 https://account.fde2e.com）
   profiles.<name>.output     该 profile 的输出格式
   profiles.<name>.timeout    该 profile 的请求超时
 

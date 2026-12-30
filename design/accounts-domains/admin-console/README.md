@@ -5,7 +5,7 @@
 > 原型内姓名、组织、应用、审计均为**演示数据**；页面内所有颜色/材质/尺寸都来自 solid-glass 语义令牌镜像，
 > 生产实现必须使用 shadcn 官方件 + `apps/web/src/glass.css` 与 `vendor/solid-glass.css` 的真实令牌，**不得复制本目录 CSS 到 `apps/web`**。
 >
-> **措辞口径（Owner 2026-12-29 修订）**：登录是登录 **FDE2E**（统一在 `accounts.fde2e.com`），Hive 只是内部管理端应用。
+> **措辞口径（Owner 2026-12-29 修订）**：登录是登录 **FDE2E**（统一在 `account.fde2e.com`），Hive 只是内部管理端应用。
 > 原型中不出现「Hive 账号 / Hive 密码 / 登录 Hive」，管理端自身称「Hive 管理端」，返回入口称「我的 FDE2E 账号」。
 > 登录不区分 realm，登录页不出现内部/外部身份选择（auth 页在兄弟目录 `design/accounts-domains/accounts-portal/`）。
 >
@@ -14,7 +14,7 @@
 ## 1. 信息架构（IA）
 
 ```
-hive.fde2e.com（内部管理端；登录经 nginx 302 → accounts.fde2e.com 的 FDE2E 登录页 → sso_code 回跳换 hive 会话）
+hive.fde2e.com（内部管理端；登录经 nginx 302 → account.fde2e.com 的 FDE2E 登录页 → sso_code 回跳换 hive 会话）
 ├─ 侧栏 6 分组（可折叠）
 │   ├─ 员工管理      员工列表 / 能力分配 / 邮箱管理 / 邀请注册
 │   ├─ 客户管理      客户列表（客户 / 联系线索两页签）、客户详情

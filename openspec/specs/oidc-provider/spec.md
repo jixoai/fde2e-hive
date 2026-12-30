@@ -12,7 +12,7 @@ public client 强制 PKCE S256，confidential client 校验 secret；账号停�
 
 ### Requirement: 标准 OIDC Provider
 
-Hive SHALL 在统一登录中心 issuer `https://accounts.fde2e.com` 提供 OIDC Core 1.0 + OAuth 2.1 + PKCE Provider：Discovery、JWKS、authorize、token、userinfo、revoke、introspect、logout（Alpha 零兼容下从 `https://hive.fde2e.com` 一次性切换，不长期保留双 issuer）。授权码 MUST 单次、5 分钟过期；redirect URI MUST 精确匹配；public client MUST 使用 PKCE S256；confidential client MUST 校验 secret hash。协议 MUST 由成熟库实现，不得手写签名/状态机。
+Hive SHALL 在统一登录中心 issuer `https://account.fde2e.com` 提供 OIDC Core 1.0 + OAuth 2.1 + PKCE Provider：Discovery、JWKS、authorize、token、userinfo、revoke、introspect、logout（Alpha 零兼容下从 `https://hive.fde2e.com` 一次性切换，不长期保留双 issuer）。授权码 MUST 单次、5 分钟过期；redirect URI MUST 精确匹配；public client MUST 使用 PKCE S256；confidential client MUST 校验 secret hash。协议 MUST 由成熟库实现，不得手写签名/状态机。
 
 #### Scenario: Authorization Code + PKCE
 
@@ -93,7 +93,7 @@ authorize/consent 是 browser-only 例外并写 `hive-cli:ignore` 理由。clien
 
 #### Scenario: 旧 issuer 令牌一次性作废
 
-- **WHEN** issuer 从 `https://hive.fde2e.com` 切换为 `https://accounts.fde2e.com` 的迁移执行
+- **WHEN** issuer 从 `https://hive.fde2e.com` 切换为 `https://account.fde2e.com` 的迁移执行
 - **THEN** 一次性吊销全部旧 `oidc_access_tokens`/`oidc_refresh_tokens`/`oidc_authorization_codes` 并写审计；三表新增 `issuer` 列，新 token 写入当前 issuer，验证/刷新/introspect/exchange 只接受等于配置 accounts issuer 的 token，旧 issuer 签发的 token 返回 401/invalid_grant
 
 ### Requirement: 对接文档
@@ -134,7 +134,7 @@ URI 的 client 异步 POST 签名 `logout_token`。Token MUST 含 `iss`、`aud`�
 
 ### Requirement: chat-web 公共客户端接入
 
-Hive SHALL 通过迁移种子/迁移提供公共 OIDC 客户端 `chat-web`（`name=FDE2E Chat`、`kind=public`、`require_pkce=true`、`realm_scope=both`、scopes `openid profile`、redirect 精确匹配 `https://chat.fde2e.com/`、`https://alpha-chat.fde2e.com/`、`http://localhost:8090/`、`http://127.0.0.1:8090/`），其 issuer 随统一登录中心切换为 `https://accounts.fde2e.com`；internal 员工与 external 客户均可在 accounts 域授权 `chat-web`，external 客户还须满足 Chat 应用发布状态（`public_on` 或 `beta` 名单内）才可完成 Chat 登录。
+Hive SHALL 通过迁移种子/迁移提供公共 OIDC 客户端 `chat-web`（`name=FDE2E Chat`、`kind=public`、`require_pkce=true`、`realm_scope=both`、scopes `openid profile`、redirect 精确匹配 `https://chat.fde2e.com/`、`https://alpha-chat.fde2e.com/`、`http://localhost:8090/`、`http://127.0.0.1:8090/`），其 issuer 随统一登录中心切换为 `https://account.fde2e.com`；internal 员工与 external 客户均可在 accounts 域授权 `chat-web`，external 客户还须满足 Chat 应用发布状态（`public_on` 或 `beta` 名单内）才可完成 Chat 登录。
 
 #### Scenario: chat-web 授权码 + PKCE 兑换
 - GIVEN `chat-web` 公共客户端已 seed 且 issuer 为 accounts，浏览器以 PKCE S256 发起 authorize 并同意

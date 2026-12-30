@@ -68,6 +68,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Turn.Port != 3479 || cfg.Turn.Realm != "fde2e.com" {
 		t.Errorf("Turn defaults = %+v", cfg.Turn)
 	}
+	if cfg.OIDC.Issuer != "https://account.fde2e.com" {
+		t.Errorf("OIDC.Issuer default = %q, want https://account.fde2e.com", cfg.OIDC.Issuer)
+	}
 	if cfg.Mail.Domain != "fde2e.com" || strings.Join(cfg.Mail.Domains, ",") != "fde2e.com" {
 		t.Errorf("Mail domain defaults = %q / %v", cfg.Mail.Domain, cfg.Mail.Domains)
 	}
@@ -412,24 +415,31 @@ func TestLoadWebAuthNConfig(t *testing.T) {
 	if !cfg.WebAuthN.Enabled || !cfg.WebAuthN.RPConfigured() {
 		t.Fatalf("default WebAuthN = %+v, want enabled with derived RP", cfg.WebAuthN)
 	}
-	if cfg.WebAuthN.RPID != "accounts.fde2e.com" {
-		t.Errorf("default RPID = %q, want accounts.fde2e.com", cfg.WebAuthN.RPID)
+	if cfg.WebAuthN.RPID != "account.fde2e.com" {
+		t.Errorf("default RPID = %q, want account.fde2e.com", cfg.WebAuthN.RPID)
 	}
-	if len(cfg.WebAuthN.RPOrigins) != 1 || cfg.WebAuthN.RPOrigins[0] != "https://accounts.fde2e.com" {
-		t.Errorf("default RPOrigins = %v, want [https://accounts.fde2e.com]", cfg.WebAuthN.RPOrigins)
+	if len(cfg.WebAuthN.RPOrigins) != 1 || cfg.WebAuthN.RPOrigins[0] != "https://account.fde2e.com" {
+		t.Errorf("default RPOrigins = %v, want [https://account.fde2e.com]", cfg.WebAuthN.RPOrigins)
 	}
 	if cfg.WebAuthN.DisplayName != "FDE2E" {
 		t.Errorf("default DisplayName = %q", cfg.WebAuthN.DisplayName)
 	}
+	if err := cfg.ValidateForServe(); err != nil {
+		t.Errorf("default ValidateForServe() error = %v, want nil", err)
+	}
 
-	// Explicit override with a second origin scoped to the RPID host.
+	// Explicit alpha override: RPID and origins in the same alpha-account scope
+	// so ValidateForServe accepts the derived configuration.
 	env := minimalEnv()
-	env["WEBAUTHN_RP_ID"] = "accounts.fde2e.com"
-	env["WEBAUTHN_RP_ORIGINS"] = "https://accounts.fde2e.com, https://alpha-accounts.fde2e.com"
+	env["WEBAUTHN_RP_ID"] = "alpha-account.fde2e.com"
+	env["WEBAUTHN_RP_ORIGINS"] = "https://alpha-account.fde2e.com, https://sub.alpha-account.fde2e.com"
 	env["WEBAUTHN_DISPLAY_NAME"] = "FDE2E Alpha"
 	override := mustLoad(t, env)
-	if override.WebAuthN.RPID != "accounts.fde2e.com" || len(override.WebAuthN.RPOrigins) != 2 || override.WebAuthN.DisplayName != "FDE2E Alpha" {
+	if override.WebAuthN.RPID != "alpha-account.fde2e.com" || len(override.WebAuthN.RPOrigins) != 2 || override.WebAuthN.DisplayName != "FDE2E Alpha" {
 		t.Errorf("override WebAuthN = %+v", override.WebAuthN)
+	}
+	if err := override.ValidateForServe(); err != nil {
+		t.Errorf("override ValidateForServe() error = %v, want nil", err)
 	}
 
 	// Explicit disable: endpoints return 503.
@@ -480,6 +490,36 @@ func TestValidateForServeWebAuthNOrigins(t *testing.T) {
 	cfg.WebAuthN.RPOrigins = []string{"http://hive.fde2e.com"}
 	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "https") {
 		t.Fatalf("plain-http origins error = %v, want https error", err)
+	}
+	// A hive host cannot be the Passkey relying party even when scoped to itself.
+	cfg = base()
+	cfg.WebAuthN.RPID = "hive.fde2e.com"
+	cfg.WebAuthN.RPOrigins = []string{"https://hive.fde2e.com"}
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "not hive") {
+		t.Fatalf("hive RP error = %v, want not hive error", err)
+	}
+	// The legacy redirect-only accounts host cannot be the Passkey relying party,
+	// neither as an RPID nor as an explicit origin.
+	envLegacy := minimalEnv()
+	envLegacy["WEBAUTHN_RP_ID"] = "accounts.fde2e.com"
+	envLegacy["WEBAUTHN_RP_ORIGINS"] = "https://accounts.fde2e.com"
+	cfg = mustLoad(t, envLegacy)
+	cfg.Env = "production"
+	cfg.OIDC.SigningKey = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "legacy") || !strings.Contains(err.Error(), "account.fde2e.com") {
+		t.Fatalf("legacy accounts RP error = %v, want legacy/account.fde2e.com error", err)
+	}
+	cfg = base()
+	cfg.WebAuthN.RPID = "account.fde2e.com"
+	cfg.WebAuthN.RPOrigins = []string{"https://accounts.fde2e.com"}
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "legacy") || !strings.Contains(err.Error(), "account.fde2e.com") {
+		t.Fatalf("legacy accounts origin error = %v, want legacy/account.fde2e.com error", err)
+	}
+	cfg = base()
+	cfg.WebAuthN.RPID = "account.fde2e.com"
+	cfg.WebAuthN.RPOrigins = []string{"https://accounts.fde2e.com", "https://sub.accounts.fde2e.com"}
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "legacy") {
+		t.Fatalf("legacy accounts subdomain origin error = %v, want legacy error", err)
 	}
 	// Development accepts localhost plain http.
 	dev := mustLoad(t, minimalEnv())

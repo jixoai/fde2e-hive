@@ -102,7 +102,7 @@
       case 'cmd-run': { const i = parseInt(el.getAttribute('data-index'), 10); HC.cmdRun(HC.cmdItems(st.cmd.q)[i]); return; }
 
       case 'go': HC.go(el.getAttribute('data-page') || 'users'); return;
-      case 'goto-portal': HC.toast('success', '已打开 accounts.fde2e.com 用户端（设计原型不离开本页）'); return;
+      case 'goto-portal': HC.toast('success', '已打开 account.fde2e.com 用户端（设计原型不离开本页）'); return;
       case 'forbidden-demo-default': st.uiState = 'default'; HC.render(); return;
       case 'undo-forbidden': st.uiState = 'default'; HC.render(); return;
       case 'reload': HC.toast('success', '已刷新当前页面（演示数据）'); return;

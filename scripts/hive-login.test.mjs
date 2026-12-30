@@ -40,7 +40,7 @@ test("默认 env：登录 URL 指向 accounts 域并带 redirectTo=<hive origin>
       "HIVE_ADMIN_USERNAME=hiveowner",
       `HIVE_ADMIN_PASSWORD=${SECRET}`,
       "HIVE_ADMIN_DISPLAY_NAME=Owner",
-      "ACCOUNTS_ORIGIN=https://accounts.fde2e.com",
+      "ACCOUNTS_ORIGIN=https://account.fde2e.com",
       "HIVE_ORIGIN=https://hive.fde2e.com",
     ].join("\n") + "\n",
   );
@@ -49,7 +49,7 @@ test("默认 env：登录 URL 指向 accounts 域并带 redirectTo=<hive origin>
     assert.equal(res.status, 0, res.stderr);
     assert.ok(
       res.stdout.includes(
-        "https://accounts.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F",
+        "https://account.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F",
       ),
       `stdout 应含 accounts 登录 URL；实际：${res.stdout}`,
     );
@@ -68,7 +68,7 @@ test("缺 ACCOUNTS_ORIGIN/HIVE_ORIGIN 时走默认 accounts/hive origin", () => 
   try {
     const res = runLogin(["--env-file", file]);
     assert.equal(res.status, 0, res.stderr);
-    assert.ok(res.stdout.includes("https://accounts.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F"));
+    assert.ok(res.stdout.includes("https://account.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F"));
     assert.ok(!res.stdout.includes(SECRET));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -80,7 +80,7 @@ test("自定义 origin：ACCOUNTS_ORIGIN/HIVE_ORIGIN 覆盖生效（测试/预�
     [
       "HIVE_ADMIN_USERNAME=hiveowner",
       `HIVE_ADMIN_PASSWORD=${SECRET}`,
-      "ACCOUNTS_ORIGIN=https://alpha-accounts.fde2e.com/",
+      "ACCOUNTS_ORIGIN=https://alpha-account.fde2e.com/",
       "HIVE_ORIGIN=https://alpha-hive.fde2e.com/",
     ].join("\n") + "\n",
   );
@@ -89,7 +89,7 @@ test("自定义 origin：ACCOUNTS_ORIGIN/HIVE_ORIGIN 覆盖生效（测试/预�
     assert.equal(res.status, 0, res.stderr);
     assert.ok(
       res.stdout.includes(
-        "https://alpha-accounts.fde2e.com/login?redirectTo=https%3A%2F%2Falpha-hive.fde2e.com%2F",
+        "https://alpha-account.fde2e.com/login?redirectTo=https%3A%2F%2Falpha-hive.fde2e.com%2F",
       ),
       `应使用覆盖的 origin；实际：${res.stdout}`,
     );

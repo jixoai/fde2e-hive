@@ -7,7 +7,7 @@ TBD - created by archiving change hive-console-redesign. Update Purpose after ar
 
 ### Requirement: 统一全局壳层
 
-控制台 SHALL 按 Host 提供两个入口：`accounts.fde2e.com` 是统一登录中心与用户端（所有人类账号登录、我的账号、已授权应用、按 realm/能力开放的自助面 tunnels/webrtc/tokens 等）；`hive.fde2e.com` 是内部管理端（仅 internal admin 可建立管理会话，承载员工管理/客户管理/企业管理/应用/权限模板/系统）。两入口分别使用各自的一套壳层与导航，但共享同一套基础组件、材质与路由 canonical 表；同一入口内 MUST NOT 存在「用户页一套壳、管理页另一套壳」。管理端侧栏 MUST 为可折叠分组导航，分组为：员工管理（员工列表、能力分配、邮箱管理、邀请注册）、客户管理、企业管理（组织/成员/角色/席位/组织授权/组织邀请）、应用（按产品应用/集成服务/业务模块分类呈现）、权限模板、系统。两入口顶栏 MUST 含作用域切换器、通知、主题切换与账户菜单。
+控制台 SHALL 按 Host 提供两个入口：`account.fde2e.com` 是统一登录中心与用户端（所有人类账号登录、我的账号、已授权应用、按 realm/能力开放的自助面 tunnels/webrtc/tokens 等）；`hive.fde2e.com` 是内部管理端（仅 internal admin 可建立管理会话，承载员工管理/客户管理/企业管理/应用/权限模板/系统）。两入口分别使用各自的一套壳层与导航，但共享同一套基础组件、材质与路由 canonical 表；同一入口内 MUST NOT 存在「用户页一套壳、管理页另一套壳」。管理端侧栏 MUST 为可折叠分组导航，分组为：员工管理（员工列表、能力分配、邮箱管理、邀请注册）、客户管理、企业管理（组织/成员/角色/席位/组织授权/组织邀请）、应用（按产品应用/集成服务/业务模块分类呈现）、权限模板、系统。两入口顶栏 MUST 含作用域切换器、通知、主题切换与账户菜单。
 
 #### Scenario: 同一壳服务所有登录页
 
@@ -30,7 +30,7 @@ TBD - created by archiving change hive-console-redesign. Update Purpose after ar
 
 #### Scenario: 双入口壳层分流
 
-- **WHEN** internal admin 访问 `hive.fde2e.com`，或任意人类账号访问 `accounts.fde2e.com`
+- **WHEN** internal admin 访问 `hive.fde2e.com`，或任意人类账号访问 `account.fde2e.com`
 - **THEN** hive 呈现管理端壳层与员工管理/客户管理/企业管理/应用/权限模板/系统导航；accounts 呈现用户端壳层与扁平一级导航（首页/我的应用/账号信息/登录与安全/关联的应用/我的组织），不出现管理导航与作用域切换器
 
 ### Requirement: 用户端边界与内部术语排他
@@ -39,7 +39,7 @@ TBD - created by archiving change hive-console-redesign. Update Purpose after ar
 
 #### Scenario: 普通内部员工使用用户端自助
 
-- **WHEN** 普通 internal 员工（非 admin）登录 `accounts.fde2e.com`
+- **WHEN** 普通 internal 员工（非 admin）登录 `account.fde2e.com`
 - **THEN** 可按能力进入隧道/WebRTC/个人令牌等自助面，不出现管理导航；访问 `hive.fde2e.com` 或管理 API 被拒
 
 ### Requirement: 作用域切换器与真源唯一
@@ -123,7 +123,7 @@ MUST NOT 以品牌色覆写 `--primary`。
 #### Scenario: 权限不足需归位
 
 - **WHEN** 非 admin（含普通 internal 员工或 external 账号）访问管理面页面，或组织 role=member 访问组织成员/邀请/应用管理页
-- **THEN** 呈现权限不足态（标题 + 说明 + 归位动作：返回账户中心 `accounts.fde2e.com`、组织详情或我的组织；成员页不渲染成员列表/邀请列表/应用列表），而非裸错误
+- **THEN** 呈现权限不足态（标题 + 说明 + 归位动作：返回账户中心 `account.fde2e.com`、组织详情或我的组织；成员页不渲染成员列表/邀请列表/应用列表），而非裸错误
 
 #### Scenario: 管理面新页面五态覆盖
 

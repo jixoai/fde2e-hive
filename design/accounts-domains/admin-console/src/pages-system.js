@@ -17,7 +17,7 @@
     const left = '<section class="card card-tabbed"><div class="card-head"><div class="card-head-text"><h2 class="card-title">外部客户注册策略</h2></div></div>' +
       '<div class="card-body">' +
         '<div class="choice-stack" role="radiogroup" aria-label="外部客户注册策略">' +
-          [['open', '开放注册', '访客可在 accounts.fde2e.com 自行注册，默认套用客户默认模板。'],
+          [['open', '开放注册', '访客可在 account.fde2e.com 自行注册，默认套用客户默认模板。'],
            ['invite', '仅邀请', '只有持有效外部邀请的访客可注册。'],
            ['closed', '关闭', '不开放外部注册，只能由管理员代开或线索转客户。']].map(function (it) {
             return '<label class="choice"><input type="radio" name="regPolicy" value="' + it[0] + '" data-action="settings-policy"' + (d.registerPolicy === it[0] ? ' checked' : '') + '><span class="choice-text"><span class="choice-title">' + it[1] + '</span><span class="choice-desc">' + it[2] + '</span></span></label>';
