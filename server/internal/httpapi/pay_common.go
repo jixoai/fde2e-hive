@@ -560,12 +560,12 @@ func registerPay(humaAPI huma.API, a *api) {
 	}, a.payChannelUpdate)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-channels-delete", Method: http.MethodDelete, Path: "/api/pay/channels/{id}",
-		Summary: "停用交易渠道", Description: "需要该渠道 owner 或 admin/pay:admin；软停用。",
+		Summary: "停用交易渠道", Description: "需要该渠道 owner 且全局 pay:operate，或 admin/pay:admin；软停用。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 404, 500, 503},
 	}, a.payChannelDelete)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-channels-check", Method: http.MethodPost, Path: "/api/pay/channels/{id}/check",
-		Summary: "测试交易渠道连通性", Description: "需要该渠道 owner 或 admin/pay:admin；写 pay.channel.checked 审计。",
+		Summary: "测试交易渠道连通性", Description: "需要该渠道 owner 且全局 pay:operate，或 admin/pay:admin；写 pay.channel.checked 审计。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 404, 500, 503},
 	}, a.payChannelCheck)
 

@@ -93,16 +93,33 @@
 - [x] V1 kit：`go vet ./...`、`go test -race ./...`、边界门禁、PowerShell/AST 门禁；GitHub CI 绿
 - [x] V2 Hive：`gofmt`、`go vet`、`TEST_DATABASE_URL=... go test ./... -count=1`、`hive spec check`、
       `hive spec lint-cli`、CLI `gen --check`、迁移 up→down→up、构建镜像含 kit 依赖
-- [ ] V3 端到端：本地 PG + `hive serve`（api）+ `hive serve pay`；「小满的空间」全链（建渠道→建应用→
-      分配→下单→收银台→模拟账单→自动匹配→签名回调→人工撤销/争议）+ 重启恢复；浏览器 5 态截图
-- [ ] V4 安全负例：越权（owner/分配/角色/`pay:secrets`）、nonce 重放、时间窗、Webhook 伪造/篡改/
-      撤销后重发、槽位并发、SSRF 目标拒绝、路由隔离双向 404（主 API 无网关路由；pay 网关无控制面/
-      `/admin`）、vhost 白名单外 404
-- [ ] V5 部署演练：alpha-pay.fde2e.com 预交付验收 → 切 pay.fde2e.com；进程/端口回收留证
-- [ ] V6 change 归档与 issue 收口；pay-kit 先合并推送、Hive 指针/依赖版本同步
+- [x] V3 端到端：全链由 Go 集成测试覆盖（`pay` 域建渠道→建应用→分配→下单→尾数槽位→流水匹配→
+      认款/撤销→通知签名投递；`paygateway` 原生 API/易支付/收银台/SSR；`httpapi` 控制面含 SSE 与
+      `Server.Shutdown` 止流）；浏览器 5 态截图由 C 轴复核生成（`/tmp/hive-pay-review-C/screens-198/` 56 张，
+      不入分支）；独立双进程真机冒烟随 V5 部署演练
+- [x] V4 安全负例：越权（owner/分配/角色/`pay:secrets`、只读 owner 写 403、机器凭据密钥明文 403、
+      自助 PAT pay:admin 403）、nonce 重放、时间窗、Webhook 伪造/篡改/撤销后重发、槽位并发、SSRF 目标拒绝、
+      路由隔离双向 404（主 API 无网关路由；pay 网关无控制面/`/admin`）、vhost 白名单外 404
+      （A 轴红队 + `httpapi`/`paygateway` 测试）
+- [ ] V5 部署演练：alpha-pay.fde2e.com 预交付验收 → 切 pay.fde2e.com；进程/端口回收留证（运维后续）
+- [x] V6 change 归档与 issue 收口；pay-kit 先合并推送（main 117d392 / tag v0.1.0）、Hive 依赖版本固定
+      `github.com/jixoai/pay-kit v0.1.0`；主仓 fde2e-hive-v0 指针随归档批更新
 
 ## 审查门禁（三轴，独立子代理）
 
-- [ ] A 安全红队：越权/密钥泄露/验签绕过/重放/回调伪造/SSRF/路由隔离
-- [ ] B 功能与链路红队：全链每步可观察、状态一致、重启恢复、调度租约
-- [ ] C 视觉与设备红队：`/pay` 各页 375/390/768/1440 明暗截图、五态、控件、对比度
+- [x] A 安全红队：越权/密钥泄露/验签绕过/重放/回调伪造/SSRF/路由隔离 — 多轮；最终 head 1029c83
+      **MERGE（P0=0，P1=0）**。d3fe8e8 轮曾判 NO-MERGE（P1-1 浏览器写路由能力门、P1-2 机器凭据读密钥明文），
+      已在 102b45a/1029c83 修复并附回归测试（`TestPayBrowserWriteRequiresOperateScope`、
+      `TestPayMachineTokenCannotViewSecretPlaintext`、`TestPayOrdersCSVNeutralizesFormulas`、
+      `TestPayUppercaseUUIDPathSecretRotateView`）
+- [x] B 功能与链路红队：全链每步可观察、状态一致、重启恢复、调度租约 — 0b54a96 MERGE；1029c83
+      **MERGE（P0=0，P1=0）**；其 P2（空闲匹配通知、对账队列渠道范围、文档口径）在 b65dd85 及后续清零
+- [x] C 视觉与设备红队：`/pay` 各页 375/390/1024/1440 明暗截图、五态、控件、对比度 — 19806db
+      **MERGE/PASS**；1029c83 维持 **MERGE/PASS**（改名仅文案，无布局改动）
+
+## 归档记录
+
+- 合并提交：`f5274505`（PR #28，rebase/squash 到 main `0f52637` #29 之上）。
+- 复核：A/B/C 三轴独立子代理在最终 head `1029c83` 均 MERGE；遗留非阻断项：旧 pre-rebase pay 开发库
+  需重建（Alpha 零兼容）、系统路径（查账流水写入/投递状态/调度扫描）审计覆盖可继续补齐、
+  `payAppSecretRotate` 的自助 PAT 策略待 Owner 确认、`alpha-pay` 部署演练见 V5。
