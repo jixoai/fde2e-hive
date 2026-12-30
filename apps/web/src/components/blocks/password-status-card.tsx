@@ -57,11 +57,13 @@ export function PasswordStatusCard() {
   const [serverError, setServerError] = useState<string | null>(null);
   const passwordUpdatedAt = me.data?.account.passwordUpdatedAt ?? null;
   /* 改密成功触发 auth 失效与 me 移除重取，期间 me.data 短暂为空：保留最近一次已知
-     时间戳，避免「上次更新于」闪现「—」；新值返回后立即覆盖。 */
+     时间戳，避免「上次更新于」闪现「—」；新 me 返回后立即覆盖（若为 null 则如实清空）。 */
+  const hasMe = me.data !== undefined;
   const [shownUpdatedAt, setShownUpdatedAt] = useState<string | null>(passwordUpdatedAt);
   useEffect(() => {
     if (passwordUpdatedAt) setShownUpdatedAt(passwordUpdatedAt);
-  }, [passwordUpdatedAt]);
+    else if (hasMe) setShownUpdatedAt(null);
+  }, [passwordUpdatedAt, hasMe]);
   const form = useForm<ChangePasswordValues>({
     resolver: zodResolver(schema),
     defaultValues: { oldPassword: "", newPassword: "", confirmPassword: "" },

@@ -359,6 +359,70 @@ describe("AppShell 键盘与可访问性", () => {
     }
   });
 
+  it("hash 锚点：异步布局增长（ResizeObserver）时重滚，布局稳定约 300ms 后断开观察器", async () => {
+    const scrollIntoView = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    const originalObserver = globalThis.ResizeObserver;
+    const observers: Array<{
+      callback: ResizeObserverCallback;
+      observe: ReturnType<typeof vi.fn>;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+    class FakeResizeObserver {
+      callback: ResizeObserverCallback;
+      observe = vi.fn();
+      disconnect = vi.fn();
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+        observers.push(this);
+      }
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    try {
+      mountApi((url) => {
+        if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "user" }));
+        throw new Error(`unexpected request: ${url}`);
+      });
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={["/account/security#password"]}>
+            <EntryProvider entry="accounts">
+              <Routes>
+                <Route path="/account/security" element={<AppShell />}>
+                  <Route index element={<div id="password">密码卡</div>} />
+                </Route>
+              </Routes>
+            </EntryProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await screen.findByRole("main");
+      const passwordEl = document.getElementById("password");
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+      expect(scrollIntoView.mock.instances[0]).toBe(passwordEl);
+      expect(observers).toHaveLength(1);
+      expect(observers[0].observe).toHaveBeenCalledWith(document.body);
+
+      /* 异步列表到达：body 变高，观察器回调触发再次滚动到同一目标 */
+      const callback = observers[0].callback;
+      callback([], observers[0] as unknown as ResizeObserver);
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(2));
+      expect(scrollIntoView.mock.instances[1]).toBe(passwordEl);
+
+      /* 稳定 300ms 后断开观察器：之后的无关 resize 不再回滚 */
+      await waitFor(() => expect(observers[0].disconnect).toHaveBeenCalled(), { timeout: 1200 });
+      callback([], observers[0] as unknown as ResizeObserver);
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+      vi.stubGlobal("ResizeObserver", originalObserver);
+    }
+  });
+
   it("Toast 区域以 aria-live=polite 播报（role=status 语义）且中文标注", () => {
     render(<Toaster containerAriaLabel="通知" />);
     const region = screen.getByLabelText(/通知/);

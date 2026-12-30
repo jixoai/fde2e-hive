@@ -33,7 +33,7 @@
 
 ### Requirement: 主体枚举映射与用户端文案边界
 
-主体枚举 SHALL 经中文映射呈现：human → 人类（人类员工/个人客户）、agent → AI 员工、internal → 内部、external → 外部；旧「子账号」措辞 MUST NOT 出现，改称「组织成员」或「席位」；应用发布状态枚举在管理端应用页与管理端目录 MUST 映射为 内部可用/尝鲜名单/公开/停止服务；accounts 用户端「我的应用」与首页快捷卡 MUST 使用消费级短标签：public_on → 「可用」（普通文本）、beta → 「尝鲜」（info 徽标）、public_off → 「停止服务」（warning 徽标）、internal_only 不显示徽标（且对 external 隐藏）。用户端文案 MUST 使用消费级白话（`首页`、`我的应用`、`账号信息`、`登录与安全`、`关联的应用`、`我的组织`、`移除关联`），MUST NOT 出现「OIDC 授权 / 授权范围 / 能力 slug / 主体类型 / 账号类型 / 席位 / 角色」等内部术语；`我的应用` 卡片不展示能力 slug；无工作邮箱时 MUST NOT 渲染工作邮箱卡片/空态说明；组织正常状态不加徽章（徽章只用于停用/待审核等异常）。`我的应用` 卡片 MUST 呈现应用图标（`AppIcon`：图标库名称路由图或 lucide 单色字形兜底）、名称、状态行与打开/查看状态按钮，MUST NOT 展示描述长句或能力 slug；首页 MUST 为 hero（头像/名字/用户名）+ 图标化应用快捷卡 + 常用入口。
+主体枚举 SHALL 经中文映射呈现：human → 人类（人类员工/个人客户）、agent → AI 员工、internal → 内部、external → 外部；旧「子账号」措辞 MUST NOT 出现，改称「组织成员」或「席位」；应用发布状态枚举在管理端应用页与管理端目录 MUST 映射为 内部可用/尝鲜名单/公开/停止服务；accounts 用户端「我的应用」卡片 MUST 使用消费级短标签：public_on → 「可用」（普通文本）、beta → 「尝鲜」（info 徽标）、public_off → 「停止服务」（warning 徽标）、internal_only 不显示徽标（且对 external 隐藏）；首页快捷卡：beta → 「尝鲜」（info 徽标）、public_off → 「停止服务」（warning 徽标），public_on/internal_only 不显示状态徽标。用户端文案 MUST 使用消费级白话（`首页`、`我的应用`、`账号信息`、`登录与安全`、`关联的应用`、`我的组织`、`移除关联`），MUST NOT 出现「OIDC 授权 / 授权范围 / 能力 slug / 主体类型 / 账号类型 / 席位 / 角色」等内部术语；`我的应用` 卡片不展示能力 slug；无工作邮箱时 MUST NOT 渲染工作邮箱卡片/空态说明；组织正常状态不加徽章（徽章只用于停用/待审核等异常）。`我的应用` 卡片 MUST 呈现应用图标（`AppIcon`：图标库名称路由图或 lucide 单色字形兜底）、名称、状态行与打开/查看状态按钮，MUST NOT 展示描述长句或能力 slug；首页 MUST 为 hero（头像/名字/用户名）+ 图标化应用快捷卡 + 常用入口。
 
 #### Scenario: 无开发者口吻泄漏
 
@@ -42,7 +42,7 @@
 
 ### Requirement: 启用中应用与停止服务状态页
 
-控制台 SHALL 在用户端「我的应用」与管理端应用页展示发布状态：管理端应用页按枚举标签展示 internal_only（内部可用）、beta（尝鲜名单）、public_on（公开）、public_off（停止服务）；用户端「我的应用」与首页快捷卡按消费级短标签展示：public_on → 「可用」（普通文本）、beta → 「尝鲜」（info 徽标）、public_off → 「停止服务」（warning 徽标）、internal_only 不显示徽标。用户端「我的应用」MUST 只展示当前账号可用的应用；未授权或 internal_only 的应用 MUST NOT 渲染卡片或「联系管理员开通」死路（隐藏不适用部分）。停止服务应用 MUST 呈现可读的「停止服务」状态页与返回入口，不得留下死链或 500；管理员在应用页可见发布状态、名单（主体/组织）与切换动作。
+控制台 SHALL 在用户端「我的应用」与管理端应用页展示发布状态：管理端应用页按枚举标签展示 internal_only（内部可用）、beta（尝鲜名单）、public_on（公开）、public_off（停止服务）；accounts 用户端「我的应用」卡片按消费级短标签展示：public_on → 「可用」（普通文本）、beta → 「尝鲜」（info 徽标）、public_off → 「停止服务」（warning 徽标）、internal_only 不显示徽标；首页快捷卡：beta → 「尝鲜」（info 徽标）、public_off → 「停止服务」（warning 徽标），public_on/internal_only 不显示状态徽标。用户端「我的应用」MUST 只展示当前账号可用的应用；未授权或 internal_only 的应用 MUST NOT 渲染卡片或「联系管理员开通」死路（隐藏不适用部分）。停止服务应用 MUST 呈现可读的「停止服务」状态页与返回入口，不得留下死链或 500；管理员在应用页可见发布状态、名单（主体/组织）与切换动作。
 
 #### Scenario: 停止服务的应用
 

@@ -43,7 +43,9 @@ export function AppShell() {
 
   /* 锚点滚动：React Router 的数据路由不做 hash 滚动；首页「修改密码/通行密钥」形如
      `/account/security#password`，在挂载（直接加载）与 hash/pathname 变化时滚到目标。
-     子路由内容在父级 effect 之前已提交，`getElementById` 可见到目标。 */
+     子路由内容在父级 effect 之前已提交，`getElementById` 可见到目标。
+     异步数据（通行密钥列表）稍后会把文档撑高：观察 body 尺寸变化，在目标仍存在时继续滚动，
+     直到布局稳定约 300ms 后断开观察器（避免后续无关 resize 把用户拽回锚点）。 */
   useEffect(() => {
     if (!hasAccount || !hash || hash.length <= 1) return;
     const raw = hash.slice(1);
@@ -54,8 +56,46 @@ export function AppShell() {
       /* 非法百分号编码：保留原值 */
     }
     if (!id) return;
-    const target = document.getElementById(id);
-    target?.scrollIntoView?.({ block: "start" });
+
+    let cancelled = false;
+    let settleTimer: number | undefined;
+    let observer: ResizeObserver | undefined;
+    let lastHeight = document.body.getBoundingClientRect().height;
+    const scroll = () => {
+      if (cancelled) return;
+      document.getElementById(id)?.scrollIntoView?.({ block: "start" });
+    };
+    const onLayoutChange = (entries?: ResizeObserverEntry[]) => {
+      if (cancelled || observer === undefined) return;
+      const entry = entries?.[0];
+      if (entry) {
+        /* 浏览器 observe() 会立即回报一次当前尺寸：与基线同高（或亚像素抖动）不算布局变化，
+           否则初始回调会在 300ms 后过早断开观察器，错过稍后到达的异步数据撑高。 */
+        const height = entry.contentRect?.height ?? entry.target.getBoundingClientRect().height;
+        if (Math.abs(height - lastHeight) < 1) return;
+        lastHeight = height;
+      }
+      scroll();
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(() => {
+        settleTimer = undefined;
+        observer?.disconnect();
+        observer = undefined;
+      }, 300);
+    };
+
+    scroll();
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(onLayoutChange);
+      observer.observe(document.body);
+    }
+
+    return () => {
+      cancelled = true;
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+      observer?.disconnect();
+      observer = undefined;
+    };
   }, [pathname, hash, hasAccount]);
 
   /* 壳层只在已登录时渲染（RequireAuth 已保证 me.data 存在）；保守兜底不落白屏。 */

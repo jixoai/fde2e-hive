@@ -12,11 +12,11 @@
 
 ## W. 前端布局与组件
 
-- [x] W1 `AppShell` 非 webmail 内容区限制宽度并居中（`max-w-page-wide mx-auto w-full` 或令牌等价类；先确认 Tailwind v4 由 `--container-page-wide` 生成工具类，否则 `max-w-[var(--container-page-wide)]` + disable 注释带 `-- 原因`）；`app-shell.test.tsx` 补容器断言；复核修复：hash 锚点（`#password`/`#passkey`）挂载与变化时 `scrollIntoView`；`contact-page.tsx` `WORKSPACE_FRAME` 去负横向外边距（工作区收在 1144 容器内）
+- [x] W1 `AppShell` 非 webmail 内容区限制宽度并居中（`max-w-page-wide mx-auto w-full` 或令牌等价类；先确认 Tailwind v4 由 `--container-page-wide` 生成工具类，否则 `max-w-[var(--container-page-wide)]` + disable 注释带 `-- 原因`）；`app-shell.test.tsx` 补容器断言；复核修复：hash 锚点（`#password`/`#passkey`）挂载与变化时 `scrollIntoView`，并用 `ResizeObserver` 观察 `document.body` 在异步布局增长（通行密钥列表到达）时继续重滚，布局稳定约 300ms 后断开观察器（非仅滚一次；忽略 observe 首次同高回调，避免误断开）；`contact-page.tsx` `WORKSPACE_FRAME` 去负横向外边距（工作区收在 1144 容器内）
 - [x] W2 `AppIcon`：新建 `lib/app-icon.ts`（`centerOrigin`/`appIconUrl`/`APP_GLYPHS`）＋ `components/blocks/app-icon.tsx`（40px tile、img onError 回退字形、aria-hidden）；单测 `app-icon.test.ts`（URL/env 去尾斜杠/字体映射/未知 key 默认字形）；复核修复：移除未使用的 `size` prop
-- [x] W3 `/apps` 我的应用重做：图标 tile + 名称 + 状态行（可用文本/尝鲜 info 徽标/停止服务 warning 徽标）+ 打开/查看状态；3 列响应式栅格；骨架/空态/错误态；更新 `accounts-pages.test.tsx`；复核修复：delta spec 明确用户端短标签口径（管理端枚举标签不变）
+- [x] W3 `/apps` 我的应用重做：图标 tile + 名称 + 状态行（可用文本/尝鲜 info 徽标/停止服务 warning 徽标）+ 打开/查看状态；3 列响应式栅格；骨架/空态/错误态；更新 `accounts-pages.test.tsx`；复核修复：delta spec 明确用户端短标签口径（`我的应用` public_on→「可用」普通文本；首页快捷卡 public_on/internal_only 不显示状态徽标；管理端枚举标签不变）
 - [x] W4 首页重做：hero（头像/名字/用户名）+ 我的应用两列快捷卡（图标 tile + 名称 + 状态徽标 + chevron，整卡链接）+ 常用入口（修改密码、通行密钥 → 安全页锚点）；保留空态/错误态；更新测试；复核修复：`Avatar` 官方件新增 `xl` 变体（72px）用于 hero、长显示名/用户名断行（`break-words`/`max-w-full`/`min-w-0`）
-- [x] W5 登录与安全两栏：`sec-columns`（≥1024 两列、<1024 单列且通行密钥列在前；左列＝通行密钥/访问令牌、右列＝密码/工作邮箱）；密码状态卡（上次更新于 + 修改密码展开内联表单 → 提交/取消/成功态，保留最近已知时间戳防刷新闪空）；工作邮箱卡（地址 + 打开 Webmail/查看设置）；访问令牌卡（仅 tokens:read）；更新 `account-security-page.test.tsx` + 新增 `password-status-card.test.tsx`（日期刷新/500 失败文案/提交中禁用）
+- [x] W5 登录与安全两栏：`sec-columns`（≥1024 两列、<1024 单列且通行密钥列在前；左列＝通行密钥/访问令牌、右列＝密码/工作邮箱）；密码状态卡（上次更新于 + 修改密码展开内联表单 → 提交/取消/成功态；refetch 期间保留最近已知时间戳防闪空，新 /me 为 null 时如实清空为「上次更新于 —」）；工作邮箱卡（地址 + 打开 Webmail/查看设置）；访问令牌卡（仅 tokens:read）；更新 `account-security-page.test.tsx` + 新增 `password-status-card.test.tsx`（日期刷新/500 失败文案/提交中禁用/null 返回清空）
 - [x] W6 通行密钥卡：移除常驻名称输入；点击「添加通行密钥」展开名称输入 + 开始添加/取消；空态给添加按钮；行样式对齐原型（36px glass tile + 名称 + 徽标 + 元信息 + 重命名/删除；Escape 在注册进行中不收起表单）；保留五态与可访问名；更新 `passkey-manager.test.tsx`（旧用例「添加通行密钥：begin → create → finish」按新交互改：先点添加展开再填名提交）
 - [x] W7 `ChangePasswordForm`：`forced` 场景与 redirectTo SSO 流程不回归；非 forced 内联场景供安全页使用（成功态「密码已更新」就地展示）
 

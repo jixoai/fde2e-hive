@@ -49,6 +49,30 @@ describe("PasswordStatusCard（真实 useMe/useChangePassword）", () => {
     expect(screen.queryByLabelText("当前密码")).toBeNull();
   });
 
+  it("已显示过时间戳后新 /me 返回 null：如实清空为「上次更新于 —」", async () => {
+    let passwordChanged = false;
+    mountApi((url, init) => {
+      if (url === "/api/auth/me") {
+        return json(makeMe({ passwordUpdatedAt: passwordChanged ? null : "2026-11-02T00:00:00.000Z" }));
+      }
+      if (url === "/api/auth/password" && init.method === "POST") {
+        passwordChanged = true;
+        return json({ ok: true, mustChangePassword: false });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+
+    renderPage(<PasswordStatusCard />, { route: "/account/security" });
+    expect(await screen.findByText(/上次更新于 2026-11-02/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /修改密码/ }));
+    fillAndSubmit();
+
+    expect(await screen.findByText("密码已更新")).toBeInTheDocument();
+    expect(await screen.findByText("上次更新于 —")).toBeInTheDocument();
+    expect(screen.queryByText(/上次更新于 2026-11-02/)).toBeNull();
+  });
+
   it("POST /api/auth/password 返回 500 时展示「修改失败」警示且表单仍在", async () => {
     mountApi((url, init) => {
       if (url === "/api/auth/me") return json(makeMe({ passwordUpdatedAt: "2026-11-02T00:00:00.000Z" }));

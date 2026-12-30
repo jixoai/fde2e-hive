@@ -248,14 +248,14 @@ describe("ContactPage workspace", () => {
     expect(screen.getByRole("button", { name: "导出当前筛选的 2 条线索" })).toBeEnabled();
 
     /* 工作区须在 AppShell 的 max-w-page-wide 容器内（不再用负横向外边距越出容器） */
-    const workspaceLine = document.querySelector(".border-t");
+    const statusNav = screen.getByRole("navigation", { name: "线索箱" });
+    const workspaceLine = statusNav.closest(".border-t");
     expect(workspaceLine).not.toBeNull();
     expect(workspaceLine?.className).not.toMatch(/(?:^|\s)-mx-/);
     expect(workspaceLine?.className).not.toMatch(/lg:-mx-/);
     expect(workspaceLine?.className).toContain("-mb-4");
     expect(workspaceLine?.className).toContain("lg:-mb-6");
 
-    const statusNav = screen.getByRole("navigation", { name: "线索箱" });
     const pendingButton = within(statusNav).getByRole("button", { name: /未处理/ });
     expect(within(pendingButton).getByText("1")).toBeInTheDocument();
 
