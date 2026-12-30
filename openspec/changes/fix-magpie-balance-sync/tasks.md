@@ -2,9 +2,9 @@
 
 ## S. 规格
 
-- [ ] S1 `magpie-service` delta：ADD「Magpie Key 可看额度（quotas）」与「余额/用量本地缓存与定时同步（含触发式写路径刷新）」；MODIFIED「用户专属 Key 绑定与余额分发」补 quotas/缓存/「limit-key 为绝对值设置、Hive 持锁算增量（无 Magpie 计算型操作；reset-limit-key 仅重置已用计数不可当充值）」语义
-- [ ] S2 `chat-app` delta：首次绑定/改绑 MUST 开启 `quotas-key`（沿用现有失败清理/回滚）
-- [ ] S3 `openspec validate fix-magpie-balance-sync --strict --json` 有效且无新增 >500 字 WARNING
+- [x] S1 `magpie-service` delta：ADD「Magpie Key 可看额度（quotas）」与「余额/用量本地缓存与定时同步（含触发式写路径刷新）」；MODIFIED「用户专属 Key 绑定与余额分发」补 quotas/缓存/「limit-key 为绝对值设置、Hive 持锁算增量（无 Magpie 计算型操作；reset-limit-key 仅重置已用计数不可当充值）」语义
+- [x] S2 `chat-app` delta：首次绑定/改绑 MUST 开启 `quotas-key`（沿用现有失败清理/回滚）
+- [x] S3 `openspec validate fix-magpie-balance-sync --strict --json` 有效且无新增 >500 字 WARNING
 
 ## M. 迁移、配置与客户端
 
