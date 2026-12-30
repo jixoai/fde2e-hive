@@ -1,7 +1,9 @@
 // FDE2E Hive web —— 短信标准服务 API 适配（契约与 server/internal/httpapi/sms.go 一致）
 //
-// 权限口径：分组（频道）按组成员角色 viewer/operator/manager 授权，全局能力
-// sms:read|send|write|admin（admin 直通）。密钥/号码/正文/模板参数永远只回掩码。
+// 权限口径：只认全局能力 sms:read（查看）/sms:send（发送、消息状态同步）/
+// sms:write（配置模板/签名、提交阿里云审核、从阿里云同步）/sms:admin（分组、通道管理）
+// 与 admin 直通；不存在分组角色/成员。审核归阿里云，本地状态只由阿里云同步。
+// 密钥/号码/正文/模板参数永远只回掩码。
 import { apiFetch } from "@/lib/api";
 
 export type SmsGroup = {
@@ -10,14 +12,9 @@ export type SmsGroup = {
   name: string;
   description: string;
   status: "active" | "disabled";
-  memberCount: number;
   channelCount: number;
   signatureCount: number;
   templateCount: number;
-  myRole: "" | "viewer" | "operator" | "manager";
-  canSend: boolean;
-  canWrite: boolean;
-  canManage: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -92,14 +89,6 @@ export type SmsTemplate = {
   updatedAt: string;
 };
 
-export type SmsMember = {
-  accountId: string;
-  username: string;
-  displayName: string;
-  role: "viewer" | "operator" | "manager";
-  createdAt: string;
-  updatedAt: string;
-};
 
 export type SmsMessage = {
   id: string;
@@ -188,6 +177,37 @@ export type SmsTemplateInput = {
   providerRefs?: SmsProviderRefs;
 };
 
+/** 提交模板到阿里云审核（POST /api/sms/templates/{id}/submit）。 */
+export type SmsTemplateSubmitInput = {
+  signName?: string;
+  remark?: string;
+  templateRule?: string;
+};
+
+/** 提交签名到阿里云审核（POST /api/sms/signatures/{id}/submit）。 */
+export type SmsSignatureSubmitInput = {
+  qualificationId: number;
+  signSource: number;
+  signType?: number;
+  remark?: string;
+};
+
+/** 从阿里云拉取列表对账的结果（sync-remote 模板/签名同形；明细只含安全字段）。 */
+export type SmsRemoteSyncAction = "imported" | "updated" | "unchanged" | "skipped";
+export type SmsRemoteSyncItem = {
+  key: string;
+  name: string;
+  status: string;
+  action: SmsRemoteSyncAction;
+};
+export type SmsRemoteSyncResult = {
+  imported: number;
+  updated: number;
+  unchanged: number;
+  skipped: number;
+  items: SmsRemoteSyncItem[];
+};
+
 export type SmsSendPayload = {
   groupId: string;
   templateId: string;
@@ -215,18 +235,6 @@ export const smsApi = {
     }),
   deleteGroup: (id: string) =>
     apiFetch<{ ok: boolean }>(`/api/sms/groups/${enc(id)}`, { method: "DELETE" }),
-
-  members: (groupId: string) =>
-    apiFetch<{ items: SmsMember[] }>(`/api/sms/groups/${enc(groupId)}/members`),
-  setMember: (groupId: string, accountId: string, role: string) =>
-    apiFetch<{ member: SmsMember }>(
-      `/api/sms/groups/${enc(groupId)}/members/${enc(accountId)}`,
-      { method: "PUT", body: JSON.stringify({ role }) },
-    ),
-  removeMember: (groupId: string, accountId: string) =>
-    apiFetch<{ ok: boolean }>(`/api/sms/groups/${enc(groupId)}/members/${enc(accountId)}`, {
-      method: "DELETE",
-    }),
 
   ramAccounts: () => apiFetch<{ items: SmsRamAccount[] }>("/api/sms/ram-accounts"),
 
@@ -257,11 +265,26 @@ export const smsApi = {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  updateSignature: (id: string, input: { name?: string; status?: string; notes?: string }) =>
+  updateSignature: (id: string, input: { name?: string; notes?: string }) =>
     apiFetch<{ signature: SmsSignature }>(`/api/sms/signatures/${enc(id)}`, {
       method: "PUT",
       body: JSON.stringify(input),
     }),
+  submitSignature: (id: string, input: SmsSignatureSubmitInput) =>
+    apiFetch<{ signature: SmsSignature }>(`/api/sms/signatures/${enc(id)}/submit`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  syncSignature: (id: string) =>
+    apiFetch<{ signature: SmsSignature; changed: boolean }>(
+      `/api/sms/signatures/${enc(id)}/sync`,
+      { method: "POST" },
+    ),
+  syncRemoteSignatures: (groupId: string) =>
+    apiFetch<SmsRemoteSyncResult>(
+      `/api/sms/groups/${enc(groupId)}/signatures/sync-remote`,
+      { method: "POST" },
+    ),
   deleteSignature: (id: string) =>
     apiFetch<{ ok: boolean }>(`/api/sms/signatures/${enc(id)}`, { method: "DELETE" }),
 
@@ -277,13 +300,21 @@ export const smsApi = {
       method: "PUT",
       body: JSON.stringify(input),
     }),
-  approveTemplate: (id: string, templateCode: string) =>
-    apiFetch<{ template: SmsTemplate }>(`/api/sms/templates/${enc(id)}/approve`, {
+  submitTemplate: (id: string, input: SmsTemplateSubmitInput = {}) =>
+    apiFetch<{ template: SmsTemplate; note?: string }>(`/api/sms/templates/${enc(id)}/submit`, {
       method: "POST",
-      body: JSON.stringify({
-        providerRefs: { aliyun: { templateCode } },
-      }),
+      body: JSON.stringify(input),
     }),
+  syncTemplate: (id: string) =>
+    apiFetch<{ template: SmsTemplate; changed: boolean }>(
+      `/api/sms/templates/${enc(id)}/sync`,
+      { method: "POST" },
+    ),
+  syncRemoteTemplates: (groupId: string) =>
+    apiFetch<SmsRemoteSyncResult>(
+      `/api/sms/groups/${enc(groupId)}/templates/sync-remote`,
+      { method: "POST" },
+    ),
   deleteTemplate: (id: string) =>
     apiFetch<{ ok: boolean }>(`/api/sms/templates/${enc(id)}`, { method: "DELETE" }),
 

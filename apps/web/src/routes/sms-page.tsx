@@ -1,7 +1,7 @@
 // FDE2E Hive web —— 短信服务 `/sms`（频道运营台：频道切换器 + KPI + 6 Tab 面板）
 //
-// 权限门：进入需 sms:read 或任一短信分组成员（/api/auth/me 派生）。写动作按分组能力
-// （canSend/canWrite/canManage）与全局 sms:* 能力显示；服务端仍二次校验。
+// 权限门：进入需 sms:read 或 admin。写动作按全局能力（isAdmin || sms:read/send/write/admin）
+// 显示；审核归阿里云（无本地审核通过/标记通过），服务端仍二次校验。
 // 五态：加载骨架 / 引导式空态 / 错误可重试 / 权限不足 / 成功 toast；<1024 卡片化。
 import { useEffect, useLayoutEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
@@ -23,7 +23,6 @@ import {
   ShieldIcon,
   TriangleAlertIcon,
   Trash2Icon,
-  UsersIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -107,7 +106,6 @@ import { formatDateTime } from "@/lib/format";
 import { useDebouncedValue, useMe } from "@/lib/hooks";
 import { isAdminAccount } from "@/lib/scope";
 import {
-  useApproveSmsTemplate,
   useCreateSmsChannel,
   useCreateSmsGroup,
   useCreateSmsSignature,
@@ -116,11 +114,8 @@ import {
   useDeleteSmsGroup,
   useDeleteSmsSignature,
   useDeleteSmsTemplate,
-  useRemoveSmsMember,
-  useSetSmsMember,
   useSmsChannels,
   useSmsGroups,
-  useSmsMembers,
   useSmsMessage,
   useSmsMessages,
   useSmsRamAccounts,
@@ -128,10 +123,15 @@ import {
   useSmsSignatures,
   useSmsTemplates,
   useSmsUsage,
+  useSubmitSmsSignature,
+  useSubmitSmsTemplate,
+  useSyncRemoteSmsSignatures,
+  useSyncRemoteSmsTemplates,
   useSyncSmsMessage,
+  useSyncSmsSignature,
+  useSyncSmsTemplate,
   useTestSmsChannel,
   useUpdateSmsChannel,
-  useUpdateSmsSignature,
 } from "@/lib/sms-hooks";
 import type {
   SmsChannel,
@@ -155,12 +155,6 @@ const GROUP_STATUS_LABEL: Record<string, { tone: "success" | "neutral"; label: s
   disabled: { tone: "neutral", label: "已停用" },
 };
 
-const ROLE_LABEL: Record<string, string> = {
-  viewer: "只读",
-  operator: "可发送",
-  manager: "管理员",
-};
-
 const CHANNEL_STATUS: Record<string, { tone: "success" | "warning" | "neutral"; label: string }> = {
   draft: { tone: "warning", label: "草稿" },
   active: { tone: "success", label: "启用" },
@@ -171,7 +165,7 @@ const SIGNATURE_STATUS: Record<
   string,
   { tone: "success" | "warning" | "danger" | "neutral" | "info"; label: string }
 > = {
-  draft: { tone: "neutral", label: "草稿" },
+  draft: { tone: "neutral", label: "待提交" },
   submitted: { tone: "info", label: "审核中" },
   approved: { tone: "success", label: "已通过" },
   rejected: { tone: "danger", label: "已拒绝" },
@@ -182,7 +176,7 @@ const TEMPLATE_STATUS: Record<
   string,
   { tone: "success" | "warning" | "danger" | "info" | "neutral"; label: string }
 > = {
-  draft: { tone: "warning", label: "待审核" },
+  draft: { tone: "warning", label: "待提交" },
   submitted: { tone: "info", label: "审核中" },
   approved: { tone: "success", label: "已通过" },
   rejected: { tone: "danger", label: "已拒绝" },
@@ -229,7 +223,7 @@ function visibleMessages(items: SmsMessage[], needle: string): SmsMessage[] {
   );
 }
 
-/** 待审核 = draft + submitted（模板与签名同口径）。 */
+/** 待处理 = draft（本地草稿待提交）+ submitted（已提交阿里云审核中）。 */
 function isPendingReview(status: string): boolean {
   return status === "draft" || status === "submitted";
 }
@@ -238,16 +232,8 @@ function isForbidden(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403;
 }
 
-type RoleContext = { isAdmin: boolean; canAdmin: boolean };
-
-function roleLabel(role: string, ctx: RoleContext): string {
-  if (role && ROLE_LABEL[role]) return ROLE_LABEL[role];
-  if (ctx.isAdmin || ctx.canAdmin) return "管理员（全局能力）";
-  return "非成员（全局能力）";
-}
-
 // ---------------------------------------------------------------------------
-// dialogs: group / template / signature / member / approve
+// dialogs: group / template / signature / remote-sync / submit
 // ---------------------------------------------------------------------------
 
 function GroupCreateDialog({
@@ -479,86 +465,6 @@ function TemplateCreateDialog({
   );
 }
 
-function ApproveTemplateDialog({
-  template,
-  group,
-  onOpenChange,
-}: {
-  template: SmsTemplate | null;
-  group: SmsGroup;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const approve = useApproveSmsTemplate();
-  const [code, setCode] = useState("");
-  const [touched, setTouched] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [seedKey, setSeedKey] = useState("");
-  const nextSeed = `${template?.id ?? "none"}`;
-  if (seedKey !== nextSeed) {
-    setSeedKey(nextSeed);
-    setCode(template?.providerRefs.aliyun?.templateCode ?? "");
-    setTouched(false);
-    setError(null);
-  }
-  const codeError = code.trim() ? null : "填写阿里云模板 code";
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    setTouched(true);
-    if (!template || codeError) return;
-    setError(null);
-    approve.mutate(
-      { id: template.id, templateCode: code.trim() },
-      {
-        onSuccess: () => {
-          toast.success("模板已审核通过");
-          onOpenChange(false);
-        },
-        onError: (err) => setError(errorMessage(err)),
-      },
-    );
-  };
-  return (
-    <Dialog open={template !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="grid-cols-1 overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>审核通过模板</DialogTitle>
-          <DialogDescription>
-            {template?.name ?? ""} · {group.name}
-          </DialogDescription>
-        </DialogHeader>
-        {error ? (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        ) : null}
-        <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-          <Field data-invalid={touched && codeError ? true : undefined}>
-            <FieldLabel htmlFor="sms-approve-code">阿里云模板 code</FieldLabel>
-            <Input
-              id="sms-approve-code"
-              value={code}
-              placeholder="SMS_123456"
-              autoComplete="off"
-              aria-invalid={touched && codeError ? true : undefined}
-              onChange={(e) => setCode(e.target.value)}
-            />
-            {touched && codeError ? <FieldError>{codeError}</FieldError> : null}
-          </Field>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              取消
-            </Button>
-            <Button type="submit" disabled={approve.isPending}>
-              {approve.isPending ? <Spinner /> : null}
-              审核通过
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function SignatureCreateDialog({
   open,
   onOpenChange,
@@ -638,108 +544,6 @@ function SignatureCreateDialog({
             <Button type="submit" disabled={create.isPending}>
               {create.isPending ? <Spinner /> : <PlusIcon data-icon="inline-start" />}
               登记签名
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function MemberCreateDialog({
-  open,
-  onOpenChange,
-  group,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  group: SmsGroup;
-}) {
-  const setMember = useSetSmsMember();
-  const [accountId, setAccountId] = useState("");
-  const [role, setRole] = useState("viewer");
-  const [touched, setTouched] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  useLayoutEffect(() => {
-    if (!open) return;
-    setAccountId("");
-    setRole("viewer");
-    setTouched(false);
-    setError(null);
-  }, [open]);
-  const accountError = accountId.trim() ? null : "账号 id 不能为空";
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    setTouched(true);
-    if (accountError) return;
-    setError(null);
-    setMember.mutate(
-      { groupId: group.id, accountId: accountId.trim(), role },
-      {
-        onSuccess: () => {
-          toast.success("已更新分组成员");
-          onOpenChange(false);
-        },
-        onError: (err) => setError(errorMessage(err)),
-      },
-    );
-  };
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="grid-cols-1 overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>添加成员</DialogTitle>
-          <DialogDescription>{group.name}</DialogDescription>
-        </DialogHeader>
-        {error ? (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        ) : null}
-        <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-          <FieldGroup className="gap-4">
-            <Field data-invalid={touched && accountError ? true : undefined}>
-              <FieldLabel htmlFor="sms-member-account">账号 id</FieldLabel>
-              <Input
-                id="sms-member-account"
-                value={accountId}
-                placeholder="账号 uuid"
-                aria-invalid={touched && accountError ? true : undefined}
-                onChange={(event) => setAccountId(event.target.value)}
-              />
-              {touched && accountError ? <FieldError>{accountError}</FieldError> : null}
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="sms-member-role">角色</FieldLabel>
-              <Select
-                value={role}
-                onValueChange={(value) => value && setRole(value)}
-                items={[
-                  { label: "只读", value: "viewer" },
-                  { label: "可发送", value: "operator" },
-                  { label: "管理员", value: "manager" },
-                ]}
-              >
-                <SelectTrigger id="sms-member-role" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="viewer">只读</SelectItem>
-                    <SelectItem value="operator">可发送</SelectItem>
-                    <SelectItem value="manager">管理员</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-          </FieldGroup>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              取消
-            </Button>
-            <Button type="submit" disabled={setMember.isPending}>
-              {setMember.isPending ? <Spinner /> : <UsersIcon data-icon="inline-start" />}
-              添加成员
             </Button>
           </DialogFooter>
         </form>
@@ -1315,7 +1119,7 @@ function SendDialog({
                 </SelectContent>
               </Select>
               {approved.length === 0 ? (
-                <p className="text-xs text-muted-foreground">该分组还没有已审核通过的模板。</p>
+                <p className="text-xs text-muted-foreground">该分组还没有阿里云审核通过（approved）的模板。</p>
               ) : null}
             </Field>
             <Field>
@@ -1535,7 +1339,15 @@ function ChannelCard({
   );
 }
 
-function ChannelPanel({ group, isAdmin }: { group: SmsGroup; isAdmin: boolean }) {
+function ChannelPanel({
+  group,
+  isAdmin,
+  canManage,
+}: {
+  group: SmsGroup;
+  isAdmin: boolean;
+  canManage: boolean;
+}) {
   const isMobile = useIsMobile(1024);
   const channels = useSmsChannels(group.id);
   const create = useCreateSmsChannel();
@@ -1596,7 +1408,7 @@ function ChannelPanel({ group, isAdmin }: { group: SmsGroup; isAdmin: boolean })
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-muted-foreground">{items.length} 个通道</span>
           <span className="grow" />
-          {group.canManage ? (
+          {canManage ? (
             <Button
               size="sm"
               onClick={() => {
@@ -1629,7 +1441,7 @@ function ChannelPanel({ group, isAdmin }: { group: SmsGroup; isAdmin: boolean })
           icon={<ServerIcon />}
           title="还没有上游通道"
           action={
-            group.canManage ? (
+            canManage ? (
               <Button
                 size="sm"
                 onClick={() => {
@@ -1649,7 +1461,7 @@ function ChannelPanel({ group, isAdmin }: { group: SmsGroup; isAdmin: boolean })
             <ChannelCard
               key={channel.id}
               channel={channel}
-              canManage={group.canManage}
+              canManage={canManage}
               isAdmin={isAdmin}
               actionsFor={actionsFor}
             />
@@ -1762,28 +1574,282 @@ function ChannelPanel({ group, isAdmin }: { group: SmsGroup; isAdmin: boolean })
 }
 
 // ---------------------------------------------------------------------------
+// remote sync / submit (审核归阿里云)
+// ---------------------------------------------------------------------------
+
+function remoteSyncToast(result: {
+  imported: number;
+  updated: number;
+  unchanged: number;
+  skipped: number;
+}): string {
+  const counts = [result.imported, result.updated, result.unchanged, result.skipped];
+  if (counts.some((value) => typeof value !== "number")) return "已从阿里云同步";
+  return `已从阿里云同步：新增 ${result.imported} · 更新 ${result.updated} · 未变 ${result.unchanged} · 跳过 ${result.skipped}`;
+}
+
+function SyncRemoteButton({ groupId, kind }: { groupId: string; kind: "templates" | "signatures" }) {
+  const syncTemplates = useSyncRemoteSmsTemplates();
+  const syncSignatures = useSyncRemoteSmsSignatures();
+  const pending = kind === "templates" ? syncTemplates.isPending : syncSignatures.isPending;
+  const label = kind === "templates" ? "模板" : "签名";
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      aria-label={`从阿里云同步${label}`}
+      disabled={pending}
+      onClick={() => {
+        const onSuccess = (result: {
+          imported: number;
+          updated: number;
+          unchanged: number;
+          skipped: number;
+        }) => toast.success(remoteSyncToast(result));
+        const onError = (err: unknown) => toast.error(errorMessage(err));
+        if (kind === "templates") {
+          syncTemplates.mutate(groupId, { onSuccess, onError });
+        } else {
+          syncSignatures.mutate(groupId, { onSuccess, onError });
+        }
+      }}
+    >
+      {pending ? <Spinner /> : <RefreshCcwIcon data-icon="inline-start" />}
+      从阿里云同步
+    </Button>
+  );
+}
+
+function SubmitSignatureDialog({
+  signature,
+  onOpenChange,
+}: {
+  signature: SmsSignature | null;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const submit = useSubmitSmsSignature();
+  const [qualificationId, setQualificationId] = useState("");
+  const [signSource, setSignSource] = useState("");
+  const [signType, setSignType] = useState("none");
+  const [remark, setRemark] = useState("");
+  const [touched, setTouched] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [seedKey, setSeedKey] = useState("");
+  const nextSeed = signature?.id ?? "none";
+  if (seedKey !== nextSeed) {
+    setSeedKey(nextSeed);
+    setQualificationId("");
+    setSignSource("");
+    setSignType("none");
+    setRemark("");
+    setTouched(false);
+    setError(null);
+  }
+  const qualificationTrim = qualificationId.trim();
+  const qualificationError = /^\d+$/.test(qualificationTrim) && Number(qualificationTrim) >= 1
+    ? null
+    : "填写阿里云资质 id（正整数）";
+  const sourceTrim = signSource.trim();
+  const sourceValue = Number(sourceTrim);
+  const sourceError =
+    /^\d+$/.test(sourceTrim) && sourceValue >= 0 && sourceValue <= 5
+      ? null
+      : "填写签名来源（0–5 的整数）";
+  const remarkLengthError = remark.length > 200 ? "备注不超过 200 字" : null;
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    setTouched(true);
+    if (!signature || qualificationError || sourceError || remarkLengthError) return;
+    setError(null);
+    submit.mutate(
+      {
+        id: signature.id,
+        input: {
+          qualificationId: Number(qualificationTrim),
+          signSource: sourceValue,
+          ...(signType === "none" ? {} : { signType: Number(signType) }),
+          ...(remark.trim() ? { remark: remark.trim() } : {}),
+        },
+      },
+      {
+        onSuccess: () => {
+          toast.success("已提交阿里云审核");
+          onOpenChange(false);
+        },
+        onError: (err) => setError(errorMessage(err)),
+      },
+    );
+  };
+  return (
+    <Dialog open={signature !== null} onOpenChange={onOpenChange}>
+      <DialogContent className="grid-cols-1 overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>提交签名审核</DialogTitle>
+          <DialogDescription>
+            {signature?.name ?? ""} · 提交后由阿里云审核，结果以阿里云为准
+          </DialogDescription>
+        </DialogHeader>
+        {error ? (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        ) : null}
+        <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
+          <FieldGroup className="gap-4">
+            <Field data-invalid={touched && qualificationError ? true : undefined}>
+              <FieldLabel htmlFor="sms-signature-qualification">资质 id</FieldLabel>
+              <Input
+                id="sms-signature-qualification"
+                inputMode="numeric"
+                value={qualificationId}
+                placeholder="阿里云资质 id（正整数）"
+                autoComplete="off"
+                aria-invalid={touched && qualificationError ? true : undefined}
+                onChange={(event) => setQualificationId(event.target.value)}
+              />
+              {touched && qualificationError ? <FieldError>{qualificationError}</FieldError> : null}
+            </Field>
+            <Field data-invalid={touched && sourceError ? true : undefined}>
+              <FieldLabel htmlFor="sms-signature-source">签名来源（0–5）</FieldLabel>
+              <Input
+                id="sms-signature-source"
+                inputMode="numeric"
+                value={signSource}
+                placeholder="0–5"
+                autoComplete="off"
+                aria-invalid={touched && sourceError ? true : undefined}
+                onChange={(event) => setSignSource(event.target.value)}
+              />
+              {touched && sourceError ? <FieldError>{sourceError}</FieldError> : null}
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sms-signature-type">签名类型（可选）</FieldLabel>
+              <Select
+                value={signType}
+                onValueChange={(value) => value && setSignType(value)}
+                items={[
+                  { label: "不指定", value: "none" },
+                  { label: "0 · 验证码", value: "0" },
+                  { label: "1 · 通用", value: "1" },
+                ]}
+              >
+                <SelectTrigger id="sms-signature-type" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="none">不指定</SelectItem>
+                    <SelectItem value="0">0 · 验证码</SelectItem>
+                    <SelectItem value="1">1 · 通用</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field data-invalid={touched && remarkLengthError ? true : undefined}>
+              <FieldLabel htmlFor="sms-signature-submit-remark">备注（可选，≤200 字）</FieldLabel>
+              <Textarea
+                id="sms-signature-submit-remark"
+                value={remark}
+                maxLength={200}
+                onChange={(event) => setRemark(event.target.value)}
+              />
+              {touched && remarkLengthError ? <FieldError>{remarkLengthError}</FieldError> : null}
+            </Field>
+          </FieldGroup>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button type="submit" disabled={submit.isPending}>
+              {submit.isPending ? <Spinner /> : null}
+              提交审核
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // signature panel
 // ---------------------------------------------------------------------------
 
-function SignaturePanel({ group }: { group: SmsGroup }) {
+const SYNCED_STATUSES = new Set(["submitted", "approved", "rejected", "disabled"]);
+
+function SignaturePanel({ group, canWrite }: { group: SmsGroup; canWrite: boolean }) {
   const isMobile = useIsMobile(1024);
   const signatures = useSmsSignatures(group.id);
-  const update = useUpdateSmsSignature();
+  const sync = useSyncSmsSignature();
   const remove = useDeleteSmsSignature();
   const [createOpen, setCreateOpen] = useState(false);
+  const [submitTarget, setSubmitTarget] = useState<SmsSignature | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SmsSignature | null>(null);
   const items = signatures.data?.items ?? [];
+
+  const rowActions = (signature: SmsSignature) => {
+    const canSubmit = signature.status === "draft" || signature.status === "rejected";
+    const canSync = SYNCED_STATUSES.has(signature.status);
+    return (
+      <div className="flex flex-wrap justify-end gap-1.5">
+        {canSubmit ? (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label={`提交审核 ${signature.name}`}
+            onClick={() => setSubmitTarget(signature)}
+          >
+            提交审核
+          </Button>
+        ) : null}
+        {canSync ? (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label={`同步状态 ${signature.name}`}
+            disabled={sync.isPending}
+            onClick={() =>
+              sync.mutate(signature.id, {
+                onSuccess: (result) =>
+                  toast.success(
+                    result.changed
+                      ? `已同步：${SIGNATURE_STATUS[result.signature.status]?.label ?? result.signature.status}`
+                      : "状态无变化",
+                  ),
+                onError: (err) => toast.error(errorMessage(err)),
+              })
+            }
+          >
+            同步状态
+          </Button>
+        ) : null}
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label={`删除 ${signature.name}`}
+          onClick={() => setDeleteTarget(signature)}
+        >
+          <Trash2Icon data-icon="inline-start" />
+          删除
+        </Button>
+      </div>
+    );
+  };
+
   return (
     <div className="flex flex-col gap-3">
       {!signatures.isPending && !signatures.isError && items.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-muted-foreground">{items.length} 个签名</span>
           <span className="grow" />
-          {group.canWrite ? (
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
-              <PlusIcon data-icon="inline-start" />
-              登记签名
-            </Button>
+          {canWrite ? (
+            <>
+              <SyncRemoteButton groupId={group.id} kind="signatures" />
+              <Button size="sm" onClick={() => setCreateOpen(true)}>
+                <PlusIcon data-icon="inline-start" />
+                登记签名
+              </Button>
+            </>
           ) : null}
         </div>
       ) : null}
@@ -1805,12 +1871,16 @@ function SignaturePanel({ group }: { group: SmsGroup }) {
         <EmptyState
           icon={<ShieldIcon />}
           title="还没有登记签名"
+          description="可以登记本地草稿并提交阿里云审核，或从阿里云同步已有签名。"
           action={
-            group.canWrite ? (
-              <Button size="sm" onClick={() => setCreateOpen(true)}>
-                <PlusIcon data-icon="inline-start" />
-                登记签名
-              </Button>
+            canWrite ? (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <SyncRemoteButton groupId={group.id} kind="signatures" />
+                <Button size="sm" onClick={() => setCreateOpen(true)}>
+                  <PlusIcon data-icon="inline-start" />
+                  登记签名
+                </Button>
+              </div>
             ) : undefined
           }
         />
@@ -1830,40 +1900,7 @@ function SignaturePanel({ group }: { group: SmsGroup }) {
                     {signature.provider} · {signature.notes || "无备注"}
                   </ItemDescription>
                 </ItemContent>
-                {group.canWrite ? (
-                  <ItemActions>
-                    <div className="flex flex-wrap justify-end gap-1.5">
-                      {signature.status !== "approved" ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          aria-label={`标记通过 ${signature.name}`}
-                          disabled={update.isPending}
-                          onClick={() =>
-                            update.mutate(
-                              { id: signature.id, input: { status: "approved" } },
-                              {
-                                onSuccess: () => toast.success("签名已标记为通过"),
-                                onError: (err) => toast.error(errorMessage(err)),
-                              },
-                            )
-                          }
-                        >
-                          标记通过
-                        </Button>
-                      ) : null}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        aria-label={`删除 ${signature.name}`}
-                        onClick={() => setDeleteTarget(signature)}
-                      >
-                        <Trash2Icon data-icon="inline-start" />
-                        删除
-                      </Button>
-                    </div>
-                  </ItemActions>
-                ) : null}
+                {canWrite ? <ItemActions>{rowActions(signature)}</ItemActions> : null}
               </Item>
             );
           })}
@@ -1895,37 +1932,8 @@ function SignaturePanel({ group }: { group: SmsGroup }) {
                   </TableCell>
                   <TableCell className="text-muted-foreground">{signature.notes || "—"}</TableCell>
                   <TableCell className="text-right">
-                    {group.canWrite ? (
-                      <div className="flex flex-wrap justify-end gap-1.5">
-                        {signature.status !== "approved" ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            aria-label={`标记通过 ${signature.name}`}
-                            disabled={update.isPending}
-                            onClick={() =>
-                              update.mutate(
-                                { id: signature.id, input: { status: "approved" } },
-                                {
-                                  onSuccess: () => toast.success("签名已标记为通过"),
-                                  onError: (err) => toast.error(errorMessage(err)),
-                                },
-                              )
-                            }
-                          >
-                            标记通过
-                          </Button>
-                        ) : null}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          aria-label={`删除 ${signature.name}`}
-                          onClick={() => setDeleteTarget(signature)}
-                        >
-                          <Trash2Icon data-icon="inline-start" />
-                          删除
-                        </Button>
-                      </div>
+                    {canWrite ? (
+                      rowActions(signature)
                     ) : (
                       <span className="text-xs text-muted-foreground">—</span>
                     )}
@@ -1937,6 +1945,12 @@ function SignaturePanel({ group }: { group: SmsGroup }) {
         </Table>
       )}
       <SignatureCreateDialog open={createOpen} onOpenChange={setCreateOpen} group={group} />
+      <SubmitSignatureDialog
+        signature={submitTarget}
+        onOpenChange={(next) => {
+          if (!next) setSubmitTarget(null);
+        }}
+      />
       <ConfirmDestructive
         open={deleteTarget !== null}
         onOpenChange={(next) => {
@@ -1978,17 +1992,20 @@ function TemplatePanel({
   loading,
   loadError,
   onRetry,
+  canWrite,
 }: {
   group: SmsGroup;
   templates: SmsTemplate[];
   loading: boolean;
   loadError: unknown;
   onRetry: () => void;
+  canWrite: boolean;
 }) {
   const isMobile = useIsMobile(1024);
   const remove = useDeleteSmsTemplate();
+  const submit = useSubmitSmsTemplate();
+  const sync = useSyncSmsTemplate();
   const [createOpen, setCreateOpen] = useState(false);
-  const [approveTarget, setApproveTarget] = useState<SmsTemplate | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SmsTemplate | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<TemplateFilter>("all");
@@ -2002,6 +2019,67 @@ function TemplatePanel({
       (value) => value.toLowerCase().includes(needle),
     );
   });
+
+  const rowActions = (template: SmsTemplate) => {
+    const canSubmit = template.status === "draft" || template.status === "rejected";
+    const canSync = SYNCED_STATUSES.has(template.status);
+    return (
+      <div className="flex flex-wrap justify-end gap-1.5">
+        {canSubmit ? (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label={`提交审核 ${template.name}`}
+            disabled={submit.isPending}
+            onClick={() =>
+              submit.mutate(
+                { id: template.id },
+                {
+                  onSuccess: (result) =>
+                    toast.success(
+                      result.note ? `已提交阿里云审核：${result.note}` : "已提交阿里云审核",
+                    ),
+                  onError: (err) => toast.error(errorMessage(err)),
+                },
+              )
+            }
+          >
+            提交审核
+          </Button>
+        ) : null}
+        {canSync ? (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label={`同步状态 ${template.name}`}
+            disabled={sync.isPending}
+            onClick={() =>
+              sync.mutate(template.id, {
+                onSuccess: (result) =>
+                  toast.success(
+                    result.changed
+                      ? `已同步：${TEMPLATE_STATUS[result.template.status]?.label ?? result.template.status}`
+                      : "状态无变化",
+                  ),
+                onError: (err) => toast.error(errorMessage(err)),
+              })
+            }
+          >
+            同步状态
+          </Button>
+        ) : null}
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label={`删除 ${template.name}`}
+          onClick={() => setDeleteTarget(template)}
+        >
+          <Trash2Icon data-icon="inline-start" />
+          删除
+        </Button>
+      </div>
+    );
+  };
 
   const filterButton = (value: TemplateFilter, label: string) => (
     <Button
@@ -2035,14 +2113,17 @@ function TemplatePanel({
           <div className="flex flex-wrap items-center gap-1">
             {filterButton("all", "全部")}
             {filterButton("approved", "已通过")}
-            {filterButton("pending", "待审核")}
+            {filterButton("pending", "待处理")}
           </div>
           <span className="grow" />
-          {group.canWrite ? (
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
-              <PlusIcon data-icon="inline-start" />
-              新建模板
-            </Button>
+          {canWrite ? (
+            <>
+              <SyncRemoteButton groupId={group.id} kind="templates" />
+              <Button size="sm" onClick={() => setCreateOpen(true)}>
+                <PlusIcon data-icon="inline-start" />
+                新建模板
+              </Button>
+            </>
           ) : null}
         </div>
       ) : null}
@@ -2066,12 +2147,16 @@ function TemplatePanel({
         <EmptyState
           icon={<FileTextIcon />}
           title="还没有模板"
+          description="可以新建本地草稿并提交阿里云审核，或从阿里云同步已有模板。"
           action={
-            group.canWrite ? (
-              <Button size="sm" onClick={() => setCreateOpen(true)}>
-                <PlusIcon data-icon="inline-start" />
-                新建模板
-              </Button>
+            canWrite ? (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <SyncRemoteButton groupId={group.id} kind="templates" />
+                <Button size="sm" onClick={() => setCreateOpen(true)}>
+                  <PlusIcon data-icon="inline-start" />
+                  新建模板
+                </Button>
+              </div>
             ) : undefined
           }
         />
@@ -2111,31 +2196,7 @@ function TemplatePanel({
                     {template.content}
                   </p>
                 </ItemContent>
-                {group.canWrite ? (
-                  <ItemActions>
-                    <div className="flex flex-wrap justify-end gap-1.5">
-                      {template.status !== "approved" ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          aria-label={`审核通过 ${template.name}`}
-                          onClick={() => setApproveTarget(template)}
-                        >
-                          审核通过
-                        </Button>
-                      ) : null}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        aria-label={`删除 ${template.name}`}
-                        onClick={() => setDeleteTarget(template)}
-                      >
-                        <Trash2Icon data-icon="inline-start" />
-                        删除
-                      </Button>
-                    </div>
-                  </ItemActions>
-                ) : null}
+                {canWrite ? <ItemActions>{rowActions(template)}</ItemActions> : null}
               </Item>
             );
           })}
@@ -2177,28 +2238,8 @@ function TemplatePanel({
                     <StatusBadge tone={meta.tone} label={meta.label} />
                   </TableCell>
                   <TableCell className="text-right">
-                    {group.canWrite ? (
-                      <div className="flex flex-wrap justify-end gap-1.5">
-                        {template.status !== "approved" ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            aria-label={`审核通过 ${template.name}`}
-                            onClick={() => setApproveTarget(template)}
-                          >
-                            审核通过
-                          </Button>
-                        ) : null}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          aria-label={`删除 ${template.name}`}
-                          onClick={() => setDeleteTarget(template)}
-                        >
-                          <Trash2Icon data-icon="inline-start" />
-                          删除
-                        </Button>
-                      </div>
+                    {canWrite ? (
+                      rowActions(template)
                     ) : (
                       <span className="text-xs text-muted-foreground">—</span>
                     )}
@@ -2211,13 +2252,6 @@ function TemplatePanel({
       )}
 
       <TemplateCreateDialog open={createOpen} onOpenChange={setCreateOpen} group={group} />
-      <ApproveTemplateDialog
-        template={approveTarget}
-        group={group}
-        onOpenChange={(next) => {
-          if (!next) setApproveTarget(null);
-        }}
-      />
       <ConfirmDestructive
         open={deleteTarget !== null}
         onOpenChange={(next) => {
@@ -2238,147 +2272,6 @@ function TemplatePanel({
           });
         }}
       />
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// member panel
-// ---------------------------------------------------------------------------
-
-function MemberPanel({ group }: { group: SmsGroup }) {
-  const isMobile = useIsMobile(1024);
-  const members = useSmsMembers(group.id);
-  const remove = useRemoveSmsMember();
-  const [createOpen, setCreateOpen] = useState(false);
-  const items = members.data?.items ?? [];
-  return (
-    <div className="flex flex-col gap-3">
-      {!members.isPending && !members.isError && items.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-muted-foreground">{items.length} 位成员</span>
-          <span className="grow" />
-          {group.canManage ? (
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
-              <PlusIcon data-icon="inline-start" />
-              添加成员
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-      {members.isPending ? (
-        isMobile ? (
-          <MobileCardSkeleton rows={2} />
-        ) : (
-          <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spinner /> 加载成员…
-          </div>
-        )
-      ) : members.isError ? (
-        <ErrorState
-          title="成员暂时无法加载"
-          message={errorMessage(members.error)}
-          onRetry={() => void members.refetch()}
-        />
-      ) : items.length === 0 ? (
-        <EmptyState
-          icon={<UsersIcon />}
-          title="还没有分组成员"
-          action={
-            group.canManage ? (
-              <Button size="sm" onClick={() => setCreateOpen(true)}>
-                <PlusIcon data-icon="inline-start" />
-                添加成员
-              </Button>
-            ) : undefined
-          }
-        />
-      ) : isMobile ? (
-        <MobileCardList>
-          {items.map((member) => (
-            <Item key={member.accountId} variant="outline" role="listitem">
-              <ItemContent className="min-w-0">
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <ItemTitle className="min-w-0 truncate">{member.username}</ItemTitle>
-                  <Badge variant="outline">{ROLE_LABEL[member.role] ?? member.role}</Badge>
-                </div>
-                <p className="font-mono text-xs break-words text-muted-foreground">
-                  {member.accountId}
-                </p>
-              </ItemContent>
-              <ItemActions>
-                {group.canManage ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-label={`移除 ${member.username}`}
-                    disabled={remove.isPending}
-                    onClick={() =>
-                      remove.mutate(
-                        { groupId: group.id, accountId: member.accountId },
-                        {
-                          onSuccess: () => toast.success("已移除成员"),
-                          onError: (err) => toast.error(errorMessage(err)),
-                        },
-                      )
-                    }
-                  >
-                    移除
-                  </Button>
-                ) : (
-                  <span className="text-xs text-muted-foreground">—</span>
-                )}
-              </ItemActions>
-            </Item>
-          ))}
-        </MobileCardList>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>账号</TableHead>
-              <TableHead>用户名</TableHead>
-              <TableHead>角色</TableHead>
-              <TableHead className="text-right">操作</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((member) => (
-              <TableRow key={member.accountId}>
-                <TableCell className="font-mono text-xs">{member.accountId}</TableCell>
-                <TableCell>{member.username}</TableCell>
-                <TableCell>
-                  <Badge variant="outline">{ROLE_LABEL[member.role] ?? member.role}</Badge>
-                </TableCell>
-                <TableCell className="text-right">
-                  {group.canManage ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={`移除 ${member.username}`}
-                      disabled={remove.isPending}
-                      onClick={() =>
-                        remove.mutate(
-                          { groupId: group.id, accountId: member.accountId },
-                          {
-                            onSuccess: () => toast.success("已移除成员"),
-                            onError: (err) => toast.error(errorMessage(err)),
-                          },
-                        )
-                      }
-                    >
-                      移除
-                    </Button>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">—</span>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-      <MemberCreateDialog open={createOpen} onOpenChange={setCreateOpen} group={group} />
     </div>
   );
 }
@@ -2566,9 +2459,10 @@ export function SmsPage() {
   const isMobile = useIsMobile(1024);
   const { can, isLoading: capabilitiesLoading } = useCapabilities();
   const isAdmin = isAdminAccount(useMe().data?.account.role);
-  const canRead = can("sms:read");
-  const canAdminGroups = can("sms:admin");
-  const roleCtx: RoleContext = { isAdmin, canAdmin: canAdminGroups };
+  const canRead = isAdmin || can("sms:read");
+  const canSend = isAdmin || can("sms:send");
+  const canWrite = isAdmin || can("sms:write");
+  const canAdminGroups = isAdmin || can("sms:admin");
   const groupsQuery = useSmsGroups(!capabilitiesLoading && canRead);
   const createGroup = useCreateSmsGroup();
   const deleteGroup = useDeleteSmsGroup();
@@ -2680,7 +2574,7 @@ export function SmsPage() {
         ? "无权限"
         : "加载失败"
       : selectedGroup
-        ? `${groups.length} 个频道 · ${selectedGroup.slug} · 我的角色 ${roleLabel(selectedGroup.myRole, roleCtx)}`
+        ? `${groups.length} 个频道 · ${selectedGroup.slug}`
         : `${groups.length} 个频道`;
 
   if (capabilitiesLoading) {
@@ -2712,7 +2606,7 @@ export function SmsPage() {
         <CapabilityDenied
           need="sms:read"
           title="无法查看短信服务"
-          description="查看短信服务需要「查看短信」能力，或被加入某个短信分组；请联系管理员授权。"
+          description="查看短信服务需要「查看短信」（sms:read）能力或管理员账号；请联系管理员授权。"
           action={<RamGuideLink />}
         />
       </div>
@@ -2720,8 +2614,7 @@ export function SmsPage() {
   }
 
   const forbidden = isForbidden(groupsQuery.error);
-  const showHeaderActions =
-    groups.length > 0 && (canAdminGroups || Boolean(selectedGroup?.canSend));
+  const showHeaderActions = groups.length > 0 && (canAdminGroups || (canSend && selectedGroup !== null));
 
   return (
     <div className="flex flex-col gap-4" data-app="sms">
@@ -2737,7 +2630,7 @@ export function SmsPage() {
                   新建分组
                 </Button>
               ) : null}
-              {selectedGroup?.canSend ? (
+              {canSend && selectedGroup ? (
                 <Button
                   onClick={() => {
                     setSendError(null);
@@ -2770,7 +2663,7 @@ export function SmsPage() {
         <EmptyState
           icon={<MessageSquareIcon />}
           title="无法查看短信服务"
-          description="短信分组按成员角色与 sms:* 能力授权；请联系管理员把你加入相应分组。"
+          description="查看短信分组需要 sms:read 能力或管理员账号；请联系管理员授权。"
           action={<RamGuideLink />}
         />
       ) : groupsQuery.isError ? (
@@ -2816,9 +2709,6 @@ export function SmsPage() {
                   return (
                     <TabsTrigger key={group.id} value={group.id}>
                       {group.name}
-                      <span className="text-xs font-normal text-muted-foreground">
-                        · {roleLabel(group.myRole, roleCtx)}
-                      </span>
                       {group.status === "disabled" ? (
                         <StatusBadge tone={meta.tone} label={meta.label} />
                       ) : null}
@@ -2925,13 +2815,6 @@ export function SmsPage() {
                       {selectedGroup.signatureCount}
                     </span>
                   </TabsTrigger>
-                  <TabsTrigger value="members">
-                    <UsersIcon data-icon="inline-start" />
-                    成员
-                    <span aria-hidden="true" className="text-xs text-muted-foreground tabular-nums">
-                      {selectedGroup.memberCount}
-                    </span>
-                  </TabsTrigger>
                   <TabsTrigger value="messages">
                     <ActivityIcon data-icon="inline-start" />
                     记录
@@ -2954,19 +2837,16 @@ export function SmsPage() {
                     loading={templatesQuery.isPending}
                     loadError={templatesQuery.error}
                     onRetry={() => void templatesQuery.refetch()}
+                    canWrite={canWrite}
                   />
                 </TabsContent>
 
                 <TabsContent value="channels" className="pt-3" key={`channels-${selectedGroup.id}`}>
-                  <ChannelPanel group={selectedGroup} isAdmin={isAdmin} />
+                  <ChannelPanel group={selectedGroup} isAdmin={isAdmin} canManage={canAdminGroups} />
                 </TabsContent>
 
                 <TabsContent value="signatures" className="pt-3" key={`signatures-${selectedGroup.id}`}>
-                  <SignaturePanel group={selectedGroup} />
-                </TabsContent>
-
-                <TabsContent value="members" className="pt-3" key={`members-${selectedGroup.id}`}>
-                  <MemberPanel group={selectedGroup} />
+                  <SignaturePanel group={selectedGroup} canWrite={canWrite} />
                 </TabsContent>
 
                 <TabsContent value="messages" className="pt-3">
@@ -3095,7 +2975,7 @@ export function SmsPage() {
                                       >
                                         详情
                                       </Button>
-                                      {selectedGroup?.canSend ? (
+                                      {canSend ? (
                                         <Button
                                           size="sm"
                                           variant="outline"
@@ -3142,7 +3022,7 @@ export function SmsPage() {
                                 <MessageRow
                                   key={message.id}
                                   message={message}
-                                  canSync={selectedGroup?.canSend ?? false}
+                                  canSync={canSend}
                                   onSelect={() => setSelectedMessageId(message.id)}
                                   onSync={() =>
                                     syncMessage.mutate(message.id, {
@@ -3193,7 +3073,7 @@ export function SmsPage() {
                         icon={<ActivityIcon />}
                         title="还没有用量记录"
                         action={
-                          selectedGroup?.canSend ? (
+                          canSend ? (
                             <Button size="sm" onClick={() => setSendOpen(true)}>
                               <SendIcon data-icon="inline-start" />
                               发送短信
@@ -3344,7 +3224,7 @@ export function SmsPage() {
       <MessageDetailSheet
         messageId={selectedMessageId}
         message={selectedMessage}
-        canSync={selectedGroup?.canSend ?? false}
+        canSync={canSend}
         syncing={syncMessage.isPending}
         onOpenChange={(open) => {
           if (!open) setSelectedMessageId(null);
@@ -3369,7 +3249,7 @@ export function SmsPage() {
         title="删除短信分组"
         description={
           <>
-            将删除分组「{deleteGroupTarget?.name ?? ""}」及其通道、签名、模板、发送记录与成员，不可恢复。
+            将删除分组「{deleteGroupTarget?.name ?? ""}」及其通道、签名、模板与发送记录，不可恢复。
           </>
         }
         confirmLabel="删除分组"
