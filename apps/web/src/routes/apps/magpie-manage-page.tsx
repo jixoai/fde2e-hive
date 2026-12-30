@@ -985,12 +985,12 @@ function BindingsPanel() {
                       ${centsToDollars(item.balanceCents)}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {typeof item.usedCents === "number"
+                      {item.usageSyncedAt && typeof item.usedCents === "number"
                         ? `$${centsToDollars(item.usedCents)}`
                         : "—"}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {typeof item.remainingCents === "number"
+                      {item.usageSyncedAt && typeof item.remainingCents === "number"
                         ? `$${centsToDollars(item.remainingCents)}`
                         : "—"}
                     </TableCell>

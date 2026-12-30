@@ -160,7 +160,7 @@ SET service_id = sqlc.arg('service_id')::text::uuid,
     used_cents = 0,
     remaining_cents = balance_cents,
     usage_synced_at = NULL,
-    updated_at = now()
+    updated_at = clock_timestamp()
 WHERE account_id = sqlc.arg('account_id')::text::uuid;
 
 -- name: UpdateMagpieUserGroup :execrows
@@ -169,15 +169,18 @@ SET group_key = sqlc.arg('group_key')::text, updated_at = now()
 WHERE account_id = sqlc.arg('account_id')::text::uuid;
 
 -- name: UpdateMagpieUserGroupAndBalance :execrows
+-- clock_timestamp() (not the transaction's now()) records the actual write
+-- time so a concurrent usage-sync snapshot taken before this write is guarded
+-- out by the updated_at < snapshot_at checks on the cache updates below.
 UPDATE magpie_user_keys
 SET group_key = sqlc.arg('group_key')::text,
     balance_cents = sqlc.arg('balance_cents')::int,
-    updated_at = now()
+    updated_at = clock_timestamp()
 WHERE account_id = sqlc.arg('account_id')::text::uuid;
 
 -- name: UpdateMagpieUserBalance :execrows
 UPDATE magpie_user_keys
-SET balance_cents = sqlc.arg('balance_cents')::int, updated_at = now()
+SET balance_cents = sqlc.arg('balance_cents')::int, updated_at = clock_timestamp()
 WHERE account_id = sqlc.arg('account_id')::text::uuid;
 
 -- name: DeleteMagpieUserKey :execrows
@@ -265,6 +268,9 @@ WHERE k.account_id = sqlc.arg('account_id')::text::uuid;
 SELECT id::text AS id, username FROM accounts WHERE username = sqlc.arg('username')::text;
 
 
+-- name: GetMagpieClockTime :one
+SELECT clock_timestamp()::timestamptz AS now;
+
 -- name: ListMagpieBindingsForSync :many
 SELECT k.account_id::text AS account_id, k.service_id::text AS service_id,
   k.magpie_key_id, k.magpie_key_name, k.quotas_enabled
@@ -273,22 +279,27 @@ WHERE k.service_id = sqlc.arg('service_id')::text::uuid
 ORDER BY k.account_id;
 
 -- name: UpdateMagpieUserUsage :execrows
+-- updated_at guard: a write-path update (balance/group change) bumps updated_at;
+-- a sync snapshot taken before that write must not clobber the fresher cache.
 UPDATE magpie_user_keys
 SET used_cents = sqlc.arg('used_cents')::int,
     remaining_cents = sqlc.narg('remaining_cents')::int,
     usage_synced_at = now()
 WHERE account_id = sqlc.arg('account_id')::text::uuid
-  AND magpie_key_id = sqlc.arg('magpie_key_id')::text;
+  AND magpie_key_id = sqlc.arg('magpie_key_id')::text
+  AND updated_at < sqlc.arg('snapshot_at')::timestamptz;
 
 -- name: UpdateMagpieUserUsageCached :execrows
 UPDATE magpie_user_keys
 SET used_cents = sqlc.arg('used_cents')::int,
     remaining_cents = sqlc.narg('remaining_cents')::int
 WHERE account_id = sqlc.arg('account_id')::text::uuid
-  AND magpie_key_id = sqlc.arg('magpie_key_id')::text;
+  AND magpie_key_id = sqlc.arg('magpie_key_id')::text
+  AND updated_at < sqlc.arg('snapshot_at')::timestamptz;
 
 -- name: UpdateMagpieUserQuotasEnabled :execrows
 UPDATE magpie_user_keys
 SET quotas_enabled = sqlc.arg('quotas_enabled')::bool
 WHERE account_id = sqlc.arg('account_id')::text::uuid
-  AND magpie_key_id = sqlc.arg('magpie_key_id')::text;
+  AND magpie_key_id = sqlc.arg('magpie_key_id')::text
+  AND updated_at < sqlc.arg('snapshot_at')::timestamptz;

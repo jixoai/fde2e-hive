@@ -338,8 +338,9 @@ describe("MagpieManagePage", () => {
       magpieKeyName: "hive-bob",
       balanceCents: 200,
       quotasEnabled: false,
-      usedCents: undefined,
-      remainingCents: null,
+      // 未同步：即便后端给出初始 used=0 / remaining=cap，也必须显示 —。
+      usedCents: 0,
+      remainingCents: 200,
       usageSyncedAt: null,
     };
     mountApi({ bindings: [synced, unsynced] });
@@ -376,8 +377,8 @@ describe("MagpieManagePage", () => {
       (td) => td.textContent,
     );
     expect(bobCells[3]).toBe("$2.00");
-    expect(bobCells[4]).toBe("—"); // 已用（未同步）
-    expect(bobCells[5]).toBe("—"); // 余额（remainingCents=null）
+    expect(bobCells[4]).toBe("—"); // 已用（未同步，即使 usedCents=0）
+    expect(bobCells[5]).toBe("—"); // 余额（未同步，不显示初始 Cap 假余额）
     expect(bobCells[7]).toBe("不可看额度");
     expect(bobCells[8]).not.toContain("同步于");
   });

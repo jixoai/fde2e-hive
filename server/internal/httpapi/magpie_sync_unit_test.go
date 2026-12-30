@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"testing"
+	"time"
 
 	"github.com/jixoai/fde2e-hive/server/internal/magpie"
 )
@@ -52,5 +53,23 @@ func TestMagpieUsageCacheHelpers(t *testing.T) {
 	// Key omitted from response: no cache write.
 	if _, _, _, ok := magpieUsageCacheFromKey(magpie.AdminKey{}, false, 500, 0); ok {
 		t.Error("missing key must not produce a cache update")
+	}
+}
+
+// TestMagpieSyncIntervalAccessor pins the exported interval/timeout contract
+// shared by main.go: a zero/negative configured value falls back to 5m, a
+// positive value is used as-is, and one serve round is bounded to 60s.
+func TestMagpieSyncIntervalAccessor(t *testing.T) {
+	if got := MagpieSyncInterval(0); got != 5*time.Minute {
+		t.Errorf("MagpieSyncInterval(0) = %s, want 5m", got)
+	}
+	if got := MagpieSyncInterval(-1); got != 5*time.Minute {
+		t.Errorf("MagpieSyncInterval(-1) = %s, want 5m", got)
+	}
+	if got := MagpieSyncInterval(45 * time.Second); got != 45*time.Second {
+		t.Errorf("MagpieSyncInterval(45s) = %s, want 45s", got)
+	}
+	if MagpieSyncRunTimeout != 60*time.Second {
+		t.Errorf("MagpieSyncRunTimeout = %s, want 60s", MagpieSyncRunTimeout)
 	}
 }

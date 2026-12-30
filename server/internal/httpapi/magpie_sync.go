@@ -1,8 +1,9 @@
 // Magpie 用户 Key 用量/余额缓存：触发式写路径刷新（H1b）与兜底定时同步（H2/H3）。
 //
-// 触发式：所有改变用户 Key 上限/开关的路径（首绑、改绑、管理员调整绑定/分发、
-// trade 结算）在既有的 per-account binding advisory lock 内，拿 Magpie 写动作
-// 响应里的更新后 AdminKey 顺手刷新 used_cents / remaining_cents / usage_synced_at。
+// 触发式：既有绑定的写路径（管理员调整绑定/分发、trade 结算）在 per-account
+// binding advisory lock 内，拿 Magpie 写动作响应里的更新后 AdminKey 顺手刷新
+// used_cents / remaining_cents / usage_synced_at。首绑/改绑是新 Key 无历史用量，
+// 只写初始列（used=0、remaining=balanceCents、usage_synced_at=NULL）。
 //
 // 兜底：SyncMagpieUsage 按服务枚举 CallerKeys → 按 magpie_key_id 匹配本地绑定 →
 // 更新缓存，并对 quotas=false 的存量 Key 补调 quotas-key=true 自愈。
@@ -14,25 +15,28 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/magpie"
 )
 
 const (
-	magpieSyncDefaultInterval  = 5 * time.Minute
-	magpieSyncListTimeout      = 20 * time.Second
-	magpieSyncKeyTimeout       = 15 * time.Second
-	magpieSyncServeRunTimeout  = 60 * time.Second
-	magpieSyncIntervalMinSecs  = 30
-	magpieSyncIntervalMaxSecs  = 86400
-	magpieSyncIntervalDefaultS = 300
+	magpieSyncDefaultInterval = 5 * time.Minute
+	magpieSyncListTimeout     = 20 * time.Second
+	magpieSyncKeyTimeout      = 15 * time.Second
 )
 
-// magpieSyncInterval returns the configured polling interval, falling back to
-// the production default for tests or zero-valued configs.
-func (a *api) magpieSyncInterval() time.Duration {
-	if a.cfg.MagpieSyncInterval > 0 {
-		return a.cfg.MagpieSyncInterval
+// MagpieSyncRunTimeout bounds one background usage-sync round. Exported so the
+// serve loop and sync tests share the same timeout contract.
+const MagpieSyncRunTimeout = 60 * time.Second
+
+// MagpieSyncInterval resolves the polling interval for the background Magpie
+// usage cache sync: a zero or negative configured value falls back to the 5m
+// default (config already validates the 30–86400s range).
+func MagpieSyncInterval(configured time.Duration) time.Duration {
+	if configured > 0 {
+		return configured
 	}
 	return magpieSyncDefaultInterval
 }
@@ -102,19 +106,32 @@ func magpieUsageCacheFromKey(key magpie.AdminKey, hasKey bool, newCapCents, prev
 // persistMagpieUsageCache writes the cached usage columns for one binding
 // inside the caller's lock and transaction. The update is guarded by
 // account_id + magpie_key_id so a stale response cannot overwrite a rebound
-// key. fresh=true bumps usage_synced_at; otherwise only used/remaining change.
-func (a *api) persistMagpieUsageCache(ctx context.Context, q *sqlcgen.Queries, accountID, magpieKeyID string, usedCents int, remainingCents *int, fresh bool) error {
+// key, and by updated_at < snapshotAt: write-path updates of the cap
+// (UpdateMagpieUserBalance / UpdateMagpieUserGroupAndBalance) stamp updated_at
+// with clock_timestamp(), so a background sync snapshot taken before such a
+// write cannot clobber the fresher cache (its update matches 0 rows and is
+// silently skipped). All snapshotAt values come from the database clock
+// (GetMagpieClockTime), never the app host clock, so skips are deterministic.
+// A write path captures snapshotAt AFTER its own cap update, so its own bump
+// never guards out its cache refresh. fresh=true bumps usage_synced_at;
+// otherwise only used/remaining change.
+func (a *api) persistMagpieUsageCache(ctx context.Context, q *sqlcgen.Queries, accountID, magpieKeyID string, usedCents int, remainingCents *int, fresh bool, snapshotAt time.Time) error {
+	if a.persistMagpieUsageCacheFn != nil {
+		return a.persistMagpieUsageCacheFn(ctx, q, accountID, magpieKeyID, usedCents, remainingCents, fresh)
+	}
 	var remaining *int32
 	if remainingCents != nil {
 		v := int32(*remainingCents)
 		remaining = &v
 	}
+	snapshot := pgtype.Timestamptz{Time: snapshotAt, Valid: true}
 	if fresh {
 		_, err := q.UpdateMagpieUserUsage(ctx, sqlcgen.UpdateMagpieUserUsageParams{
 			UsedCents:      int32(usedCents),
 			RemainingCents: remaining,
 			AccountID:      accountID,
 			MagpieKeyID:    magpieKeyID,
+			SnapshotAt:     snapshot,
 		})
 		return err
 	}
@@ -123,6 +140,7 @@ func (a *api) persistMagpieUsageCache(ctx context.Context, q *sqlcgen.Queries, a
 		RemainingCents: remaining,
 		AccountID:      accountID,
 		MagpieKeyID:    magpieKeyID,
+		SnapshotAt:     snapshot,
 	})
 	return err
 }
@@ -185,6 +203,17 @@ func (a *api) syncMagpieServiceUsage(ctx context.Context, serviceID string) (syn
 		return 0, 0
 	}
 	client := a.magpieClientFor(full.BaseUrl, webKey)
+	// Snapshot time is recorded from the DATABASE clock BEFORE reading
+	// /api/caller-keys: a write-path cap update stamping updated_at after this
+	// instant is newer than this list response, so the guarded UPDATEs below
+	// match 0 rows and skip the stale sync instead of clobbering the
+	// write-path cache with pre-write data or a fake fresh usage_synced_at.
+	snapshotTS, clockErr := a.queries.GetMagpieClockTime(ctx)
+	if clockErr != nil {
+		a.logger.Warn("magpie sync read database clock failed", "serviceId", serviceID, "error", clockErr)
+		return 0, 0
+	}
+	snapshotTS.Valid = true
 	listCtx, cancelList := context.WithTimeout(ctx, magpieSyncListTimeout)
 	remoteKeys, err := client.CallerKeys(listCtx)
 	cancelList()
@@ -212,26 +241,34 @@ func (a *api) syncMagpieServiceUsage(ctx context.Context, serviceID string) (syn
 		keyCtx, cancelKey := context.WithTimeout(ctx, magpieSyncKeyTimeout)
 		if remote.Quotas {
 			if !binding.QuotasEnabled {
-				if _, err := a.queries.UpdateMagpieUserQuotasEnabled(keyCtx, sqlcgen.UpdateMagpieUserQuotasEnabledParams{
+				rows, flagErr := a.queries.UpdateMagpieUserQuotasEnabled(keyCtx, sqlcgen.UpdateMagpieUserQuotasEnabledParams{
 					QuotasEnabled: true,
 					AccountID:     binding.AccountID,
 					MagpieKeyID:   binding.MagpieKeyID,
-				}); err != nil {
-					a.logger.Warn("magpie sync persist quotas flag failed", "accountId", binding.AccountID, "error", err)
+					SnapshotAt:    snapshotTS,
+				})
+				if flagErr != nil {
+					a.logger.Warn("magpie sync persist quotas flag failed", "accountId", binding.AccountID, "error", flagErr)
+				} else if rows > 0 {
+					healed++
 				}
 			}
 		} else {
 			updated, healErr := client.SetQuotas(keyCtx, binding.MagpieKeyID, true)
 			if healErr != nil {
+				// Single-key heal failure is isolated: warn and keep syncing the
+				// remaining keys; the quotas flag stays false for the next round.
 				a.logger.Warn("magpie sync heal quotas failed", "serviceId", serviceID, "keyId", binding.MagpieKeyID, "error", healErr)
 			} else {
-				if _, flagErr := a.queries.UpdateMagpieUserQuotasEnabled(keyCtx, sqlcgen.UpdateMagpieUserQuotasEnabledParams{
+				rows, flagErr := a.queries.UpdateMagpieUserQuotasEnabled(keyCtx, sqlcgen.UpdateMagpieUserQuotasEnabledParams{
 					QuotasEnabled: true,
 					AccountID:     binding.AccountID,
 					MagpieKeyID:   binding.MagpieKeyID,
-				}); flagErr != nil {
+					SnapshotAt:    snapshotTS,
+				})
+				if flagErr != nil {
 					a.logger.Warn("magpie sync persist healed quotas failed", "accountId", binding.AccountID, "error", flagErr)
-				} else {
+				} else if rows > 0 {
 					healed++
 				}
 				if updated.ID == binding.MagpieKeyID {
@@ -255,12 +292,16 @@ func (a *api) syncMagpieServiceUsage(ctx context.Context, serviceID string) (syn
 			RemainingCents: remainingArg,
 			AccountID:      binding.AccountID,
 			MagpieKeyID:    binding.MagpieKeyID,
+			SnapshotAt:     snapshotTS,
 		})
 		cancelKey()
 		if updateErr != nil {
 			a.logger.Warn("magpie sync update usage failed", "accountId", binding.AccountID, "error", updateErr)
 			continue
 		}
+		// rows == 0 means a write-path update bumped updated_at after our
+		// snapshot: the sync is stale, not an error, and must not be counted
+		// as a refreshed (synced) row.
 		if rows > 0 {
 			synced++
 		}

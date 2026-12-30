@@ -59,14 +59,25 @@ type fakeLimit struct {
 }
 
 type fakeMagpieAdmin struct {
-	mu            sync.Mutex
-	keys          []fakeMagpieKey
-	nextID        int
-	webKey        string
-	failPost      string
+	mu       sync.Mutex
+	keys     []fakeMagpieKey
+	nextID   int
+	webKey   string
+	failPost string
+	// failPostKey, when set, restricts failPost to one key id (single-key
+	// failure isolation tests); empty fails every call to failPost.
+	failPostKey   string
 	quotasCalls   []string
 	quotasCallsAt map[string]bool
-	server        *httptest.Server
+	// actionLog appends each POST action as "<action>:<key>" for rollback-order
+	// assertions.
+	actionLog []string
+	// callerKeysGate, when non-nil, blocks GET /api/caller-keys AFTER copying
+	// the key list (so the response is a pre-gate snapshot) until closed.
+	callerKeysGate chan struct{}
+	callerKeysOnce sync.Once
+	callerKeysOpen chan struct{}
+	server         *httptest.Server
 }
 
 func newFakeMagpieAdmin(t *testing.T) *fakeMagpieAdmin {
@@ -91,18 +102,43 @@ func newFakeMagpieAdmin(t *testing.T) *fakeMagpieAdmin {
 		defer f.mu.Unlock()
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/caller-keys":
-			magpieTestJSON(w, map[string]any{"keys": f.keys})
+			// callerKeysGate blocks only the FIRST GET (usually the background
+			// sync's snapshot) after this handler copied the key list, so the
+			// response reflects pre-gate state while concurrent write-path
+			// requests proceed unblocked.
+			keys := append([]fakeMagpieKey(nil), f.keys...)
+			gate := f.callerKeysGate
+			open := f.callerKeysOpen
+			f.callerKeysGate = nil
+			f.mu.Unlock()
+			if gate != nil {
+				if open != nil {
+					f.callerKeysOnce.Do(func() { close(open) })
+				}
+				<-gate
+			}
+			f.mu.Lock()
+			magpieTestJSON(w, map[string]any{"keys": keys})
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/caller-keys/"):
 			action := strings.TrimPrefix(r.URL.Path, "/api/caller-keys/")
-			if action == f.failPost {
-				http.Error(w, `{"error":"upstream refused"}`, http.StatusBadRequest)
-				return
-			}
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				http.Error(w, `{"error":"bad json"}`, http.StatusBadRequest)
 				return
 			}
+			if action == f.failPost && (f.failPostKey == "" || fmt.Sprint(body["key"]) == f.failPostKey) {
+				http.Error(w, `{"error":"upstream refused"}`, http.StatusBadRequest)
+				return
+			}
+			entry := action + ":" + fmt.Sprint(body["key"])
+			if action == "limit-key" {
+				if lim, ok := body["limit"].(map[string]any); ok {
+					if cost, ok := lim["cost"].(float64); ok {
+						entry += fmt.Sprintf(":%.4f", cost)
+					}
+				}
+			}
+			f.actionLog = append(f.actionLog, entry)
 			secret := ""
 			switch action {
 			case "add-key":
@@ -2025,8 +2061,10 @@ SELECT $1::uuid, s.id, $2, $2, 'sk-magpie-key-…cache', '\x01', 'normal', 500 F
 	}
 
 	// Now simulate a Magpie response that omits `used` (unlimited-looking key):
-	// clear the remote used and grant $1 more; remaining is derived from new
-	// cap - previous used (1100 - 123 = 977) and usage_synced_at stays stale.
+	// clear the remote used, report spend.total.cost=0.50 (different from the
+	// cached used 123 so the fallback assertion is non-vacuous), and grant $1
+	// more; used_cents becomes 50, remaining is derived from new cap - used
+	// (1100 - 50 = 1050) and usage_synced_at stays stale.
 	if err := pool.QueryRow(context.Background(),
 		`SELECT usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, userID,
 	).Scan(&syncedAt); err != nil || syncedAt == nil {
@@ -2035,7 +2073,7 @@ SELECT $1::uuid, s.id, $2, $2, 'sk-magpie-key-…cache', '\x01', 'normal', 500 F
 	prevSynced := *syncedAt
 	fake.mu.Lock()
 	fake.keys[0].Used = nil
-	fake.keys[0].Spend = &fakeMagpieSpend{Total: fakeMagpieSpendWindow{Cost: 1.23}}
+	fake.keys[0].Spend = &fakeMagpieSpend{Total: fakeMagpieSpendWindow{Cost: 0.5}}
 	fake.mu.Unlock()
 	grant2 := adminEnv.do(t, http.MethodPost, "/api/apps/magpie/balances/grant", mustJSON(t, map[string]any{
 		"accountIds": []string{userID}, "amountCents": 100, "mode": "add",
@@ -2050,10 +2088,104 @@ SELECT $1::uuid, s.id, $2, $2, 'sk-magpie-key-…cache', '\x01', 'normal', 500 F
 	).Scan(&used2, &remaining2, &syncedAt2); err != nil {
 		t.Fatalf("read cache after grant2: %v", err)
 	}
-	if used2 != 123 || remaining2 != 977 {
-		t.Errorf("cache after no-used grant = used:%d remaining:%d, want 123/977 (derived from new cap)", used2, remaining2)
+	if used2 != 50 || remaining2 != 1050 {
+		t.Errorf("cache after no-used grant = used:%d remaining:%d, want 50/1050 (spend.total.cost fallback + derived remaining)", used2, remaining2)
 	}
 	if !syncedAt2.Equal(prevSynced) {
 		t.Errorf("usage_synced_at moved on no-used response: %v -> %v (must stay stale)", prevSynced, syncedAt2)
+	}
+}
+
+// TestChatRebindQuotasFailureKeepsOldBinding proves a quotas-key failure
+// during a service migration (chatRebindUserKey) returns 502, removes the
+// just-created key from the new service (no orphan), and leaves the original
+// binding + old-service key untouched so the user keeps working until a retry
+// succeeds.
+func TestChatRebindQuotasFailureKeepsOldBinding(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	resetChatConfig(t, pool)
+	suffix := randomSuffix(t)
+	env := magpieEnv(t, pool)
+	adminEnv := magpieEnv(t, pool)
+	chatAdminLogin(t, pool, adminEnv, suffix)
+
+	oldFake := newFakeMagpieAdmin(t)
+	oldBaseURL := "http://127.0.0.1:" + strings.Split(oldFake.server.URL, ":")[2]
+	oldID := magpieSeedService(t, adminEnv, adminEnv, "old", "旧实例", oldBaseURL, oldFake.webKey)
+	newFake := newFakeMagpieAdmin(t)
+	newBaseURL := "http://127.0.0.1:" + strings.Split(newFake.server.URL, ":")[2]
+	newID := magpieSeedService(t, adminEnv, adminEnv, "new", "新实例", newBaseURL, newFake.webKey)
+
+	putConfig := func(serviceID string) {
+		t.Helper()
+		if res := adminEnv.do(t, http.MethodPut, "/api/apps/chat/config", mustJSON(t, map[string]any{
+			"enabled": true, "magpieServiceId": serviceID, "model": "auto/deepseek-v4.1-flash",
+		}), nil); res.status != http.StatusOK {
+			t.Fatalf("save chat config bound to %s status = %d (body %s)", serviceID, res.status, res.body)
+		}
+	}
+	putConfig(oldID)
+
+	userName := "rebindq" + suffix
+	userID := seedExternalChatAccount(t, pool, accountSeed{Username: userName, Password: "chat user password 123"})
+	token := chatLoginForAccount(t, env, userID)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+
+	first := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers)
+	if first.status != http.StatusOK {
+		t.Fatalf("initial ensure status = %d (body %s)", first.status, first.body)
+	}
+	oldKeyID := "mk-0001"
+	oldKeys := oldFake.snapshot()
+	if len(oldKeys) != 1 || oldKeys[0].ID != oldKeyID {
+		t.Fatalf("old service keys after initial bind = %+v, want one %s", oldKeys, oldKeyID)
+	}
+
+	// Rebind chat config to the new service, then make quotas-key fail so the
+	// migration stops after creating the new key.
+	putConfig(newID)
+	newFake.mu.Lock()
+	newFake.failPost = "quotas-key"
+	newFake.mu.Unlock()
+	t.Cleanup(func() {
+		newFake.mu.Lock()
+		newFake.failPost = ""
+		newFake.mu.Unlock()
+	})
+
+	failed := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers)
+	if failed.status != http.StatusBadGateway {
+		t.Fatalf("rebind ensure with failing quotas-key status = %d, want 502 (body %s)", failed.status, failed.body)
+	}
+	if keys := newFake.snapshot(); len(keys) != 0 {
+		t.Errorf("orphan keys left on new service after failed rebind = %+v, want none", keys)
+	}
+	if keys := oldFake.snapshot(); len(keys) != 1 || keys[0].ID != oldKeyID {
+		t.Errorf("old service keys after failed rebind = %+v, want intact %s", keys, oldKeyID)
+	}
+	// The binding row still points at the old service/key with its cache intact.
+	var serviceID, keyID string
+	var quotas bool
+	if err := pool.QueryRow(context.Background(),
+		`SELECT service_id::text, magpie_key_id, quotas_enabled FROM magpie_user_keys WHERE account_id = $1::uuid`, userID,
+	).Scan(&serviceID, &keyID, &quotas); err != nil {
+		t.Fatalf("read binding after failed rebind: %v", err)
+	}
+	if serviceID != oldID || keyID != oldKeyID || !quotas {
+		t.Errorf("binding after failed rebind = service:%s key:%s quotas:%v, want old service %s / key %s / true", serviceID, keyID, quotas, oldID, oldKeyID)
+	}
+
+	// Clearing the failure lets the retry migrate onto the new service.
+	newFake.mu.Lock()
+	newFake.failPost = ""
+	newFake.mu.Unlock()
+	retry := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers)
+	if retry.status != http.StatusOK {
+		t.Fatalf("retry ensure after failed rebind status = %d (body %s)", retry.status, retry.body)
+	}
+	retryBody := decode(t, retry.body)
+	if retryBody["baseUrl"] != newBaseURL || retryBody["created"] != true {
+		t.Errorf("retry ensure body = %v, want baseUrl %s created true", retryBody, newBaseURL)
 	}
 }

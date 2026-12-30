@@ -76,7 +76,7 @@ Hive 创建专属 Key（首次绑定与改绑）MUST 在 limit-key/off-key 后�
 
 ### Requirement: 余额/用量本地缓存与定时同步
 
-`magpie_user_keys` MUST 增 `quotas_enabled`、`used_cents`、`remaining_cents`（nullable）与 `usage_synced_at`（迁移 0050）；定时轮询只是兜底（`MAGPIE_SYNC_INTERVAL_SECONDS` 默认 300，范围 30–86400，serve 启动即跑一轮）；写路径（绑定更新/批量分发/trade 结算/首绑改绑）MUST 在既有 per-account advisory lock 内调 Magpie 后即时刷新 `used_cents`/`remaining_cents`/`usage_synced_at`；Magpie `limit-key` 是绝对值设置，无计算型增量，`reset-limit-key` 仅重置已用计数不可当充值，增量由 Hive 持锁自算；管理面只读透出 `quotasEnabled`/`usedCents`/`remainingCents`/`usageSyncedAt`。
+`magpie_user_keys` MUST 增 `quotas_enabled`、`used_cents`、`remaining_cents`（nullable）与 `usage_synced_at`（迁移 0050）；定时轮询只是兜底（`MAGPIE_SYNC_INTERVAL_SECONDS` 默认 300，范围 30–86400，serve 启动即跑一轮）；既有绑定的写路径（绑定更新/批量分发/trade 结算）MUST 在 per-account advisory lock 内调 Magpie 后即时刷新 `used_cents`/`remaining_cents`/`usage_synced_at`；首绑/改绑为新 Key 无历史用量：只开 `quotas-key` 并写 `used_cents=0`、`remaining_cents=balanceCents`、`usage_synced_at=NULL`；`limit-key` 为绝对值、无计算型增量，`reset-limit-key` 仅重置已用计数不可当充值，增量由 Hive 持锁自算；管理面只读透出上述四字段。
 
 #### Scenario: 正常同步换算
 - GIVEN 启用服务上某绑定 Key 的 `used` 含 `cost:1.23`、`costLeft:3.77`
@@ -101,14 +101,14 @@ Hive 创建专属 Key（首次绑定与改绑）MUST 在 limit-key/off-key 后�
 #### Scenario: 定时参数与启动首轮
 - GIVEN `MAGPIE_SYNC_INTERVAL_SECONDS` 未设置或超出 30–86400
 - WHEN hive serve 启动
-- THEN 未设置取默认 300、越界钳制到合法范围；启动立即执行一轮同步，之后按周期 ticker 执行并在 ctx 取消时退出。
+- THEN 未设置取默认 300；越界或非整数按配置校验错误拒绝启动；启动立即执行一轮同步，之后按周期 ticker 执行并在 ctx 取消时退出。
 
 #### Scenario: 持锁写路径即时刷新
-- GIVEN 管理员 `grant` 分发余额、`updateMagpieBinding` 调整分组/上限、trade 结算或首绑/改绑成功
+- GIVEN 管理员 `grant` 分发余额、`updateMagpieBinding` 调整分组/上限或 trade 结算成功（既有绑定）
 - WHEN 该写路径在 per-account advisory lock 内调用 Magpie `limit-key`/`off-key` 等并拿到返回的最新 `AdminKey`
 - THEN 同事务写入新的 `used_cents`/`remaining_cents`（来自响应 `used.cost`/`costLeft`）与 `usage_synced_at=now()`，无需等待下一轮定时轮询；新上限由 Hive 持锁以 `旧上限 ± amount` 计算后作绝对值 `limit-key` 下发，不调用 `reset-limit-key`（它只重置已用计数、不可当充值）。
 
 #### Scenario: 写响应缺 used 推算余额且不谎报同步时间
 - GIVEN 持锁写路径的 Magpie 写响应缺失该 Key 的 `used`
 - WHEN 刷新缓存
-- THEN `remaining_cents = max(newCap - used_cents, 0)`，`used_cents` 保持旧值，`usage_synced_at` 不刷新（保留旧值/为空）；定时轮询兜底随后补齐真实 `used`/`costLeft` 与同步时间。
+- THEN `used_cents` 取 `spend.total.cost` 兜底（`spend` 也缺则保留旧值），`remaining_cents = max(newCap - used_cents, 0)`，`usage_synced_at` 不刷新（保留旧值/为空）；定时轮询兜底随后补齐真实 `used`/`costLeft` 与同步时间。

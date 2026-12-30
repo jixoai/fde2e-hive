@@ -8830,7 +8830,7 @@
         "additionalProperties": false,
         "properties": {
           "balanceCents": {
-            "description": "新余额额度（分）",
+            "description": "新余额上限（分）",
             "format": "int64",
             "type": "integer"
           },

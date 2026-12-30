@@ -16,7 +16,7 @@
 ## H. 服务端同步与绑定
 
 - [x] H1 `chatEnsureUserKey` 与 `chatRebindUserKey` 在设置上限/on-off 后调用 `SetQuotas(ctx, created.ID, true)`；失败走孤儿清理/回滚；绑定写入 `quotas_enabled=true`、`used_cents=0`、`remaining_cents=balance`（0 上限为 0）
-- [x] H1b 触发式刷新：Magpie 写动作（`SetTotalCostLimit`/`SetKeyOff`/`SetConcurrency`/`SetQuotas`）返回或附带更新后的 `AdminKey`；`updateMagpieBinding`、`grantMagpieBalances`、trade 结算（`tradeGatewaySync`）、首绑/改绑在锁内把 `used_cents`/`remaining_cents`/`usage_synced_at` 与新上限一并落库（响应缺 `used` 时按 `newCap - used_cents` 推算 remaining，不谎报同步时间）；统一 helper 供未来充值路径复用；回滚语义不变。单测覆盖「分发/绑定更新后缓存立即变新、无需轮询」
+- [x] H1b 触发式刷新：Magpie 写动作（`SetTotalCostLimit`/`SetKeyOff`/`SetConcurrency`/`SetQuotas`）返回或附带更新后的 `AdminKey`；`updateMagpieBinding`、`grantMagpieBalances`、trade 结算（`tradeGatewaySync`）在锁内把 `used_cents`/`remaining_cents`/`usage_synced_at` 与新上限一并落库（响应缺 `used` 时用 `spend.total.cost` 兜底 used、按 `newCap - used_cents` 推算 remaining，不谎报同步时间）；首绑/改绑为新 Key 只写初始列（`used_cents=0`、`remaining_cents=balanceCents`、`usage_synced_at=NULL`）；统一 helper 供未来充值路径复用；回滚语义不变。单测覆盖「分发/绑定更新后缓存立即变新、无需轮询」
 - [x] H2 同步逻辑 `SyncMagpieUsage(ctx)`（兜底轮询）：逐启用服务解密 Web Key → `CallerKeys` → 按 `magpie_key_id` 匹配绑定 → 更新 `used_cents`（`used.cost`，缺失用 `spend.total.cost`）、`remaining_cents`（`used.costLeft`，缺失保持 NULL）、`usage_synced_at=now()`；`quotas=false` 时补调 `SetQuotas(true)`（成功才置 `quotas_enabled=true`）；单服务/单 Key 失败只 Warn，不中断其它
 - [x] H3 serve 启动立即同步一轮 + 按 `MAGPIE_SYNC_INTERVAL_SECONDS` ticker（`server/cmd/hive/main.go` 与 `server/internal/httpapi/magpie_sync.go`）；进程退出 ctx 取消
 - [x] H4 管理面 DTO（绑定列表/账号选项/绑定更新响应）透出 `quotasEnabled`/`usedCents`/`remainingCents`/`usageSyncedAt`；`balanceCents` 文档明确为「上限」而非余额

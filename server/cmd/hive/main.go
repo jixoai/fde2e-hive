@@ -217,7 +217,6 @@ func newServeCmd() *cobra.Command {
 				SystemMailer:        systemMailer,
 				OIDC:                oidcProvider,
 				Magpie:              magpie.New(cfg.Magpie.WebURL, cfg.Magpie.WebKey),
-				MagpieSyncInterval:  cfg.Magpie.SyncInterval,
 				AliyunSTSEndpoint:   cfg.AliyunSTSEndpoint,
 				WebAuthNRPID:        cfg.WebAuthN.RPID,
 				WebAuthNRPOrigins:   cfg.WebAuthN.RPOrigins,
@@ -230,7 +229,7 @@ func newServeCmd() *cobra.Command {
 			// affects the API. Stops with the process context.
 			go func() {
 				runSync := func() {
-					syncCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+					syncCtx, cancel := context.WithTimeout(ctx, httpapi.MagpieSyncRunTimeout)
 					defer cancel()
 					synced, healed := srv.SyncMagpieUsage(syncCtx)
 					if synced > 0 || healed > 0 {
@@ -238,11 +237,7 @@ func newServeCmd() *cobra.Command {
 					}
 				}
 				runSync()
-				interval := cfg.Magpie.SyncInterval
-				if interval <= 0 {
-					interval = 5 * time.Minute
-				}
-				ticker := time.NewTicker(interval)
+				ticker := time.NewTicker(httpapi.MagpieSyncInterval(cfg.Magpie.SyncInterval))
 				defer ticker.Stop()
 				for {
 					select {

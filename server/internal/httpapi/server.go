@@ -120,11 +120,6 @@ type Config struct {
 	// refreshes Magpie data (default 5s; tests shorten it).
 	TokenAPIUsagePushInterval time.Duration
 
-	// MagpieSyncInterval is how often the serve process refreshes cached
-	// usage/balance for bound Magpie user keys (MAGPIE_SYNC_INTERVAL_SECONDS,
-	// default 5m). Zero falls back to the 5m default.
-	MagpieSyncInterval time.Duration
-
 	// OIDCRateLimits configures the protocol endpoint budgets (zero = defaults
 	// in oidc_ratelimit.go).
 	OIDCRateLimits OIDCRateLimitConfig
@@ -179,6 +174,11 @@ type api struct {
 	// second verification. Production leaves both nil.
 	hashPasswordFn   func(string) (string, error)
 	verifyPasswordFn func(password, encoded string) (bool, error)
+
+	// persistMagpieUsageCacheFn replaces persistMagpieUsageCache when set;
+	// tests inject a failing writer to prove write-path cache failures roll
+	// back the gateway and map to an internal error. Production leaves it nil.
+	persistMagpieUsageCacheFn func(context.Context, *sqlcgen.Queries, string, string, int, *int, bool) error
 
 	// Mail admin write budgets (change feat-hive-mail-hardening task 1.3):
 	// mailbox/alias creation per admin+IP and password resets per admin+IP.

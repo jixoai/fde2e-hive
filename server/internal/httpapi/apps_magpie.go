@@ -363,7 +363,7 @@ type magpieBindingUpdateInput struct {
 	AccountID string `path:"accountId" doc:"账号 id"`
 	Body      struct {
 		GroupKey     *string `json:"groupKey,omitempty" doc:"新分组；未提供 balanceCents 时使用新分组默认余额额度"`
-		BalanceCents *int    `json:"balanceCents,omitempty" doc:"新余额额度（分）"`
+		BalanceCents *int    `json:"balanceCents,omitempty" doc:"新余额上限（分）"`
 	}
 }
 
@@ -1212,6 +1212,9 @@ func (a *api) updateMagpieGroup(ctx context.Context, in *magpieGroupUpdateInput)
 					})
 					continue
 				}
+				// Accepted asymmetry: the group-concurrency apply path only changes
+				// concurrency-key, which does not alter cap/used, so it does not refresh
+				// the usage cache (limit-key/off-key write paths do).
 				if _, callErr := client.SetConcurrency(ctx, member.MagpieKeyID, degrees); callErr != nil {
 					apply.Failed = append(apply.Failed, magpieGroupApplyFailureDTO{
 						AccountID: member.AccountID,
@@ -1507,7 +1510,14 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 	}
 	usedCents, remainingCents, fresh, cacheOK := magpieUsageCacheFromKey(updatedKey, hasUpdatedKey, newBalance, int(detail.UsedCents))
 	if cacheOK {
-		if err := a.persistMagpieUsageCache(ctx, qtx, accountID, detail.MagpieKeyID, usedCents, remainingCents, fresh); err != nil {
+		// Snapshot AFTER the cap update stamped updated_at so the guard never
+		// skips this write path's own refresh.
+		snapshotAt, clockErr := qtx.GetMagpieClockTime(ctx)
+		if clockErr != nil {
+			rollbackAndRelease()
+			return nil, internalError(a.logger, "update magpie binding read db clock", clockErr)
+		}
+		if err := a.persistMagpieUsageCache(ctx, qtx, accountID, detail.MagpieKeyID, usedCents, remainingCents, fresh, snapshotAt.Time); err != nil {
 			rollbackAndRelease()
 			return nil, internalError(a.logger, "update magpie binding usage cache", err)
 		}
@@ -1869,7 +1879,13 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 		}
 		usedCents, remainingCents, fresh, cacheOK := magpieUsageCacheFromKey(item.updatedKey, item.hasUpdatedKey, item.cents, item.prevUsedCents)
 		if cacheOK {
-			if err := a.persistMagpieUsageCache(ctx, qtx, item.accountID, item.magpieKeyID, usedCents, remainingCents, fresh); err != nil {
+			snapshotAt, clockErr := qtx.GetMagpieClockTime(ctx)
+			if clockErr != nil {
+				_ = tx.Rollback(ctx)
+				a.rollbackMagpieGrant(ctx, succeeded, rollbackClientFor)
+				return nil, internalError(a.logger, "persist magpie balance grant read db clock", clockErr)
+			}
+			if err := a.persistMagpieUsageCache(ctx, qtx, item.accountID, item.magpieKeyID, usedCents, remainingCents, fresh, snapshotAt.Time); err != nil {
 				_ = tx.Rollback(ctx)
 				a.rollbackMagpieGrant(ctx, succeeded, rollbackClientFor)
 				return nil, internalError(a.logger, "persist magpie balance grant usage cache", err)
