@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
+import { RamAdminDenied } from "@/routes/guards";
 import { RequireAdmin } from "@/routes/guards";
 import { AliyunRamPage } from "@/routes/aliyun-ram-page";
 import type { AliyunRamAccount } from "@/lib/aliyun-ram-api";
@@ -62,6 +63,25 @@ describe("AliyunRamPage", () => {
     expect(calls.calls.some((url) => url.startsWith("/api/aliyun-ram/"))).toBe(false);
   });
 
+  it("RAM 专用权限态：仅管理员可查看 RAM 账户 + 前往短信服务，且不请求管理接口", async () => {
+    const calls = mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe());
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(
+      <RequireAdmin variant="inline" denied={<RamAdminDenied />}>
+        <AliyunRamPage />
+      </RequireAdmin>,
+    );
+    expect(await screen.findByText("仅管理员可查看 RAM 账户")).toBeInTheDocument();
+    expect(
+      screen.getByText("此页面需要管理员权限；请联系管理员配置，或前往仍可访问的短信服务。"),
+    ).toBeInTheDocument();
+    const action = screen.getByRole("button", { name: "前往短信服务" });
+    expect(action).toHaveAttribute("href", "/sms");
+    expect(calls.calls.some((url) => url.startsWith("/api/aliyun-ram/"))).toBe(false);
+  });
+
   it("空态：引导式空态 + 新增入口 + 前往短信服务", async () => {
     mountApi((url) => {
       if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
@@ -114,7 +134,10 @@ describe("AliyunRamPage", () => {
     expect(screen.getByRole("button", { name: "查看短信服务" })).toHaveAttribute("href", "/sms");
     expect(screen.getByRole("button", { name: "查看域名管理" })).toHaveAttribute("href", "/domains");
 
-    fireEvent.click(within(table).getByRole("button", { name: /测试/ }));
+    expect(within(table).getByRole("button", { name: "测试 短信主账号" })).toBeInTheDocument();
+    expect(within(table).getByRole("button", { name: "编辑 短信主账号" })).toBeInTheDocument();
+    expect(within(table).getByRole("button", { name: "删除 短信主账号" })).toBeInTheDocument();
+    fireEvent.click(within(table).getByRole("button", { name: "测试 短信主账号" }));
     await waitFor(() => expect(tested).toBe(true));
     const { toast } = await import("sonner");
     await waitFor(() =>
@@ -295,5 +318,17 @@ describe("AliyunRamPage", () => {
     });
     expect(putBody).not.toHaveProperty("accessKeyId");
     expect(putBody).not.toHaveProperty("accessKeySecret");
+  });
+
+  it("加载态骨架带 status/aria-busy 语义", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      if (url === "/api/aliyun-ram/accounts") return new Promise<Response>(() => undefined) as unknown as Response;
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<AliyunRamPage />);
+    await screen.findByText("凭据池");
+    const status = screen.getByText("凭据池").closest('[role="status"]') as HTMLElement;
+    expect(status).toHaveAttribute("aria-busy", "true");
   });
 });

@@ -23,6 +23,7 @@ import {
   accountsOrigin,
   currentAbsoluteUrl,
   hiveLoginUrlFor,
+  hiveOrigin,
 } from "@/lib/entry";
 import { useEntry } from "@/lib/entry-context";
 import { replaceExternal } from "@/lib/external-nav";
@@ -163,17 +164,55 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/** `/aliyun-ram` 专用权限态：设计文案「仅管理员可查看 RAM 账户」+ 前往短信服务。 */
+export function RamAdminDenied() {
+  const entry = useEntry();
+  const smsHref = entry === "hive" ? "/sms" : `${hiveOrigin()}/sms`;
+  return (
+    <div className="flex flex-1 items-center justify-center p-6">
+      <div className="w-full max-w-3xl">
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <ShieldAlertIcon />
+            </EmptyMedia>
+            <EmptyTitle>仅管理员可查看 RAM 账户</EmptyTitle>
+            <EmptyDescription>
+              此页面需要管理员权限；请联系管理员配置，或前往仍可访问的短信服务。
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button
+              variant="outline"
+              render={entry === "hive" ? <Link to={smsHref} /> : <a href={smsHref} />}
+              nativeButton={false}
+            >
+              前往短信服务
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </div>
+    </div>
+  );
+}
+
 export function RequireAdmin({
   children,
   variant = "page",
+  denied,
 }: {
   children: React.ReactNode;
   /** "inline"＝已带壳（AppShell 内容区）就地渲染，不输出品牌头（避免双头） */
   variant?: "page" | "inline";
+  /** 可选自定义权限不足内容（已含框架内布局）；缺省走通用文案「需要管理员权限」 */
+  denied?: React.ReactNode;
 }) {
   const me = useMe();
   const entry = useEntry();
   if (!isAdminAccount(me.data?.account.role)) {
+    if (denied !== undefined) {
+      return <GuardFrame variant={variant}>{denied}</GuardFrame>;
+    }
     const home = entry === "accounts" ? "/account" : `${accountsOrigin()}/account`;
     return (
       <GuardFrame variant={variant}>

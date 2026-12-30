@@ -75,7 +75,7 @@ const ME_ADMIN = {
   emails: [],
 };
 
-// 非管理员（无 admin 角色）：/aliyun-ram 路由 RequireAdmin 渲染「需要管理员权限」。
+// 非管理员（无 admin 角色）：/aliyun-ram 专用权限态渲染「仅管理员可查看 RAM 账户」。
 const ME_NON_ADMIN = {
   account: { ...meAccount, role: "user" },
   mustChangePassword: false,
@@ -171,7 +171,7 @@ const modes = [
   { name: "loading", readyText: "阿里云 RAM" },
   { name: "empty", readyText: "还没有 RAM 账户" },
   { name: "error", readyText: "阿里云 RAM 账户列表暂时无法加载" },
-  { name: "forbidden", readyText: "需要管理员权限" },
+  { name: "forbidden", readyText: "仅管理员可查看 RAM 账户" },
   { name: "success", readyText: "短信主账号" },
 ];
 

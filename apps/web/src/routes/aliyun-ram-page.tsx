@@ -483,6 +483,7 @@ function accountActions({
       <Button
         variant="outline"
         size="sm"
+        aria-label={`测试 ${item.name}`}
         disabled={testPending || testingId === item.id}
         onClick={() => onTest(item)}
       >
@@ -493,11 +494,21 @@ function accountActions({
         )}
         测试
       </Button>
-      <Button variant="outline" size="sm" onClick={() => onEdit(item)}>
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label={`编辑 ${item.name}`}
+        onClick={() => onEdit(item)}
+      >
         <PencilIcon data-icon="inline-start" />
         编辑
       </Button>
-      <Button variant="destructive" size="sm" onClick={() => onDelete(item)}>
+      <Button
+        variant="destructive"
+        size="sm"
+        aria-label={`删除 ${item.name}`}
+        onClick={() => onDelete(item)}
+      >
         <Trash2Icon data-icon="inline-start" />
         删除
       </Button>
@@ -586,7 +597,7 @@ function LatestCheckCard({ items }: { items: AliyunRamAccount[] }) {
 
 function LoadingPool() {
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18.5rem]">
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_18.5rem]" role="status" aria-busy="true">
       <Card>
         <CardHeader>
           <CardTitle>凭据池</CardTitle>
@@ -599,7 +610,7 @@ function LoadingPool() {
           </Table>
         </CardContent>
       </Card>
-      <div className="flex flex-col gap-4">
+      <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-1">
         <Card>
           <CardHeader>
             <CardTitle>服务绑定</CardTitle>
@@ -754,7 +765,7 @@ export function AliyunRamPage() {
           }
         />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18.5rem]">
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_18.5rem]">
           <Card>
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -893,7 +904,7 @@ export function AliyunRamPage() {
               )}
             </CardContent>
           </Card>
-          <div className="flex flex-col gap-4">
+          <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-1">
             <ServiceBindingsCard items={items} />
             <LatestCheckCard items={items} />
           </div>

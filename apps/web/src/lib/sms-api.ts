@@ -85,7 +85,7 @@ export type SmsTemplate = {
   category: "otp" | "notification" | "marketing";
   content: string;
   variables: SmsVariableSpec[];
-  status: "draft" | "approved" | "disabled";
+  status: "draft" | "submitted" | "approved" | "rejected" | "disabled";
   providerRefs: SmsProviderRefs;
   version: number;
   createdAt: string;
@@ -282,10 +282,17 @@ export const smsApi = {
       body: JSON.stringify(payload),
     }),
 
-  messages: (query: { groupId?: string; status?: string; page?: number; pageSize?: number }) => {
+  messages: (query: {
+    groupId?: string;
+    status?: string;
+    requestId?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
     const params = new URLSearchParams();
     if (query.groupId) params.set("groupId", query.groupId);
     if (query.status) params.set("status", query.status);
+    if (query.requestId) params.set("requestId", query.requestId);
     params.set("page", String(query.page ?? 1));
     params.set("pageSize", String(query.pageSize ?? 20));
     return apiFetch<{ items: SmsMessage[]; total: number; page: number; pageSize: number }>(

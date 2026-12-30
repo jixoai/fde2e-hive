@@ -3,7 +3,7 @@
 // 权限门：进入需 sms:read 或任一短信分组成员（/api/auth/me 派生）。写动作按分组能力
 // （canSend/canWrite/canManage）与全局 sms:* 能力显示；服务端仍二次校验。
 // 五态：加载骨架 / 引导式空态 / 错误可重试 / 权限不足 / 成功 toast；<1024 卡片化。
-import { useLayoutEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
@@ -28,6 +28,7 @@ import {
 import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
+import { DataPagination } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
@@ -97,9 +98,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError } from "@/lib/api";
 import { CapabilityDenied, useCapabilities } from "@/lib/capability-gate";
+import { hiveOrigin } from "@/lib/entry";
+import { useEntry } from "@/lib/entry-context";
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
-import { useMe } from "@/lib/hooks";
+import { useDebouncedValue, useMe } from "@/lib/hooks";
 import { isAdminAccount } from "@/lib/scope";
 import {
   useApproveSmsTemplate,
@@ -135,6 +138,7 @@ import type {
   SmsRamAccount,
   SmsSignature,
   SmsTemplate,
+  SmsUsageSummary,
 } from "@/lib/sms-api";
 import { cn } from "@/lib/utils";
 
@@ -203,6 +207,23 @@ const MESSAGE_STATUS: Record<
   delivery_failed: { tone: "danger", label: "送达失败" },
 };
 
+type MessageStatusFilter = "all" | "delivered" | "failed";
+
+const MESSAGE_STATUS_FILTERS: Array<{ value: MessageStatusFilter; label: string }> = [
+  { value: "all", label: "全部" },
+  { value: "delivered", label: "已送达" },
+  { value: "failed", label: "失败" },
+];
+
+function visibleMessages(items: SmsMessage[], needle: string): SmsMessage[] {
+  if (!needle) return items;
+  return items.filter((message) =>
+    [message.toMasked, message.requestId ?? "", message.providerRequestId ?? ""].some((value) =>
+      value.toLowerCase().includes(needle),
+    ),
+  );
+}
+
 /** 待审核 = draft + submitted（模板与签名同口径）。 */
 function isPendingReview(status: string): boolean {
   return status === "draft" || status === "submitted";
@@ -212,8 +233,12 @@ function isForbidden(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403;
 }
 
-function roleLabel(role: string): string {
-  return ROLE_LABEL[role] ?? "非成员";
+type RoleContext = { isAdmin: boolean; canAdmin: boolean };
+
+function roleLabel(role: string, ctx: RoleContext): string {
+  if (role && ROLE_LABEL[role]) return ROLE_LABEL[role];
+  if (ctx.isAdmin || ctx.canAdmin) return "管理员（全局能力）";
+  return "非成员（全局能力）";
 }
 
 // ---------------------------------------------------------------------------
@@ -1218,12 +1243,32 @@ function SendDialog({
   );
   const effectiveTemplateId = templateId || approved[0]?.id || "";
   const selected = approved.find((template) => template.id === effectiveTemplateId) ?? null;
+  // 切换模板时只保留新模板仍定义的参数值（旧模板独有变量会被服务端拒绝）。
+  useEffect(() => {
+    if (!selected) return;
+    const allowed = new Set(selected.variables.map((variable) => variable.key));
+    setParamValues((current) => {
+      const next: Record<string, string> = {};
+      let changed = false;
+      for (const [key, value] of Object.entries(current)) {
+        if (allowed.has(key)) next[key] = value;
+        else changed = true;
+      }
+      return changed ? next : current;
+    });
+  }, [selected]);
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (!selected) return;
+    const allowed = new Set(selected.variables.map((variable) => variable.key));
+    const params: Record<string, string> = {};
+    for (const [key, value] of Object.entries(paramValues)) {
+      if (allowed.has(key)) params[key] = value;
+    }
     onSubmit({
       templateId: effectiveTemplateId,
       to: to.trim(),
-      params: paramValues,
+      params,
       requestId: requestId.trim(),
     });
   };
@@ -1351,6 +1396,50 @@ function SendDialog({
 }
 
 // ---------------------------------------------------------------------------
+// admin → RAM link (hive 入口内用站内路由；accounts 入口指向 hive origin，避免死链)
+// ---------------------------------------------------------------------------
+
+function RamGuideLink() {
+  const entry = useEntry();
+  if (entry === "hive") {
+    return (
+      <Button variant="outline" render={<Link to="/aliyun-ram" />} nativeButton={false}>
+        前往阿里云 RAM
+      </Button>
+    );
+  }
+  return (
+    <Button
+      variant="outline"
+      render={<a href={`${hiveOrigin()}/aliyun-ram`} />}
+      nativeButton={false}
+    >
+      前往阿里云 RAM
+    </Button>
+  );
+}
+
+function RamLink({ isAdmin }: { isAdmin: boolean }) {
+  const entry = useEntry();
+  if (!isAdmin) return null;
+  const className = "inline-flex items-center gap-1 text-xs font-medium underline underline-offset-4";
+  if (entry === "hive") {
+    return (
+      <Link to="/aliyun-ram" className={className}>
+        查看 RAM 账户
+        <ExternalLinkIcon className="size-3" aria-hidden="true" />
+      </Link>
+    );
+  }
+  return (
+    <a href={`${hiveOrigin()}/aliyun-ram`} className={className}>
+      查看 RAM 账户
+      <ExternalLinkIcon className="size-3" aria-hidden="true" />
+    </a>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // channel panel
 // ---------------------------------------------------------------------------
 
@@ -1394,15 +1483,7 @@ function ChannelCard({
           )}
           {!channel.secretsConfigured ? <StatusBadge tone="warning" label="未配置密钥" /> : null}
           <span className="grow" />
-          {isAdmin ? (
-            <Link
-              to="/aliyun-ram"
-              className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-4"
-            >
-              查看 RAM 账户
-              <ExternalLinkIcon className="size-3" aria-hidden="true" />
-            </Link>
-          ) : null}
+          {isAdmin ? <RamLink isAdmin={isAdmin} /> : null}
         </div>
         {accountDisabled ? (
           <Alert variant="destructive">
@@ -1454,6 +1535,7 @@ function ChannelPanel({ group, isAdmin }: { group: SmsGroup; isAdmin: boolean })
       <Button
         size="sm"
         variant="outline"
+        aria-label={`测试 ${channel.name}`}
         disabled={test.isPending}
         onClick={() =>
           test.mutate(channel.id, {
@@ -1468,6 +1550,7 @@ function ChannelPanel({ group, isAdmin }: { group: SmsGroup; isAdmin: boolean })
       <Button
         size="sm"
         variant="outline"
+        aria-label={`编辑 ${channel.name}`}
         onClick={() => {
           setEditError(null);
           setEditTarget(channel);
@@ -1476,7 +1559,12 @@ function ChannelPanel({ group, isAdmin }: { group: SmsGroup; isAdmin: boolean })
         <PencilIcon data-icon="inline-start" />
         编辑
       </Button>
-      <Button size="sm" variant="destructive" onClick={() => setDeleteTarget(channel)}>
+      <Button
+        size="sm"
+        variant="destructive"
+        aria-label={`删除 ${channel.name}`}
+        onClick={() => setDeleteTarget(channel)}
+      >
         <Trash2Icon data-icon="inline-start" />
         删除
       </Button>
@@ -1730,6 +1818,7 @@ function SignaturePanel({ group }: { group: SmsGroup }) {
                         <Button
                           size="sm"
                           variant="outline"
+                          aria-label={`标记通过 ${signature.name}`}
                           disabled={update.isPending}
                           onClick={() =>
                             update.mutate(
@@ -1744,7 +1833,12 @@ function SignaturePanel({ group }: { group: SmsGroup }) {
                           标记通过
                         </Button>
                       ) : null}
-                      <Button size="sm" variant="outline" onClick={() => setDeleteTarget(signature)}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={`删除 ${signature.name}`}
+                        onClick={() => setDeleteTarget(signature)}
+                      >
                         <Trash2Icon data-icon="inline-start" />
                         删除
                       </Button>
@@ -1788,6 +1882,7 @@ function SignaturePanel({ group }: { group: SmsGroup }) {
                           <Button
                             size="sm"
                             variant="outline"
+                            aria-label={`标记通过 ${signature.name}`}
                             disabled={update.isPending}
                             onClick={() =>
                               update.mutate(
@@ -1805,6 +1900,7 @@ function SignaturePanel({ group }: { group: SmsGroup }) {
                         <Button
                           size="sm"
                           variant="outline"
+                          aria-label={`删除 ${signature.name}`}
                           onClick={() => setDeleteTarget(signature)}
                         >
                           <Trash2Icon data-icon="inline-start" />
@@ -2003,12 +2099,18 @@ function TemplatePanel({
                         <Button
                           size="sm"
                           variant="outline"
+                          aria-label={`审核通过 ${template.name}`}
                           onClick={() => setApproveTarget(template)}
                         >
                           审核通过
                         </Button>
                       ) : null}
-                      <Button size="sm" variant="outline" onClick={() => setDeleteTarget(template)}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={`删除 ${template.name}`}
+                        onClick={() => setDeleteTarget(template)}
+                      >
                         <Trash2Icon data-icon="inline-start" />
                         删除
                       </Button>
@@ -2062,6 +2164,7 @@ function TemplatePanel({
                           <Button
                             size="sm"
                             variant="outline"
+                            aria-label={`审核通过 ${template.name}`}
                             onClick={() => setApproveTarget(template)}
                           >
                             审核通过
@@ -2070,6 +2173,7 @@ function TemplatePanel({
                         <Button
                           size="sm"
                           variant="outline"
+                          aria-label={`删除 ${template.name}`}
                           onClick={() => setDeleteTarget(template)}
                         >
                           <Trash2Icon data-icon="inline-start" />
@@ -2188,6 +2292,7 @@ function MemberPanel({ group }: { group: SmsGroup }) {
                   <Button
                     size="sm"
                     variant="outline"
+                    aria-label={`移除 ${member.username}`}
                     disabled={remove.isPending}
                     onClick={() =>
                       remove.mutate(
@@ -2231,6 +2336,7 @@ function MemberPanel({ group }: { group: SmsGroup }) {
                     <Button
                       size="sm"
                       variant="outline"
+                      aria-label={`移除 ${member.username}`}
                       disabled={remove.isPending}
                       onClick={() =>
                         remove.mutate(
@@ -2412,6 +2518,7 @@ export function SmsPage() {
   const isAdmin = isAdminAccount(useMe().data?.account.role);
   const canRead = can("sms:read");
   const canAdminGroups = can("sms:admin");
+  const roleCtx: RoleContext = { isAdmin, canAdmin: canAdminGroups };
   const groupsQuery = useSmsGroups(!capabilitiesLoading && canRead);
   const createGroup = useCreateSmsGroup();
   const deleteGroup = useDeleteSmsGroup();
@@ -2442,8 +2549,18 @@ export function SmsPage() {
       ? templatesPending + signaturesPending
       : null;
 
+  const [messagesPage, setMessagesPage] = useState(1);
+  const [messagesPageSize, setMessagesPageSize] = useState(20);
+  const [messagesStatus, setMessagesStatus] = useState<MessageStatusFilter>("all");
+  const [messagesQueryText, setMessagesQueryText] = useState("");
+  const debouncedMessagesQuery = useDebouncedValue(messagesQueryText.trim().toLowerCase(), 300);
   const messagesQuery = useSmsMessages(
-    { groupId: groupId ?? undefined, page: 1, pageSize: 20 },
+    {
+      groupId: groupId ?? undefined,
+      status: messagesStatus === "all" ? undefined : messagesStatus,
+      page: messagesPage,
+      pageSize: messagesPageSize,
+    },
     Boolean(groupId),
   );
   const usageQuery = useSmsUsage({ groupId: groupId ?? undefined }, Boolean(groupId));
@@ -2454,6 +2571,10 @@ export function SmsPage() {
   );
   const send = useSmsSend();
   const syncMessage = useSyncSmsMessage();
+
+  useEffect(() => {
+    setMessagesPage(1);
+  }, [groupId, messagesStatus, messagesPageSize]);
 
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
@@ -2466,12 +2587,15 @@ export function SmsPage() {
     messagesQuery.data?.items.find((message) => message.id === selectedMessageId) ??
     null;
 
+  const groupsForbidden = isForbidden(groupsQuery.error);
   const headerMeta = capabilitiesLoading || groupsQuery.isPending
     ? "加载中…"
     : groupsQuery.isError
-      ? "加载失败"
+      ? groupsForbidden
+        ? "无权限"
+        : "加载失败"
       : selectedGroup
-        ? `${groups.length} 个频道 · ${selectedGroup.slug} · 我的角色 ${roleLabel(selectedGroup.myRole)}`
+        ? `${groups.length} 个频道 · ${selectedGroup.slug} · 我的角色 ${roleLabel(selectedGroup.myRole, roleCtx)}`
         : `${groups.length} 个频道`;
 
   if (capabilitiesLoading) {
@@ -2504,6 +2628,7 @@ export function SmsPage() {
           need="sms:read"
           title="无法查看短信服务"
           description="查看短信服务需要「查看短信」能力，或被加入某个短信分组；请联系管理员授权。"
+          action={<RamGuideLink />}
         />
       </div>
     );
@@ -2561,6 +2686,7 @@ export function SmsPage() {
           icon={<MessageSquareIcon />}
           title="当前账号没有短信服务权限"
           description="短信分组按成员角色与 sms:* 能力授权；请联系管理员把你加入相应分组。"
+          action={<RamGuideLink />}
         />
       ) : groupsQuery.isError ? (
         <ErrorState
@@ -2605,7 +2731,7 @@ export function SmsPage() {
                   <TabsTrigger key={group.id} value={group.id}>
                     {group.name}
                     <span className="text-xs font-normal text-muted-foreground">
-                      · {roleLabel(group.myRole)}
+                      · {roleLabel(group.myRole, roleCtx)}
                     </span>
                     {group.status === "disabled" ? (
                       <StatusBadge tone={meta.tone} label={meta.label} />
@@ -2639,7 +2765,10 @@ export function SmsPage() {
                       ? "加载中…"
                       : channelsQuery.isError
                         ? "加载失败"
-                        : `${channels.length - channels.filter((channel) => channel.status === "active").length} 个停用`
+                        : channels.length > 0 &&
+                            channels.every((channel) => channel.status === "active")
+                          ? "全部可用"
+                          : `${channels.length - channels.filter((channel) => channel.status === "active").length} 个停用`
                   }
                 />
                 <KpiCard
@@ -2762,22 +2891,43 @@ export function SmsPage() {
 
                 <TabsContent value="messages" className="pt-3">
                   <div className="flex flex-col gap-3">
-                    {!messagesQuery.isPending && !messagesQuery.isError ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs text-muted-foreground">
-                          {messagesQuery.data?.total ?? 0} 条记录
-                        </span>
-                        <span className="grow" />
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => void messagesQuery.refetch()}
-                        >
-                          <RefreshCcwIcon data-icon="inline-start" />
-                          刷新
-                        </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="w-full sm:max-w-xs">
+                        <InputGroup>
+                          <InputGroupAddon>
+                            <SearchIcon />
+                          </InputGroupAddon>
+                          <InputGroupInput
+                            aria-label="搜索发送记录"
+                            placeholder="搜索接收号码"
+                            value={messagesQueryText}
+                            onChange={(event) => setMessagesQueryText(event.target.value)}
+                          />
+                        </InputGroup>
                       </div>
-                    ) : null}
+                      <div className="flex flex-wrap items-center gap-1">
+                        {MESSAGE_STATUS_FILTERS.map((filter) => (
+                          <Button
+                            key={filter.value}
+                            size="sm"
+                            variant={messagesStatus === filter.value ? "secondary" : "outline"}
+                            aria-pressed={messagesStatus === filter.value}
+                            onClick={() => setMessagesStatus(filter.value)}
+                          >
+                            {filter.label}
+                          </Button>
+                        ))}
+                      </div>
+                      <span className="grow" />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void messagesQuery.refetch()}
+                      >
+                        <RefreshCcwIcon data-icon="inline-start" />
+                        刷新
+                      </Button>
+                    </div>
                     {messagesQuery.isPending ? (
                       <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
                         <Spinner /> 加载发送记录…
@@ -2792,13 +2942,37 @@ export function SmsPage() {
                       <EmptyState
                         icon={<ActivityIcon />}
                         title="还没有发送记录"
-                        description="该频道还没有通过已审核模板发送过短信。"
+                        description={
+                          messagesStatus === "all"
+                            ? "该频道还没有通过已审核模板发送过短信。"
+                            : "没有符合筛选条件的发送记录。"
+                        }
                       />
                     ) : (
                       <>
-                        {isMobile ? (
+                        {visibleMessages(
+                          messagesQuery.data?.items ?? [],
+                          debouncedMessagesQuery,
+                        ).length === 0 ? (
+                          <EmptyState
+                            icon={<ActivityIcon />}
+                            title="没有匹配的发送记录"
+                            action={
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setMessagesQueryText("")}
+                              >
+                                清除搜索
+                              </Button>
+                            }
+                          />
+                        ) : isMobile ? (
                           <MobileCardList>
-                            {(messagesQuery.data?.items ?? []).map((message) => {
+                            {visibleMessages(
+                              messagesQuery.data?.items ?? [],
+                              debouncedMessagesQuery,
+                            ).map((message) => {
                               const meta =
                                 MESSAGE_STATUS[message.status] ?? { tone: "neutral" as const, label: message.status };
                               return (
@@ -2823,6 +2997,7 @@ export function SmsPage() {
                                       <Button
                                         size="sm"
                                         variant="outline"
+                                        aria-label={`详情 ${message.toMasked}`}
                                         onClick={() => setSelectedMessageId(message.id)}
                                       >
                                         详情
@@ -2831,6 +3006,7 @@ export function SmsPage() {
                                         <Button
                                           size="sm"
                                           variant="outline"
+                                          aria-label={`同步状态 ${message.toMasked}`}
                                           disabled={syncMessage.isPending}
                                           onClick={() =>
                                             syncMessage.mutate(message.id, {
@@ -2866,7 +3042,10 @@ export function SmsPage() {
                               </TableRow>
                             </TableHeader>
                             <TableBody>
-                              {(messagesQuery.data?.items ?? []).map((message) => (
+                              {visibleMessages(
+                                messagesQuery.data?.items ?? [],
+                                debouncedMessagesQuery,
+                              ).map((message) => (
                                 <MessageRow
                                   key={message.id}
                                   message={message}
@@ -2889,6 +3068,16 @@ export function SmsPage() {
                             </TableBody>
                           </Table>
                         )}
+                        <DataPagination
+                          page={messagesPage}
+                          pageSize={messagesPageSize}
+                          total={messagesQuery.data?.total ?? 0}
+                          hrefFor={(page, pageSize) =>
+                            `/sms?page=${page}&pageSize=${pageSize}`
+                          }
+                          onPageChange={setMessagesPage}
+                          onPageSizeChange={setMessagesPageSize}
+                        />
                       </>
                     )}
                   </div>
@@ -2924,9 +3113,16 @@ export function SmsPage() {
                         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                           <StatTile label="发送条数" value={usageQuery.data?.summary.total ?? 0} />
                           <StatTile label="已送达" value={usageQuery.data?.summary.delivered ?? 0} />
-                          <StatTile label="失败" value={usageQuery.data?.summary.failed ?? 0} />
+                          <StatTile
+                            label="失败"
+                            value={
+                              (usageQuery.data?.summary.failed ?? 0) +
+                              (usageQuery.data?.summary.deliveryFailed ?? 0)
+                            }
+                          />
                           <StatTile label="分段数" value={usageQuery.data?.summary.segments ?? 0} />
                         </div>
+                        <DeliveryMeter summary={usageQuery.data?.summary} />
                         {(usageQuery.data?.items ?? []).length > 0 ? (
                           <Table>
                             <TableHeader>
@@ -3101,17 +3297,56 @@ function MessageRow({
       </TableCell>
       <TableCell className="text-right">
         <div className="flex flex-wrap justify-end gap-1.5">
-          <Button size="sm" variant="outline" onClick={onSelect}>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label={`详情 ${message.toMasked}`}
+            onClick={onSelect}
+          >
             详情
           </Button>
           {canSync ? (
-            <Button size="sm" variant="outline" disabled={syncing} onClick={onSync}>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={`同步状态 ${message.toMasked}`}
+              disabled={syncing}
+              onClick={onSync}
+            >
               同步状态
             </Button>
           ) : null}
         </div>
       </TableCell>
     </TableRow>
+  );
+}
+
+function DeliveryMeter({
+  summary,
+}: {
+  summary: SmsUsageSummary | undefined;
+}) {
+  if (!summary) return null;
+  const ok = summary.delivered;
+  const bad = summary.failed + summary.deliveryFailed;
+  const base = ok + bad;
+  const okPct = base > 0 ? (ok / base) * 100 : 0;
+  const badPct = base > 0 ? (bad / base) * 100 : 0;
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3">
+      <span className="text-sm font-medium">送达构成</span>
+      <div className="flex h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+        <span className="bg-success" style={{ width: `${okPct}%` }} />
+        <span className="bg-danger" style={{ width: `${badPct}%` }} />
+      </div>
+      <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+        <span>已送达 {ok}</span>
+        <span>失败 {bad}</span>
+        <span className="grow" />
+        <span>分段 {summary.segments}</span>
+      </div>
+    </div>
   );
 }
 

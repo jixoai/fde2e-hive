@@ -21,6 +21,7 @@ import { ExternalRedirect, HiveLegacyRedirect } from "@/routes/external-redirect
 import {
   FullPageLoading,
   NotFoundPage,
+  RamAdminDenied,
   RedirectIfAuthenticated,
   RequireAdmin,
   RequireAuth,
@@ -163,6 +164,15 @@ function SuspensePage({ children }: { children: React.ReactNode }) {
 function AdminOnly({ children }: { children: React.ReactNode }) {
   return (
     <RequireAdmin variant="inline">
+      <SuspensePage>{children}</SuspensePage>
+    </RequireAdmin>
+  );
+}
+
+/** 阿里云 RAM 专用仅管理员门（设计文案 + 前往短信服务）。 */
+function RamAdminOnly({ children }: { children: React.ReactNode }) {
+  return (
+    <RequireAdmin variant="inline" denied={<RamAdminDenied />}>
       <SuspensePage>{children}</SuspensePage>
     </RequireAdmin>
   );
@@ -313,11 +323,9 @@ function hiveRoutes() {
         {
           path: "aliyun-ram",
           element: (
-            <AdminOnly>
-              <SuspensePage>
-                <AliyunRamPage />
-              </SuspensePage>
-            </AdminOnly>
+            <RamAdminOnly>
+              <AliyunRamPage />
+            </RamAdminOnly>
           ),
         },
         { path: "apps/chat/*", element: <AdminOnly><ChatApp /></AdminOnly> },
