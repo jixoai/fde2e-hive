@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -104,6 +105,22 @@ func (s *Store) ChannelCodePayload(ctx context.Context, channelID string) (strin
 	cfg, err := s.channelConfig(ctx, channelID)
 	if err != nil {
 		return "", err
+	}
+	return strings.TrimSpace(cfg.QRCodePayload), nil
+}
+
+// ChannelCodePayloadForAmount returns the per-amount collection-code payload
+// for the order's payable amount when the channel configures amountQrCodes for
+// it; otherwise it falls back to the default QRCodePayload.
+func (s *Store) ChannelCodePayloadForAmount(ctx context.Context, channelID string, payableCents int64) (string, error) {
+	cfg, err := s.channelConfig(ctx, channelID)
+	if err != nil {
+		return "", err
+	}
+	if payableCents > 0 && len(cfg.AmountQRCodes) > 0 {
+		if payload := strings.TrimSpace(cfg.AmountQRCodes[strconv.FormatInt(payableCents, 10)]); payload != "" {
+			return payload, nil
+		}
 	}
 	return strings.TrimSpace(cfg.QRCodePayload), nil
 }

@@ -106,6 +106,8 @@ export type PayChannelConfigInput = {
   privateKeyPem: string;
   alipayPublicKeyPem: string;
   qrCodePayload: string;
+  /** 按金额收款码库：金额分（十进制字符串）→ 收款码内容；可选，密封存储。 */
+  amountQrCodes?: Record<string, string>;
   endpoint?: string;
   appCertSn?: string;
   alipayRootCertSn?: string;

@@ -11947,6 +11947,13 @@
             "description": "支付宝根证书 SN",
             "type": "string"
           },
+          "amountQrCodes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "按金额收款码库（金额分十进制键 → 收款码内容；可选，最多 1000 条；只写，密封存储）",
+            "type": "object"
+          },
           "appCertSn": {
             "description": "支付宝应用公钥证书 SN",
             "type": "string"

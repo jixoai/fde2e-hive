@@ -8,7 +8,11 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router";
 
 import { PayApp } from "@/routes/pay/pay-app";
-import { buildChannelCreateInput, emptyChannelForm } from "@/routes/pay/channels-page";
+import {
+  buildChannelCreateInput,
+  emptyChannelForm,
+  parseAmountQrCodesText,
+} from "@/routes/pay/channels-page";
 import { json, renderPage } from "@/test/list-harness";
 import { PAY_CHANNEL, mountPayApi } from "@/routes/pay/pay-test-fixtures";
 
@@ -258,5 +262,48 @@ describe("渠道详情 /pay/channels/:id 连通性测试五态", () => {
     renderPay(`/pay/channels/${PAY_CHANNEL.id}`);
 
     expect(await screen.findByText("权限不足")).toBeInTheDocument();
+  });
+});
+
+
+describe("按金额收款码（amountQrCodes）", () => {
+  it("parseAmountQrCodesText：元金额换算为分键、忽略空行、重复/非法报错", () => {
+    const parsed = parseAmountQrCodesText(
+      "10=https://qr.alipay.com/a\n\n10.03=https://qr.alipay.com/b\n0.01 = https://qr.alipay.com/c",
+    );
+    expect(parsed).toEqual({
+      ok: true,
+      value: {
+        "1000": "https://qr.alipay.com/a",
+        "1003": "https://qr.alipay.com/b",
+        "1": "https://qr.alipay.com/c",
+      },
+    });
+    expect(parseAmountQrCodesText("")).toEqual({ ok: true, value: undefined });
+    for (const bad of ["10.03", "abc=https://qr.alipay.com/a", "10.03=", "10.03=https://x/a\n10.030=https://x/b"]) {
+      expect(parseAmountQrCodesText(bad).ok, bad).toBe(false);
+    }
+  });
+
+  it("buildChannelCreateInput 把金额码文本转成 amountQrCodes 并校验错误", () => {
+    const base = {
+      ...emptyChannelForm(),
+      label: "按金额渠道",
+      alipayAppId: "2021000000000000",
+      privateKeyPem: "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----",
+      alipayPublicKeyPem: "-----BEGIN PUBLIC KEY-----\ny\n-----END PUBLIC KEY-----",
+      qrCodePayload: "https://qr.alipay.com/default",
+    };
+    const ok = buildChannelCreateInput({ ...base, amountQrCodesText: "10.03=https://qr.alipay.com/amt1003" });
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.input.config.amountQrCodes).toEqual({ "1003": "https://qr.alipay.com/amt1003" });
+    }
+    const noAmount = buildChannelCreateInput(base);
+    expect(noAmount.ok).toBe(true);
+    if (noAmount.ok) expect(noAmount.input.config.amountQrCodes).toBeUndefined();
+    const bad = buildChannelCreateInput({ ...base, amountQrCodesText: "oops" });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.errors.amountQrCodesText).toBeTruthy();
   });
 });
