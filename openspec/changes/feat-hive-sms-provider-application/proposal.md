@@ -28,7 +28,7 @@ Owner 要求把「制作模板 → 提交申请 → 审核状态同步 → 发�
    NOT 回显/落库上游原文；写审计 `sms.signature.submit|sync`、`sms.template.submit|sync`；
    上游已接受后的本地落库/审计脱离请求取消并重试一次；sync 以上游为准可降级本地 approved；
    draft 模板不可 sync（409）；分组停用 409。
-4. **迁移 0040**：`sms_templates.status` CHECK 增加 `submitted`/`rejected`。
+4. **迁移 0047**：`sms_templates.status` CHECK 增加 `submitted`/`rejected`。
 5. **CLI 平价**：新增 `hive sms signatures submit|sync`、`hive sms templates submit|sync`，
    更新 OpenAPI/`cli_operations.go`/生成表。
 6. **测试与文档**：假阿里云 RPC 覆盖 4 个 action 的成功/失败/状态映射/不回显；README、
@@ -36,7 +36,7 @@ Owner 要求把「制作模板 → 提交申请 → 审核状态同步 → 发�
 
 ## Impact
 
-- 数据库：迁移 `0040_sms_provider_application.sql` 仅调整 `sms_templates` status 约束。
+- 数据库：迁移 `0047_sms_provider_application.sql` 仅调整 `sms_templates` status 约束。
 - 后端：`server/internal/sms/{provider,aliyun,store}.go`、`server/internal/httpapi/sms.go`、
   `cli_operations.go`、`server/api/openapi.json`。
 - CLI：`cli/internal/cmd/sms.go`、`operations_generated.go`。

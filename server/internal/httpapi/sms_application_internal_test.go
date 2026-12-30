@@ -118,8 +118,8 @@ func smsInternalAccount(t *testing.T, pool *pgxpool.Pool, username string) strin
 	t.Helper()
 	var id string
 	if err := pool.QueryRow(context.Background(), `
-INSERT INTO accounts (username, display_name, kind, role, status, must_change_password, created_via)
-VALUES ($1, $1, 'personal', 'admin', 'active', false, 'internal')
+INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, must_change_password, created_via)
+VALUES ($1, $1, 'internal', 'human', 'admin', 'active', false, 'internal')
 RETURNING id::text`, username).Scan(&id); err != nil {
 		t.Fatalf("seed internal sms account: %v", err)
 	}
@@ -136,7 +136,7 @@ func smsInternalSessionCtx(accountID, username string) context.Context {
 	snap := session.Snapshot{
 		AccountID: accountID,
 		Account: session.Account{
-			ID: accountID, Username: username, Kind: "personal", Role: "admin", Status: "active",
+			ID: accountID, Username: username, Realm: "internal", ActorKind: "human", Role: "admin", Status: "active",
 		},
 	}
 	return withSession(context.Background(), snap)
