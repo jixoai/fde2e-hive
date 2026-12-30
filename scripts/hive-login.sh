@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/hive-login.sh — show how to log in to the Hive admin console.
 #
-# 统一登录中心迁移到 accounts.fde2e.com（change hive-account-domains §1/§3）：
+# 统一登录中心迁移到 account.fde2e.com（change hive-account-domains §1/§3）：
 # 登录 URL 指向 <ACCOUNTS_ORIGIN>/login?redirectTo=<HIVE_ORIGIN>/，登录成功后经
 # 一次性 sso_code 回跳换取 hive host-only 管理会话；hive 域不再输出 /login 密码直登页。
 #
@@ -91,13 +91,13 @@ else
   exit 1
 fi
 
-# 登录中心 = accounts 域（ACCOUNTS_ORIGIN，默认 https://accounts.fde2e.com）；
+# 登录中心 = accounts 域（ACCOUNTS_ORIGIN，默认 https://account.fde2e.com）；
 # 回跳目标 = hive 管理端（HIVE_ORIGIN，默认 https://hive.fde2e.com）。
 ACCOUNTS_ORIGIN=${ACCOUNTS_ORIGIN:-${HIVE_LOGIN_URL:-$(read_env_value ACCOUNTS_ORIGIN || true)}}
 if [ -z "${ACCOUNTS_ORIGIN:-}" ]; then
   ACCOUNTS_ORIGIN=$(read_env_value BETTER_AUTH_URL || true)
 fi
-[ -n "${ACCOUNTS_ORIGIN:-}" ] || ACCOUNTS_ORIGIN=https://accounts.fde2e.com
+[ -n "${ACCOUNTS_ORIGIN:-}" ] || ACCOUNTS_ORIGIN=https://account.fde2e.com
 ACCOUNTS_ORIGIN=${ACCOUNTS_ORIGIN%/}
 
 HIVE_ORIGIN=${HIVE_ORIGIN:-$(read_env_value HIVE_ORIGIN || true)}

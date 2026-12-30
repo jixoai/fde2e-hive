@@ -204,7 +204,7 @@ type Mail struct {
 // when a signing key is configured (inline PEM or a 0600 file); otherwise every
 // /oauth and /.well-known endpoint stays unregistered.
 type OIDC struct {
-	// Issuer is OIDC_ISSUER (default https://accounts.fde2e.com). It is published
+	// Issuer is OIDC_ISSUER (default https://account.fde2e.com). It is published
 	// in every token and must stay stable once clients have integrated.
 	Issuer string
 	// IssuerInsecure permits a plain-http issuer (development only).
@@ -287,7 +287,7 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 		r.failf("CONTACT_MAILBOX", "%s", problem)
 	}
 
-	oidcIssuer := r.str("OIDC_ISSUER", "https://accounts.fde2e.com")
+	oidcIssuer := r.str("OIDC_ISSUER", "https://account.fde2e.com")
 	webAuthNCfg := deriveWebAuthNConfig(r, oidcIssuer)
 
 	cfg := &Config{

@@ -28,7 +28,7 @@ const (
 	DefaultOrigin = "https://hive.fde2e.com"
 	// DefaultAccountsOrigin is the unified FDE2E login center (accounts
 	// domain): browser authorization pages, CLI token exchange and OIDC.
-	DefaultAccountsOrigin = "https://accounts.fde2e.com"
+	DefaultAccountsOrigin = "https://account.fde2e.com"
 	// DirName is the per-user CLI state directory.
 	DirName = ".hive"
 	// FileName is the configuration file inside DirName.

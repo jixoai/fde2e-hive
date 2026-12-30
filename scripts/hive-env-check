@@ -293,7 +293,7 @@ check_from_address MAIL_SYSTEM_FROM
 check_https_url BETTER_AUTH_URL
 check_https_url MAIL_WEBMAIL_URL
 # 双域与统一登录中心（change hive-account-domains）：ACCOUNTS_ORIGIN 默认
-# https://accounts.fde2e.com；HIVE_ORIGIN 默认 https://hive.fde2e.com；两者出现时
+# https://account.fde2e.com；HIVE_ORIGIN 默认 https://hive.fde2e.com；两者出现时
 # 必须是同源 scheme+host（无路径/查询）。OIDC_ISSUER 默认已切 accounts，但必须是
 # 绝对 https URL；缺省键由 compose/config 默认值兜底。
 check_https_url ACCOUNTS_ORIGIN
@@ -301,12 +301,12 @@ check_https_url HIVE_ORIGIN
 check_https_url OIDC_ISSUER
 ACCOUNTS_ORIGIN_VALUE=$(read_env_value ACCOUNTS_ORIGIN || true)
 HIVE_ORIGIN_VALUE=$(read_env_value HIVE_ORIGIN || true)
-[ -n "${ACCOUNTS_ORIGIN_VALUE:-}" ] || ACCOUNTS_ORIGIN_VALUE=https://accounts.fde2e.com
+[ -n "${ACCOUNTS_ORIGIN_VALUE:-}" ] || ACCOUNTS_ORIGIN_VALUE=https://account.fde2e.com
 [ -n "${HIVE_ORIGIN_VALUE:-}" ] || HIVE_ORIGIN_VALUE=https://hive.fde2e.com
 ACCOUNTS_ORIGIN_VALUE=${ACCOUNTS_ORIGIN_VALUE%/}
 HIVE_ORIGIN_VALUE=${HIVE_ORIGIN_VALUE%/}
 OIDC_ISSUER_VALUE=$(read_env_value OIDC_ISSUER || true)
-[ -n "${OIDC_ISSUER_VALUE:-}" ] || OIDC_ISSUER_VALUE=https://accounts.fde2e.com
+[ -n "${OIDC_ISSUER_VALUE:-}" ] || OIDC_ISSUER_VALUE=https://account.fde2e.com
 OIDC_ISSUER_VALUE=${OIDC_ISSUER_VALUE%/}
 if [ "$OIDC_ISSUER_VALUE" != "$ACCOUNTS_ORIGIN_VALUE" ]; then
   fail "OIDC_ISSUER" "must equal ACCOUNTS_ORIGIN (${ACCOUNTS_ORIGIN_VALUE}) after accounts migration"
@@ -369,7 +369,7 @@ done < <(awk -F= '/^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=/{gsub(/^[[:space:]]+/,""
 # hive 页面未登录会 302 到 accounts?redirectTo=<hive URL>）。
 LOGIN_ORIGIN=${HIVE_LOGIN_URL:-$(read_env_value ACCOUNTS_ORIGIN || true)}
 [ -n "${LOGIN_ORIGIN:-}" ] || LOGIN_ORIGIN=$(read_env_value BETTER_AUTH_URL || true)
-[ -n "${LOGIN_ORIGIN:-}" ] || LOGIN_ORIGIN=https://accounts.fde2e.com
+[ -n "${LOGIN_ORIGIN:-}" ] || LOGIN_ORIGIN=https://account.fde2e.com
 LOGIN_ORIGIN=${LOGIN_ORIGIN%/}
 HIVE_ORIGIN_LOGIN=$(read_env_value HIVE_ORIGIN || true)
 [ -n "${HIVE_ORIGIN_LOGIN:-}" ] || HIVE_ORIGIN_LOGIN=https://hive.fde2e.com

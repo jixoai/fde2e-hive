@@ -58,7 +58,7 @@ func newLoginCommand(a *App) *cobra.Command {
 		Long: `浏览器授权登录（登录 FDE2E）。
 
 CLI 在本机 127.0.0.1 随机端口启动回环监听，生成 state 与 PKCE S256，
-打开 <accounts-origin>/cli/authorize（默认 https://accounts.fde2e.com，
+打开 <accounts-origin>/cli/authorize（默认 https://account.fde2e.com，
 即 FDE2E 统一登录中心；可用 --accounts-origin / HIVE_ACCOUNTS_ORIGIN /
 ACCOUNTS_ORIGIN 或 profile 的 accounts_origin 覆盖）；浏览器批准后回跳一次性
 code，CLI 用 code + codeVerifier 调 <accounts-origin> POST /api/cli/token

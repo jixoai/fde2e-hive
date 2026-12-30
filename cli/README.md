@@ -107,7 +107,7 @@ timeout = "30s"         # 可选：API 请求超时
 
 [profiles.default]
 origin = "https://hive.fde2e.com"
-accounts_origin = "https://accounts.fde2e.com"
+accounts_origin = "https://account.fde2e.com"
 
 [profiles.acme]
 origin = "https://hive.acme.example"
@@ -125,7 +125,7 @@ origin = "https://hive.acme.example"
 |---|---|
 | profile | `--profile` > `HIVE_PROFILE` > `default_profile` > `"default"` |
 | origin | `--origin` > `HIVE_ORIGIN` > `profiles.<profile>.origin` > `https://hive.fde2e.com` |
-| accounts origin | `--accounts-origin` > `HIVE_ACCOUNTS_ORIGIN` > `ACCOUNTS_ORIGIN` > `profiles.<profile>.accounts_origin` > `https://accounts.fde2e.com` |
+| accounts origin | `--accounts-origin` > `HIVE_ACCOUNTS_ORIGIN` > `ACCOUNTS_ORIGIN` > `profiles.<profile>.accounts_origin` > `https://account.fde2e.com` |
 | 输出格式 | `-o/--output` > `HIVE_OUTPUT` > `profiles.<profile>.output` > `output` > 命令默认值 |
 | 超时 | `profiles.<profile>.timeout` > `timeout` > `30s` |
 | 凭据后端 | `HIVE_CREDENTIAL_STORE`（`auto`/`file`/`keychain`，未设置＝`auto`）> 平台探测 |
@@ -163,7 +163,7 @@ CLI                                             浏览器 / FDE2E 统一登录�
  |  打印账号摘要                                           |
 ```
 
-- 授权页与换票走 **accounts origin**（默认 `https://accounts.fde2e.com`）；换取 PAT 后所有业务
+- 授权页与换票走 **accounts origin**（默认 `https://account.fde2e.com`）；换取 PAT 后所有业务
   API 请求仍发往 **hive origin**（默认 `https://hive.fde2e.com`）并携带
   `Authorization: Bearer`，不依赖跨域 cookie。`hive oauth consents list` 走 hive host 的
   `GET /api/oauth/consents`。
