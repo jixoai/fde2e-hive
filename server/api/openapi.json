@@ -48264,7 +48264,7 @@
     },
     "/api/pay/channels": {
       "get": {
-        "description": "admin/pay:admin 见全部；其他账号仅见 owner 渠道。",
+        "description": "admin/pay:admin 见全部；其他账号见 owner 渠道及被分配 operate+ 应用的归属者渠道。",
         "operationId": "pay-channels-list",
         "responses": {
           "200": {
@@ -48548,7 +48548,7 @@
         "x-hive-name": "hive pay channels delete"
       },
       "get": {
-        "description": "需要该渠道 owner 或 admin/pay:admin。",
+        "description": "需要该渠道 owner、admin/pay:admin，或对归属者应用有 operate+ 分配（只读）；修改仅 owner 且需全局 pay:operate。",
         "operationId": "pay-channels-get",
         "parameters": [
           {
@@ -48650,7 +48650,7 @@
         "x-hive-name": "hive pay channels get"
       },
       "put": {
-        "description": "需要该渠道 owner 或 admin/pay:admin；写入 pay.channel.updated 审计。",
+        "description": "需要该渠道 owner 且全局 pay:operate，或 admin/pay:admin；写入 pay.channel.updated 审计。",
         "operationId": "pay-channels-update",
         "parameters": [
           {
@@ -48878,7 +48878,7 @@
     },
     "/api/pay/entries": {
       "get": {
-        "description": "admin/pay:admin 见全部；其他账号仅见 owner 渠道流水。",
+        "description": "admin/pay:admin 见全部；其他账号见 owner 渠道及被分配 operate+ 应用的归属者渠道流水。",
         "operationId": "pay-entries-list",
         "parameters": [
           {

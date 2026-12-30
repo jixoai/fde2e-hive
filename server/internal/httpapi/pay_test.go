@@ -779,6 +779,32 @@ func TestPayAdminNonOwnerMyRoleAndDuplicateValidation(t *testing.T) {
 			t.Fatalf("assigned manage summary channels = %v, want >= 1 (body %s)", summary["channels"], assignedStatus)
 		}
 	}
+	// Assigned operate+ sees the owner channel's unassigned entry in both the
+	// entries list and the reconciliation candidates queue (visible-channel scope).
+	assignedOpsID, assignedOpsName := paySeedAccount(t, pool, "pmao", false)
+	_ = assignedOpsID
+	if ares := ownerEnv.do(t, http.MethodPut, "/api/pay/apps/"+appID+"/assignments",
+		mustJSON(t, map[string]any{"assignments": []map[string]any{{"accountId": assignedOpsID, "role": "operate"}}}), nil); ares.status != http.StatusOK {
+		t.Fatalf("assign operate status = %d (body %s)", ares.status, ares.body)
+	}
+	grantCapability(t, pool, assignedOpsID, "pay:reconcile", nil)
+	grantCapability(t, pool, assignedOpsID, "pay:operate", nil)
+	assignedOpsEnv := payEnv(t, pool)
+	loginOK(t, assignedOpsEnv, assignedOpsName, "pay test password 123")
+	storeForEntry, err := pay.NewStore(pool, testAuthSecret)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	if _, uerr := storeForEntry.UpsertChannelEntries(context.Background(), chID, []pay.EntryInput{{
+		ExternalTxnID: "txn-visible-1", AmountCents: 88888,
+		OccurredAt: time.Now().UTC(), Direction: "income",
+	}}, time.Now().UTC()); uerr != nil {
+		t.Fatalf("UpsertChannelEntries: %v", uerr)
+	}
+	cand := assertStatus(t, assignedOpsEnv.do(t, http.MethodGet, "/api/pay/reconciliation/candidates", "", nil), http.StatusOK)
+	if len(testItemsField(t, cand)) == 0 {
+		t.Fatalf("assigned operate reconciliation candidates empty: %s", cand)
+	}
 
 	// Non-admin with pay:admin sees myRole=manage on the owner's app.
 	adminCapID, adminCapName := paySeedAccount(t, pool, "pmya", false)

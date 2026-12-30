@@ -492,7 +492,7 @@ func registerPay(humaAPI huma.API, a *api) {
 	// Channel operations.
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-channels-list", Method: http.MethodGet, Path: "/api/pay/channels",
-		Summary: "列出交易渠道", Description: "admin/pay:admin 见全部；其他账号仅见 owner 渠道。",
+		Summary: "列出交易渠道", Description: "admin/pay:admin 见全部；其他账号见 owner 渠道及被分配 operate+ 应用的归属者渠道。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 500, 503},
 	}, a.payChannelsList)
 	huma.Register(humaAPI, huma.Operation{
@@ -502,12 +502,12 @@ func registerPay(humaAPI huma.API, a *api) {
 	}, a.payChannelCreate)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-channels-get", Method: http.MethodGet, Path: "/api/pay/channels/{id}",
-		Summary: "读取交易渠道详情", Description: "需要该渠道 owner 或 admin/pay:admin。",
+		Summary: "读取交易渠道详情", Description: "需要该渠道 owner、admin/pay:admin，或对归属者应用有 operate+ 分配（只读）；修改仅 owner 且需全局 pay:operate。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{401, 403, 404, 500, 503},
 	}, a.payChannelGet)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-channels-update", Method: http.MethodPut, Path: "/api/pay/channels/{id}",
-		Summary: "更新交易渠道", Description: "需要该渠道 owner 或 admin/pay:admin；写入 pay.channel.updated 审计。",
+		Summary: "更新交易渠道", Description: "需要该渠道 owner 且全局 pay:operate，或 admin/pay:admin；写入 pay.channel.updated 审计。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{400, 401, 403, 404, 422, 500, 503},
 	}, a.payChannelUpdate)
 	huma.Register(humaAPI, huma.Operation{
@@ -556,7 +556,7 @@ func registerPay(humaAPI huma.API, a *api) {
 	// Ledger entries / events / reconciliation.
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "pay-entries-list", Method: http.MethodGet, Path: "/api/pay/entries",
-		Summary: "列出渠道流水", Description: "admin/pay:admin 见全部；其他账号仅见 owner 渠道流水。",
+		Summary: "列出渠道流水", Description: "admin/pay:admin 见全部；其他账号见 owner 渠道及被分配 operate+ 应用的归属者渠道流水。",
 		Tags: []string{"pay"}, Middlewares: noStore, Errors: []int{400, 401, 403, 500, 503},
 	}, a.payEntriesList)
 	huma.Register(humaAPI, huma.Operation{

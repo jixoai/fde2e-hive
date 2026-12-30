@@ -308,9 +308,14 @@ func (s *Store) MatchEntries(ctx context.Context, channelID string) (int, error)
 			}
 			switch len(candidates) {
 			case 0:
-				// No order yet; leave unassigned for a later scan.
-				if _, err := tx.Exec(ctx, `UPDATE pay_channel_entries SET state = 'unassigned' WHERE id = $1::uuid AND state <> 'conflict'`, entry.ID); err != nil {
-					return errInternal("更新流水状态失败")
+				// No order yet; leave unassigned for a later scan. Only write when
+				// the state actually changes: an UPDATE that touches no row still
+				// fires the statement-level pay_events trigger, which would emit a
+				// change frame on every idle scheduler tick.
+				if entry.State != EntryStateUnassigned {
+					if _, err := tx.Exec(ctx, `UPDATE pay_channel_entries SET state = 'unassigned' WHERE id = $1::uuid AND state = 'candidate'`, entry.ID); err != nil {
+						return errInternal("更新流水状态失败")
+					}
 				}
 			case 1:
 				// Re-check: the order may already have an active confirmation.

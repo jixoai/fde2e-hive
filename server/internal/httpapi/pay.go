@@ -1764,38 +1764,43 @@ func (a *api) payReconciliationEntries(ctx context.Context, states []string) (*p
 	actx, cancel := payContextTimeout(ctx)
 	defer cancel()
 	globalView := acc.admin || acc.hasGlobal(capPayAdmin)
-	var channelIDs []string
-	if !globalView {
-		channels, err := a.pay.ListChannels(actx, &acc.snap.AccountID)
-		if err != nil {
-			return nil, payMapError(a, "list channels", err)
-		}
-		for _, ch := range channels {
-			channelIDs = append(channelIDs, ch.ID)
-		}
-	}
-	out := &payEntryListOutput{CacheControl: "no-store"}
-	out.Body.Items = []pay.ChannelEntry{}
-	for _, state := range states {
-		st := state
-		if globalView {
+	if globalView {
+		out := &payEntryListOutput{CacheControl: "no-store"}
+		out.Body.Items = []pay.ChannelEntry{}
+		for _, state := range states {
+			st := state
 			entries, err := a.pay.ListChannelEntries(actx, nil, &st, 200)
 			if err != nil {
 				return nil, payMapError(a, "list entries", err)
 			}
 			out.Body.Items = append(out.Body.Items, entries...)
-			continue
 		}
-		for _, channelID := range channelIDs {
-			cid := channelID
-			entries, err := a.pay.ListChannelEntries(actx, &cid, &st, 200)
-			if err != nil {
-				return nil, payMapError(a, "list entries", err)
+		sortEntriesNewestFirst(out.Body.Items)
+		return out, nil
+	}
+	// Non-global callers see the same channels as /api/pay/entries: owned plus
+	// owners' channels reachable through an operate+ app assignment.
+	channels, err := a.payListVisibleChannels(actx, acc)
+	if err != nil {
+		return nil, payMapError(a, "list channels", err)
+	}
+	out := &payEntryListOutput{CacheControl: "no-store"}
+	out.Body.Items = []pay.ChannelEntry{}
+	for _, state := range states {
+		st := state
+		for _, ch := range channels {
+			cid := ch.ID
+			entries, lerr := a.pay.ListChannelEntries(actx, &cid, &st, 200)
+			if lerr != nil {
+				return nil, payMapError(a, "list entries", lerr)
 			}
 			out.Body.Items = append(out.Body.Items, entries...)
 		}
 	}
 	sortEntriesNewestFirst(out.Body.Items)
+	if len(out.Body.Items) > 200 {
+		out.Body.Items = out.Body.Items[:200]
+	}
 	return out, nil
 }
 

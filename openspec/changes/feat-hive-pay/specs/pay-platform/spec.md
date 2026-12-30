@@ -71,7 +71,7 @@ Hive 个人账号（read/operate/manage）。渠道 `kind` 枚举预留 `static_
   前端以 `myRole`（或 `pay:admin`）判定；全局 `pay:operate` 不替代应用 read 角色（非 owner 无更高
   分配时应用内写操作仍 403）；密钥明文/人工对账仍额外要求全局 `pay:secrets`/`pay:reconcile`；
   被分配 manage 的账号调用 `PUT /api/pay/apps/{id}`、渠道绑定/分配替换与 `DELETE` 返回 200 而非 403；
-  被分配 operate+ 的账号可只读归属者渠道详情（渠道变更加改仍需归属账号且全局 `pay:operate`）
+  被分配 operate+ 的账号可只读归属者渠道详情（渠道变更仍需归属账号且全局 `pay:operate`）
 
 ### Requirement: 独立接单网关 pay.fde2e.com
 

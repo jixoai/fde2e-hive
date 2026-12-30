@@ -208,7 +208,8 @@ AES-256-GCM 加密，AAD 绑定 `pay-channel/<id>/config`、`pay-app/<id>/api-se
   （`pay:read`/`pay:operate`/…）**或**由分配派生的应用级能力 `pay.app:<appid>:<role>`（`/me` 同步派生，
   分配记录本身可进入该应用）——再过应用级角色检查（`read` 只读、`operate` 写、`manage` 配置；owner 视作
   manage）；密钥明文永远额外要求 `pay:secrets`；人工对账额外要求 `pay:reconcile`；全局列表/系统任务要求
-  `pay:admin`。spec 与实现按同一规则：全局能力与 `pay.app:*` 二者满足其一即可。
+  `pay:admin`。应用内写动作按应用角色判定：全局 `pay:operate` 不替代应用 read 角色（非 owner 无更高
+  分配时写操作仍 403）；被分配 operate+ 可只读归属者渠道与流水。
 - **账号 realm**（对齐主仓 #27 账号域重构，旧 `kind`/子账号模型已删除）：internal 员工与企业
   external 账号（含组织成员）均可被分配应用角色；effective capabilities 沿用现有
   `ListEffectiveCapabilities`（自身 direct grants ∪ 所属 active 组织 grants），但 `pay:*` 默认不随

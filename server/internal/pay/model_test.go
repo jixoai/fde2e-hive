@@ -1317,3 +1317,42 @@ func TestIdleSchedulerHousekeepingDoesNotNotify(t *testing.T) {
 		t.Fatalf("idle housekeeping emitted pay_events notification %q", payload)
 	}
 }
+
+// TestIdleMatchEntriesDoesNotNotify proves an unassigned entry with no matching
+// order does not fire the statement-level pay_events trigger on every tick:
+// MatchEntries must skip the no-op state UPDATE instead of rewriting 'unassigned'.
+func TestIdleMatchEntriesDoesNotNotify(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	ch := env.createChannel(t, env.acctA, "小满")
+	if _, err := env.store.UpsertChannelEntries(ctx, ch.ID, []EntryInput{
+		testEntry("TXN-idle", 99999, env.now),
+	}, env.now); err != nil {
+		t.Fatalf("UpsertChannelEntries: %v", err)
+	}
+	listenConn, err := env.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire listen conn: %v", err)
+	}
+	defer listenConn.Release()
+	if _, err := listenConn.Exec(ctx, "LISTEN pay_events"); err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
+	defer cancel()
+	got := make(chan string, 1)
+	go func() {
+		if n, werr := listenConn.Conn().WaitForNotification(waitCtx); werr == nil && n != nil {
+			got <- n.Payload
+		} else {
+			got <- ""
+		}
+	}()
+	time.Sleep(150 * time.Millisecond)
+	if matched, err := env.store.MatchEntries(ctx, ch.ID); err != nil || matched != 0 {
+		t.Fatalf("MatchEntries = %d, %v; want 0, nil", matched, err)
+	}
+	if payload := <-got; payload != "" {
+		t.Fatalf("idle MatchEntries emitted pay_events notification %q", payload)
+	}
+}
