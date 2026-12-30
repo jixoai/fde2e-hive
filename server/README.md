@@ -18,7 +18,7 @@
 
 ```
 server/
-├─ go.mod / go.sum                    # module github.com/jixoai/fde2e-hive/server（Go 1.26）
+├─ go.mod / go.sum                    # module github.com/jixoai/fde2e-hive/server（Go 1.27）
 ├─ sqlc.yaml                          # sqlc 配置（schema 直喂 goose 迁移目录）
 ├─ api/openapi.json                   # committed OpenAPI 契约（hive spec emit 导出，禁手改）
 ├─ docs/contract.md                   # BFF 契约文档：原则/端点表/后续端点骨架
@@ -146,6 +146,7 @@ go run ./cmd/hive spec check
 
 - `go test ./...` 的 DB 集成用例连 **`hive_go_dev`**（默认
   `postgres://hive:hive@127.0.0.1:15432/hive_go_dev`，绝不碰 Node 的 `hive` 库）。
+  15432 由本机原生 PostgreSQL 18（Homebrew `postgresql@18`）提供，不要用 Docker 容器做测试库。
 - 覆盖：`TEST_DATABASE_URL` 存在 → **必须连通**，否则 fail；未设置且默认库不可达 → 显式
   `t.Skip` 并打印跳过原因（无 DB 环境仍可跑纯单测）。
 - 测试自动迁移，并清理自己创建的账号/审计行；审计 fail-closed 用**临时触发器注入写失败**验证。
@@ -185,6 +186,7 @@ go run ./cmd/hive spec check
 | `capabilities_catalog.sql` | capability_definitions | `ListCapabilityDefinitions`, `ListCapabilityDefinitionsByGroup`, `GetCapabilityDefinition` | 能力字典（全量/按组/单条） |
 | `audit_read.sql` | audit_events | `ListAuditEventsRead`, `GetAuditEventReadByID` | 审计读面：游标 + 账号/类型/操作者/时间过滤 + 详情 |
 | `settings.sql` | settings | `GetSetting`, `ListSettings`, `UpsertSetting`, `GetAuthSettings` | 注册策略 / 初始密码 TTL 读写，通用键值读写 |
+| `message_keys.sql` | message_keys, accounts | `GetMessageKeyByAccount`, `InsertMessageKey`, `UpdateMessageKey` | 消息公钥目录（ML-KEM-768 + ML-DSA-65 公开公钥/指纹；`GET/POST/PUT /api/chat/message-keys`）。交易查询沿用 `trade.sql` |
 | `usage.sql` | audit_events | `ListDailyUsageEvents` | 近 N 天用量占位曲线（按日聚合域名/通道/TURN 签发事实，可选按账号过滤；无数据返回空集） |
 
 约定与边界：

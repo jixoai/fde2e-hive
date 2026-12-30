@@ -21,8 +21,13 @@ echo "== [1/6] 构建 server 与 CLI 二进制（$RUN_DIR/bin）"
 (cd "$REPO_ROOT/cli" && go build -o "$RUN_DIR/bin/hive-cli" .)
 
 echo "== [2/6] 重建数据库 $DB_NAME"
-docker exec "$CONTAINER" psql -U hive -d postgres -c "DROP DATABASE IF EXISTS $DB_NAME;" \
-  -c "CREATE DATABASE $DB_NAME;" >/dev/null
+if command -v psql >/dev/null 2>&1; then
+  PGPASSWORD="${PGPASSWORD:-hive}" psql -h 127.0.0.1 -p 15432 -U hive -d postgres -c "DROP DATABASE IF EXISTS $DB_NAME;" \
+    -c "CREATE DATABASE $DB_NAME;" >/dev/null
+else
+  docker exec "$CONTAINER" psql -U hive -d postgres -c "DROP DATABASE IF EXISTS $DB_NAME;" \
+    -c "CREATE DATABASE $DB_NAME;" >/dev/null
+fi
 
 export DATABASE_URL="$PG_URL/$DB_NAME"
 echo "== [3/6] 迁移"

@@ -46,6 +46,20 @@ func legacyHintForArgs(args []string) string {
 				return hint
 			}
 		}
+		if token == "sms" {
+			for j := i + 1; j < len(args) && j <= i+3; j++ {
+				next := args[j]
+				if hint, ok := legacySMSGroupHints[next]; ok {
+					return hint
+				}
+				if hint, ok := legacySMSReviewHints[next]; ok {
+					return hint
+				}
+				if strings.HasPrefix(next, "-") {
+					break
+				}
+			}
+		}
 	}
 	return ""
 }

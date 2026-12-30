@@ -74,6 +74,8 @@ export type ChannelCreateFormValues = {
   privateKeyPem: string;
   alipayPublicKeyPem: string;
   qrCodePayload: string;
+  /** 按金额收款码文本：每行「金额元=二维码链接」，可选。 */
+  amountQrCodesText: string;
   endpoint: string;
   scanIntervalSeconds: string;
   cooldownMs: string;
@@ -88,11 +90,47 @@ export function emptyChannelForm(): ChannelCreateFormValues {
     privateKeyPem: "",
     alipayPublicKeyPem: "",
     qrCodePayload: "",
+    amountQrCodesText: "",
     endpoint: "",
     scanIntervalSeconds: "60",
     cooldownMs: "300000",
     payWindowSeconds: "600",
   };
+}
+
+/** 解析按金额收款码文本（每行「金额元=二维码链接」，如 10.03=https://qr.alipay.com/...；换算为金额分键）。 */
+export function parseAmountQrCodesText(text: string): {
+  ok: true;
+  value: Record<string, string> | undefined;
+} | {
+  ok: false;
+  error: string;
+} {
+  const trimmed = text.trim();
+  if (!trimmed) return { ok: true, value: undefined };
+  const out: Record<string, string> = {};
+  const lines = trimmed.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const idx = line.indexOf("=");
+    if (idx <= 0) return { ok: false, error: "按金额收款码每行格式：金额=二维码链接（如 10.03=https://qr.alipay.com/...）" };
+    const amountText = line.slice(0, idx).trim();
+    const payload = line.slice(idx + 1).trim();
+    if (!/^(?:\d+)(?:\.\d{1,2})?$/.test(amountText)) {
+      return { ok: false, error: `按金额收款码的金额无效：${amountText}` };
+    }
+    const yuan = Number(amountText);
+    const cents = Math.round(yuan * 100);
+    if (!Number.isInteger(cents) || cents < 1 || cents > 9999999999) {
+      return { ok: false, error: `按金额收款码的金额超出范围：${amountText}` };
+    }
+    if (!payload) return { ok: false, error: "按金额收款码缺少二维码链接" };
+    const key = String(cents);
+    if (out[key] !== undefined) return { ok: false, error: `按金额收款码金额重复：${amountText}` };
+    out[key] = payload;
+  }
+  return { ok: true, value: out };
 }
 
 /** 表单校验：返回字段错误或可提交的 PayChannelCreateInput。 */
@@ -112,6 +150,11 @@ export function buildChannelCreateInput(values: ChannelCreateFormValues): {
     if (!values.privateKeyPem.trim()) errors.privateKeyPem = "请粘贴应用私钥 PEM";
     if (!values.alipayPublicKeyPem.trim()) errors.alipayPublicKeyPem = "请粘贴支付宝公钥 PEM";
     if (!values.qrCodePayload.trim()) errors.qrCodePayload = "请输入收款码内容（qr.alipay.com 链接或 alipays://）";
+    const amountCodes = parseAmountQrCodesText(values.amountQrCodesText);
+    if (!amountCodes.ok) errors.amountQrCodesText = amountCodes.error;
+    if (amountCodes.ok && amountCodes.value && Object.keys(amountCodes.value).length > 1000) {
+      errors.amountQrCodesText = "按金额收款码最多 1000 条";
+    }
   }
   const scanInterval = Number(values.scanIntervalSeconds);
   if (!Number.isInteger(scanInterval) || scanInterval < 1 || scanInterval > 3600) {
@@ -122,6 +165,8 @@ export function buildChannelCreateInput(values: ChannelCreateFormValues): {
   const payWindow = Number(values.payWindowSeconds);
   if (!Number.isFinite(payWindow) || payWindow < 0) errors.payWindowSeconds = "支付时间窗不能为负";
   if (Object.keys(errors).length > 0) return { ok: false, errors };
+  const parsedAmountCodes = parseAmountQrCodesText(values.amountQrCodesText);
+  const amountValue = parsedAmountCodes.ok ? parsedAmountCodes.value : undefined;
   const input: PayChannelCreateInput = {
     kind: values.kind,
     label,
@@ -130,6 +175,7 @@ export function buildChannelCreateInput(values: ChannelCreateFormValues): {
       privateKeyPem: values.privateKeyPem.trim(),
       alipayPublicKeyPem: values.alipayPublicKeyPem.trim(),
       qrCodePayload: values.qrCodePayload.trim(),
+      ...(amountValue ? { amountQrCodes: amountValue } : {}),
       ...(values.endpoint.trim() ? { endpoint: values.endpoint.trim() } : {}),
     },
     scanIntervalSeconds: scanInterval,
@@ -302,6 +348,24 @@ function CreateChannelDialog({
             />
             {errors.qrCodePayload ? <FieldError>{errors.qrCodePayload}</FieldError> : (
               <FieldDescription>支付宝收款码二维码内容文本（非图片上传）；收银台据此渲染二维码。</FieldDescription>
+            )}
+          </Field>
+
+          <Field data-invalid={errors.amountQrCodesText ? true : undefined}>
+            <FieldLabel htmlFor="pay-ch-amount-qr">按金额收款码（可选）</FieldLabel>
+            <Textarea
+              id="pay-ch-amount-qr"
+              className={`font-mono ${PAY_TOUCH_BUTTON}`}
+              rows={3}
+              autoComplete="off"
+              spellCheck={false}
+              value={values.amountQrCodesText}
+              placeholder={"10.03=https://qr.alipay.com/…"}
+              aria-invalid={errors.amountQrCodesText ? true : undefined}
+              onChange={(event) => setField("amountQrCodesText", event.target.value)}
+            />
+            {errors.amountQrCodesText ? <FieldError>{errors.amountQrCodesText}</FieldError> : (
+              <FieldDescription>每行「金额=二维码链接」；命中订单应付金额时收银台使用该码。</FieldDescription>
             )}
           </Field>
 

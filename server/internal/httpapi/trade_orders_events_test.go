@@ -2,7 +2,6 @@ package httpapi_test
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -22,15 +21,12 @@ func waitOnline(t *testing.T, env *testEnv, token, accountID string) {
 	time.Sleep(20 * time.Millisecond)
 }
 
-// tradeEnvelopeJSON builds a syntactically valid envelope (no decryption in
-// server tests): epk is a real P-256 point, iv 12 bytes, ct 16+ bytes.
+// tradeEnvelopeJSON builds a real v2 envelope for key's ML-KEM-768 public key
+// (ML-KEM encapsulate + HKDF-SHA3-256 + AES-256-GCM); the server only checks
+// shape/size, but using a real envelope keeps the fixture contract-faithful.
 func tradeEnvelopeJSON(t *testing.T, key tradeTestKey) map[string]any {
 	t.Helper()
-	iv := base64.RawURLEncoding.EncodeToString(make([]byte, 12))
-	ct := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
-	return map[string]any{
-		"v": 1, "alg": "P256-ECDH-AES-256-GCM", "epk": key.pubEnc, "iv": iv, "ct": ct,
-	}
+	return key.encryptEnvelope(t, []byte("server-test-payload")).asMap()
 }
 
 func tradeSubscribe(t *testing.T, env *testEnv, token, subid, from, topic string) httpResult {
@@ -341,7 +337,7 @@ func TestTradeProductsOrdersDeliverAndSellerOnline(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := randomSuffix(t)
 	env, _, fake := tradeTestEnv(t, pool, suffix)
-	goldenKey := goldenDerivedSignKey(t)
+	goldenKey := goldenTradeKey(t)
 
 	sellerName := "ords" + suffix
 	buyerName := "ordb" + suffix
@@ -514,7 +510,7 @@ func TestTradeProductsOrdersDeliverAndSellerOnline(t *testing.T) {
 	}
 	// Invalid envelope shape -> 400 E_VALIDATION.
 	badEnv := tradeEnvelopeJSON(t, buyerKey)
-	badEnv["epk"] = "not-a-point"
+	badEnv["kemCt"] = "not-a-ciphertext"
 	if res := env.doAnon(t, http.MethodPost, "/api/chat/trade/orders", mustJSON(t, map[string]any{
 		"productId": productID, "buyerInputCipher": badEnv, "idempotencyKey": "bad-" + suffix,
 	}), tradeAuthHeaders(buyerToken)); res.status != http.StatusBadRequest {

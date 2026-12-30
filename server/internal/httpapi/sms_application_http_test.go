@@ -14,6 +14,7 @@ import (
 type smsAppFixture struct {
 	env          *testEnv
 	adminEnv     *testEnv
+	pool         *pgxpool.Pool
 	groupID      string
 	channelID    string
 	ramAccountID string
@@ -40,7 +41,7 @@ func seedSMSAppFixture(t *testing.T, pool *pgxpool.Pool, prefix string) *smsAppF
 			"ramAccountId": ramID, "endpoint": fake.server.URL,
 		}), nil), http.StatusCreated), "channel")
 	return &smsAppFixture{
-		env: adminEnv, adminEnv: adminEnv, groupID: groupID,
+		env: adminEnv, adminEnv: adminEnv, pool: pool, groupID: groupID,
 		channelID: stringField(t, channel, "id"), ramAccountID: ramID, fake: fake, suffix: suffix,
 	}
 }
@@ -62,10 +63,12 @@ func (fx *smsAppFixture) createTemplate(t *testing.T, name, category, content st
 	return stringField(t, tpl, "id")
 }
 
+// approveSignature seeds an approved local signature row directly. Manual
+// local approval no longer exists (review belongs to Aliyun); tests that need
+// an approved signature prerequisite seed the row.
 func (fx *smsAppFixture) approveSignature(t *testing.T, sigID string) {
 	t.Helper()
-	assertStatus(t, fx.adminEnv.do(t, http.MethodPut, "/api/sms/signatures/"+sigID,
-		mustJSON(t, map[string]any{"status": "approved"}), nil), http.StatusOK)
+	smsApproveSignatureRow(t, fx.pool, sigID)
 }
 
 func (fx *smsAppFixture) appCallsWithAction(action string) []map[string]string {
@@ -574,11 +577,10 @@ func TestSMSProviderApplicationChannelAndErrors(t *testing.T) {
 		t.Errorf("sms:read token still called provider (%d → %d)", before, after)
 	}
 
-	// Group manager (non-admin member) may submit and sync; every response
-	// carries Cache-Control: no-store.
+	// Non-admin with sms:write may submit and sync; every response carries
+	// Cache-Control: no-store.
 	mgrID, mgrName := smsSeed(t, pool, "appm", false)
-	assertStatus(t, fx.adminEnv.do(t, http.MethodPut, "/api/sms/groups/"+fx.groupID+"/members/"+mgrID,
-		mustJSON(t, map[string]any{"role": "manager"}), nil), http.StatusOK)
+	grantCapability(t, pool, mgrID, "sms:write", nil)
 	mgrEnv := smsEnv(t, pool)
 	loginOK(t, mgrEnv, mgrName, "sms test password 123")
 	mgrSigID := fx.createSignature(t, "经管理理")
@@ -629,16 +631,22 @@ func TestSMSProviderApplicationChannelAndErrors(t *testing.T) {
 		t.Errorf("disabled group message = %s", disabledGroupSubmit.body)
 	}
 
-	// Group viewer (read-only role) is also 403.
-	memberID, memberName := smsSeed(t, pool, "appv", false)
-	memberEnv := newTestEnv(t, pool, nil)
-	loginOK(t, memberEnv, memberName, "sms test password 123")
-	assertStatus(t, fx.adminEnv.do(t, http.MethodPut, "/api/sms/groups/"+fx.groupID+"/members/"+memberID,
-		mustJSON(t, map[string]any{"role": "viewer"}), nil), http.StatusOK)
+	// sms:read-only account is also 403 on submit/sync/sync-remote.
+	readerID, readerName := smsSeed(t, pool, "appv", false)
+	grantCapability(t, pool, readerID, "sms:read", nil)
+	readerEnv := newTestEnv(t, pool, nil)
+	loginOK(t, readerEnv, readerName, "sms test password 123")
 	viewerSigID := fx.createSignature(t, "查看签名")
-	viewerRes := memberEnv.do(t, http.MethodPost, "/api/sms/signatures/"+viewerSigID+"/submit",
+	viewerRes := readerEnv.do(t, http.MethodPost, "/api/sms/signatures/"+viewerSigID+"/submit",
 		mustJSON(t, map[string]any{"qualificationId": 12345, "signSource": 1}), nil)
 	assertErrorCode(t, assertStatus(t, viewerRes, http.StatusForbidden), "E_FORBIDDEN")
+	for _, path := range []string{
+		"/api/sms/groups/" + fx.groupID + "/signatures/sync-remote",
+		"/api/sms/groups/" + fx.groupID + "/templates/sync-remote",
+	} {
+		res := readerEnv.do(t, http.MethodPost, path, "", nil)
+		assertErrorCode(t, assertStatus(t, res, http.StatusForbidden), "E_FORBIDDEN")
+	}
 }
 
 func TestSMSProviderApplicationEditResetsCodeAndRejectedResubmit(t *testing.T) {

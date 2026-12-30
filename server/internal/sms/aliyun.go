@@ -72,10 +72,6 @@ type aliyunEnvelope struct {
 	SmsSendDetailDTOs *struct {
 		SmsSendDetailDTO []aliyunSendDetail `json:"SmsSendDetailDTO"`
 	} `json:"SmsSendDetailDTOs"`
-	// QuerySmsSignList fields
-	SmsSignList *struct {
-		SmsSign []map[string]any `json:"SmsSign"`
-	} `json:"SmsSignList"`
 	// CreateSmsSign / GetSmsSign / CreateSmsTemplate / GetSmsTemplate fields.
 	// AuditInfo (upstream reject reason text) is deliberately NOT decoded:
 	// the adapter only maps the numeric review status and never stores,
@@ -86,6 +82,118 @@ type aliyunEnvelope struct {
 	TemplateName    string              `json:"TemplateName"`
 	TemplateStatus  *aliyunStatusNumber `json:"TemplateStatus"`
 	RelatedSignName string              `json:"RelatedSignName"`
+	// List response fields (QuerySmsSignList / QuerySmsTemplateList). The
+	// list body is a top-level JSON array on both APIs; some older doc
+	// samples wrap it as {"SmsSign":[...]}. Both shapes decode via the custom
+	// unmarshaler below. Reason/RejectInfo (upstream audit text) is never
+	// decoded, stored, logged or returned.
+	TotalCount      int             `json:"TotalCount"`
+	CurrentPage     int             `json:"CurrentPage"`
+	PageSize        int             `json:"PageSize"`
+	SmsSignList     json.RawMessage `json:"SmsSignList"`
+	SmsTemplateList json.RawMessage `json:"SmsTemplateList"`
+}
+
+// aliyunSignList decodes QuerySmsSignList rows, tolerating both the documented
+// top-level array and the legacy {"SmsSign":[...]} wrapper.
+type aliyunSignListItem struct {
+	SignName    string `json:"SignName"`
+	AuditStatus string `json:"AuditStatus"`
+}
+
+type aliyunTemplateListItem struct {
+	TemplateCode      string `json:"TemplateCode"`
+	TemplateName      string `json:"TemplateName"`
+	TemplateContent   string `json:"TemplateContent"`
+	AuditStatus       string `json:"AuditStatus"`
+	OuterTemplateType *int   `json:"OuterTemplateType"`
+	TemplateType      *int   `json:"TemplateType"`
+	SignatureName     string `json:"SignatureName"`
+	RelatedSignName   string `json:"RelatedSignName"`
+}
+
+// MapListAuditStatus maps a Dysmsapi list AuditStatus string onto the neutral
+// vocabulary: AUDIT_STATE_INIT→submitted, AUDIT_STATE_PASS→approved,
+// AUDIT_STATE_NOT_PASS→rejected, AUDIT_SATE_CANCEL/AUDIT_STATE_CANCEL→disabled.
+func MapListAuditStatus(raw string) (string, bool) {
+	switch strings.TrimSpace(raw) {
+	case "AUDIT_STATE_INIT":
+		return StatusSubmitted, true
+	case "AUDIT_STATE_PASS":
+		return StatusApproved, true
+	case "AUDIT_STATE_NOT_PASS":
+		return StatusRejected, true
+	case "AUDIT_SATE_CANCEL", "AUDIT_STATE_CANCEL":
+		return StatusDisabled, true
+	}
+	return "", false
+}
+
+// mapListTemplateCategory maps the provider template type onto the neutral
+// category. OuterTemplateType is the documented outward enum (0 otp,
+// 1 notification, 2 marketing, 3 international); TemplateType uses the
+// internal enum (0 notification, 1 marketing, 2 verification, 6 international).
+func mapListTemplateCategory(outer, inner *int) (string, bool) {
+	if outer != nil {
+		switch *outer {
+		case 0:
+			return CategoryOTP, true
+		case 1:
+			return CategoryNotification, true
+		case 2:
+			return CategoryMarketing, true
+		}
+	}
+	if inner != nil {
+		switch *inner {
+		case 0:
+			return CategoryNotification, true
+		case 1:
+			return CategoryMarketing, true
+		case 2:
+			return CategoryOTP, true
+		}
+	}
+	return "", false
+}
+
+// decodeSignListRows extracts the signature rows from SmsSignList raw JSON.
+func decodeSignListRows(raw json.RawMessage) ([]aliyunSignListItem, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil, nil
+	}
+	var rows []aliyunSignListItem
+	if err := json.Unmarshal(raw, &rows); err == nil {
+		return rows, nil
+	}
+	var wrapped struct {
+		SmsSign []aliyunSignListItem `json:"SmsSign"`
+	}
+	if err := json.Unmarshal(raw, &wrapped); err != nil {
+		return nil, err
+	}
+	return wrapped.SmsSign, nil
+}
+
+// decodeTemplateListRows extracts the template rows from SmsTemplateList raw
+// JSON (documented top-level array or legacy {"SmsTemplate":[...]} wrapper).
+func decodeTemplateListRows(raw json.RawMessage) ([]aliyunTemplateListItem, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil, nil
+	}
+	var rows []aliyunTemplateListItem
+	if err := json.Unmarshal(raw, &rows); err == nil {
+		return rows, nil
+	}
+	var wrapped struct {
+		SmsTemplate []aliyunTemplateListItem `json:"SmsTemplate"`
+	}
+	if err := json.Unmarshal(raw, &wrapped); err != nil {
+		return nil, err
+	}
+	return wrapped.SmsTemplate, nil
 }
 
 // aliyunStatusNumber accepts the Dysmsapi review status encoded either as a
@@ -534,4 +642,116 @@ func (p *AliyunProvider) QueryTemplate(ctx context.Context, templateCode string,
 		RelatedSignName: strings.TrimSpace(env.RelatedSignName),
 		Status:          status,
 	}, nil
+}
+
+// listPageSize is the Dysmsapi list page size ceiling (1–50).
+const listPageSize = 50
+
+// listMaxPages bounds list pagination so a misbehaving upstream cannot loop
+// forever (50 × 100 = 5000 rows per sync).
+const listMaxPages = 100
+
+// safeListTotal reads TotalCount/CurrentPage/PageSize for paging and guards
+// malformed values.
+func (p *AliyunProvider) listTotal(env *aliyunEnvelope) int {
+	if env == nil || env.TotalCount < 0 {
+		return 0
+	}
+	return env.TotalCount
+}
+
+// ListSignatures calls QuerySmsSignList across all pages and maps each row to
+// a neutral SignatureListing. Rows with an unknown AuditStatus are skipped.
+// Upstream Reason/RejectInfo is never decoded, so reject text cannot leak.
+func (p *AliyunProvider) ListSignatures(ctx context.Context, cfg Config) ([]SignatureListing, error) {
+	out := make([]SignatureListing, 0)
+	for page := 1; page <= listMaxPages; page++ {
+		env, callErr := p.call(ctx, "QuerySmsSignList", map[string]string{
+			"PageIndex": fmt.Sprintf("%d", page),
+			"PageSize":  fmt.Sprintf("%d", listPageSize),
+		}, cfg)
+		if callErr != nil {
+			return nil, providerCallError(callErr)
+		}
+		if env == nil {
+			return nil, invalidResponseError()
+		}
+		rows, decodeErr := decodeSignListRows(env.SmsSignList)
+		if decodeErr != nil {
+			return nil, invalidResponseError()
+		}
+		for _, row := range rows {
+			name := strings.TrimSpace(row.SignName)
+			status, ok := MapListAuditStatus(row.AuditStatus)
+			if name == "" || !ok {
+				continue
+			}
+			out = append(out, SignatureListing{SignName: name, Status: status})
+		}
+		total := p.listTotal(env)
+		// Stop on an empty/short page, or once a known total is covered. When the
+		// provider omits TotalCount (0) keep paging while full pages arrive,
+		// bounded by listMaxPages.
+		if len(rows) < listPageSize || (total > 0 && page*listPageSize >= total) {
+			break
+		}
+	}
+	return out, nil
+}
+
+// ListTemplates calls QuerySmsTemplateList across all pages, maps each row to
+// a neutral TemplateListing (category from the documented OuterTemplateType
+// with the internal TemplateType as fallback, content converted back from the
+// provider ${var} dialect to the neutral {{var}} dialect). Rows with an
+// unknown AuditStatus or unmappable category/type are skipped. Upstream
+// Reason/RejectInfo is never decoded.
+func (p *AliyunProvider) ListTemplates(ctx context.Context, cfg Config) ([]TemplateListing, error) {
+	out := make([]TemplateListing, 0)
+	for page := 1; page <= listMaxPages; page++ {
+		env, callErr := p.call(ctx, "QuerySmsTemplateList", map[string]string{
+			"PageIndex": fmt.Sprintf("%d", page),
+			"PageSize":  fmt.Sprintf("%d", listPageSize),
+		}, cfg)
+		if callErr != nil {
+			return nil, providerCallError(callErr)
+		}
+		if env == nil {
+			return nil, invalidResponseError()
+		}
+		rows, decodeErr := decodeTemplateListRows(env.SmsTemplateList)
+		if decodeErr != nil {
+			return nil, invalidResponseError()
+		}
+		for _, row := range rows {
+			code := strings.TrimSpace(row.TemplateCode)
+			status, ok := MapListAuditStatus(row.AuditStatus)
+			if code == "" || !ok {
+				continue
+			}
+			category, catOK := mapListTemplateCategory(row.OuterTemplateType, row.TemplateType)
+			if !catOK {
+				continue
+			}
+			signName := strings.TrimSpace(row.SignatureName)
+			if signName == "" {
+				signName = strings.TrimSpace(row.RelatedSignName)
+			}
+			out = append(out, TemplateListing{
+				TemplateCode:    code,
+				TemplateName:    strings.TrimSpace(row.TemplateName),
+				Category:        category,
+				Content:         ProviderToNeutralContent(row.TemplateContent),
+				RelatedSignName: signName,
+				Status:          status,
+			})
+		}
+		total := p.listTotal(env)
+		// Stop on an empty/short page, or once a known total is covered. When the
+		// provider omits TotalCount (0) keep paging while full pages arrive,
+		// bounded by listMaxPages.
+		if len(rows) < listPageSize || (total > 0 && page*listPageSize >= total) {
+			break
+		}
+	}
+	return out, nil
 }

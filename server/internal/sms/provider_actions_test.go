@@ -412,3 +412,183 @@ func TestAliyunProviderActionErrorMapping(t *testing.T) {
 		t.Errorf("unknown code echoed upstream text: %q", pe.Message)
 	}
 }
+
+func TestAliyunListSignaturesPaginationAndMapping(t *testing.T) {
+	var pages []string
+	// TotalCount 3 with PageSize 50 stops after the first page even though the
+	// fixture page is short; unknown rows and unknown audit statuses are skipped.
+	srv, _ := newAliyunActionServer(t, func(action string, form url.Values) (int, string) {
+		if action != "QuerySmsSignList" {
+			t.Errorf("action = %q, want QuerySmsSignList", action)
+		}
+		if form.Get("PageIndex") != "1" || form.Get("PageSize") != "50" {
+			t.Errorf("list paging params = %v", form)
+		}
+		pages = append(pages, form.Get("PageIndex"))
+		return http.StatusOK, `{"Code":"OK","RequestId":"r","TotalCount":3,"CurrentPage":1,"PageSize":50,
+			"SmsSignList":[
+				{"SignName":"Hive","AuditStatus":"AUDIT_STATE_PASS","Reason":"RAW-REJECT-SECRET"},
+				{"SignName":"FDE2E","AuditStatus":"AUDIT_STATE_INIT"},
+				{"SignName":"Bad","AuditStatus":"AUDIT_STATE_NOT_PASS"},
+				{"SignName":"Canceled","AuditStatus":"AUDIT_SATE_CANCEL"},
+				{"SignName":"Unknown","AuditStatus":"AUDIT_STATE_WHAT"},
+				{"SignName":"","AuditStatus":"AUDIT_STATE_PASS"}]}`
+	})
+	p, cfg := actionProvider(srv)
+	got, err := p.ListSignatures(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("ListSignatures error: %v", err)
+	}
+	if len(pages) != 1 {
+		t.Fatalf("pages fetched = %v, want 1", pages)
+	}
+	want := []SignatureListing{
+		{SignName: "Hive", Status: StatusApproved},
+		{SignName: "FDE2E", Status: StatusSubmitted},
+		{SignName: "Bad", Status: StatusRejected},
+		{SignName: "Canceled", Status: StatusDisabled},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("listings = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("listing[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestAliyunListSignaturesMultiPageAndLegacyWrapper(t *testing.T) {
+	// PageSize 50; TotalCount 60 forces a second page. First page uses the
+	// legacy {"SmsSign":[...]} wrapper, second page a top-level array.
+	pages := 0
+	srv, _ := newAliyunActionServer(t, func(_ string, form url.Values) (int, string) {
+		pages++
+		page := form.Get("PageIndex")
+		if page == "1" {
+			rows := make([]string, 0, 50)
+			for i := 0; i < 50; i++ {
+				rows = append(rows, `{"SignName":"Sign`+string(rune('A'+i%26))+`","AuditStatus":"AUDIT_STATE_PASS"}`)
+			}
+			return http.StatusOK, `{"Code":"OK","TotalCount":52,"PageSize":50,"SmsSignList":{"SmsSign":[` + strings.Join(rows, ",") + `]}}`
+		}
+		return http.StatusOK, `{"Code":"OK","TotalCount":52,"PageSize":50,"SmsSignList":[
+			{"SignName":"Last1","AuditStatus":"AUDIT_STATE_PASS"},{"SignName":"Last2","AuditStatus":"AUDIT_STATE_PASS"}]}`
+	})
+	p, cfg := actionProvider(srv)
+	got, err := p.ListSignatures(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("ListSignatures error: %v", err)
+	}
+	if pages != 2 {
+		t.Errorf("pages fetched = %d, want 2", pages)
+	}
+	if len(got) != 52 {
+		t.Fatalf("len = %d, want 52", len(got))
+	}
+	if got[51].SignName != "Last2" {
+		t.Errorf("last listing = %+v", got[51])
+	}
+}
+
+func TestAliyunListTemplatesMappingAndContentDialect(t *testing.T) {
+	srv, _ := newAliyunActionServer(t, func(action string, form url.Values) (int, string) {
+		if action != "QuerySmsTemplateList" {
+			t.Errorf("action = %q, want QuerySmsTemplateList", action)
+		}
+		if form.Get("PageIndex") != "1" || form.Get("PageSize") != "50" {
+			t.Errorf("paging params = %v", form)
+		}
+		return http.StatusOK, `{"Code":"OK","RequestId":"r","TotalCount":6,"PageSize":50,
+			"SmsTemplateList":[
+				{"TemplateCode":"SMS_1","TemplateName":"验证码","TemplateContent":"您的验证码是${code}，5分钟内有效。","AuditStatus":"AUDIT_STATE_PASS","OuterTemplateType":0},
+				{"TemplateCode":"SMS_2","TemplateName":"通知","TemplateContent":"您好${name}，订单已发货。","AuditStatus":"AUDIT_STATE_INIT","OuterTemplateType":1,"SignatureName":"Hive"},
+				{"TemplateCode":"SMS_3","TemplateName":"推广","TemplateContent":"会员${name}专享优惠，拒收请回复R","AuditStatus":"AUDIT_STATE_NOT_PASS","TemplateType":1,"RelatedSignName":"FDE2E"},
+				{"TemplateCode":"SMS_4","TemplateName":"取消","TemplateContent":"x${a}y","AuditStatus":"AUDIT_STATE_CANCEL","OuterTemplateType":2},
+				{"TemplateCode":"SMS_5","TemplateName":"未知类别","TemplateContent":"x\"${a}\"y","AuditStatus":"AUDIT_STATE_PASS","OuterTemplateType":3},
+				{"TemplateCode":"SMS_6","TemplateName":"未知状态","TemplateContent":"x\"${a}\"y","AuditStatus":"AUDIT_STATE_WHAT","OuterTemplateType":1},
+				{"TemplateCode":"","TemplateName":"空码","TemplateContent":"x\"${a}\"y","AuditStatus":"AUDIT_STATE_PASS","OuterTemplateType":1}]}`
+	})
+	p, cfg := actionProvider(srv)
+	got, err := p.ListTemplates(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("ListTemplates error: %v", err)
+	}
+	want := []TemplateListing{
+		{TemplateCode: "SMS_1", TemplateName: "验证码", Category: CategoryOTP, Content: "您的验证码是{{code}}，5分钟内有效。", Status: StatusApproved},
+		{TemplateCode: "SMS_2", TemplateName: "通知", Category: CategoryNotification, Content: "您好{{name}}，订单已发货。", RelatedSignName: "Hive", Status: StatusSubmitted},
+		{TemplateCode: "SMS_3", TemplateName: "推广", Category: CategoryMarketing, Content: "会员{{name}}专享优惠，拒收请回复R", RelatedSignName: "FDE2E", Status: StatusRejected},
+		{TemplateCode: "SMS_4", TemplateName: "取消", Category: CategoryMarketing, Content: "x{{a}}y", Status: StatusDisabled},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("listings = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("listing[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestAliyunListTemplateLegacyWrapperAndProviderContentEdge(t *testing.T) {
+	srv, _ := newAliyunActionServer(t, func(_ string, _ url.Values) (int, string) {
+		return http.StatusOK, `{"Code":"OK","TotalCount":2,"PageSize":50,"SmsTemplateList":{"SmsTemplate":[
+			{"TemplateCode":"SMS_W","TemplateName":"包装","TemplateContent":"${code}","AuditStatus":"AUDIT_STATE_PASS","OuterTemplateType":0},
+			{"TemplateCode":"SMS_E","TemplateName":"空内容","AuditStatus":"AUDIT_STATE_PASS","OuterTemplateType":0}]}}`
+	})
+	p, cfg := actionProvider(srv)
+	got, err := p.ListTemplates(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("ListTemplates error: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("len = %d, want 2", len(got))
+	}
+	if got[0].Content != "{{code}}" || got[1].Content != "" {
+		t.Errorf("contents = %q / %q", got[0].Content, got[1].Content)
+	}
+}
+
+func TestAliyunListProviderErrorDoesNotEchoUpstreamText(t *testing.T) {
+	srv, _ := newAliyunActionServer(t, func(string, url.Values) (int, string) {
+		return http.StatusOK, `{"Code":"NoPermission","Message":"RAW-UPSTREAM-SECRET","RequestId":"r"}`
+	})
+	p, cfg := actionProvider(srv)
+	_, err := p.ListSignatures(context.Background(), cfg)
+	var pe *ErrProviderError
+	if !errors.As(err, &pe) || pe.Message != "AccessKey 权限不足" || strings.Contains(pe.Message, "RAW-UPSTREAM-SECRET") {
+		t.Fatalf("ListSignatures error = %v", err)
+	}
+	_, err = p.ListTemplates(context.Background(), cfg)
+	if !errors.As(err, &pe) || pe.Message != "AccessKey 权限不足" {
+		t.Fatalf("ListTemplates error = %v", err)
+	}
+}
+
+func TestProviderToNeutralContent(t *testing.T) {
+	if got := ProviderToNeutralContent("您的验证码是${code}，${missing-dash}保持"); got != "您的验证码是{{code}}，${missing-dash}保持" {
+		t.Errorf("ProviderToNeutralContent = %q", got)
+	}
+}
+
+func TestMapListAuditStatus(t *testing.T) {
+	cases := map[string]string{
+		"AUDIT_STATE_INIT":     StatusSubmitted,
+		"AUDIT_STATE_PASS":     StatusApproved,
+		"AUDIT_STATE_NOT_PASS": StatusRejected,
+		"AUDIT_SATE_CANCEL":    StatusDisabled,
+		"AUDIT_STATE_CANCEL":   StatusDisabled,
+	}
+	for raw, want := range cases {
+		got, ok := MapListAuditStatus(raw)
+		if !ok || got != want {
+			t.Errorf("MapListAuditStatus(%q) = %q/%v, want %q", raw, got, ok, want)
+		}
+	}
+	if _, ok := MapListAuditStatus("AUDIT_STATE_UNKNOWN"); ok {
+		t.Error("unknown audit status accepted")
+	}
+	if _, ok := MapListAuditStatus(""); ok {
+		t.Error("empty audit status accepted")
+	}
+}

@@ -8,14 +8,15 @@ import {
   type SmsGroupInput,
   type SmsSendPayload,
   type SmsSignatureInput,
+  type SmsSignatureSubmitInput,
   type SmsTemplateInput,
+  type SmsTemplateSubmitInput,
 } from "@/lib/sms-api";
 
 export const smsQueryKeys = {
   all: ["sms"] as const,
   groups: ["sms", "groups"] as const,
   ramAccounts: ["sms", "ram-accounts"] as const,
-  members: (groupId: string) => ["sms", "members", groupId] as const,
   channels: (groupId: string) => ["sms", "channels", groupId] as const,
   signatures: (groupId: string) => ["sms", "signatures", groupId] as const,
   templates: (groupId: string) => ["sms", "templates", groupId] as const,
@@ -55,32 +56,6 @@ export function useDeleteSmsGroup() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => smsApi.deleteGroup(id),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: smsQueryKeys.all }),
-  });
-}
-
-export function useSmsMembers(groupId: string | null) {
-  return useQuery({
-    queryKey: smsQueryKeys.members(groupId ?? ""),
-    queryFn: () => smsApi.members(groupId ?? ""),
-    enabled: Boolean(groupId),
-  });
-}
-
-export function useSetSmsMember() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ groupId, accountId, role }: { groupId: string; accountId: string; role: string }) =>
-      smsApi.setMember(groupId, accountId, role),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: smsQueryKeys.all }),
-  });
-}
-
-export function useRemoveSmsMember() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ groupId, accountId }: { groupId: string; accountId: string }) =>
-      smsApi.removeMember(groupId, accountId),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: smsQueryKeys.all }),
   });
 }
@@ -150,19 +125,35 @@ export function useCreateSmsSignature() {
   });
 }
 
-export function useUpdateSmsSignature() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, input }: { id: string; input: { name?: string; status?: string; notes?: string } }) =>
-      smsApi.updateSignature(id, input),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: smsQueryKeys.all }),
-  });
-}
-
 export function useDeleteSmsSignature() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => smsApi.deleteSignature(id),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: smsQueryKeys.all }),
+  });
+}
+
+export function useSubmitSmsSignature() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: SmsSignatureSubmitInput }) =>
+      smsApi.submitSignature(id, input),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: smsQueryKeys.all }),
+  });
+}
+
+export function useSyncSmsSignature() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => smsApi.syncSignature(id),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: smsQueryKeys.all }),
+  });
+}
+
+export function useSyncRemoteSmsSignatures() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (groupId: string) => smsApi.syncRemoteSignatures(groupId),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: smsQueryKeys.all }),
   });
 }
@@ -193,11 +184,27 @@ export function useUpdateSmsTemplate() {
   });
 }
 
-export function useApproveSmsTemplate() {
+export function useSubmitSmsTemplate() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, templateCode }: { id: string; templateCode: string }) =>
-      smsApi.approveTemplate(id, templateCode),
+    mutationFn: ({ id, input }: { id: string; input?: SmsTemplateSubmitInput }) =>
+      smsApi.submitTemplate(id, input),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: smsQueryKeys.all }),
+  });
+}
+
+export function useSyncSmsTemplate() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => smsApi.syncTemplate(id),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: smsQueryKeys.all }),
+  });
+}
+
+export function useSyncRemoteSmsTemplates() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (groupId: string) => smsApi.syncRemoteTemplates(groupId),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: smsQueryKeys.all }),
   });
 }

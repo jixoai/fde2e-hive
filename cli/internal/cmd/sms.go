@@ -13,9 +13,18 @@ import (
 	"github.com/jixoai/fde2e-hive/cli/internal/output"
 )
 
-// Hive 短信标准服务：分组（频道）/成员/通道/签名/模板/发送/消息/用量。
-// 与 operations_generated.go 的命令路径一一对应；权限由服务端按分组成员角色
-// 与 sms:* 能力/令牌 scope 判定（admin 直通）。通道 AccessKey 只写不读。
+// Hive 短信标准服务：分组（频道）/通道/签名/模板/发送/消息/用量。
+// 与 operations_generated.go 的命令路径一一对应；权限按独立能力（sms:read /
+// sms:send / sms:write / sms:admin）与令牌 scope 判定（admin 直通），没有分组
+// 成员角色系统。通道 AccessKey 只写不读。
+
+var legacySMSGroupHints = map[string]string{
+	"members": "旧命令已删除（Alpha 零兼容）：短信权限按独立能力（sms:read/sms:send/sms:write/sms:admin）授予，没有分组成员角色；请在能力分配（hive accounts grants …）中配置。",
+}
+
+var legacySMSReviewHints = map[string]string{
+	"approve": "旧命令已删除（Alpha 零兼容）：审核归阿里云，本地不再有审核动作；请用 `hive sms templates submit <id>`（或 signatures submit）提交阿里云审核，用 `sync <id>` 同步审核状态。",
+}
 
 func newSMSCommand(a *App) *cobra.Command {
 	command := &cobra.Command{
@@ -24,7 +33,6 @@ func newSMSCommand(a *App) *cobra.Command {
 	}
 	command.AddCommand(
 		newSMSGroupsCommand(a),
-		newSMSMembersCommand(a),
 		newSMSRAMAccountsCommand(a),
 		newSMSChannelsCommand(a),
 		newSMSSignaturesCommand(a),
@@ -33,10 +41,11 @@ func newSMSCommand(a *App) *cobra.Command {
 		newSMSMessagesCommand(a),
 		newSMSUsageCommand(a),
 	)
+	command.RunE = groupRunE(command, legacySMSGroupHints)
 	return command
 }
 
-// smsRAMAccountsCommand：供分组 manager / sms:admin 选择绑定账户的 RAM 账户选项列表
+// smsRAMAccountsCommand：供 sms:admin / admin 选择绑定账户的 RAM 账户选项列表
 // （RAM 账户是通用凭据，不含区域/端点与密钥）。
 func newSMSRAMAccountsCommand(a *App) *cobra.Command {
 	command := &cobra.Command{Use: "ram-accounts", Short: "可绑定的阿里云 RAM 账户选项"}
@@ -86,14 +95,13 @@ func smsGroupRows(item map[string]any) []string {
 		tokenAPIField(item, "slug"),
 		tokenAPIField(item, "name"),
 		tokenAPIField(item, "status"),
-		tokenAPIField(item, "myRole"),
 		tokenAPIField(item, "channelCount"),
 		tokenAPIField(item, "templateCount"),
 	}
 }
 
 func smsGroupHeader() []string {
-	return []string{"ID", "SLUG", "NAME", "STATUS", "ROLE", "CHANNELS", "TEMPLATES"}
+	return []string{"ID", "SLUG", "NAME", "STATUS", "CHANNELS", "TEMPLATES"}
 }
 
 // ---------------------------------------------------------------------------
@@ -109,6 +117,7 @@ func newSMSGroupsCommand(a *App) *cobra.Command {
 		newSMSGroupsUpdateCommand(a),
 		newSMSGroupsDeleteCommand(a),
 	)
+	command.RunE = groupRunE(command, legacySMSGroupHints)
 	return command
 }
 
@@ -201,8 +210,8 @@ func newSMSGroupsGetCommand(a *App) *cobra.Command {
 					return err
 				}
 				return writeDetailTable(a.Out, tokenAPIRows(group,
-					"id", "slug", "name", "description", "status", "myRole",
-					"memberCount", "channelCount", "signatureCount", "templateCount",
+					"id", "slug", "name", "description", "status",
+					"channelCount", "signatureCount", "templateCount",
 					"canSend", "canWrite", "canManage"))
 			})
 		},
@@ -266,7 +275,7 @@ func newSMSGroupsDeleteCommand(a *App) *cobra.Command {
 		Short: "删除短信分组（DELETE /api/sms/groups/{id}；级联删除组内资源）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			plan := "删除短信分组 " + args[0] + "（级联删除组内通道、签名、模板、消息与成员，不可恢复）"
+			plan := "删除短信分组 " + args[0] + "（级联删除组内通道、签名、模板、消息与用量记录，不可恢复）"
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
 			}
@@ -275,119 +284,6 @@ func newSMSGroupsDeleteCommand(a *App) *cobra.Command {
 				return err
 			}
 			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodDelete, smsPath("groups", args[0]), nil)
-			if err != nil {
-				return err
-			}
-			return a.renderValue(auth.Resolved, value, "table", func() error {
-				return output.JSON(a.Out, value)
-			})
-		},
-	}
-	addYesFlag(command, &yes)
-	return command
-}
-
-// ---------------------------------------------------------------------------
-// members
-// ---------------------------------------------------------------------------
-
-func newSMSMembersCommand(a *App) *cobra.Command {
-	command := &cobra.Command{Use: "members", Short: "短信分组成员授权管理"}
-	command.AddCommand(
-		newSMSMembersListCommand(a),
-		newSMSMembersSetCommand(a),
-		newSMSMembersRemoveCommand(a),
-	)
-	return command
-}
-
-func newSMSMembersListCommand(a *App) *cobra.Command {
-	return &cobra.Command{
-		Use:   "list <groupId>",
-		Short: "列出分组成员（GET /api/sms/groups/{groupId}/members）",
-		Args:  exactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			auth, err := a.requireAuth()
-			if err != nil {
-				return err
-			}
-			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodGet,
-				smsPath("groups", args[0], "members"), nil)
-			if err != nil {
-				return err
-			}
-			return a.renderValue(auth.Resolved, value, "table", func() error {
-				items := tokenAPIListItems(value)
-				rows := make([][]string, 0, len(items))
-				for _, raw := range items {
-					m := objectOf(raw)
-					rows = append(rows, []string{
-						tokenAPIField(m, "accountId"), tokenAPIField(m, "username"),
-						tokenAPIField(m, "displayName"), tokenAPIField(m, "role"),
-					})
-				}
-				return output.Table(a.Out, []string{"ACCOUNT", "USERNAME", "DISPLAY", "ROLE"}, rows)
-			})
-		},
-	}
-}
-
-func newSMSMembersSetCommand(a *App) *cobra.Command {
-	var role string
-	var yes bool
-	command := &cobra.Command{
-		Use:   "set <groupId> <accountId>",
-		Short: "设置分组成员角色（PUT /api/sms/groups/{groupId}/members/{accountId}）",
-		Args:  exactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			role = strings.TrimSpace(role)
-			if role != "viewer" && role != "operator" && role != "manager" {
-				return newUsageError("--role 必须是 viewer、operator 或 manager")
-			}
-			plan := fmt.Sprintf("设置分组 %s 的成员 %s 角色为 %s", args[0], args[1], role)
-			if err := a.confirmDestructive(plan, yes); err != nil {
-				return err
-			}
-			auth, err := a.requireAuth()
-			if err != nil {
-				return err
-			}
-			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPut,
-				smsPath("groups", args[0], "members", args[1]), map[string]any{"role": role})
-			if err != nil {
-				return err
-			}
-			return a.renderValue(auth.Resolved, value, "table", func() error {
-				member, err := unwrapObject(value, "member", "设置分组成员")
-				if err != nil {
-					return err
-				}
-				return writeDetailTable(a.Out, tokenAPIRows(member, "accountId", "username", "displayName", "role"))
-			})
-		},
-	}
-	command.Flags().StringVar(&role, "role", "", "角色：viewer|operator|manager（必填）")
-	addYesFlag(command, &yes)
-	return command
-}
-
-func newSMSMembersRemoveCommand(a *App) *cobra.Command {
-	var yes bool
-	command := &cobra.Command{
-		Use:   "remove <groupId> <accountId>",
-		Short: "移除分组成员（DELETE /api/sms/groups/{groupId}/members/{accountId}）",
-		Args:  exactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			plan := fmt.Sprintf("移除分组 %s 的成员 %s", args[0], args[1])
-			if err := a.confirmDestructive(plan, yes); err != nil {
-				return err
-			}
-			auth, err := a.requireAuth()
-			if err != nil {
-				return err
-			}
-			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodDelete,
-				smsPath("groups", args[0], "members", args[1]), nil)
 			if err != nil {
 				return err
 			}
@@ -414,6 +310,7 @@ func newSMSChannelsCommand(a *App) *cobra.Command {
 		newSMSChannelsDeleteCommand(a),
 		newSMSChannelsTestCommand(a),
 	)
+	command.RunE = groupRunE(command, nil)
 	return command
 }
 
@@ -700,7 +597,9 @@ func newSMSSignaturesCommand(a *App) *cobra.Command {
 		newSMSSignaturesDeleteCommand(a),
 		newSMSSignaturesSubmitCommand(a),
 		newSMSSignaturesSyncCommand(a),
+		newSMSSignaturesSyncRemoteCommand(a),
 	)
+	command.RunE = groupRunE(command, legacySMSReviewHints)
 	return command
 }
 
@@ -783,23 +682,20 @@ func newSMSSignaturesCreateCommand(a *App) *cobra.Command {
 }
 
 func newSMSSignaturesUpdateCommand(a *App) *cobra.Command {
-	var name, status, notes string
+	var name, notes string
 	var yes bool
 	command := &cobra.Command{
 		Use:   "update <id>",
-		Short: "更新签名状态/名称（PUT /api/sms/signatures/{id}）",
+		Short: "更新签名名称/备注（PUT /api/sms/signatures/{id}；审核状态只来自阿里云 submit/sync）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			flags := cmd.Flags()
-			if !flags.Changed("name") && !flags.Changed("status") && !flags.Changed("notes") {
-				return newUsageError("至少提供一个要修改的字段（--name/--status/--notes）")
+			if !flags.Changed("name") && !flags.Changed("notes") {
+				return newUsageError("至少提供一个要修改的字段（--name/--notes）")
 			}
 			body := map[string]any{}
 			if flags.Changed("name") {
 				body["name"] = strings.TrimSpace(name)
-			}
-			if flags.Changed("status") {
-				body["status"] = strings.TrimSpace(status)
 			}
 			if flags.Changed("notes") {
 				body["notes"] = strings.TrimSpace(notes)
@@ -827,7 +723,6 @@ func newSMSSignaturesUpdateCommand(a *App) *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&name, "name", "", "新名称")
-	command.Flags().StringVar(&status, "status", "", "新状态：draft|submitted|approved|rejected|disabled")
 	command.Flags().StringVar(&notes, "notes", "", "新备注")
 	addYesFlag(command, &yes)
 	return command
@@ -952,6 +847,35 @@ func newSMSSignaturesSyncCommand(a *App) *cobra.Command {
 	}
 }
 
+func newSMSSignaturesSyncRemoteCommand(a *App) *cobra.Command {
+	var yes bool
+	command := &cobra.Command{
+		Use:   "sync-remote <groupId>",
+		Short: "从阿里云同步签名列表（POST /api/sms/groups/{groupId}/signatures/sync-remote；调用 QuerySmsSignList 全量对账/导入）",
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			plan := "从阿里云同步签名列表到分组 " + args[0] + "（按 SignName 对账：已登记按阿里云状态更新，未登记自动导入；本地草稿不被覆盖，本地有而阿里云无的不删除）"
+			if err := a.confirmDestructive(plan, yes); err != nil {
+				return err
+			}
+			auth, err := a.requireAuth()
+			if err != nil {
+				return err
+			}
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost,
+				smsPath("groups", args[0], "signatures", "sync-remote"), nil)
+			if err != nil {
+				return err
+			}
+			return a.renderValue(auth.Resolved, value, "table", func() error {
+				return writeRemoteSyncTable(a, value)
+			})
+		},
+	}
+	addYesFlag(command, &yes)
+	return command
+}
+
 // ---------------------------------------------------------------------------
 // templates
 // ---------------------------------------------------------------------------
@@ -963,11 +887,12 @@ func newSMSTemplatesCommand(a *App) *cobra.Command {
 		newSMSTemplatesGetCommand(a),
 		newSMSTemplatesCreateCommand(a),
 		newSMSTemplatesUpdateCommand(a),
-		newSMSTemplatesApproveCommand(a),
 		newSMSTemplatesDeleteCommand(a),
 		newSMSTemplatesSubmitCommand(a),
 		newSMSTemplatesSyncCommand(a),
+		newSMSTemplatesSyncRemoteCommand(a),
 	)
+	command.RunE = groupRunE(command, legacySMSReviewHints)
 	return command
 }
 
@@ -1207,50 +1132,6 @@ func newSMSTemplatesUpdateCommand(a *App) *cobra.Command {
 	return command
 }
 
-func newSMSTemplatesApproveCommand(a *App) *cobra.Command {
-	var templateCode, signName string
-	var yes bool
-	command := &cobra.Command{
-		Use:   "approve <id>",
-		Short: "审核通过模板并写入厂商映射（POST /api/sms/templates/{id}/approve）",
-		Args:  exactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			body := map[string]any{}
-			if strings.TrimSpace(templateCode) != "" || strings.TrimSpace(signName) != "" {
-				body["providerRefs"] = map[string]any{"aliyun": map[string]any{
-					"templateCode": strings.TrimSpace(templateCode),
-					"signName":     strings.TrimSpace(signName),
-				}}
-			}
-			plan := "审核通过短信模板 " + args[0]
-			if err := a.confirmDestructive(plan, yes); err != nil {
-				return err
-			}
-			auth, err := a.requireAuth()
-			if err != nil {
-				return err
-			}
-			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost,
-				smsPath("templates", args[0], "approve"), body)
-			if err != nil {
-				return err
-			}
-			return a.renderValue(auth.Resolved, value, "table", func() error {
-				tpl, err := unwrapObject(value, "template", "审核模板")
-				if err != nil {
-					return err
-				}
-				return writeDetailTable(a.Out, tokenAPIRows(tpl,
-					"id", "name", "category", "status", "version", "providerRefs"))
-			})
-		},
-	}
-	command.Flags().StringVar(&templateCode, "template-code", "", "阿里云模板 code（必填，除非模板已存有）")
-	command.Flags().StringVar(&signName, "sign-name", "", "默认签名名称")
-	addYesFlag(command, &yes)
-	return command
-}
-
 func newSMSTemplatesDeleteCommand(a *App) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
@@ -1356,6 +1237,63 @@ func newSMSTemplatesSyncCommand(a *App) *cobra.Command {
 			})
 		},
 	}
+}
+
+func newSMSTemplatesSyncRemoteCommand(a *App) *cobra.Command {
+	var yes bool
+	command := &cobra.Command{
+		Use:   "sync-remote <groupId>",
+		Short: "从阿里云同步模板列表（POST /api/sms/groups/{groupId}/templates/sync-remote；调用 QuerySmsTemplateList 全量对账/导入）",
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			plan := "从阿里云同步模板列表到分组 " + args[0] + "（按 TemplateCode 对账：已登记按阿里云状态更新，未登记自动导入并转回 {{var}} 方言；本地草稿不被覆盖，本地有而阿里云无的不删除）"
+			if err := a.confirmDestructive(plan, yes); err != nil {
+				return err
+			}
+			auth, err := a.requireAuth()
+			if err != nil {
+				return err
+			}
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost,
+				smsPath("groups", args[0], "templates", "sync-remote"), nil)
+			if err != nil {
+				return err
+			}
+			return a.renderValue(auth.Resolved, value, "table", func() error {
+				return writeRemoteSyncTable(a, value)
+			})
+		},
+	}
+	addYesFlag(command, &yes)
+	return command
+}
+
+func writeRemoteSyncTable(a *App, value any) error {
+	body := objectOf(value)
+	rows := [][2]string{
+		{"IMPORTED", tokenAPIField(body, "imported")},
+		{"UPDATED", tokenAPIField(body, "updated")},
+		{"UNCHANGED", tokenAPIField(body, "unchanged")},
+		{"SKIPPED", tokenAPIField(body, "skipped")},
+	}
+	if err := writeDetailTable(a.Out, rows); err != nil {
+		return err
+	}
+	items, _ := body["items"].([]any)
+	if len(items) == 0 {
+		return nil
+	}
+	listRows := make([][]string, 0, len(items))
+	for _, raw := range items {
+		item := objectOf(raw)
+		listRows = append(listRows, []string{
+			tokenAPIField(item, "action"),
+			tokenAPIField(item, "key"),
+			tokenAPIField(item, "name"),
+			tokenAPIField(item, "status"),
+		})
+	}
+	return output.Table(a.Out, []string{"ACTION", "KEY", "NAME", "STATUS"}, listRows)
 }
 
 // ---------------------------------------------------------------------------
@@ -1473,6 +1411,7 @@ func newSMSMessagesCommand(a *App) *cobra.Command {
 		newSMSMessagesGetCommand(a),
 		newSMSMessagesSyncCommand(a),
 	)
+	command.RunE = groupRunE(command, nil)
 	return command
 }
 

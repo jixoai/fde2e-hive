@@ -81,19 +81,30 @@ func registerTradeEventOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/chat/events/stream",
 		Summary:     "SSE 交易事件流",
-		Description: "chat Bearer SSE：连接建立时自动订阅 account:<selfId> 与当前账号全部订阅主题；支持 Last-Event-Id 请求头或 ?since=<seq> 补发（seq 升序），随后实时推送；每 15s `: keep-alive`；鉴权失败 401。",
+		Description: "chat Bearer SSE：连接建立时自动订阅 account:<selfId> 与当前账号全部订阅主题；支持 Last-Event-Id 请求头或 ?since=<seq> 补发（seq 升序；越界游标自动钳制到当前 event_log 最大 seq），随后实时推送 `event: trade-event`（id 为 event_log seq）。临时 DM 中继帧以独立 `event: dm-relay` 推送（不带 `id:`，不参与补发/游标/去重；data 含进程内 seq 与 from=dm:<senderAccountId>）。每 15s `: keep-alive`；鉴权失败 401；同账号最多 4 条/进程最多 128 条 SSE 连接，超限 429 E_RATE_LIMITED。",
 		Tags:        []string{"chat", "events"},
 		Middlewares: noStore,
-		Errors:      []int{401, 403, 500, 503},
+		Errors:      []int{401, 403, 429, 500, 503},
 		Responses: map[string]*huma.Response{
 			"200": {
-				Description: "SSE 事件流（trade-event，id 为 seq）",
+				Description: "SSE 事件流（event: trade-event，id 为 event_log seq；另含独立事件 event: dm-relay，不带 id）",
 				Content: map[string]*huma.MediaType{
 					"text/event-stream": {Schema: &huma.Schema{Type: huma.TypeString}},
 				},
 			},
 		},
 	}, a.chatEventStream)
+	// Stamp the Retry-After header schema on the 429 response: the connection
+	// cap 429 carries Retry-After: 1 (same header contract as the relay tells
+	// clients to honor). defineErrors overwrites custom Responses entries for
+	// codes listed in Errors, so the header is added after registration.
+	if op := humaAPI.OpenAPI().Paths["/api/chat/events/stream"]; op != nil && op.Get != nil {
+		if resp := op.Get.Responses["429"]; resp != nil {
+			resp.Headers = map[string]*huma.Param{
+				"Retry-After": {Schema: &huma.Schema{Type: huma.TypeString}},
+			}
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -400,12 +411,32 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 	if since < 0 {
 		since = 0
 	}
+	if hasSince {
+		// Clamp an out-of-range cursor to the current event_log head. A cursor
+		// beyond the newest persisted seq (e.g. one polluted by a stale client
+		// that stored a transient dm-relay seq) would otherwise skip every live
+		// trade-event forever (`frame.Seq <= since` in sent()).
+		maxSeq, maxErr := a.queries.GetMaxEventLogSeq(ctx)
+		if maxErr != nil {
+			return nil, internalError(a.logger, "events stream load max seq", maxErr)
+		}
+		if since > maxSeq {
+			since = maxSeq
+		}
+	}
 
 	// Register the live connection BEFORE snapshotting subscriptions and
 	// querying the backlog. Any event broadcast during the snapshot/replay
 	// query therefore lands in conn.frames and is drained after replay (with
 	// seq-based de-duplication) instead of being lost in the gap.
-	conn := a.tradeEvents.register(accountID)
+	conn, ok := a.tradeEvents.register(accountID)
+	if !ok {
+		limitErr := apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited,
+			"事件流连接数已达上限，请关闭其它页面或稍后重试").
+			WithHint("同一账号最多 4 条 SSE 连接，进程最多 128 条").
+			WithAction("请关闭多余的事件流连接后重试")
+		return nil, huma.ErrorWithHeaders(limitErr, http.Header{"Retry-After": {"1"}})
+	}
 	fail := func(err *apierr.Error) (*huma.StreamResponse, error) {
 		a.tradeEvents.unregister(conn)
 		return nil, err
@@ -479,12 +510,41 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 			return
 		}
 		writeFrame := func(frame tradeEventFrame) error {
-			payload, err := json.Marshal(frame)
-			if err != nil {
-				return err
+			eventName := frame.EventName
+			if eventName == "" {
+				eventName = "trade-event"
 			}
-			if _, err := fmt.Fprintf(writer, "event: trade-event\nid: %d\ndata: %s\n\n", frame.Seq, payload); err != nil {
-				return err
+			if frame.isRelay() {
+				// Relay frames carry pre-built raw JSON data (built from client
+				// frame bytes verbatim in the relay handler). The wire envelope
+				// and multi-line SSE data framing are written straight to the
+				// response writer (streaming, no full-frame bytes.Buffer copy):
+				// a blocked socket does not pin a ~6MiB per-connection copy on
+				// the Go heap. Only the ~200B envelope header is built.
+				// Transient DM relay frames deliberately omit the `id:` line:
+				// browser EventSource records any `id:` as lastEventId and would
+				// resend a process-local relay seq as Last-Event-Id, poisoning
+				// the event_log replay cursor. Their seq lives in data.seq only.
+				//
+				// The client frame may contain raw JSON whitespace newlines
+				// (pretty-printed frames). Per the SSE spec every line of a
+				// multi-line data field MUST be prefixed with `data: `, and
+				// clients join the lines with LF; emit one data: line per
+				// payload line so the reassembled JSON stays byte-exact at LF /
+				// CRLF boundaries (a line ends at CR, LF or CRLF).
+				if err := writeRelaySSEEvent(writer, eventName, frame); err != nil {
+					return err
+				}
+			} else {
+				// Persisted trade-event frames keep the baseline json.Marshal
+				// (HTML-escaping) behavior.
+				payload, err := json.Marshal(frame)
+				if err != nil {
+					return err
+				}
+				if _, err := fmt.Fprintf(writer, "event: %s\nid: %d\ndata: %s\n\n", eventName, frame.Seq, payload); err != nil {
+					return err
+				}
 			}
 			flushWriter(writer)
 			return nil
@@ -501,6 +561,11 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 		}
 		seen := make(map[frameKey]bool, len(replayFrames)+32)
 		sent := func(frame tradeEventFrame) bool {
+			// Relay frames are transient and never deduped/replayed: their
+			// seq lives outside the event_log cursor space.
+			if frame.isRelay() {
+				return false
+			}
 			key := frameKey{seq: frame.Seq, topic: frame.Topic, subid: frame.Subid, from: frame.From}
 			if frame.Seq <= since || seen[key] {
 				return true
@@ -516,7 +581,7 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 			if err := writeFrame(frame); err != nil {
 				return
 			}
-			if frame.Seq > maxSentSeq {
+			if !frame.isRelay() && frame.Seq > maxSentSeq {
 				maxSentSeq = frame.Seq
 			}
 		}
@@ -530,13 +595,27 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 						return io.EOF
 					}
 					if sent(frame) {
+						a.tradeEvents.releaseQueuedBytes(conn, frame)
 						continue
 					}
-					if err := writeFrame(frame); err != nil {
-						return err
+					writeErr := writeFrame(frame)
+					// Bytes stay charged until the frame has actually been
+					// written (or writing failed and the stream is closing).
+					a.tradeEvents.releaseQueuedBytes(conn, frame)
+					if writeErr != nil {
+						return writeErr
 					}
-					if frame.Seq > maxSentSeq {
+					if !frame.isRelay() && frame.Seq > maxSentSeq {
 						maxSentSeq = frame.Seq
+					}
+				case frame, ok := <-conn.relayFrames:
+					if !ok {
+						return io.EOF
+					}
+					writeErr := writeFrame(frame)
+					a.tradeEvents.releaseRelayQueuedBytes(conn, frame)
+					if writeErr != nil {
+						return writeErr
 					}
 				default:
 					return nil
@@ -561,12 +640,15 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 					return
 				}
 				if sent(frame) {
+					a.tradeEvents.releaseQueuedBytes(conn, frame)
 					continue
 				}
-				if err := writeFrame(frame); err != nil {
+				writeErr := writeFrame(frame)
+				a.tradeEvents.releaseQueuedBytes(conn, frame)
+				if writeErr != nil {
 					return
 				}
-				if frame.Seq > maxSentSeq {
+				if !frame.isRelay() && frame.Seq > maxSentSeq {
 					maxSentSeq = frame.Seq
 				}
 				// Bounded memory: drop seen keys far behind the newest seq.
@@ -577,6 +659,15 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 						}
 					}
 				}
+			case frame, ok := <-conn.relayFrames:
+				if !ok {
+					return
+				}
+				writeErr := writeFrame(frame)
+				a.tradeEvents.releaseRelayQueuedBytes(conn, frame)
+				if writeErr != nil {
+					return
+				}
 			case <-heartbeat.C:
 				if _, err := io.WriteString(writer, ": keep-alive\n\n"); err != nil {
 					return
@@ -585,4 +676,147 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 			}
 		}
 	}}, nil
+}
+
+// writeRelaySSEEvent writes a transient dm-relay SSE event without building
+// the full serialized payload in memory. The fixed envelope (seq/topic/subid/
+// from/data/createdAt) and the raw client frame are streamed through an SSE
+// multi-line data writer, so a slow/blocked connection holds only the frame's
+// shared Data slice (already budgeted once per delivered connection in the
+// hub), not a second ~6MiB per-connection bytes.Buffer copy.
+func writeRelaySSEEvent(w io.Writer, eventName string, frame tradeEventFrame) error {
+	head, err := json.Marshal(struct {
+		Seq   int64  `json:"seq"`
+		Topic string `json:"topic"`
+		Subid string `json:"subid"`
+		From  string `json:"from"`
+	}{Seq: frame.Seq, Topic: frame.Topic, Subid: frame.Subid, From: frame.From})
+	if err != nil {
+		return err
+	}
+	created, err := json.Marshal(frame.CreatedAt)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "event: %s\n", eventName); err != nil {
+		return err
+	}
+	sw := &sseDataWriter{w: w}
+	sw.write(head[:len(head)-1]) // drop closing '}'
+	sw.writeString(`,"data":`)
+	sw.write(frame.Data)
+	sw.writeString(`,"createdAt":`)
+	sw.write(created)
+	sw.writeString("}")
+	return sw.finish()
+}
+
+// sseDataWriter streams a multi-line SSE `data:` payload: it emits `data: `
+// once per line, treating CR, LF and CRLF as one line break and normalizing
+// the payload's line endings to LF on the wire (SSE clients rejoin data lines
+// with LF). It never allocates a copy of the payload.
+type sseDataWriter struct {
+	w         io.Writer
+	lineOpen  bool // `data: ` already emitted for the current line
+	pendingCR bool // previous chunk ended with CR: swallow a leading LF next
+}
+
+func (d *sseDataWriter) write(p []byte) error {
+	for len(p) > 0 {
+		if d.pendingCR {
+			d.pendingCR = false
+			if p[0] == '\n' {
+				p = p[1:]
+				continue
+			}
+		}
+		i := bytes.IndexAny(p, "\r\n")
+		if i < 0 {
+			if err := d.writeChunk(p); err != nil {
+				return err
+			}
+			return nil
+		}
+		if i > 0 {
+			if err := d.writeChunk(p[:i]); err != nil {
+				return err
+			}
+		}
+		if err := d.endLine(); err != nil {
+			return err
+		}
+		if p[i] == '\r' {
+			if i+1 < len(p) {
+				if p[i+1] == '\n' {
+					p = p[i+2:]
+				} else {
+					p = p[i+1:]
+				}
+			} else {
+				d.pendingCR = true
+				return nil
+			}
+		} else {
+			p = p[i+1:]
+		}
+	}
+	return nil
+}
+
+// writeChunk writes bytes with no line breaks, prefixing `data: ` when a new
+// logical line starts.
+func (d *sseDataWriter) writeChunk(p []byte) error {
+	if !d.lineOpen {
+		if _, err := io.WriteString(d.w, "data: "); err != nil {
+			return err
+		}
+		d.lineOpen = true
+	}
+	_, err := d.w.Write(p)
+	return err
+}
+
+// endLine terminates the current logical line with LF (emitting an empty
+// `data: ` line if the current line has no content).
+func (d *sseDataWriter) endLine() error {
+	if !d.lineOpen {
+		if _, err := io.WriteString(d.w, "data: "); err != nil {
+			return err
+		}
+	}
+	if _, err := io.WriteString(d.w, "\n"); err != nil {
+		return err
+	}
+	d.lineOpen = false
+	return nil
+}
+
+func (d *sseDataWriter) writeString(s string) error { return d.write([]byte(s)) }
+
+func (d *sseDataWriter) finish() error {
+	// Terminate the final (possibly empty) line and the event block.
+	if err := d.endLine(); err != nil {
+		return err
+	}
+	_, err := io.WriteString(d.w, "\n")
+	return err
+}
+
+// writeSSEEventData writes an SSE event whose data payload may span multiple
+// lines (SSE spec §9.2.6: each line of a multi-line data field is a separate
+// `data:` field; clients concatenate them with LF after stripping one optional
+// leading space). It does not emit an `id:` line.
+//
+// Payload bytes (including raw U+2028/U+2029 and any JSON whitespace) are
+// copied verbatim; only CR / LF / CRLF are used as SSE line boundaries, so a
+// line ending inside the payload is preserved as LF on the reassembled data.
+func writeSSEEventData(w io.Writer, eventName string, data []byte) error {
+	if _, err := fmt.Fprintf(w, "event: %s\n", eventName); err != nil {
+		return err
+	}
+	sw := &sseDataWriter{w: w}
+	if err := sw.write(data); err != nil {
+		return err
+	}
+	return sw.finish()
 }

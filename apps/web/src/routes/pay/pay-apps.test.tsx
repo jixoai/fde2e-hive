@@ -1,6 +1,6 @@
 // FDE2E Hive web —— 交易应用与密钥区单测（feat-hive-pay W4）
 //
-// 覆盖：应用列表空/错/成功三态、创建应用一次性明文对话框、密钥按需查看 + 60 秒/标签页
+// 覆盖：应用列表空/错/成功三态、创建应用密钥展示对话框、密钥按需查看 + 60 秒/标签页
 // 隐藏/关闭即清除、无 pay:secrets 时不能查看或轮换。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -85,7 +85,7 @@ describe("交易应用列表 /pay/apps", () => {
     expect(await screen.findByText("权限不足")).toBeInTheDocument();
   });
 
-  it("创建应用：提交后展示 appid 与一次性密钥（api/webhook），关闭后不可再见", async () => {
+  it("创建应用：提交后展示 appid 与密钥（api/webhook），文案说明可稍后按需查看", async () => {
     const api = mountPayApi({ capabilities: ["pay:read", "pay:operate"] });
     renderPay("/pay/apps");
     await screen.findByText("小满的空间");
@@ -99,7 +99,9 @@ describe("交易应用列表 /pay/apps", () => {
     expect(within(secrets).getByDisplayValue("app_AbCdEfGhIjKlMnOpQrStUv")).toBeInTheDocument();
     expect(within(secrets).getByDisplayValue("pp_api_new_secret_value")).toBeInTheDocument();
     expect(within(secrets).getByDisplayValue("pp_wh_new_secret_value")).toBeInTheDocument();
-    expect(within(secrets).getByText("仅显示一次")).toBeInTheDocument();
+    expect(within(secrets).getByText("请妥善保存")).toBeInTheDocument();
+    expect(within(secrets).getByText(/应用详情页「密钥」区按需查看/)).toBeInTheDocument();
+    expect(within(secrets).queryByText("仅显示一次")).not.toBeInTheDocument();
 
     const post = api.requests.find((r) => r.path === "/api/pay/apps" && r.method === "POST");
     expect(post?.body).toEqual({ name: "新空间" });

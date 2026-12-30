@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>短信服务 · Hive 控制台设计稿</title>
-<meta name="description" content="Hive 控制台 · 短信服务（频道运营台）重组设计：分组频道、通道绑定 RAM、模板/签名/成员/记录/用量、五态与移动卡片。" />
+<meta name="description" content="Hive 控制台 · 短信服务（频道运营台）重组设计：分组频道、通道绑定 RAM、模板/签名/记录/用量、五态与移动卡片。" />
 <style>
 /* Hive 三页设计稿 — 共享材质与组件样式（设计物，非生产代码）
    Tokens mirror apps/web/vendor/solid-glass.css + apps/web/src/glass.css (dark = design native).
@@ -459,8 +459,6 @@ details.adv > .adv-body { padding-top: 12px; display: flex; flex-direction: colu
   color: var(--fg);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
-.channel-tab .role { font-size: 12px; color: var(--muted); font-weight: 400; }
-.channel-tab[aria-selected="true"] .role { color: var(--fg-2); }
 
 /* ---------- toolbar ---------- */
 .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -921,7 +919,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
   <div class="page-head">
     <div class="page-head-main">
       <div class="page-title-row"><h1>短信服务</h1></div>
-      <p class="page-meta" id="sms-meta">2 个频道 · ops · 我的角色 管理员</p>
+      <p class="page-meta" id="sms-meta">2 个频道 · 运营短信</p>
     </div>
     <div class="page-actions">
       <button type="button" class="btn btn-outline" data-open-dialog="group-create"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建分组</button>
@@ -932,10 +930,10 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
   <div class="channel-bar">
     <span class="small muted">频道</span>
     <div class="channel-switch" role="tablist" aria-label="短信频道">
-      <button type="button" class="channel-tab" role="tab" aria-selected="true" data-group-btn="g-ops">运营短信<span class="role">· 管理员</span></button>
-      <button type="button" class="channel-tab" role="tab" aria-selected="false" data-group-btn="g-mkt">营销短信<span class="role">· 只读</span></button>
+      <button type="button" class="channel-tab" role="tab" aria-selected="true" data-group-btn="g-ops">运营短信</button>
+      <button type="button" class="channel-tab" role="tab" aria-selected="false" data-group-btn="g-mkt">营销短信</button>
     </div>
-    <div class="channel-facts" data-group-facts="g-ops"><span>启用通道 <b>1 / 2</b> <span>1 个停用</span></span><span>待审核 <b class="warn">2</b> 模板 1 · 签名 1</span></div>
+    <div class="channel-facts" data-group-facts="g-ops"><span>启用通道 <b>1 / 2</b> <span>1 个停用</span></span><span>待审核 <b class="warn">3</b> 模板 1 · 签名 2</span></div>
     <div class="channel-facts" data-group-facts="g-mkt" hidden><span>启用通道 <b>1 / 1</b> <span>全部可用</span></span><span>待审核 <b class="warn">1</b> 模板 1 · 签名 0</span></div>
   </div>
 </div>
@@ -950,7 +948,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
     </div>
     <div class="panel">
       <div class="panel-head" style="padding-top:10px;padding-bottom:10px">
-        <div class="tabs" role="tablist" aria-label="频道内容"><button type="button" class="tab" role="tab" aria-selected="true" data-tab-btn="templates"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>模板<span class="n">3</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="channels"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>通道<span class="n">2</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="signatures"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>签名<span class="n">2</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="members"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg>成员<span class="n">2</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="messages"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>记录<span class="n">4</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="usage"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></svg>用量</button></div>
+        <div class="tabs" role="tablist" aria-label="频道内容"><button type="button" class="tab" role="tab" aria-selected="true" data-tab-btn="templates"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>模板<span class="n">3</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="channels"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>通道<span class="n">2</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="signatures"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>签名<span class="n">3</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="messages"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>记录<span class="n">4</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="usage"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></svg>用量</button></div>
       </div>
       <div class="panel-body" style="padding-top:14px">
         <div class="tab-panel is-active" data-tab="templates" role="tabpanel" aria-label="模板"><div class="panel-block">
@@ -958,8 +956,9 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <div class="search-box"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg><input class="input" id="tpl-search-g-ops" placeholder="搜索模板" aria-label="搜索模板" /></div>
       <button type="button" class="chip-toggle" aria-pressed="true" data-tpl-chip="all">全部</button>
       <button type="button" class="chip-toggle" aria-pressed="false" data-tpl-chip="approved">已通过</button>
-      <button type="button" class="chip-toggle" aria-pressed="false" data-tpl-chip="draft">待审核</button>
+      <button type="button" class="chip-toggle" aria-pressed="false" data-tpl-chip="pending">待处理</button>
       <span class="grow"></span>
+      <button type="button" class="btn btn-outline btn-sm" data-sync-remote="templates"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>从阿里云同步</button>
       <button type="button" class="btn btn-primary btn-sm" data-open-dialog="tmpl-create"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建模板</button>
     </div>
     <div class="desktop-only"><div class="table-wrap"><table>
@@ -971,15 +970,16 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <td><span class="badge badge-success">已通过</span></td>
       <td><div class="row-actions">
           
+          <button type="button" class="btn btn-outline btn-sm" data-sync-template="t-1">同步状态</button>
           <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信模板" data-confirm-desc="将删除模板「登录验证码」。已发送记录保留。" data-confirm-label="删除模板" aria-label="删除 登录验证码" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
         </div></td>
     </tr><tr>
       <td><span class="t-primary">订单发货通知</span><span class="t-sub">v1</span></td>
       <td><span class="badge badge-neutral">通知</span></td>
       <td class="cell-wrap"><span class="mono">【Hive】您的订单{{order}}已发货，快递单号{{tracking}}，请注意查收。</span></td>
-      <td><span class="badge badge-warning">待审核</span></td>
+      <td><span class="badge badge-warning">待提交</span></td>
       <td><div class="row-actions">
-          <button type="button" class="btn btn-outline btn-sm" data-approve-template="t-2">审核通过</button>
+          <button type="button" class="btn btn-outline btn-sm" data-submit-template="t-2">提交审核</button>
           <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信模板" data-confirm-desc="将删除模板「订单发货通知」。已发送记录保留。" data-confirm-label="删除模板" aria-label="删除 订单发货通知" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
         </div></td>
     </tr><tr>
@@ -989,6 +989,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <td><span class="badge badge-success">已通过</span></td>
       <td><div class="row-actions">
           
+          <button type="button" class="btn btn-outline btn-sm" data-sync-template="t-3">同步状态</button>
           <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信模板" data-confirm-desc="将删除模板「账户余额提醒」。已发送记录保留。" data-confirm-label="删除模板" aria-label="删除 账户余额提醒" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
         </div></td>
     </tr></tbody>
@@ -999,14 +1000,15 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <div class="m-value">【Hive】您的验证码是{{code}}，5分钟内有效。</div>
       <div class="m-foot"><span class="small muted"></span><div class="row-actions">
           
+          <button type="button" class="btn btn-outline btn-sm" data-sync-template="t-1">同步状态</button>
           <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信模板" data-confirm-desc="将删除模板「登录验证码」。已发送记录保留。" data-confirm-label="删除模板" aria-label="删除 登录验证码"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
         </div></div>
     </div><div class="m-card">
-      <div class="m-head"><span class="m-title grow">订单发货通知</span><span class="badge badge-warning">待审核</span></div>
+      <div class="m-head"><span class="m-title grow">订单发货通知</span><span class="badge badge-warning">待提交</span></div>
       <div class="m-sub">通知 · v1</div>
       <div class="m-value">【Hive】您的订单{{order}}已发货，快递单号{{tracking}}，请注意查收。</div>
       <div class="m-foot"><span class="small muted"></span><div class="row-actions">
-          <button type="button" class="btn btn-outline btn-sm" data-approve-template="t-2">审核通过</button>
+          <button type="button" class="btn btn-outline btn-sm" data-submit-template="t-2">提交审核</button>
           <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信模板" data-confirm-desc="将删除模板「订单发货通知」。已发送记录保留。" data-confirm-label="删除模板" aria-label="删除 订单发货通知"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
         </div></div>
     </div><div class="m-card">
@@ -1015,6 +1017,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <div class="m-value">【Hive】您的账户余额为{{amount}}，低于预警线，请及时充值。</div>
       <div class="m-foot"><span class="small muted"></span><div class="row-actions">
           
+          <button type="button" class="btn btn-outline btn-sm" data-sync-template="t-3">同步状态</button>
           <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信模板" data-confirm-desc="将删除模板「账户余额提醒」。已发送记录保留。" data-confirm-label="删除模板" aria-label="删除 账户余额提醒"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
         </div></div>
     </div></div></div>
@@ -1130,8 +1133,9 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
   </div></div>
         <div class="tab-panel" data-tab="signatures" role="tabpanel" aria-label="签名"><div class="panel-block">
         <div class="toolbar">
-          <span class="small muted">2 个签名</span>
+          <span class="small muted">3 个签名</span>
           <span class="grow"></span>
+          <button type="button" class="btn btn-outline btn-sm" data-sync-remote="signatures"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>从阿里云同步</button>
           <button type="button" class="btn btn-primary btn-sm" data-open-dialog="sign-create"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>登记签名</button>
         </div>
         <div class="desktop-only"><div class="table-wrap"><table>
@@ -1142,7 +1146,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <td><span class="badge badge-success">已通过</span></td>
       <td class="muted">官网与产品通知共用</td>
       <td><div class="row-actions">
-          
+          <button type="button" class="btn btn-outline btn-sm" data-sync-signature="s-1">同步状态</button>
           <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信签名" data-confirm-desc="将删除签名「Hive」的登记。" data-confirm-label="删除签名" aria-label="删除 Hive" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
         </div></td>
     </tr><tr>
@@ -1151,8 +1155,18 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <td><span class="badge badge-info">审核中</span></td>
       <td class="muted">品牌升级备案</td>
       <td><div class="row-actions">
-          <button type="button" class="btn btn-outline btn-sm" data-approve-sign="s-2">标记通过</button>
+          <button type="button" class="btn btn-outline btn-sm" data-sync-signature="s-2">同步状态</button>
           <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信签名" data-confirm-desc="将删除签名「FDE2E」的登记。" data-confirm-label="删除签名" aria-label="删除 FDE2E" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+        </div></td>
+    </tr>
+    <tr>
+      <td><span class="t-primary">Hive 订单</span></td>
+      <td>阿里云</td>
+      <td><span class="badge badge-warning">待提交</span></td>
+      <td class="muted">订单通知场景</td>
+      <td><div class="row-actions">
+          <button type="button" class="btn btn-outline btn-sm" data-submit-sign="s-3">提交审核</button>
+          <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信签名" data-confirm-desc="将删除签名「Hive 订单」的登记。" data-confirm-label="删除签名" aria-label="删除 Hive 订单" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
         </div></td>
     </tr></tbody>
         </table></div></div>
@@ -1160,44 +1174,23 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <div class="m-head"><span class="m-title grow">Hive</span><span class="badge badge-success">已通过</span></div>
       <div class="m-sub">阿里云 · 官网与产品通知共用</div>
       <div class="m-foot"><span></span><div class="row-actions">
-          
+          <button type="button" class="btn btn-outline btn-sm" data-sync-signature="s-1">同步状态</button>
           <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信签名" data-confirm-desc="将删除签名「Hive」的登记。" data-confirm-label="删除签名" aria-label="删除 Hive"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
         </div></div>
     </div><div class="m-card">
       <div class="m-head"><span class="m-title grow">FDE2E</span><span class="badge badge-info">审核中</span></div>
       <div class="m-sub">阿里云 · 品牌升级备案</div>
       <div class="m-foot"><span></span><div class="row-actions">
-          <button type="button" class="btn btn-outline btn-sm" data-approve-sign="s-2">标记通过</button>
+          <button type="button" class="btn btn-outline btn-sm" data-sync-signature="s-2">同步状态</button>
           <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信签名" data-confirm-desc="将删除签名「FDE2E」的登记。" data-confirm-label="删除签名" aria-label="删除 FDE2E"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
         </div></div>
-    </div></div></div>
-      </div></div>
-        <div class="tab-panel" data-tab="members" role="tabpanel" aria-label="成员"><div class="panel-block">
-        <div class="toolbar">
-          <span class="small muted">2 位成员</span>
-          <span class="grow"></span>
-          <button type="button" class="btn btn-primary btn-sm" data-open-dialog="member-create"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>添加成员</button>
-        </div>
-        <div class="desktop-only"><div class="table-wrap"><table>
-          <thead><tr><th>账号</th><th>角色</th><th class="num">操作</th></tr></thead>
-          <tbody><tr>
-      <td><span class="t-primary">hiveowner</span><span class="t-sub mono">u-self</span></td>
-      <td><span class="badge badge-brand">管理员</span></td>
-      <td><div class="row-actions"><button type="button" class="btn btn-outline btn-sm" data-confirm-title="移除分组成员" data-confirm-desc="将把 hiveowner 移出「运营短信」。" data-confirm-label="移除成员">移除</button></div></td>
-    </tr><tr>
-      <td><span class="t-primary">zhangsan</span><span class="t-sub mono">acc-2</span></td>
-      <td><span class="badge badge-info">可发送</span></td>
-      <td><div class="row-actions"><button type="button" class="btn btn-outline btn-sm" data-confirm-title="移除分组成员" data-confirm-desc="将把 zhangsan 移出「运营短信」。" data-confirm-label="移除成员">移除</button></div></td>
-    </tr></tbody>
-        </table></div></div>
-        <div class="mobile-only"><div class="m-list"><div class="m-card">
-      <div class="m-head"><span class="m-title grow">hiveowner</span><span class="badge badge-brand">管理员</span></div>
-      <div class="m-value">u-self</div>
-      <div class="m-foot"><span></span><button type="button" class="btn btn-outline btn-sm" data-confirm-title="移除分组成员" data-confirm-desc="将把 hiveowner 移出「运营短信」。" data-confirm-label="移除成员">移除</button></div>
     </div><div class="m-card">
-      <div class="m-head"><span class="m-title grow">zhangsan</span><span class="badge badge-info">可发送</span></div>
-      <div class="m-value">acc-2</div>
-      <div class="m-foot"><span></span><button type="button" class="btn btn-outline btn-sm" data-confirm-title="移除分组成员" data-confirm-desc="将把 zhangsan 移出「运营短信」。" data-confirm-label="移除成员">移除</button></div>
+      <div class="m-head"><span class="m-title grow">Hive 订单</span><span class="badge badge-warning">待提交</span></div>
+      <div class="m-sub">阿里云 · 订单通知场景</div>
+      <div class="m-foot"><span></span><div class="row-actions">
+          <button type="button" class="btn btn-outline btn-sm" data-submit-sign="s-3">提交审核</button>
+          <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信签名" data-confirm-desc="将删除签名「Hive 订单」的登记。" data-confirm-label="删除签名" aria-label="删除 Hive 订单"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+        </div></div>
     </div></div></div>
       </div></div>
         <div class="tab-panel" data-tab="messages" role="tabpanel" aria-label="记录"><div class="panel-block">
@@ -1326,7 +1319,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
     </div>
     <div class="panel">
       <div class="panel-head" style="padding-top:10px;padding-bottom:10px">
-        <div class="tabs" role="tablist" aria-label="频道内容"><button type="button" class="tab" role="tab" aria-selected="true" data-tab-btn="templates"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>模板<span class="n">1</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="channels"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>通道<span class="n">1</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="signatures"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>签名<span class="n">1</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="members"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg>成员<span class="n">2</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="messages"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>记录<span class="n">0</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="usage"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></svg>用量</button></div>
+        <div class="tabs" role="tablist" aria-label="频道内容"><button type="button" class="tab" role="tab" aria-selected="true" data-tab-btn="templates"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>模板<span class="n">1</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="channels"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>通道<span class="n">1</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="signatures"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>签名<span class="n">1</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="messages"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>记录<span class="n">0</span></button><button type="button" class="tab" role="tab" aria-selected="false" data-tab-btn="usage"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></svg>用量</button></div>
       </div>
       <div class="panel-body" style="padding-top:14px">
         <div class="tab-panel is-active" data-tab="templates" role="tabpanel" aria-label="模板"><div class="panel-block">
@@ -1334,9 +1327,10 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <div class="search-box"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg><input class="input" id="tpl-search-g-mkt" placeholder="搜索模板" aria-label="搜索模板" /></div>
       <button type="button" class="chip-toggle" aria-pressed="true" data-tpl-chip="all">全部</button>
       <button type="button" class="chip-toggle" aria-pressed="false" data-tpl-chip="approved">已通过</button>
-      <button type="button" class="chip-toggle" aria-pressed="false" data-tpl-chip="draft">待审核</button>
+      <button type="button" class="chip-toggle" aria-pressed="false" data-tpl-chip="pending">待处理</button>
       <span class="grow"></span>
-      
+      <button type="button" class="btn btn-outline btn-sm" data-sync-remote="templates"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>从阿里云同步</button>
+      <button type="button" class="btn btn-primary btn-sm" data-open-dialog="tmpl-create"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建模板</button>
     </div>
     <div class="desktop-only"><div class="table-wrap"><table>
       <thead><tr><th>名称</th><th>分类</th><th>内容</th><th>状态</th><th class="num">操作</th></tr></thead>
@@ -1344,22 +1338,28 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <td><span class="t-primary">双十二活动通知</span><span class="t-sub">v1</span></td>
       <td><span class="badge badge-neutral">营销</span></td>
       <td class="cell-wrap"><span class="mono">【Hive】双十二活动开启，全场{{discount}}折，拒收请回复R。</span></td>
-      <td><span class="badge badge-warning">待审核</span></td>
-      <td><span class="small muted">只读</span></td>
+      <td><span class="badge badge-warning">待提交</span></td>
+      <td><div class="row-actions">
+          <button type="button" class="btn btn-outline btn-sm" data-submit-template="t-m1">提交审核</button>
+          <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信模板" data-confirm-desc="将删除模板「双十二活动通知」。已发送记录保留。" data-confirm-label="删除模板" aria-label="删除 双十二活动通知" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+        </div></td>
     </tr></tbody>
     </table></div></div>
     <div class="mobile-only"><div class="m-list"><div class="m-card">
-      <div class="m-head"><span class="m-title grow">双十二活动通知</span><span class="badge badge-warning">待审核</span></div>
+      <div class="m-head"><span class="m-title grow">双十二活动通知</span><span class="badge badge-warning">待提交</span></div>
       <div class="m-sub">营销 · v1</div>
       <div class="m-value">【Hive】双十二活动开启，全场{{discount}}折，拒收请回复R。</div>
-      <div class="m-foot"><span class="small muted"></span><span class="small muted">只读</span></div>
+      <div class="m-foot"><span class="small muted"></span><div class="row-actions">
+          <button type="button" class="btn btn-outline btn-sm" data-submit-template="t-m1">提交审核</button>
+          <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信模板" data-confirm-desc="将删除模板「双十二活动通知」。已发送记录保留。" data-confirm-label="删除模板" aria-label="删除 双十二活动通知"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+        </div></div>
     </div></div></div>
   </div></div>
         <div class="tab-panel" data-tab="channels" role="tabpanel" aria-label="通道"><div class="panel-block">
     <div class="toolbar">
       <span class="small muted">1 个通道</span>
       <span class="grow"></span>
-      
+      <button type="button" class="btn btn-primary btn-sm" data-open-dialog="channel-create"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建通道</button>
     </div>
     <div class="col" style="gap:12px">
       <div class="desktop-only col" style="gap:12px"><article class="channel-card-body" data-channel="c-3">
@@ -1370,7 +1370,11 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
         <span class="badge badge-outline">阿里云 Dysmsapi</span>
         <span class="small muted">优先级 100</span>
       </div>
-      <span class="small muted">只读</span>
+      <div class="row-actions">
+        <button type="button" class="btn btn-outline btn-sm" data-test-channel="c-3"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>测试</button>
+        <button type="button" class="btn btn-outline btn-sm" data-edit-channel="c-3"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>编辑</button>
+        <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除上游通道" data-confirm-desc="将删除通道「营销主力」。已发送记录保留，后续发送不再使用该通道。" data-confirm-label="删除通道" aria-label="删除 营销主力" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+      </div>
     </div>
     <div class="cred-block">
       <span class="cred-icon"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg></span>
@@ -1403,7 +1407,11 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <div class="kv"><span class="kv-k">默认签名</span><span class="kv-v">营销短信</span></div>
       <div class="kv"><span class="kv-k">Endpoint</span><span class="kv-v mono">https://dysmsapi.aliyuncs.com/</span></div>
     </div>
-    <div class="m-foot"><a class="link" href="aliyun-ram.html#ram-1">查看 RAM 账户 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a><span class="small muted">只读</span></div>
+    <div class="m-foot"><a class="link" href="aliyun-ram.html#ram-1">查看 RAM 账户 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a><div class="row-actions">
+        <button type="button" class="btn btn-outline btn-sm" data-test-channel="c-3"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>测试</button>
+        <button type="button" class="btn btn-outline btn-sm" data-edit-channel="c-3"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>编辑</button>
+        <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除上游通道" data-confirm-desc="将删除通道「营销主力」。已发送记录保留，后续发送不再使用该通道。" data-confirm-label="删除通道" aria-label="删除 营销主力"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+      </div></div>
   </div></div>
     </div>
   </div></div>
@@ -1411,7 +1419,8 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
         <div class="toolbar">
           <span class="small muted">1 个签名</span>
           <span class="grow"></span>
-          
+          <button type="button" class="btn btn-outline btn-sm" data-sync-remote="signatures"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>从阿里云同步</button>
+          <button type="button" class="btn btn-primary btn-sm" data-open-dialog="sign-create"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>登记签名</button>
         </div>
         <div class="desktop-only"><div class="table-wrap"><table>
           <thead><tr><th>名称</th><th>上游</th><th>状态</th><th>备注</th><th class="num">操作</th></tr></thead>
@@ -1420,41 +1429,19 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <td>阿里云</td>
       <td><span class="badge badge-success">已通过</span></td>
       <td class="muted">活动触达</td>
-      <td><span class="small muted">只读</span></td>
+      <td><div class="row-actions">
+          <button type="button" class="btn btn-outline btn-sm" data-sync-signature="s-m1">同步状态</button>
+          <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信签名" data-confirm-desc="将删除签名「Hive 活动」的登记。" data-confirm-label="删除签名" aria-label="删除 Hive 活动" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+        </div></td>
     </tr></tbody>
         </table></div></div>
         <div class="mobile-only"><div class="m-list"><div class="m-card">
       <div class="m-head"><span class="m-title grow">Hive 活动</span><span class="badge badge-success">已通过</span></div>
       <div class="m-sub">阿里云 · 活动触达</div>
-      <div class="m-foot"><span></span><span class="small muted">只读</span></div>
-    </div></div></div>
-      </div></div>
-        <div class="tab-panel" data-tab="members" role="tabpanel" aria-label="成员"><div class="panel-block">
-        <div class="toolbar">
-          <span class="small muted">2 位成员</span>
-          <span class="grow"></span>
-          
-        </div>
-        <div class="desktop-only"><div class="table-wrap"><table>
-          <thead><tr><th>账号</th><th>角色</th><th class="num">操作</th></tr></thead>
-          <tbody><tr>
-      <td><span class="t-primary">lisi</span><span class="t-sub mono">acc-3</span></td>
-      <td><span class="badge badge-brand">管理员</span></td>
-      <td><span class="small muted">只读</span></td>
-    </tr><tr>
-      <td><span class="t-primary">hiveowner</span><span class="t-sub mono">u-self</span></td>
-      <td><span class="badge badge-neutral">只读</span></td>
-      <td><span class="small muted">只读</span></td>
-    </tr></tbody>
-        </table></div></div>
-        <div class="mobile-only"><div class="m-list"><div class="m-card">
-      <div class="m-head"><span class="m-title grow">lisi</span><span class="badge badge-brand">管理员</span></div>
-      <div class="m-value">acc-3</div>
-      <div class="m-foot"><span></span></div>
-    </div><div class="m-card">
-      <div class="m-head"><span class="m-title grow">hiveowner</span><span class="badge badge-neutral">只读</span></div>
-      <div class="m-value">u-self</div>
-      <div class="m-foot"><span></span></div>
+      <div class="m-foot"><span></span><div class="row-actions">
+          <button type="button" class="btn btn-outline btn-sm" data-sync-signature="s-m1">同步状态</button>
+          <button type="button" class="btn btn-icon btn-sm danger-ghost" data-confirm-title="删除短信签名" data-confirm-desc="将删除签名「Hive 活动」的登记。" data-confirm-label="删除签名" aria-label="删除 Hive 活动"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+        </div></div>
     </div></div></div>
       </div></div>
         <div class="tab-panel" data-tab="messages" role="tabpanel" aria-label="记录"><div class="panel-block">
@@ -1467,7 +1454,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
         <div class="empty-state" data-msg-empty="all">
         <span class="empty-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg></span>
         <h2 class="empty-title">还没有发送记录</h2>
-        <p class="empty-desc">该频道还没有通过已审核模板发送过短信。</p>
+        <p class="empty-desc">该频道还没有用已通过模板发送过短信。</p>
       </div>
         <div class="empty-state" data-msg-empty="filtered" hidden>
         <span class="empty-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg></span>
@@ -1526,7 +1513,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <div class="empty-state">
         <span class="empty-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg></span>
         <h2 class="empty-title">还没有短信分组</h2>
-        <p class="empty-desc">分组拥有独立的通道、签名与模板，是发送与授权的边界。</p>
+        <p class="empty-desc">分组拥有独立的通道、签名与模板，是发送与用量的边界。</p>
         <div class="empty-actions"><button type="button" class="btn btn-primary" data-open-dialog="group-create"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建分组</button></div>
       </div>
     </section>
@@ -1551,7 +1538,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
       <div class="empty-state">
         <span class="empty-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
         <h2 class="empty-title">无法查看短信服务</h2>
-        <p class="empty-desc">查看短信服务需要「查看短信」能力，或被加入某个短信分组；请联系管理员授权。</p>
+        <p class="empty-desc">查看短信服务需要「查看短信」能力（sms:read）；请联系管理员授权。</p>
         <div class="empty-actions"><a class="btn btn-outline" href="aliyun-ram.html">前往阿里云 RAM</a></div>
       </div>
     </section>
@@ -1577,7 +1564,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
 
 <dialog class="modal" id="send-dialog" aria-label="发送短信">
   <div class="dialog-card">
-    <div class="dialog-head"><div><div class="dialog-title">发送短信</div><div class="dialog-sub">运营短信 · 仅可使用已审核模板</div></div><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="关闭" onclick="closeDialog('send-dialog')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+    <div class="dialog-head"><div><div class="dialog-title">发送短信</div><div class="dialog-sub">运营短信 · 仅可使用已通过模板</div></div><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="关闭" onclick="closeDialog('send-dialog')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
     <div class="form-stack">
       <div class="field"><label class="field-label" for="send-template">模板</label><div class="select-wrap"><select class="select" id="send-template"></select><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div></div>
       <div class="field"><label class="field-label" for="send-to">接收号码</label><input class="input" id="send-to" placeholder="13800138000 或 +14155550100" /></div>
@@ -1670,19 +1657,21 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
   </div>
 </dialog>
 
-<dialog class="modal" id="member-create" aria-label="添加成员">
+<dialog class="modal" id="sign-submit" aria-label="提交审核">
   <div class="dialog-card">
-    <div class="dialog-head"><div><div class="dialog-title">添加成员</div><div class="dialog-sub">运营短信</div></div><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="关闭" onclick="closeDialog('member-create')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+    <div class="dialog-head"><div><div class="dialog-title">提交审核</div><div class="dialog-sub" id="sign-submit-name">Hive 订单</div></div><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="关闭" onclick="closeDialog('sign-submit')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
     <div class="form-stack">
-      <div class="field"><label class="field-label" for="member-account">账号 id</label><input class="input" id="member-account" placeholder="账号 uuid" autocomplete="off" /></div>
-      <div class="field"><label class="field-label" for="member-role">角色</label><div class="select-wrap"><select class="select" id="member-role"><option>只读</option><option>可发送</option><option>管理员</option></select><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div></div>
+      <div class="field"><label class="field-label" for="sign-qualification">资质 ID</label><input class="input" id="sign-qualification" type="number" min="1" placeholder="如 12345" autocomplete="off" /><span class="field-error" id="sign-qualification-err" hidden>填写资质 ID（正整数）</span></div>
+      <div class="field"><label class="field-label" for="sign-source">签名来源</label><div class="select-wrap"><select class="select" id="sign-source"><option value="0">企事业单位</option><option value="1">工信部备案网站</option><option value="2">App 应用</option><option value="3">公众号或小程序</option><option value="4">电商平台店铺</option><option value="5">注册商标</option></select><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div></div>
+      <div class="field"><label class="field-label" for="sign-remark">备注 <span class="opt">（可选）</span></label><input class="input" id="sign-remark" autocomplete="off" /></div>
     </div>
     <div class="dialog-foot">
-      <button type="button" class="btn btn-outline" onclick="closeDialog('member-create')">取消</button>
-      <button type="button" class="btn btn-primary" data-save-simple="已添加成员">添加成员</button>
+      <button type="button" class="btn btn-outline" onclick="closeDialog('sign-submit')">取消</button>
+      <button type="button" class="btn btn-primary" id="sign-submit-ok">提交审核</button>
     </div>
   </div>
 </dialog>
+
 
 <dialog class="modal" id="group-create" aria-label="新建短信分组">
   <div class="dialog-card">
@@ -1699,16 +1688,6 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
   </div>
 </dialog>
 
-<dialog class="modal" id="approve-tmpl" aria-label="审核通过模板">
-  <div class="dialog-card">
-    <div class="dialog-head"><div><div class="dialog-title">审核通过模板</div><div class="dialog-sub" id="approve-tmpl-name">订单发货通知</div></div><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="关闭" onclick="closeDialog('approve-tmpl')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
-    <div class="field"><label class="field-label" for="approve-code">阿里云模板 code</label><input class="input" id="approve-code" placeholder="SMS_123456" autocomplete="off" /><span class="field-error" id="approve-code-err" hidden>填写阿里云模板 code</span></div>
-    <div class="dialog-foot">
-      <button type="button" class="btn btn-outline" onclick="closeDialog('approve-tmpl')">取消</button>
-      <button type="button" class="btn btn-primary" id="approve-submit">审核通过</button>
-    </div>
-  </div>
-</dialog>
 
 <dialog class="modal" id="sms-confirm" aria-label="确认操作">
   <div class="dialog-card">
@@ -1820,8 +1799,8 @@ window.showToast = function (id, title, desc, kind) {
 (function () {
   injectIcons();
   var GROUP_INFO = {
-    "g-ops": { meta: "2 个频道 · ops · 我的角色 管理员", badge: "运营短信", canSend: true, canWrite: true },
-    "g-mkt": { meta: "2 个频道 · marketing · 我的角色 只读", badge: "营销短信", canSend: false, canWrite: false }
+    "g-ops": { meta: "2 个频道 · 运营短信", badge: "运营短信", canSend: true, canWrite: true },
+    "g-mkt": { meta: "2 个频道 · 营销短信", badge: "营销短信", canSend: true, canWrite: true }
   };
   var TEMPLATES_DATA = {
     "ops": [
@@ -1842,7 +1821,7 @@ window.showToast = function (id, title, desc, kind) {
     var meta = document.getElementById("sms-meta");
     if (meta) meta.textContent = info.meta;
     var sendBtn = document.getElementById("sms-send-btn");
-    if (sendBtn) { sendBtn.disabled = !info.canSend; sendBtn.title = info.canSend ? "" : "只读频道不可发送"; }
+    if (sendBtn) { sendBtn.disabled = !info.canSend; }
     var main = document.getElementById("main");
     if (main && main.scrollTo) main.scrollTo(0, 0);
   }
@@ -1891,26 +1870,43 @@ window.showToast = function (id, title, desc, kind) {
       setTimeout(function () { b.disabled = false; b.innerHTML = old; showToast("toast", "通道连通", "aliyun · 214 ms", "ok"); }, 600);
     });
   });
-  // template approval
-  var approveTarget = null;
-  document.querySelectorAll("[data-approve-template]").forEach(function (b) {
+  // sync remote lists (templates / signatures)
+  document.querySelectorAll("[data-sync-remote]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var kind = b.getAttribute("data-sync-remote") === "templates" ? "模板" : "签名";
+      showToast("toast", "已从阿里云同步", kind + "：新增 1 · 更新 1 · 未变化 1", "ok");
+    });
+  });
+  document.querySelectorAll("[data-sync-template]").forEach(function (b) {
+    b.addEventListener("click", function () { showToast("toast", "状态无变化", "上游状态与本地一致", "ok"); });
+  });
+  document.querySelectorAll("[data-sync-signature]").forEach(function (b) {
+    b.addEventListener("click", function () { showToast("toast", "状态无变化", "上游状态与本地一致", "ok"); });
+  });
+  // submit templates / signatures to Aliyun review (templates directly; signatures via dialog)
+  document.querySelectorAll("[data-submit-template]").forEach(function (b) {
+    b.addEventListener("click", function () { showToast("toast", "已提交审核", "模板已提交阿里云审核", "ok"); });
+  });
+  document.querySelectorAll("[data-submit-sign]").forEach(function (b) {
     b.addEventListener("click", function () {
       var tr = b.closest("tr") || b.closest(".m-card");
       var nameEl = tr ? tr.querySelector(".t-primary, .m-title") : null;
-      document.getElementById("approve-tmpl-name").textContent = nameEl ? nameEl.textContent : "模板";
-      document.getElementById("approve-code").value = "";
-      document.getElementById("approve-code-err").hidden = true;
-      openDialog("approve-tmpl");
+      document.getElementById("sign-submit-name").textContent = nameEl ? nameEl.textContent : "签名";
+      document.getElementById("sign-qualification").value = "";
+      document.getElementById("sign-qualification").removeAttribute("aria-invalid");
+      document.getElementById("sign-qualification-err").hidden = true;
+      document.getElementById("sign-remark").value = "";
+      openDialog("sign-submit");
     });
   });
-  document.getElementById("approve-submit").addEventListener("click", function () {
-    var code = document.getElementById("approve-code").value.trim();
-    if (!code) { document.getElementById("approve-code-err").hidden = false; return; }
-    closeDialog("approve-tmpl");
-    showToast("toast", "模板已审核通过", code, "ok");
-  });
-  document.querySelectorAll("[data-approve-sign]").forEach(function (b) {
-    b.addEventListener("click", function () { showToast("toast", "签名已标记为通过", "", "ok"); });
+  document.getElementById("sign-submit-ok").addEventListener("click", function () {
+    var q = document.getElementById("sign-qualification").value.trim();
+    var err = document.getElementById("sign-qualification-err");
+    if (!/^[1-9]\d*$/.test(q)) { err.hidden = false; document.getElementById("sign-qualification").setAttribute("aria-invalid", "true"); return; }
+    err.hidden = true;
+    document.getElementById("sign-qualification").removeAttribute("aria-invalid");
+    closeDialog("sign-submit");
+    showToast("toast", "已提交审核", "签名已提交阿里云审核", "ok");
   });
   // template create validation
   document.getElementById("tmpl-submit").addEventListener("click", function () {
@@ -1919,7 +1915,7 @@ window.showToast = function (id, title, desc, kind) {
     if (!content) { err.hidden = false; document.getElementById("tmpl-content").setAttribute("aria-invalid", "true"); return; }
     err.hidden = true;
     closeDialog("tmpl-create");
-    showToast("toast", "已创建模板", "待审核 · v1", "ok");
+    showToast("toast", "已创建模板", "待提交 · v1", "ok");
   });
   // template search & chips (filters rows/cards within each group panel)
   document.querySelectorAll("[data-tpl-chip]").forEach(function (c) {

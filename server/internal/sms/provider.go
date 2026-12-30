@@ -160,6 +160,27 @@ type TemplateStatusResult struct {
 	Status          string
 }
 
+// SignatureListing is one provider-side signature row returned by a list
+// query. Status is the neutral review status (submitted/approved/rejected/
+// disabled); unknown upstream statuses are skipped by the adapter.
+type SignatureListing struct {
+	SignName string
+	Status   string
+}
+
+// TemplateListing is one provider-side template row returned by a list query.
+// Content is already converted back to the neutral {{var}} dialect and
+// Category mapped from the provider's type; unknown statuses are skipped by
+// the adapter. Upstream reject text is deliberately never carried.
+type TemplateListing struct {
+	TemplateCode    string
+	TemplateName    string
+	Category        string
+	Content         string
+	RelatedSignName string
+	Status          string
+}
+
 // Provider is a thin vendor adapter. Implementations must never invent
 // success on transport errors, and must keep secrets out of error messages.
 type Provider interface {
@@ -183,6 +204,14 @@ type Provider interface {
 	ResubmitTemplate(ctx context.Context, req TemplateSubmitRequest, cfg Config) (TemplateSubmitResult, error)
 	// QueryTemplate fetches the provider review status of a template.
 	QueryTemplate(ctx context.Context, templateCode string, cfg Config) (TemplateStatusResult, error)
+	// ListSignatures returns every signature the provider account knows
+	// (QuerySmsSignList, all pages); entries with an unknown review status are
+	// omitted.
+	ListSignatures(ctx context.Context, cfg Config) ([]SignatureListing, error)
+	// ListTemplates returns every template the provider account knows
+	// (QuerySmsTemplateList, all pages); entries with an unknown review status
+	// are omitted.
+	ListTemplates(ctx context.Context, cfg Config) ([]TemplateListing, error)
 }
 
 // Config is the full runtime provider configuration (public config + secrets

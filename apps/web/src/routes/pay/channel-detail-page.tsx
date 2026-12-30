@@ -22,6 +22,7 @@ import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -39,6 +40,7 @@ import { useCapabilities } from "@/lib/capability-gate";
 import { useMe } from "@/lib/hooks";
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
+import { parseAmountQrCodesText } from "@/routes/pay/channels-page";
 import { safeMetaText } from "@/routes/pay/pay-format";
 import type { PayChannel, PayChannelConfigInput, PayChannelUpdateInput } from "@/lib/pay-api";
 import {
@@ -102,6 +104,8 @@ function ChannelDetailView({ id }: { id: string }) {
   const [privateKeyPem, setPrivateKeyPem] = useState("");
   const [alipayPublicKeyPem, setAlipayPublicKeyPem] = useState("");
   const [qrCodePayload, setQrCodePayload] = useState("");
+  const [amountQrCodesText, setAmountQrCodesText] = useState("");
+  const [clearAmountQrCodes, setClearAmountQrCodes] = useState(false);
   const [endpoint, setEndpoint] = useState("");
   const [configError, setConfigError] = useState<string | null>(null);
 
@@ -189,15 +193,28 @@ function ChannelDetailView({ id }: { id: string }) {
   };
 
   const saveConfig = () => {
-    const config: PayChannelConfigInput = {
-      alipayAppId: alipayAppId.trim(),
-      privateKeyPem: privateKeyPem.trim(),
-      alipayPublicKeyPem: alipayPublicKeyPem.trim(),
-      qrCodePayload: qrCodePayload.trim(),
+    let amountQrCodes: Record<string, string> | undefined;
+    if (clearAmountQrCodes) {
+      amountQrCodes = {};
+    } else {
+      const parsedAmount = parseAmountQrCodesText(amountQrCodesText);
+      if (!parsedAmount.ok) {
+        setConfigError(parsedAmount.error);
+        return;
+      }
+      amountQrCodes = parsedAmount.value;
+    }
+    // 局部更新：只提交本次填写的字段，留空项由服务端保持已存密文（amountQrCodes 省略保留、{} 清空）。
+    const config: Partial<PayChannelConfigInput> = {
+      ...(alipayAppId.trim() ? { alipayAppId: alipayAppId.trim() } : {}),
+      ...(privateKeyPem.trim() ? { privateKeyPem: privateKeyPem.trim() } : {}),
+      ...(alipayPublicKeyPem.trim() ? { alipayPublicKeyPem: alipayPublicKeyPem.trim() } : {}),
+      ...(qrCodePayload.trim() ? { qrCodePayload: qrCodePayload.trim() } : {}),
+      ...(amountQrCodes !== undefined ? { amountQrCodes } : {}),
       ...(endpoint.trim() ? { endpoint: endpoint.trim() } : {}),
     };
-    if (!config.alipayAppId || !config.privateKeyPem || !config.alipayPublicKeyPem || !config.qrCodePayload) {
-      setConfigError("四项渠道配置均需填写：应用 ID、应用私钥、支付宝公钥、收款码内容");
+    if (Object.keys(config).length === 0) {
+      setConfigError("请至少填写一项要修改的配置；留空的项保持不变");
       return;
     }
     setConfigError(null);
@@ -210,6 +227,8 @@ function ChannelDetailView({ id }: { id: string }) {
           setPrivateKeyPem("");
           setAlipayPublicKeyPem("");
           setQrCodePayload("");
+          setAmountQrCodesText("");
+          setClearAmountQrCodes(false);
           setEndpoint("");
           setConfigOpen(false);
         },
@@ -419,6 +438,10 @@ function ChannelDetailView({ id }: { id: string }) {
               <span className="text-xs text-muted-foreground">收款码内容</span>
               <span>{meta.qrPayloadPresent === true ? "已配置" : "未配置"}</span>
             </div>
+            <div className="flex flex-col gap-1 text-sm">
+              <span className="text-xs text-muted-foreground">按金额收款码</span>
+              <span>{typeof meta.amountQrCount === "number" && meta.amountQrCount > 0 ? `${meta.amountQrCount} 条` : "未配置"}</span>
+            </div>
           </div>
 
           {editable ? (
@@ -445,7 +468,7 @@ function ChannelDetailView({ id }: { id: string }) {
                     placeholder="粘贴新的应用私钥 PEM（只写）"
                     onChange={(event) => setPrivateKeyPem(event.target.value)}
                   />
-                  <FieldDescription>已存私钥不回显；填写并保存将整体替换渠道配置。</FieldDescription>
+                  <FieldDescription>已存私钥不回显；留空保持不变，填写则替换该项。</FieldDescription>
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="pay-ch-edit-pub">支付宝公钥（PEM）</FieldLabel>
@@ -468,6 +491,33 @@ function ChannelDetailView({ id }: { id: string }) {
                     placeholder="https://qr.alipay.com/… 或 alipays://…"
                     onChange={(event) => setQrCodePayload(event.target.value)}
                   />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="pay-ch-edit-amount-qr">按金额收款码（可选）</FieldLabel>
+                  <Textarea
+                    id="pay-ch-edit-amount-qr"
+                    className="font-mono"
+                    rows={3}
+                    value={amountQrCodesText}
+                    disabled={clearAmountQrCodes}
+                    placeholder={"10.03=https://qr.alipay.com/…"}
+                    onChange={(event) => setAmountQrCodesText(event.target.value)}
+                  />
+                  <FieldDescription>
+                    {typeof meta.amountQrCount === "number" && meta.amountQrCount > 0
+                      ? `已配 ${meta.amountQrCount} 条；留空保持不变，填写则整体替换，勾选下方可清空`
+                      : "每行「金额=二维码链接」；保存后不回显；只改金额码时其余四项留空即可"}
+                  </FieldDescription>
+                  {typeof meta.amountQrCount === "number" && meta.amountQrCount > 0 ? (
+                    <label htmlFor="pay-ch-edit-clear-amount-qr" className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+                      <Checkbox
+                        id="pay-ch-edit-clear-amount-qr"
+                        checked={clearAmountQrCodes}
+                        onCheckedChange={(checked) => setClearAmountQrCodes(checked === true)}
+                      />
+                      清空现有按金额收款码
+                    </label>
+                  ) : null}
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="pay-ch-edit-endpoint">支付宝网关地址（可选）</FieldLabel>

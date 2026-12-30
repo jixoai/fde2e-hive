@@ -460,6 +460,9 @@ LIMIT 500;
 -- name: DeleteOldEventLog :execrows
 DELETE FROM event_log WHERE created_at < now() - interval '7 days';
 
+-- name: GetMaxEventLogSeq :one
+SELECT COALESCE(MAX(seq), 0)::bigint AS max_seq FROM event_log;
+
 -- ---------------------------------------------------------------------------
 -- admin points projections
 -- ---------------------------------------------------------------------------

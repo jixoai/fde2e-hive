@@ -306,3 +306,13 @@ func extractPlaceholderVariables(content string) []string {
 	}
 	return out
 }
+
+var providerVarRef = regexp.MustCompile(`\$\{([A-Za-z][A-Za-z0-9_]{0,34})\}`)
+
+// ProviderToNeutralContent converts provider-dialect `${var}` placeholders
+// back to the Hive standard `{{var}}` dialect. Used when importing templates
+// listed from a provider (QuerySmsTemplateList). Unmatched text (including
+// malformed placeholders) is preserved literally.
+func ProviderToNeutralContent(content string) string {
+	return providerVarRef.ReplaceAllString(content, "{{$1}}")
+}

@@ -16,7 +16,7 @@ import (
 // Hive PAY（交易）控制面：应用/渠道/绑定与分配/订单/对账/通知/系统/审计。
 // 与 operations_generated.go 的 hive pay ... 命令路径一一对应；能力与归属
 // 由服务端判定（admin 直通；pay:* 或 pay.app:* 分配）。密钥明文查看只在浏览器
-// 控制台（hive pay apps rotate-secret 轮换后可打印一次性新值）。
+// 控制台（hive pay apps rotate-secret 轮换后可打印新值；之后可在控制台详情页按需查看）。
 
 func newPayCommand(a *App) *cobra.Command {
 	command := &cobra.Command{
@@ -131,7 +131,7 @@ func newPayAppsCreateCommand(a *App) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
 		Use:   "create",
-		Short: "创建交易应用（POST /api/pay/apps；返回一次性密钥）",
+		Short: "创建交易应用（POST /api/pay/apps；返回密钥明文）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(name) == "" {
@@ -162,8 +162,8 @@ func newPayAppsCreateCommand(a *App) *cobra.Command {
 				if err := output.Table(a.Out, payAppHeader(), [][]string{payAppRow(app)}); err != nil {
 					return err
 				}
-				// One-time secrets are printed to stderr so table/json stdout stays clean.
-				a.warn("一次性密钥（仅显示一次，请立即保存）：\n  apiSecret: %s\n  webhookSecret: %s",
+				// Secret plaintext is printed to stderr so table/json stdout stays clean.
+				a.warn("密钥明文（本次响应返回；之后可在控制台详情页按需查看）：\n  apiSecret: %s\n  webhookSecret: %s",
 					payString(response["apiSecret"]), payString(response["webhookSecret"]))
 				return nil
 			})
@@ -296,9 +296,9 @@ func newPayAppsRotateSecretCommand(a *App) *cobra.Command {
 	var secretOut string
 	command := &cobra.Command{
 		Use:   "rotate-secret <id> <api|webhook>",
-		Short: "轮换交易应用密钥（POST /api/pay/apps/{id}/secrets/{kind}/rotate；新明文只显示一次）",
+		Short: "轮换交易应用密钥（POST /api/pay/apps/{id}/secrets/{kind}/rotate；响应返回新明文）",
 		Long: "轮换应用 API 密钥（旧值立即失效）或通知签名密钥（旧 key 宽限 24h）。" +
-			"新明文只显示一次；建议用 --secret-out <path> 落盘（0600）。",
+			"新明文在本次响应返回，之后可在控制台详情页按需查看；建议用 --secret-out <path> 落盘（0600）。",
 		Args: exactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			kind := strings.ToLower(strings.TrimSpace(args[1]))
@@ -331,7 +331,7 @@ func newPayAppsRotateSecretCommand(a *App) *cobra.Command {
 				})
 			}
 			// Printing a fresh secret is explicit: warn on stderr, never in table/json stdout.
-			a.warn("新密钥（仅显示一次）：%s", secret)
+			a.warn("新密钥（之后可在控制台详情页按需查看）：%s", secret)
 			return a.renderValue(auth.Resolved, value, "table", func() error {
 				return writeDetailTable(a.Out, tokenAPIRows(objectOf(value), "kind", "secret", "keyId", "expiresInSeconds"))
 			})
@@ -561,7 +561,7 @@ func newPayChannelsCreateCommand(a *App) *cobra.Command {
 		Use:   "create",
 		Short: "创建交易渠道（POST /api/pay/channels；首期仅 static_qr_alipay）",
 		Long: "渠道配置从 --config 文件或内联 JSON 读取（敏感字段只写，密封存储）：" +
-			`{"alipayAppId":"…","privateKeyPem":"…","alipayPublicKeyPem":"…","qrCodePayload":"https://qr.alipay.com/…"}`,
+			`{"alipayAppId":"…","privateKeyPem":"…","alipayPublicKeyPem":"…","qrCodePayload":"https://qr.alipay.com/…","amountQrCodes":{"1003":"https://qr.alipay.com/…"}}`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(label) == "" || strings.TrimSpace(configJSON) == "" {
@@ -598,7 +598,7 @@ func newPayChannelsCreateCommand(a *App) *cobra.Command {
 	}
 	command.Flags().StringVar(&kind, "kind", "static_qr_alipay", "渠道类型：static_qr_alipay（首期仅此）")
 	command.Flags().StringVar(&label, "label", "", "渠道名称（1–80，必填）")
-	command.Flags().StringVar(&configJSON, "config", "", "渠道配置 JSON（必填；含 alipayAppId/privateKeyPem/alipayPublicKeyPem/qrCodePayload）")
+	command.Flags().StringVar(&configJSON, "config", "", "渠道配置 JSON（必填；含 alipayAppId/privateKeyPem/alipayPublicKeyPem/qrCodePayload；可选 amountQrCodes：金额分→收款码链接）")
 	addYesFlag(command, &yes)
 	return command
 }
@@ -679,7 +679,7 @@ func newPayChannelsUpdateCommand(a *App) *cobra.Command {
 	}
 	command.Flags().StringVar(&label, "label", "", "新名称")
 	command.Flags().StringVar(&status, "status", "", "新状态：active|paused|disabled")
-	command.Flags().StringVar(&configJSON, "config", "", "新渠道配置 JSON")
+	command.Flags().StringVar(&configJSON, "config", "", "新渠道配置 JSON（整体替换；省略 amountQrCodes 保持既有按金额码库，显式 \"amountQrCodes\":{} 清空）")
 	addYesFlag(command, &yes)
 	return command
 }

@@ -428,6 +428,93 @@ func TestPayOrdersReconcileNotificationsAndCSV(t *testing.T) {
 	}
 }
 
+func TestPayChannelAmountQRCodesHTTP(t *testing.T) {
+	pool := requireDatabase(t)
+	_, adminName := paySeedAccount(t, pool, "paqr", true)
+	adminEnv := payEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "pay test password 123")
+
+	priv, pub := payTestRSAKeyPair(t)
+	configBase := map[string]any{
+		"alipayAppId":        "2026000000000001",
+		"privateKeyPem":      priv,
+		"alipayPublicKeyPem": pub,
+		"qrCodePayload":      "https://qr.alipay.com/fkx1234567890",
+		"endpoint":           "https://openapi.alipay.com",
+	}
+	withCodes := func(codes any) map[string]any {
+		cfg := map[string]any{}
+		for k, v := range configBase {
+			cfg[k] = v
+		}
+		if codes != nil {
+			cfg["amountQrCodes"] = codes
+		}
+		return cfg
+	}
+
+	// Invalid amountQrCodes is a typed 422 pay_invalid and does not create a channel.
+	bad := adminEnv.do(t, http.MethodPost, "/api/pay/channels", mustJSON(t, map[string]any{
+		"kind": "static_qr_alipay", "label": "非法金额码 HTTP",
+		"config": withCodes(map[string]any{"01003": "https://qr.alipay.com/fkx199408nxiqtix9svw5a6", "1003": "https://qr.alipay.com/fkx12439wgql77xurttpl4d"}),
+	}), nil)
+	if bad.status != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid amountQrCodes status = %d, want 422 (body %s)", bad.status, bad.body)
+	}
+	var badBody map[string]any
+	if err := json.Unmarshal(bad.body, &badBody); err != nil {
+		t.Fatalf("decode invalid body: %v", err)
+	}
+	if code := stringField(t, badBody, "code"); code != "pay_invalid" {
+		t.Fatalf("invalid amountQrCodes code = %q, want pay_invalid (body %s)", code, bad.body)
+	}
+
+	created := assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/pay/channels", mustJSON(t, map[string]any{
+		"kind": "static_qr_alipay", "label": "金额码 HTTP",
+		"config": withCodes(map[string]any{
+			"1000":  "https://qr.alipay.com/fkx199408nxiqtix9svw5a6",
+			"01003": "https://qr.alipay.com/fkx12439wgql77xurttpl4d",
+		}),
+	}), nil), http.StatusCreated)
+	channel := objectField(t, created, "channel")
+	channelID := stringField(t, channel, "id")
+	meta := objectField(t, channel, "configMeta")
+	if got, ok := meta["amountQrCount"].(float64); !ok || got != 2 {
+		t.Fatalf("configMeta.amountQrCount = %v, want 2", meta["amountQrCount"])
+	}
+	if raw, _ := json.Marshal(meta); strings.Contains(string(raw), "qr.alipay.com/fkx") {
+		t.Fatalf("configMeta leaked amount QR payload: %s", raw)
+	}
+
+	// PUT with config omitting amountQrCodes preserves the library.
+	preserved := assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/pay/channels/"+channelID,
+		mustJSON(t, map[string]any{"config": withCodes(nil)}), nil), http.StatusOK)
+	if got, ok := objectField(t, objectField(t, preserved, "channel"), "configMeta")["amountQrCount"].(float64); !ok || got != 2 {
+		t.Fatalf("omitted amountQrCodes did not preserve library: %v", preserved)
+	}
+
+	// PUT with only amountQrCodes (owner only edits the library in the UI):
+	// four credentials and default payload are preserved by the partial merge.
+	amountOnly := assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/pay/channels/"+channelID,
+		mustJSON(t, map[string]any{"config": map[string]any{
+			"amountQrCodes": map[string]any{"1003": "https://qr.alipay.com/fkx12439wgql77xurttpl4d"},
+		}}), nil), http.StatusOK)
+	amountOnlyChannel := objectField(t, amountOnly, "channel")
+	if got, ok := objectField(t, amountOnlyChannel, "configMeta")["amountQrCount"].(float64); !ok || got != 1 {
+		t.Fatalf("amount-only PUT result = %v", amountOnly)
+	}
+	if stringField(t, objectField(t, amountOnlyChannel, "configMeta"), "qrCodeId") == "" {
+		t.Fatalf("amount-only PUT lost default QR metadata: %v", amountOnly)
+	}
+
+	// PUT with explicit empty object clears the library.
+	cleared := assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/pay/channels/"+channelID,
+		mustJSON(t, map[string]any{"config": withCodes(map[string]any{})}), nil), http.StatusOK)
+	if got, ok := objectField(t, objectField(t, cleared, "channel"), "configMeta")["amountQrCount"].(float64); !ok || got != 0 {
+		t.Fatalf("explicit {} did not clear library: %v", cleared)
+	}
+}
+
 func TestPayChannelsAndAssignmentsCrud(t *testing.T) {
 	pool := requireDatabase(t)
 	_, adminName := paySeedAccount(t, pool, "pa3", true)

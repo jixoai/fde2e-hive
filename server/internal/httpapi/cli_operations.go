@@ -76,6 +76,13 @@ const (
 	reasonAppCatalogConsole = "应用目录的 beta 名单与应用授权是控制台应用目录页维护面，CLI 仅提供应用列表/show/set-status 与 beta 单主体维护，不暴露名单与授权全量面"
 	reasonMyAppsBrowser     = "用户端我的应用页数据面按应用状态×realm 动态裁剪，CLI 走各自产品应用命令（dive/chat/token-api）"
 	reasonOrgGrantSet       = "PUT 整套替换组织能力是控制台企业管理页的批量治理动作，CLI 提供 grants grant/revoke/apply-template 等价命令"
+	// Message public keys are derived client-side from the account's E2EE
+	// password and registered from the chat browser session; a machine
+	// credential must not stand in for the browser-held key material.
+	reasonChatMessageKeysBrowser = "chat.fde2e.com 浏览器站点的抗量子消息公钥目录：公私钥只在浏览器本地派生并持有，CLI 不得代持或代为轮换消息公钥"
+	// DM relay is a transient browser-to-browser SSE channel (in-memory only,
+	// no persistence); the CLI has no long-lived consumer to receive frames.
+	reasonChatDMBrowser = "chat.fde2e.com 浏览器站点的临时 DM 中继（仅在线 SSE 直投、不落库）：消息加解密只在浏览器本地持有，CLI 不得代持消息私钥或长连接消费面"
 )
 
 func browser(reason string) cliOperation {
@@ -179,6 +186,12 @@ var cliOperations = map[string]cliOperation{
 	"chat-events-subscription-delete": browser(reasonChatEventsBrowser),
 	"chat-events-publish":             browser(reasonChatEventsBrowser),
 	"chat-events-stream":              browser(reasonChatEventsBrowser),
+	// 消息公钥目录与临时 DM 中继（浏览器站点面；CLI 不代持消息私钥/长连接）
+	"chat-message-keys-register": browser(reasonChatMessageKeysBrowser),
+	"chat-message-keys-rotate":   browser(reasonChatMessageKeysBrowser),
+	"chat-message-keys-get":      browser(reasonChatMessageKeysBrowser),
+	"chat-dm-relay":              browser(reasonChatDMBrowser),
+	"chat-dm-online":             browser(reasonChatDMBrowser),
 
 	// Hive Magpie 服务管理（实例 / 分组 / 绑定 / 余额分发）
 	"apps-magpie-services-list":   {Name: "hive magpie services list", Audience: cliAudienceAdmin},
@@ -431,40 +444,38 @@ var cliOperations = map[string]cliOperation{
 	"domains-records-delete":    {Name: "hive domains records delete", Audience: cliAudienceUser, Destructive: true},
 
 	// SMS standard service (groups/channels/signatures/templates/send/messages)
-	"sms-ram-accounts-list": {Name: "hive sms ram-accounts list", Audience: cliAudienceUser},
-	"sms-groups-list":       {Name: "hive sms groups list", Audience: cliAudienceUser},
-	"sms-groups-create":     {Name: "hive sms groups create", Audience: cliAudienceUser, Destructive: true},
-	"sms-groups-get":        {Name: "hive sms groups get", Audience: cliAudienceUser},
-	"sms-groups-update":     {Name: "hive sms groups update", Audience: cliAudienceUser, Destructive: true},
-	"sms-groups-delete":     {Name: "hive sms groups delete", Audience: cliAudienceUser, Destructive: true},
-	"sms-members-list":      {Name: "hive sms members list", Audience: cliAudienceUser},
-	"sms-members-set":       {Name: "hive sms members set", Audience: cliAudienceUser, Destructive: true},
-	"sms-members-remove":    {Name: "hive sms members remove", Audience: cliAudienceUser, Destructive: true},
-	"sms-channels-list":     {Name: "hive sms channels list", Audience: cliAudienceUser},
-	"sms-channels-create":   {Name: "hive sms channels create", Audience: cliAudienceUser, Destructive: true},
-	"sms-channels-get":      {Name: "hive sms channels get", Audience: cliAudienceUser},
-	"sms-channels-update":   {Name: "hive sms channels update", Audience: cliAudienceUser, Destructive: true},
-	"sms-channels-delete":   {Name: "hive sms channels delete", Audience: cliAudienceUser, Destructive: true},
-	"sms-channels-test":     {Name: "hive sms channels test", Audience: cliAudienceUser},
-	"sms-signatures-list":   {Name: "hive sms signatures list", Audience: cliAudienceUser},
-	"sms-signatures-create": {Name: "hive sms signatures create", Audience: cliAudienceUser, Destructive: true},
-	"sms-signatures-update": {Name: "hive sms signatures update", Audience: cliAudienceUser, Destructive: true},
-	"sms-signatures-delete": {Name: "hive sms signatures delete", Audience: cliAudienceUser, Destructive: true},
-	"sms-signatures-submit": {Name: "hive sms signatures submit", Audience: cliAudienceUser, Destructive: true},
-	"sms-signatures-sync":   {Name: "hive sms signatures sync", Audience: cliAudienceUser},
-	"sms-templates-list":    {Name: "hive sms templates list", Audience: cliAudienceUser},
-	"sms-templates-get":     {Name: "hive sms templates get", Audience: cliAudienceUser},
-	"sms-templates-create":  {Name: "hive sms templates create", Audience: cliAudienceUser, Destructive: true},
-	"sms-templates-update":  {Name: "hive sms templates update", Audience: cliAudienceUser, Destructive: true},
-	"sms-templates-approve": {Name: "hive sms templates approve", Audience: cliAudienceUser, Destructive: true},
-	"sms-templates-delete":  {Name: "hive sms templates delete", Audience: cliAudienceUser, Destructive: true},
-	"sms-templates-submit":  {Name: "hive sms templates submit", Audience: cliAudienceUser, Destructive: true},
-	"sms-templates-sync":    {Name: "hive sms templates sync", Audience: cliAudienceUser},
-	"sms-send":              {Name: "hive sms send", Audience: cliAudienceUser, Destructive: true},
-	"sms-messages-list":     {Name: "hive sms messages list", Audience: cliAudienceUser},
-	"sms-messages-get":      {Name: "hive sms messages get", Audience: cliAudienceUser},
-	"sms-messages-sync":     {Name: "hive sms messages sync", Audience: cliAudienceUser},
-	"sms-usage":             {Name: "hive sms usage", Audience: cliAudienceUser},
+	"sms-ram-accounts-list":      {Name: "hive sms ram-accounts list", Audience: cliAudienceUser},
+	"sms-groups-list":            {Name: "hive sms groups list", Audience: cliAudienceUser},
+	"sms-groups-create":          {Name: "hive sms groups create", Audience: cliAudienceUser, Destructive: true},
+	"sms-groups-get":             {Name: "hive sms groups get", Audience: cliAudienceUser},
+	"sms-groups-update":          {Name: "hive sms groups update", Audience: cliAudienceUser, Destructive: true},
+	"sms-groups-delete":          {Name: "hive sms groups delete", Audience: cliAudienceUser, Destructive: true},
+	"sms-channels-list":          {Name: "hive sms channels list", Audience: cliAudienceUser},
+	"sms-channels-create":        {Name: "hive sms channels create", Audience: cliAudienceUser, Destructive: true},
+	"sms-channels-get":           {Name: "hive sms channels get", Audience: cliAudienceUser},
+	"sms-channels-update":        {Name: "hive sms channels update", Audience: cliAudienceUser, Destructive: true},
+	"sms-channels-delete":        {Name: "hive sms channels delete", Audience: cliAudienceUser, Destructive: true},
+	"sms-channels-test":          {Name: "hive sms channels test", Audience: cliAudienceUser},
+	"sms-signatures-list":        {Name: "hive sms signatures list", Audience: cliAudienceUser},
+	"sms-signatures-create":      {Name: "hive sms signatures create", Audience: cliAudienceUser, Destructive: true},
+	"sms-signatures-update":      {Name: "hive sms signatures update", Audience: cliAudienceUser, Destructive: true},
+	"sms-signatures-delete":      {Name: "hive sms signatures delete", Audience: cliAudienceUser, Destructive: true},
+	"sms-signatures-submit":      {Name: "hive sms signatures submit", Audience: cliAudienceUser, Destructive: true},
+	"sms-signatures-sync":        {Name: "hive sms signatures sync", Audience: cliAudienceUser},
+	"sms-signatures-sync-remote": {Name: "hive sms signatures sync-remote", Audience: cliAudienceUser, Destructive: true},
+	"sms-templates-list":         {Name: "hive sms templates list", Audience: cliAudienceUser},
+	"sms-templates-get":          {Name: "hive sms templates get", Audience: cliAudienceUser},
+	"sms-templates-create":       {Name: "hive sms templates create", Audience: cliAudienceUser, Destructive: true},
+	"sms-templates-update":       {Name: "hive sms templates update", Audience: cliAudienceUser, Destructive: true},
+	"sms-templates-delete":       {Name: "hive sms templates delete", Audience: cliAudienceUser, Destructive: true},
+	"sms-templates-submit":       {Name: "hive sms templates submit", Audience: cliAudienceUser, Destructive: true},
+	"sms-templates-sync":         {Name: "hive sms templates sync", Audience: cliAudienceUser},
+	"sms-templates-sync-remote":  {Name: "hive sms templates sync-remote", Audience: cliAudienceUser, Destructive: true},
+	"sms-send":                   {Name: "hive sms send", Audience: cliAudienceUser, Destructive: true},
+	"sms-messages-list":          {Name: "hive sms messages list", Audience: cliAudienceUser},
+	"sms-messages-get":           {Name: "hive sms messages get", Audience: cliAudienceUser},
+	"sms-messages-sync":          {Name: "hive sms messages sync", Audience: cliAudienceUser},
+	"sms-usage":                  {Name: "hive sms usage", Audience: cliAudienceUser},
 
 	// contact hub: the anonymous form is a public operation; the console
 	// surface is admin-console work (the capability gate mirrors the audience).

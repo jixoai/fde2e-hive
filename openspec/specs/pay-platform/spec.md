@@ -233,3 +233,98 @@ Hive SHALL 在控制面提供 `GET /api/pay/events/stream`（SSE，需要交易�
 
 - **WHEN** 两个 `hive serve pay` 实例同时启动
 - **THEN** 只有持有租约者执行调度；另一实例不查账不投递
+
+### Requirement: 交易模块子导航与入口
+
+Hive 控制台交易模块（`/pay/*`，hive 与 accounts 双入口）SHALL 在模块容器内提供常驻子导航（shadcn
+`Tabs` `variant="line"` 行内页签 + `NavLink` 深链），覆盖总览 `/pay`、应用 `/pay/apps`、渠道
+`/pay/channels`、订单 `/pay/orders`、对账中心 `/pay/reconciliation`、通知投递 `/pay/notifications`、
+交易系统 `/pay/system` 七个页签。
+
+#### Scenario: 从总览到渠道页
+
+- **WHEN** 持有 `pay:read` 的账号在 `/pay` 总览点击「交易渠道」指标卡或子导航「渠道」
+- **THEN** 跳转到 `/pay/channels` 渠道列表，子导航「渠道」为激活态
+
+#### Scenario: 详情页激活所属页签
+
+- **WHEN** 访问 `/pay/channels/{id}` 或 `/pay/orders/{id}`
+- **THEN** 子导航对应「渠道」/「订单」页签为激活态，其余页签可继续跳转
+
+#### Scenario: 子导航在双入口可用
+
+- **WHEN** 分别从 hive 管理端（`hive.fde2e.com/pay`）与 accounts 用户端（`account.fde2e.com/pay`）打开交易模块
+- **THEN** 两个入口均渲染同一子导航且链接为各自入口内的相对路径，不产生跨域死链
+
+### Requirement: 交易总览指标卡可跳转
+
+总览 `/pay` 的四张指标卡（交易应用、交易渠道、待支付订单、终止的通知投递）MUST 作为链接卡点击
+跳转：应用 → `/pay/apps`、渠道 → `/pay/channels`、待支付订单 → `/pay/orders?status=UNPAID`、
+终止通知 → `/pay/notifications?status=dead`，不得作为不可点卡片阻断导航。
+
+#### Scenario: 点击指标卡到达列表
+
+- **WHEN** 持有 `pay:read` 的账号在 `/pay` 点击「交易应用」「待支付订单」或「终止的通知投递」卡片
+- **THEN** 分别跳转到对应列表页（待支付/终止通知带对应筛选参数）
+
+### Requirement: 对账页签按能力显示
+
+子导航「对账中心」页签 MUST 仅在调用者具备 `pay:admin`，或同时具备 `pay:reconcile` 与
+`pay:operate` 时显示（与服务端口径一致：对账需 `pay:reconcile` 且同持 `pay:operate`）；
+无该能力的账号不可见该页签，直接访问 `/pay/reconciliation` 仍由页面权限态兜底。
+
+#### Scenario: 无对账能力不显示对账页签
+
+- **WHEN** 仅持 `pay:read` 的账号打开 `/pay` 或 `/pay/apps`
+- **THEN** 子导航不出现「对账中心」；持 `pay:admin` 或 `pay:reconcile`+`pay:operate` 的账号可见并可跳到 `/pay/reconciliation`
+- **WHEN** 仅持 `pay:reconcile`（缺 `pay:operate`）的账号打开 `/pay`
+- **THEN** 子导航不出现「对账中心」
+
+### Requirement: 按金额收款码库
+
+`static_qr_alipay` 渠道配置 SHALL 支持可选的 `amountQrCodes`（金额分 → 收款码 payload 映射，字符串
+键为 1..9999999999 的十进制整数分，值为合法支付宝收款码内容，最多 1000 条）；配置以密文存储，
+`config_meta` 只输出条数 `amountQrCount`，不得输出链接。
+
+#### Scenario: 按订单应付金额取码
+
+- **WHEN** 订单 `payable_cents` 在渠道 `amountQrCodes` 中有对应条目（如 `1003` → 专属码链接）
+- **THEN** 收银台 `/api/public/v1/checkouts/{token}/qr.svg` 渲染该专属码；未命中时回退默认 `qrCodePayload`
+
+#### Scenario: 非法金额码被拒绝
+
+- **WHEN** 提交 `amountQrCodes` 含非整数键、0 或负数、非法收款码内容或超过 1000 条
+- **THEN** 渠道创建/更新返回 422，不保存半成品
+
+### Requirement: 渠道配置局部更新
+
+`PUT /api/pay/channels/{id}` 的 `config` SHALL 按局部更新处理：省略或留空（空字符串）的
+`alipayAppId`/`privateKeyPem`/`alipayPublicKeyPem`/`qrCodePayload`/`endpoint`/证书 SN 保持已存密文值，
+仅非空字段替换；`amountQrCodes` 省略（nil）保持既有码库、显式 `{}` 清空、非空整体替换。
+创建（`POST /api/pay/channels`）仍要求四项渠道配置必填。
+
+#### Scenario: 只改按金额收款码
+
+- **WHEN** 渠道归属账号在详情页只填「按金额收款码」并保存（其余四项留空）
+- **THEN** 请求体只含 `config.amountQrCodes`；服务端合并既有密文配置、校验通过后保存，应用 ID/私钥/公钥/默认收款码保持不变
+
+#### Scenario: 全空不提交
+
+- **WHEN** 详情页编辑配置未填写任何字段且未勾选清空按金额收款码就点击保存
+- **THEN** 前端提示「请至少填写一项要修改的配置」且不发起 PUT
+
+### Requirement: 应用凭据按需查看口径
+
+应用凭据（API 密钥、通知签名密钥、易支付凭据）明文 SHALL 在创建/轮换响应中返回，并可在应用详情页
+按 `pay:secrets` 能力按需短时查看（仅浏览器会话、60 秒自动清除、审计不含值）；前端创建弹窗、轮换提示、
+CLI 帮助与 OpenAPI 文档 MUST NOT 宣称「仅显示一次/只显示一次」。
+
+#### Scenario: 创建应用后仍可查看
+
+- **WHEN** 持 `pay:secrets` 的管理员创建应用并在弹窗点击「完成」后再打开应用详情页
+- **THEN** 详情页密钥区提供「查看」入口获取明文；创建弹窗文案说明之后可在详情页按需再次查看
+
+#### Scenario: 无 pay:secrets 仍不可见
+
+- **WHEN** 持 `pay:read` 的账号打开应用详情页
+- **THEN** 查看按钮禁用并提示需要「查看交易密钥」能力，不发起 `secrets/.../view` 请求

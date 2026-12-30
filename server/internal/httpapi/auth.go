@@ -380,7 +380,6 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		capabilities = capabilityDTOs(rows)
 		capabilities = appendImpliedSMSCapabilities(capabilities)
 		capabilities = appendImpliedDomainCapabilities(capabilities)
-		capabilities = a.appendSMSGroupCapabilities(ctx, snap.AccountID, capabilities)
 		capabilities = appendImpliedPayCapabilities(capabilities)
 		capabilities = a.appendPayAssignmentCapabilities(ctx, snap.AccountID, capabilities)
 		scopeRows, scopeErr := a.queries.ListEffectiveDomainScopeRows(ctx, snap.AccountID)
@@ -628,61 +627,6 @@ func appendImpliedDomainCapabilities(capabilities []CapabilityDTO) []CapabilityD
 	return capabilities
 }
 
-// appendSMSGroupCapabilities derives sms:* capability entries from SMS group
-// membership so the navigation and capability gates follow group authorization
-// without writing synthetic capability_grants rows. Existing stored grants win.
-func (a *api) appendSMSGroupCapabilities(ctx context.Context, accountID string, capabilities []CapabilityDTO) []CapabilityDTO {
-	if a.sms == nil {
-		return capabilities
-	}
-	roles, err := a.sms.MemberRoles(ctx, accountID)
-	if err != nil || len(roles) == 0 {
-		if err != nil {
-			a.logger.Warn("sms: derive group capabilities failed", "error", err)
-		}
-		return capabilities
-	}
-	held := make(map[string]bool, len(capabilities))
-	for _, cap := range capabilities {
-		held[cap.Slug] = true
-	}
-	maxRank := 0
-	for _, role := range roles {
-		if rank := smsRoleRank(role); rank > maxRank {
-			maxRank = rank
-		}
-	}
-	type derivedCap struct {
-		slug, name, description string
-		rank                    int
-	}
-	derived := []derivedCap{
-		{smsCapRead, "查看短信", "查看所属短信分组（频道）的通道、签名、模板、发送记录与用量", 1},
-		{smsCapSend, "发送短信", "通过已审核模板向号码发送短信（按分组授权）", 2},
-		{smsCapWrite, "编辑短信模板", "新建/修改/停用短信模板与签名（分组内）", 3},
-	}
-	for _, item := range derived {
-		if maxRank < item.rank || held[item.slug] {
-			continue
-		}
-		capabilities = append(capabilities, CapabilityDTO{
-			Capability:  item.slug,
-			Slug:        item.slug,
-			Name:        item.name,
-			Description: item.description,
-			Group:       "sms",
-			Source:      "group",
-			SourceLabel: humanize.CapabilitySourceLabel("group"),
-			Technical: CapabilityTechnical{
-				Slug:   item.slug,
-				Group:  "sms",
-				Source: "group",
-			},
-		})
-	}
-	return capabilities
-}
-
 // appendImpliedPayCapabilities publishes the pay:* capabilities that the
 // backend's ordering rules imply (pay:admin ⇒ pay:operate ⇒ pay:read;
 // pay:reconcile requires pay:operate so it does not add the read implication;
@@ -791,17 +735,4 @@ func (a *api) appendPayAssignmentCapabilities(ctx context.Context, accountID str
 		})
 	}
 	return capabilities
-}
-
-func smsRoleRank(role string) int {
-	switch role {
-	case "manager":
-		return 3
-	case "operator":
-		return 2
-	case "viewer":
-		return 1
-	default:
-		return 0
-	}
 }

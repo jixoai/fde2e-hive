@@ -13,11 +13,9 @@ const smsGroupFixture = `{
     "name": "运营组",
     "description": "",
     "status": "active",
-    "memberCount": 1,
     "channelCount": 1,
     "signatureCount": 1,
     "templateCount": 2,
-    "myRole": "manager",
     "canSend": true,
     "canWrite": true,
     "canManage": true
@@ -33,6 +31,9 @@ func TestSMSGroupsListAndCreate(t *testing.T) {
 		t.Fatalf("groups list exit = %d\nstderr=%s", code, stderr)
 	}
 	mustContain(t, stdout, "运营组", "group name")
+	for _, gone := range []string{"ROLE", "myRole", "memberCount"} {
+		mustNotContain(t, stdout, gone, "removed group column")
+	}
 	calls := log.snapshot()
 	if len(calls) != 1 || calls[0].Method != http.MethodGet || calls[0].Path != "/api/sms/groups" {
 		t.Fatalf("calls = %#v", calls)
@@ -495,4 +496,75 @@ func TestSMSTemplateSubmitMarketingNote(t *testing.T) {
 	}
 	mustContain(t, stdout, "企业认证", "marketing note")
 	mustContain(t, stdout, "SMS_MKT", "template code")
+}
+
+func TestSMSSyncRemoteTemplatesAndSignatures(t *testing.T) {
+	tplFixture := `{"imported":1,"updated":1,"unchanged":0,"skipped":1,"items":[
+		{"key":"SMS_100","name":"验证码","status":"approved","action":"imported"},
+		{"key":"SMS_200","name":"通知","status":"rejected","action":"updated"},
+		{"key":"SMS_300","name":"促销","status":"approved","action":"skipped"}]}`
+	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, tplFixture
+	})
+	// Destructive gate: without --yes, no request.
+	code, _, _ := runCLI(t, app, "", "sms", "templates", "sync-remote", "g-1")
+	if code != 2 || log.count() != 0 {
+		t.Fatalf("sync-remote without --yes exit = %d requests = %d, want 2/0", code, log.count())
+	}
+	code, stdout, stderr := runCLI(t, app, "", "sms", "templates", "sync-remote", "g-1", "--yes")
+	if code != 0 {
+		t.Fatalf("templates sync-remote exit = %d\nstderr=%s", code, stderr)
+	}
+	call := log.snapshot()[0]
+	if call.Method != http.MethodPost || call.Path != "/api/sms/groups/g-1/templates/sync-remote" {
+		t.Fatalf("call = %s %s", call.Method, call.Path)
+	}
+	for _, want := range []string{"IMPORTED", "UPDATED", "SMS_100", "imported", "SMS_200", "updated", "SMS_300", "skipped"} {
+		mustContain(t, stdout, want, "sync-remote template output")
+	}
+
+	sigFixture := `{"imported":0,"updated":1,"unchanged":0,"skipped":0,"items":[
+		{"key":"FDE2E","name":"FDE2E","status":"approved","action":"updated"}]}`
+	app2, log2 := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, sigFixture
+	})
+	code, stdout, stderr = runCLI(t, app2, "", "sms", "signatures", "sync-remote", "g-1", "--yes")
+	if code != 0 {
+		t.Fatalf("signatures sync-remote exit = %d\nstderr=%s", code, stderr)
+	}
+	sigCall := log2.snapshot()[0]
+	if sigCall.Method != http.MethodPost || sigCall.Path != "/api/sms/groups/g-1/signatures/sync-remote" {
+		t.Fatalf("call = %s %s", sigCall.Method, sigCall.Path)
+	}
+	mustContain(t, stdout, "FDE2E", "sync-remote signature key")
+	mustContain(t, stdout, "updated", "sync-remote signature action")
+}
+
+func TestSMSRemovedLocalReviewAndMembersCommands(t *testing.T) {
+	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, `{}`
+	})
+	for _, tc := range []struct {
+		args []string
+		hint string
+	}{
+		{[]string{"sms", "templates", "approve", "t-1", "--yes"}, "审核归阿里云"},
+		{[]string{"sms", "members", "list", "g-1"}, "独立能力"},
+		{[]string{"sms", "members", "set", "g-1", "a-1", "viewer", "--yes"}, "独立能力"},
+		{[]string{"sms", "members", "remove", "g-1", "a-1", "--yes"}, "独立能力"},
+	} {
+		code, _, stderr := runCLI(t, app, "", tc.args...)
+		if code == 0 {
+			t.Fatalf("removed command %v unexpectedly succeeded", tc.args)
+		}
+		mustContain(t, stderr, tc.hint, "removed command hint")
+	}
+	if log.count() != 0 {
+		t.Fatalf("removed commands must not send requests, got %d", log.count())
+	}
+	// Signature update no longer accepts --status.
+	code, _, _ := runCLI(t, app, "", "sms", "signatures", "update", "s-1", "--status", "approved", "--yes")
+	if code != 2 || log.count() != 0 {
+		t.Fatalf("signatures update --status exit = %d requests = %d, want 2/0", code, log.count())
+	}
 }

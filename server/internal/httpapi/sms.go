@@ -1,9 +1,8 @@
-// Hive 短信服务 HTTP 面：分组（频道）/成员/上游通道/签名/模板/发送/消息/用量。
+// Hive 短信服务 HTTP 面：分组（频道）/上游通道/签名/模板/发送/消息/用量。
 //
-// 权限模型（admin 直通）：
-//   - 能力 `sms:read|send|write|admin` 为全局能力（sms:admin 可管全部分组）；
-//   - `sms_group_members.role`（viewer/operator/manager）按分组授权：
-//     viewer 只读 / operator 可发 / manager 可管本组模板、通道与成员；
+// 权限模型（admin 直通，纯能力，无分组角色/成员表）：
+//   - `sms:read` 查看；`sms:send` 发送与消息状态同步；`sms:write` 配置模板/签名、
+//     提交阿里云审核、从阿里云同步；`sms:admin` 分组与通道管理；
 //   - 机器令牌需同时带对应 scope（sms:read / sms:send / sms:write）。
 //
 // 边界：通道密钥、号码、正文、模板参数均 AES-256-GCM 加密落库（AAD 绑定行 id），
@@ -365,7 +364,6 @@ type smsAccess struct {
 	snap  session.Snapshot
 	admin bool
 	held  map[string]bool
-	roles map[string]string // groupID → viewer|operator|manager
 }
 
 func (acc smsAccess) hasGlobal(slug string) bool {
@@ -377,11 +375,8 @@ func (acc smsAccess) hasGlobal(slug string) bool {
 	}
 	switch slug {
 	case smsCapRead:
-		// Any sms:* capability implies read-only visibility.
 		return acc.held[smsCapSend] || acc.held[smsCapWrite] || acc.held[smsCapAdmin]
 	case smsCapSend:
-		// sms:admin is the global equivalent of a group manager (which may
-		// send). sms:write ("编辑短信模板") does NOT imply sending.
 		return acc.held[smsCapAdmin]
 	case smsCapWrite:
 		return acc.held[smsCapAdmin]
@@ -389,55 +384,24 @@ func (acc smsAccess) hasGlobal(slug string) bool {
 	return false
 }
 
-func (acc smsAccess) globalRank() int {
-	switch {
-	case acc.admin || acc.held[smsCapAdmin]:
-		return 4
-	case acc.held[smsCapWrite]:
-		return 3
-	case acc.held[smsCapSend]:
-		return 2
-	case acc.held[smsCapRead]:
-		return 1
-	default:
-		return 0
-	}
+// canRead: any sms:* capability or admin.
+func (acc smsAccess) canRead() bool {
+	return acc.hasGlobal(smsCapRead)
 }
 
-func (acc smsAccess) roleRank(groupID string) int {
-	if acc.admin || acc.held[smsCapAdmin] {
-		return 4
-	}
-	return sms.MemberRoleRank(acc.roles[groupID])
+// canSend: sms:send, sms:admin or admin.
+func (acc smsAccess) canSend() bool {
+	return acc.hasGlobal(smsCapSend)
 }
 
-// canReadGroup: any group role or global sms:read+.
-func (acc smsAccess) canReadGroup(groupID string) bool {
-	return acc.hasGlobal(smsCapRead) || sms.MemberRoleRank(acc.roles[groupID]) >= 1
+// canWriteContent: sms:write, sms:admin or admin (templates/signatures, submit, sync, sync-remote).
+func (acc smsAccess) canWriteContent() bool {
+	return acc.hasGlobal(smsCapWrite)
 }
 
-// canSendGroup: group operator/manager or global sms:send+.
-func (acc smsAccess) canSendGroup(groupID string) bool {
-	if acc.hasGlobal(smsCapSend) {
-		return true
-	}
-	return sms.MemberRoleRank(acc.roles[groupID]) >= 2
-}
-
-// canWriteContent: group manager or global sms:write+ (templates/signatures).
-func (acc smsAccess) canWriteContent(groupID string) bool {
-	if acc.hasGlobal(smsCapWrite) {
-		return true
-	}
-	return sms.MemberRoleRank(acc.roles[groupID]) >= 3
-}
-
-// canManageGroup: group manager or global sms:admin (channels/members/group meta).
-func (acc smsAccess) canManageGroup(groupID string) bool {
-	if acc.admin || acc.held[smsCapAdmin] {
-		return true
-	}
-	return acc.roles[groupID] == "manager"
+// canManageGroup: sms:admin or admin (channels/groups).
+func (acc smsAccess) canManageGroup() bool {
+	return acc.admin || acc.held[smsCapAdmin]
 }
 
 // canAdminAllGroups: create/delete groups and manage every group.
@@ -446,20 +410,13 @@ func (acc smsAccess) canAdminAllGroups() bool {
 }
 
 func (acc smsAccess) hasAnyAccess() bool {
-	return acc.hasGlobal(smsCapRead) || len(acc.roles) > 0
+	return acc.admin || acc.hasGlobal(smsCapRead)
 }
 
-// accessibleGroupIDs returns nil for full visibility (admin/global capability)
-// or the restricted membership key list.
+// accessibleGroupIDs returns nil for full visibility: any sms:* capability or
+// admin sees every group (there is no per-group membership).
 func (acc smsAccess) accessibleGroupIDs() []string {
-	if acc.hasGlobal(smsCapRead) {
-		return nil
-	}
-	out := make([]string, 0, len(acc.roles))
-	for gid := range acc.roles {
-		out = append(out, gid)
-	}
-	return out
+	return nil
 }
 
 func (a *api) smsAccessFor(ctx context.Context, scope string) (smsAccess, *apierr.Error) {
@@ -483,18 +440,13 @@ func (a *api) smsAccessFor(ctx context.Context, scope string) (smsAccess, *apier
 			return smsAccess{}, capErr
 		}
 		acc.held = held
-		roles, roleErr := a.sms.MemberRoles(ctx, snap.AccountID)
-		if roleErr != nil {
-			return smsAccess{}, internalError(a.logger, "sms: load member roles", roleErr)
-		}
-		acc.roles = roles
 	}
 	return acc, nil
 }
 
 func smsForbidden(message, hint string) *apierr.Error {
 	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, message).
-		WithHint(hint).WithAction("请联系管理员为你的分组授权或开通短信能力")
+		WithHint(hint).WithAction("请联系管理员在能力分配中为你开通对应的短信能力（sms:read/send/write/admin）")
 }
 
 func (a *api) smsRequireAnyAccess(ctx context.Context, scope string) (smsAccess, *apierr.Error) {
@@ -503,7 +455,7 @@ func (a *api) smsRequireAnyAccess(ctx context.Context, scope string) (smsAccess,
 		return acc, apiErr
 	}
 	if !acc.hasAnyAccess() {
-		return acc, smsForbidden("没有短信服务的访问权限", "账号未加入任何短信分组，也没有 sms:read 能力")
+		return acc, smsForbidden("没有短信服务的访问权限", "当前账号没有 sms:read 能力")
 	}
 	return acc, nil
 }
@@ -518,14 +470,12 @@ type smsGroupDTO struct {
 	Name           string    `json:"name" doc:"分组名称"`
 	Description    string    `json:"description" doc:"分组描述"`
 	Status         string    `json:"status" enum:"active,disabled" doc:"分组状态"`
-	MemberCount    int       `json:"memberCount" doc:"成员数"`
 	ChannelCount   int       `json:"channelCount" doc:"通道数"`
 	SignatureCount int       `json:"signatureCount" doc:"签名数"`
 	TemplateCount  int       `json:"templateCount" doc:"模板数"`
-	MyRole         string    `json:"myRole" doc:"当前账号在该分组的分组成员角色（非成员为空串）"`
-	CanSend        bool      `json:"canSend" doc:"当前账号是否可在此分组发送"`
-	CanWrite       bool      `json:"canWrite" doc:"当前账号是否可编辑此分组模板/签名"`
-	CanManage      bool      `json:"canManage" doc:"当前账号是否可管理此分组（成员/通道）"`
+	CanSend        bool      `json:"canSend" doc:"当前账号是否可发送（sms:send 或 admin）"`
+	CanWrite       bool      `json:"canWrite" doc:"当前账号是否可编辑模板/签名与提交/同步（sms:write 或 admin）"`
+	CanManage      bool      `json:"canManage" doc:"当前账号是否可管理通道/分组（sms:admin 或 admin）"`
 	CreatedAt      time.Time `json:"createdAt" doc:"创建时间"`
 	UpdatedAt      time.Time `json:"updatedAt" doc:"更新时间"`
 }
@@ -533,9 +483,9 @@ type smsGroupDTO struct {
 func smsGroupDTOSync(g sms.Group, acc smsAccess) smsGroupDTO {
 	return smsGroupDTO{
 		ID: g.ID, Slug: g.Slug, Name: g.Name, Description: g.Description, Status: g.Status,
-		MemberCount: g.MemberCount, ChannelCount: g.ChannelCount, SignatureCount: g.SignatureCount,
-		TemplateCount: g.TemplateCount, MyRole: acc.roles[g.ID],
-		CanSend: acc.canSendGroup(g.ID), CanWrite: acc.canWriteContent(g.ID), CanManage: acc.canManageGroup(g.ID),
+		ChannelCount: g.ChannelCount, SignatureCount: g.SignatureCount,
+		TemplateCount: g.TemplateCount,
+		CanSend:       acc.canSend(), CanWrite: acc.canWriteContent(), CanManage: acc.canManageGroup(),
 		CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt,
 	}
 }
@@ -567,6 +517,12 @@ type smsGroupIDInput struct {
 	ID string `path:"id" doc:"短信分组 id"`
 }
 
+// smsGroupPathIDInput reads the {groupId} path parameter used by group-scoped
+// collection routes (/api/sms/groups/{groupId}/templates|signatures|channels).
+type smsGroupPathIDInput struct {
+	GroupID string `path:"groupId" doc:"短信分组 id"`
+}
+
 type smsGroupUpdateInput struct {
 	ID   string `path:"id" doc:"短信分组 id"`
 	Body struct {
@@ -581,33 +537,6 @@ type smsOKOutput struct {
 	Body         struct {
 		OK bool `json:"ok" doc:"是否成功"`
 	}
-}
-
-type smsMemberListOutput struct {
-	CacheControl string `header:"Cache-Control"`
-	Body         struct {
-		Items []sms.Member `json:"items" doc:"分组成员列表"`
-	}
-}
-
-type smsMemberSetInput struct {
-	GroupID   string `path:"groupId" doc:"短信分组 id"`
-	AccountID string `path:"accountId" doc:"账号 id"`
-	Body      struct {
-		Role string `json:"role" enum:"viewer,operator,manager" doc:"分组角色"`
-	}
-}
-
-type smsMemberOutput struct {
-	CacheControl string `header:"Cache-Control"`
-	Body         struct {
-		Member sms.Member `json:"member" doc:"分组成员"`
-	}
-}
-
-type smsMemberIDInput struct {
-	GroupID   string `path:"groupId" doc:"短信分组 id"`
-	AccountID string `path:"accountId" doc:"账号 id"`
 }
 
 type smsChannelListOutput struct {
@@ -694,9 +623,8 @@ type smsSignatureIDInput struct {
 type smsSignatureUpdateInput struct {
 	ID   string `path:"id" doc:"签名 id"`
 	Body struct {
-		Name   *string `json:"name,omitempty" doc:"新名称"`
-		Status *string `json:"status,omitempty" enum:"draft,submitted,approved,rejected,disabled" doc:"新状态"`
-		Notes  *string `json:"notes,omitempty" doc:"新备注"`
+		Name  *string `json:"name,omitempty" doc:"新名称"`
+		Notes *string `json:"notes,omitempty" doc:"新备注"`
 	}
 }
 
@@ -756,13 +684,6 @@ type smsTemplateUpdateInput struct {
 	}
 }
 
-type smsTemplateApproveInput struct {
-	ID   string `path:"id" doc:"模板 id"`
-	Body struct {
-		ProviderRefs sms.ProviderRefs `json:"providerRefs,omitempty" doc:"厂商映射（须含 aliyun.templateCode）"`
-	}
-}
-
 type smsSignatureSubmitInput struct {
 	ID   string `path:"id" doc:"签名 id"`
 	Body struct {
@@ -796,6 +717,11 @@ type smsTemplateSyncOutput struct {
 		Template sms.Template `json:"template" doc:"同步后的短信模板"`
 		Changed  bool         `json:"changed" doc:"本次是否改变了状态"`
 	}
+}
+
+type smsRemoteSyncOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         sms.RemoteSyncResult
 }
 
 type smsSendInput struct {
@@ -880,7 +806,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/groups",
 		Summary:     "列出短信分组（频道）",
-		Description: "admin 或全局 sms:* 能力可见全部分组；其余仅见所属分组成员关系。",
+		Description: "需要任一 sms:* 能力或 admin；返回全部分组。",
 		Tags:        []string{"sms"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
@@ -903,7 +829,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/groups/{id}",
 		Summary:     "读取短信分组详情",
-		Description: "需要该分组的读权限。",
+		Description: "需要 sms:read 能力或 admin。",
 		Tags:        []string{"sms"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -914,7 +840,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPatch,
 		Path:        "/api/sms/groups/{id}",
 		Summary:     "更新短信分组",
-		Description: "需要分组 manager、全局 sms:admin 或 admin；写入 sms.group.update 审计。",
+		Description: "需要 sms:admin 或 admin；写入 sms.group.update 审计。",
 		Tags:        []string{"sms"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 500, 503},
@@ -925,51 +851,18 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodDelete,
 		Path:        "/api/sms/groups/{id}",
 		Summary:     "删除短信分组",
-		Description: "需要 admin 或 sms:admin；级联删除组内通道/签名/模板/消息与成员，操作不可恢复。",
+		Description: "需要 admin 或 sms:admin；级联删除组内通道/签名/模板/消息与用量，操作不可恢复。",
 		Tags:        []string{"sms"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
 	}, a.smsGroupDelete)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "sms-members-list",
-		Method:      http.MethodGet,
-		Path:        "/api/sms/groups/{id}/members",
-		Summary:     "列出分组成员",
-		Description: "需要分组 manager、sms:admin 或 admin。",
-		Tags:        []string{"sms", "members"},
-		Middlewares: noStore,
-		Errors:      []int{401, 403, 404, 500, 503},
-	}, a.smsMembersList)
-
-	huma.Register(humaAPI, huma.Operation{
-		OperationID: "sms-members-set",
-		Method:      http.MethodPut,
-		Path:        "/api/sms/groups/{groupId}/members/{accountId}",
-		Summary:     "设置分组成员角色",
-		Description: "需要分组 manager、sms:admin 或 admin；role ∈ viewer|operator|manager；写 sms.member.set 审计。",
-		Tags:        []string{"sms", "members"},
-		Middlewares: noStore,
-		Errors:      []int{400, 401, 403, 404, 500, 503},
-	}, a.smsMemberSet)
-
-	huma.Register(humaAPI, huma.Operation{
-		OperationID: "sms-members-remove",
-		Method:      http.MethodDelete,
-		Path:        "/api/sms/groups/{groupId}/members/{accountId}",
-		Summary:     "移除分组成员",
-		Description: "需要分组 manager、sms:admin 或 admin；写 sms.member.remove 审计。",
-		Tags:        []string{"sms", "members"},
-		Middlewares: noStore,
-		Errors:      []int{401, 403, 404, 500, 503},
-	}, a.smsMemberRemove)
-
-	huma.Register(humaAPI, huma.Operation{
 		OperationID: "sms-channels-list",
 		Method:      http.MethodGet,
 		Path:        "/api/sms/groups/{id}/channels",
 		Summary:     "列出分组上游通道",
-		Description: "需要分组读权限；密钥只回是否配置与掩码。",
+		Description: "需要 sms:read 能力或 admin；密钥只回是否配置与掩码。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -980,7 +873,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:        http.MethodPost,
 		Path:          "/api/sms/groups/{groupId}/channels",
 		Summary:       "创建上游通道",
-		Description:   "需要分组 manager、sms:admin 或 admin；绑定一个已启用的阿里云 RAM 账户（AccessKey 由账户托管），通道自带 region/endpoint（缺省 cn-hangzhou / https://dysmsapi.aliyuncs.com/；生产仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com，回环/内网/其他公网域名写入即拒）。",
+		Description:   "需要 sms:admin 或 admin；绑定一个已启用的阿里云 RAM 账户（AccessKey 由账户托管），通道自带 region/endpoint（缺省 cn-hangzhou / https://dysmsapi.aliyuncs.com/；生产仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com，回环/内网/其他公网域名写入即拒）。",
 		Tags:          []string{"sms", "channels"},
 		DefaultStatus: http.StatusCreated,
 		Middlewares:   noStore,
@@ -992,7 +885,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/ram-accounts",
 		Summary:     "列出可绑定的阿里云 RAM 账户选项",
-		Description: "创建/编辑短信通道时选择绑定账户的下拉选项：需要 sms:read 作用域且为 admin、持有 sms:admin 或任一短信分组 manager。只返回 id/名称/描述/掩码/状态，不含 endpoint 与密钥明文。",
+		Description: "创建/编辑短信通道时选择绑定账户的下拉选项：需要 sms:read 作用域且为 admin 或 sms:admin。只返回 id/名称/描述/掩码/状态，不含 endpoint 与密钥明文。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
@@ -1003,7 +896,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/channels/{id}",
 		Summary:     "读取通道详情",
-		Description: "需要该通道所属分组的读权限。",
+		Description: "需要 sms:read 能力或 admin。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -1014,7 +907,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/sms/channels/{id}",
 		Summary:     "更新上游通道",
-		Description: "需要分组 manager、sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）、修改 region/endpoint（空串视为未提供、保持原值；生产 endpoint 仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com；仅提交空串等未提供字段的 PATCH 返回 400 E_VALIDATION）；启用通道要求绑定账户 active。",
+		Description: "需要 sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）、修改 region/endpoint（空串视为未提供、保持原值；生产 endpoint 仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com；仅提交空串等未提供字段的 PATCH 返回 400 E_VALIDATION）；启用通道要求绑定账户 active。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
@@ -1025,7 +918,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodDelete,
 		Path:        "/api/sms/channels/{id}",
 		Summary:     "删除上游通道",
-		Description: "需要分组 manager、sms:admin 或 admin。",
+		Description: "需要 sms:admin 或 admin。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -1047,7 +940,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/groups/{id}/signatures",
 		Summary:     "列出分组短信签名",
-		Description: "需要分组读权限。",
+		Description: "需要 sms:read 能力或 admin。",
 		Tags:        []string{"sms", "signatures"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -1058,7 +951,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:        http.MethodPost,
 		Path:          "/api/sms/groups/{groupId}/signatures",
 		Summary:       "创建短信签名登记",
-		Description:   "需要分组 manager、sms:write+ 或 admin；签名审核在厂商控制台完成，此处登记状态与映射。",
+		Description:   "需要 sms:write、sms:admin 或 admin；登记本地签名草稿（draft），审核状态由阿里云 submit/sync 决定。",
 		Tags:          []string{"sms", "signatures"},
 		DefaultStatus: http.StatusCreated,
 		Middlewares:   noStore,
@@ -1070,7 +963,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/sms/signatures/{id}",
 		Summary:     "更新短信签名",
-		Description: "需要分组 manager、sms:write+ 或 admin；status 反映厂商审核结果。仅 draft 签名可改名（submitted/rejected/approved/disabled 已绑定上游 SignName，改名返回 409「审核中或已通过的签名不能改名」）。",
+		Description: "需要 sms:write、sms:admin 或 admin；只改名称/备注，不接受 status（审核状态只来自阿里云 submit/sync，本地手工改状态已删除）。仅 draft 签名可改名（submitted/rejected/approved/disabled 已绑定上游 SignName，改名返回 409「审核中或已通过的签名不能改名」）。",
 		Tags:        []string{"sms", "signatures"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
@@ -1081,7 +974,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodDelete,
 		Path:        "/api/sms/signatures/{id}",
 		Summary:     "删除短信签名",
-		Description: "需要分组 manager、sms:write+ 或 admin。",
+		Description: "需要 sms:write、sms:admin 或 admin。",
 		Tags:        []string{"sms", "signatures"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -1092,7 +985,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/sms/signatures/{id}/submit",
 		Summary:     "提交短信签名审核",
-		Description: "需要分组 manager、sms:write+ 或 admin；用分组 active 通道绑定的 RAM 凭据调用阿里云 CreateSmsSign（SignName/SignSource/QualificationId/SignType/Remark）；rejected 签名重提走 UpdateSmsSign（同名 Create 会被上游判重），body 可带更新后的 Remark。签名名须 2–18 字且不含【】()[] 或空格（阿里云签名规范，提交前预检）。仅 draft/rejected 签名可提交；成功后状态置 submitted 并写 sms.signature.submit 审计（上游已接受后的本地落库/审计脱离请求取消并重试一次，客户端断开不会丢失）。分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案（不回显上游原文）。",
+		Description: "需要 sms:write、sms:admin 或 admin；用分组 active 通道绑定的 RAM 凭据调用阿里云 CreateSmsSign（SignName/SignSource/QualificationId/SignType/Remark）；rejected 签名重提走 UpdateSmsSign（同名 Create 会被上游判重），body 可带更新后的 Remark。签名名须 2–18 字且不含【】()[] 或空格（阿里云签名规范，提交前预检）。仅 draft/rejected 签名可提交；成功后状态置 submitted 并写 sms.signature.submit 审计（上游已接受后的本地落库/审计脱离请求取消并重试一次，客户端断开不会丢失）。分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案（不回显上游原文）。",
 		Tags:        []string{"sms", "signatures"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 422, 500, 502, 503},
@@ -1103,18 +996,29 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/sms/signatures/{id}/sync",
 		Summary:     "同步短信签名审核状态",
-		Description: "需要分组 manager、sms:write+ 或 admin；仅 submitted/approved/rejected/disabled 签名可同步（draft 返回 409「签名未提交审核，无法同步审核状态」）；调用阿里云 GetSmsSign 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态。sync 以上游审核状态为准，可覆盖本地 approved（含降级为 rejected/disabled/submitted），降级后发送门拒绝直到重新 approved；上游仍为 approved 时保持。写 sms.signature.sync 审计（仅状态变化时），上游已接受后的本地落库/审计脱离请求取消并重试一次。上游拒绝原因原文不落库不回显。",
+		Description: "需要 sms:write、sms:admin 或 admin；仅 submitted/approved/rejected/disabled 签名可同步（draft 返回 409「签名未提交审核，无法同步审核状态」）；调用阿里云 GetSmsSign 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态。sync 以上游审核状态为准，可覆盖本地 approved（含降级为 rejected/disabled/submitted），降级后发送门拒绝直到重新 approved；上游仍为 approved 时保持。写 sms.signature.sync 审计（仅状态变化时），上游已接受后的本地落库/审计脱离请求取消并重试一次。上游拒绝原因原文不落库不回显。",
 		Tags:        []string{"sms", "signatures"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 502, 503},
 	}, a.smsSignatureSync)
 
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-signatures-sync-remote",
+		Method:      http.MethodPost,
+		Path:        "/api/sms/groups/{groupId}/signatures/sync-remote",
+		Summary:     "从阿里云同步签名列表",
+		Description: "需要 sms:write、sms:admin 或 admin；用分组 active 通道绑定的 RAM 凭据调用阿里云 QuerySmsSignList 翻页拉取全量签名，按 SignName 对账：本地已存在则按阿里云审核状态更新（AUDIT_STATE_INIT→submitted、AUDIT_STATE_PASS→approved、AUDIT_STATE_NOT_PASS→rejected、AUDIT_SATE_CANCEL/AUDIT_STATE_CANCEL→disabled），本地不存在则导入为本地记录；本地草稿不被批量覆盖，本地有而阿里云无的不自动删除；返回 {imported,updated,unchanged,skipped,items}（明细只含 key/name/status/action，不含上游拒绝原文），写 sms.signature.sync_remote 审计。分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER。",
+		Tags:        []string{"sms", "signatures"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 409, 500, 502, 503},
+	}, a.smsSignatureSyncRemote)
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID: "sms-templates-list",
 		Method:      http.MethodGet,
 		Path:        "/api/sms/groups/{groupId}/templates",
 		Summary:     "列出分组短信模板",
-		Description: "需要分组读权限；可按 category/status 过滤。",
+		Description: "需要 sms:read 能力或 admin；可按 category/status 过滤。",
 		Tags:        []string{"sms", "templates"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -1125,7 +1029,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/templates/{id}",
 		Summary:     "读取短信模板详情",
-		Description: "需要模板所属分组的读权限。",
+		Description: "需要 sms:read 能力或 admin。",
 		Tags:        []string{"sms", "templates"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -1148,29 +1052,18 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/sms/templates/{id}",
 		Summary:     "更新短信模板",
-		Description: "内容/分类/变量变化会递增 version 并重置为 draft（需重新审核）。",
+		Description: "名称/描述可自由更新；内容/分类/变量变化会递增 version、清空旧 templateCode 并重置为本地草稿 draft（需重新提交阿里云审核）。",
 		Tags:        []string{"sms", "templates"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
 	}, a.smsTemplateUpdate)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "sms-templates-approve",
-		Method:      http.MethodPost,
-		Path:        "/api/sms/templates/{id}/approve",
-		Summary:     "审核通过短信模板",
-		Description: "标记模板为 approved 并合并厂商映射（必须提供 providerRefs.aliyun.templateCode）；审核通过后方可发送。",
-		Tags:        []string{"sms", "templates"},
-		Middlewares: noStore,
-		Errors:      []int{400, 401, 403, 404, 500, 503},
-	}, a.smsTemplateApprove)
-
-	huma.Register(humaAPI, huma.Operation{
 		OperationID: "sms-templates-delete",
 		Method:      http.MethodDelete,
 		Path:        "/api/sms/templates/{id}",
 		Summary:     "删除短信模板",
-		Description: "需要分组 manager、sms:write+ 或 admin。",
+		Description: "需要 sms:write、sms:admin 或 admin。",
 		Tags:        []string{"sms", "templates"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -1181,7 +1074,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/sms/templates/{id}/submit",
 		Summary:     "提交短信模板审核",
-		Description: "需要分组 manager、sms:write+ 或 admin；调用阿里云 CreateSmsTemplate；rejected 模板重提走 UpdateSmsTemplate（带已存的 providerRefs.aliyun.templateCode；被拒绝模板缺 templateCode 返回 409，需新建模板）。内容 {{var}} 转 ${var} 并剥离匹配关联签名的开头【签名】前缀（内容含【】或 ${ 等非 Hive 方言写法返回 400），按 category 映射 TemplateType（otp=0/notification=1/marketing=2；推广短信（marketing）仅企业认证账号可申请），生成或接受 templateRule；模板名须 ≤30 字、关联签名须为该分组已 approved 签名（body.signName → providerRefs.aliyun.signName → 通道默认签名 → 分组最早 approved 签名）；响应 note 字段对 marketing 模板给出企业认证提示。仅 draft/rejected 模板可提交；成功后保存 providerRefs.aliyun.templateCode 与 signName、状态置 submitted 并写 sms.template.submit 审计（上游已接受后的本地落库/审计脱离请求取消并重试一次）。内容编辑会清空旧 templateCode 并重置 draft。分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案。",
+		Description: "需要 sms:write、sms:admin 或 admin；调用阿里云 CreateSmsTemplate；rejected 模板重提走 UpdateSmsTemplate（带已存的 providerRefs.aliyun.templateCode；被拒绝模板缺 templateCode 返回 409，需新建模板）。内容 {{var}} 转 ${var} 并剥离匹配关联签名的开头【签名】前缀（内容含【】或 ${ 等非 Hive 方言写法返回 400），按 category 映射 TemplateType（otp=0/notification=1/marketing=2；推广短信（marketing）仅企业认证账号可申请），生成或接受 templateRule；模板名须 ≤30 字、关联签名须为该分组已 approved 签名（body.signName → providerRefs.aliyun.signName → 通道默认签名 → 分组最早 approved 签名）；响应 note 字段对 marketing 模板给出企业认证提示。仅 draft/rejected 模板可提交；成功后保存 providerRefs.aliyun.templateCode 与 signName、状态置 submitted 并写 sms.template.submit 审计（上游已接受后的本地落库/审计脱离请求取消并重试一次）。内容编辑会清空旧 templateCode 并重置 draft。分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案。",
 		Tags:        []string{"sms", "templates"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 422, 500, 502, 503},
@@ -1192,17 +1085,28 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/sms/templates/{id}/sync",
 		Summary:     "同步短信模板审核状态",
-		Description: "需要分组 manager、sms:write+ 或 admin；仅 submitted/approved/rejected/disabled 模板可同步（draft 返回 409「模板未提交审核，无法同步审核状态」），且要求模板已有 providerRefs.aliyun.templateCode（否则 409）。调用阿里云 GetSmsTemplate 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态；sync 以上游审核状态为准，可覆盖本地 approved（含降级为 rejected/disabled/submitted），降级后发送门拒绝直到重新 approved。写 sms.template.sync 审计（仅状态变化时），上游已接受后的本地落库/审计脱离请求取消并重试一次。上游拒绝原因原文不落库不回显。",
+		Description: "需要 sms:write、sms:admin 或 admin；仅 submitted/approved/rejected/disabled 模板可同步（draft 返回 409「模板未提交审核，无法同步审核状态」），且要求模板已有 providerRefs.aliyun.templateCode（否则 409）。调用阿里云 GetSmsTemplate 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态；sync 以上游审核状态为准，可覆盖本地 approved（含降级为 rejected/disabled/submitted），降级后发送门拒绝直到重新 approved。写 sms.template.sync 审计（仅状态变化时），上游已接受后的本地落库/审计脱离请求取消并重试一次。上游拒绝原因原文不落库不回显。",
 		Tags:        []string{"sms", "templates"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 502, 503},
 	}, a.smsTemplateSync)
 
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-templates-sync-remote",
+		Method:      http.MethodPost,
+		Path:        "/api/sms/groups/{groupId}/templates/sync-remote",
+		Summary:     "从阿里云同步模板列表",
+		Description: "需要 sms:write、sms:admin 或 admin；用分组 active 通道绑定的 RAM 凭据调用阿里云 QuerySmsTemplateList 翻页拉取全量模板，按 TemplateCode 对账：本地已存在则按阿里云审核状态更新（AUDIT_STATE_INIT→submitted、AUDIT_STATE_PASS→approved、AUDIT_STATE_NOT_PASS→rejected、AUDIT_SATE_CANCEL→disabled），本地不存在则导入（OuterTemplateType→category：0=otp/1=notification/2=marketing；内容 ${var} 转回 {{var}} 方言并推导 variables；写 providerRefs.aliyun.templateCode/signName 与状态）；本地草稿不被批量覆盖，本地有而阿里云无的不自动删除；内容不符合本地方言/分类规则或名称与已绑定其它 code 的本地模板冲突的行跳过并计入 skipped；返回 {imported,updated,unchanged,skipped,items}（明细只含 key/name/status/action，不含上游拒绝原文），写 sms.template.sync_remote 审计。分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER。",
+		Tags:        []string{"sms", "templates"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 409, 500, 502, 503},
+	}, a.smsTemplateSyncRemote)
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID: "sms-send",
 		Method:      http.MethodPost,
 		Path:        "/api/sms/send",
-		Summary:     "通过已审核模板发送短信",
+		Summary:     "通过阿里云已审核模板发送短信",
 		Description: "校验号码/模板/签名/通道后调用上游适配器；同一分组 requestId 幂等；失败也会落库并返回 502 E_SMS_PROVIDER。",
 		Tags:        []string{"sms"},
 		Middlewares: noStore,
@@ -1214,7 +1118,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/messages",
 		Summary:     "列出短信发送记录",
-		Description: "仅返回可访问分组的记录；号码/正文只回掩码。",
+		Description: "需要 sms:read 能力或 admin；返回全部分组的记录，号码/正文只回掩码。",
 		Tags:        []string{"sms", "messages"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
@@ -1263,12 +1167,7 @@ func (a *api) smsGroupsList(ctx context.Context, _ *struct{}) (*smsGroupListOutp
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	var accountFilter *string
-	if !acc.hasGlobal(smsCapRead) {
-		id := acc.snap.AccountID
-		accountFilter = &id
-	}
-	groups, err := a.sms.ListGroups(ctx, accountFilter)
+	groups, err := a.sms.ListGroups(ctx)
 	if err != nil {
 		return nil, smsMapError(a, "list groups", err)
 	}
@@ -1312,8 +1211,8 @@ func (a *api) smsGroupGet(ctx context.Context, in *smsGroupIDInput) (*smsGroupOu
 	if err != nil {
 		return nil, smsMapError(a, "get group", err)
 	}
-	if !acc.canReadGroup(group.ID) {
-		return nil, smsForbidden("没有该短信分组的访问权限", "请让管理员把你加入该分组")
+	if !acc.canRead() {
+		return nil, smsForbidden("没有该短信分组的访问权限", "当前账号没有短信访问能力")
 	}
 	return &smsGroupOutput{CacheControl: "no-store", Body: struct {
 		Group smsGroupDTO `json:"group" doc:"短信分组"`
@@ -1332,8 +1231,8 @@ func (a *api) smsGroupUpdate(ctx context.Context, in *smsGroupUpdateInput) (*sms
 	if err != nil {
 		return nil, smsMapError(a, "get group", err)
 	}
-	if !acc.canManageGroup(group.ID) {
-		return nil, smsForbidden("管理该短信分组需要分组 manager 或 sms:admin 能力", "当前账号不是该分组 manager")
+	if !acc.canManageGroup() {
+		return nil, smsForbidden("管理该短信分组需要 sms:admin 能力", "当前账号没有 sms:admin 能力")
 	}
 	updated, err := a.sms.UpdateGroup(ctx, group.ID, sms.GroupPatch{
 		Name: in.Body.Name, Description: in.Body.Description, Status: in.Body.Status,
@@ -1366,7 +1265,7 @@ func (a *api) smsGroupDelete(ctx context.Context, in *smsGroupIDInput) (*smsOKOu
 }
 
 // ---------------------------------------------------------------------------
-// member handlers
+// group access helpers
 // ---------------------------------------------------------------------------
 
 func (a *api) smsManagerGroup(ctx context.Context, groupID string, scope string) (smsAccess, sms.Group, *apierr.Error) {
@@ -1381,15 +1280,14 @@ func (a *api) smsManagerGroup(ctx context.Context, groupID string, scope string)
 	if err != nil {
 		return acc, sms.Group{}, smsMapError(a, "get group", err)
 	}
-	if !acc.canManageGroup(group.ID) {
-		return acc, sms.Group{}, smsForbidden("管理该短信分组需要分组 manager 或 sms:admin 能力", "当前账号不是该分组 manager")
+	if !acc.canManageGroup() {
+		return acc, sms.Group{}, smsForbidden("管理该短信分组需要 sms:admin 能力", "当前账号没有 sms:admin 能力")
 	}
 	return acc, group, nil
 }
 
 // smsWritableGroup loads a group for content writes (templates/signatures):
-// allowed for group managers and for global sms:write+ holders (even without
-// group membership), matching canWriteContent.
+// requires sms:write, sms:admin or admin.
 func (a *api) smsWritableGroup(ctx context.Context, groupID string, scope string) (smsAccess, sms.Group, *apierr.Error) {
 	acc, apiErr := a.smsAccessFor(ctx, scope)
 	if apiErr != nil {
@@ -1402,60 +1300,10 @@ func (a *api) smsWritableGroup(ctx context.Context, groupID string, scope string
 	if err != nil {
 		return acc, sms.Group{}, smsMapError(a, "get group", err)
 	}
-	if !acc.canWriteContent(group.ID) {
-		return acc, sms.Group{}, smsForbidden("编辑该分组模板/签名需要分组 manager 或 sms:write 能力", "当前账号没有写入权限")
+	if !acc.canWriteContent() {
+		return acc, sms.Group{}, smsForbidden("编辑该分组模板/签名需要 sms:write 能力", "当前账号没有 sms:write 能力")
 	}
 	return acc, group, nil
-}
-
-func (a *api) smsMembersList(ctx context.Context, in *smsGroupIDInput) (*smsMemberListOutput, error) {
-	_, group, apiErr := a.smsManagerGroup(ctx, in.ID, smsScopeRead)
-	if apiErr != nil {
-		return nil, apiErr
-	}
-	members, err := a.sms.ListMembers(ctx, group.ID)
-	if err != nil {
-		return nil, smsMapError(a, "list members", err)
-	}
-	out := &smsMemberListOutput{CacheControl: "no-store"}
-	out.Body.Items = members
-	if out.Body.Items == nil {
-		out.Body.Items = []sms.Member{}
-	}
-	return out, nil
-}
-
-func (a *api) smsMemberSet(ctx context.Context, in *smsMemberSetInput) (*smsMemberOutput, error) {
-	acc, group, apiErr := a.smsManagerGroup(ctx, in.GroupID, smsScopeWrite)
-	if apiErr != nil {
-		return nil, apiErr
-	}
-	if !magpieUUIDPattern.MatchString(in.AccountID) {
-		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "账号不存在")
-	}
-	member, err := a.sms.SetMember(ctx, group.ID, in.AccountID, in.Body.Role, smsActorFrom(ctx, acc.snap))
-	if err != nil {
-		return nil, smsMapError(a, "set member", err)
-	}
-	return &smsMemberOutput{CacheControl: "no-store", Body: struct {
-		Member sms.Member `json:"member" doc:"分组成员"`
-	}{Member: member}}, nil
-}
-
-func (a *api) smsMemberRemove(ctx context.Context, in *smsMemberIDInput) (*smsOKOutput, error) {
-	acc, group, apiErr := a.smsManagerGroup(ctx, in.GroupID, smsScopeWrite)
-	if apiErr != nil {
-		return nil, apiErr
-	}
-	if !magpieUUIDPattern.MatchString(in.AccountID) {
-		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "账号不存在")
-	}
-	if err := a.sms.RemoveMember(ctx, group.ID, in.AccountID, smsActorFrom(ctx, acc.snap)); err != nil {
-		return nil, smsMapError(a, "remove member", err)
-	}
-	return &smsOKOutput{CacheControl: "no-store", Body: struct {
-		OK bool `json:"ok" doc:"是否成功"`
-	}{OK: true}}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1477,25 +1325,13 @@ type smsRamAccountListOutput struct {
 	}
 }
 
-func (acc smsAccess) canManageAnyGroup() bool {
-	if acc.admin || acc.held[smsCapAdmin] {
-		return true
-	}
-	for _, role := range acc.roles {
-		if role == "manager" {
-			return true
-		}
-	}
-	return false
-}
-
 func (a *api) smsRamAccountsList(ctx context.Context, _ *struct{}) (*smsRamAccountListOutput, error) {
 	acc, apiErr := a.smsAccessFor(ctx, smsScopeRead)
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	if !acc.canManageAnyGroup() {
-		return nil, smsForbidden("查看可绑定的阿里云 RAM 账户需要分组 manager 或 sms:admin 能力", "当前账号不是任何分组 manager")
+	if !acc.canManageGroup() {
+		return nil, smsForbidden("查看可绑定的阿里云 RAM 账户需要 sms:admin 能力", "当前账号没有 sms:admin 能力")
 	}
 	accounts, err := a.ramAccounts().List(ctx)
 	if err != nil {
@@ -1528,8 +1364,8 @@ func (a *api) smsChannelsList(ctx context.Context, in *smsGroupIDInput) (*smsCha
 	if err != nil {
 		return nil, smsMapError(a, "get group", err)
 	}
-	if !acc.canReadGroup(group.ID) {
-		return nil, smsForbidden("没有该短信分组的访问权限", "请让管理员把你加入该分组")
+	if !acc.canRead() {
+		return nil, smsForbidden("没有该短信分组的访问权限", "当前账号没有短信访问能力")
 	}
 	channels, err := a.sms.ListChannels(ctx, group.ID)
 	if err != nil {
@@ -1617,8 +1453,8 @@ func (a *api) smsChannelGet(ctx context.Context, in *smsChannelIDInput) (*smsCha
 	if err != nil {
 		return nil, smsMapError(a, "get channel", err)
 	}
-	if !acc.canReadGroup(channel.GroupID) {
-		return nil, smsForbidden("没有该短信通道的访问权限", "请让管理员把你加入所属分组")
+	if !acc.canRead() {
+		return nil, smsForbidden("没有该短信通道的访问权限", "当前账号没有短信访问能力")
 	}
 	return &smsChannelOutput{CacheControl: "no-store", Body: struct {
 		Channel sms.Channel `json:"channel" doc:"短信通道（密钥只回掩码）"`
@@ -1637,8 +1473,8 @@ func (a *api) smsChannelUpdate(ctx context.Context, in *smsChannelUpdateInput) (
 	if err != nil {
 		return nil, smsMapError(a, "get channel", err)
 	}
-	if !acc.canManageGroup(channel.GroupID) {
-		return nil, smsForbidden("管理该短信通道需要分组 manager 或 sms:admin 能力", "当前账号不是该分组 manager")
+	if !acc.canManageGroup() {
+		return nil, smsForbidden("管理该短信通道需要 sms:admin 能力", "当前账号没有 sms:admin 能力")
 	}
 	body := in.Body
 	patch := sms.ChannelPatch{
@@ -1724,8 +1560,8 @@ func (a *api) smsChannelDelete(ctx context.Context, in *smsChannelIDInput) (*sms
 	if err != nil {
 		return nil, smsMapError(a, "get channel", err)
 	}
-	if !acc.canManageGroup(channel.GroupID) {
-		return nil, smsForbidden("删除该短信通道需要分组 manager 或 sms:admin 能力", "当前账号不是该分组 manager")
+	if !acc.canManageGroup() {
+		return nil, smsForbidden("删除该短信通道需要 sms:admin 能力", "当前账号没有 sms:admin 能力")
 	}
 	if err := a.sms.DeleteChannel(ctx, channel.ID, smsActorFrom(ctx, acc.snap)); err != nil {
 		return nil, smsMapError(a, "delete channel", err)
@@ -1747,8 +1583,8 @@ func (a *api) smsChannelTest(ctx context.Context, in *smsChannelIDInput) (*smsCh
 	if err != nil {
 		return nil, smsMapError(a, "get channel", err)
 	}
-	if !acc.canManageGroup(channel.GroupID) {
-		return nil, smsForbidden("测试该短信通道需要分组 manager 或 sms:admin 能力", "当前账号不是该分组 manager")
+	if !acc.canManageGroup() {
+		return nil, smsForbidden("测试该短信通道需要 sms:admin 能力", "当前账号没有 sms:admin 能力")
 	}
 	cfg, cfgErr := a.smsChannelConfig(ctx, channel)
 	if cfgErr != nil {
@@ -1792,8 +1628,8 @@ func (a *api) smsSignaturesList(ctx context.Context, in *smsGroupIDInput) (*smsS
 	if err != nil {
 		return nil, smsMapError(a, "get group", err)
 	}
-	if !acc.canReadGroup(group.ID) {
-		return nil, smsForbidden("没有该短信分组的访问权限", "请让管理员把你加入该分组")
+	if !acc.canRead() {
+		return nil, smsForbidden("没有该短信分组的访问权限", "当前账号没有短信访问能力")
 	}
 	sigs, err := a.sms.ListSignatures(ctx, group.ID)
 	if err != nil {
@@ -1833,8 +1669,8 @@ func (a *api) smsSignatureLoadWritable(ctx context.Context, id string, scope str
 	if err != nil {
 		return acc, sms.Signature{}, smsMapError(a, "get signature", err)
 	}
-	if !acc.canWriteContent(sig.GroupID) {
-		return acc, sms.Signature{}, smsForbidden("修改该签名需要分组 manager 或 sms:write 能力", "当前账号没有写入权限")
+	if !acc.canWriteContent() {
+		return acc, sms.Signature{}, smsForbidden("修改该签名需要 sms:write 能力", "当前账号没有 sms:write 能力")
 	}
 	return acc, sig, nil
 }
@@ -1845,7 +1681,7 @@ func (a *api) smsSignatureUpdate(ctx context.Context, in *smsSignatureUpdateInpu
 		return nil, apiErr
 	}
 	updated, err := a.sms.UpdateSignature(ctx, sig.ID, sms.SignaturePatch{
-		Name: in.Body.Name, Status: in.Body.Status, Notes: in.Body.Notes,
+		Name: in.Body.Name, Notes: in.Body.Notes,
 	}, smsActorFrom(ctx, acc.snap))
 	if err != nil {
 		return nil, smsMapError(a, "update signature", err)
@@ -2065,6 +1901,37 @@ func (a *api) smsSignatureSync(ctx context.Context, in *smsSignatureIDInput) (*s
 	return out, nil
 }
 
+// smsSignatureSyncRemote pulls the provider's full signature list
+// (QuerySmsSignList) and reconciles it into the group by SignName.
+func (a *api) smsSignatureSyncRemote(ctx context.Context, in *smsGroupPathIDInput) (*smsRemoteSyncOutput, error) {
+	acc, group, apiErr := a.smsWritableGroup(ctx, in.GroupID, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	_, cfg, provider, cfgErr := a.smsGroupActiveProvider(ctx, group.ID)
+	if cfgErr != nil {
+		return nil, cfgErr
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	listings, err := provider.ListSignatures(callCtx, cfg)
+	if err != nil {
+		return nil, smsProviderFailure(err)
+	}
+	var result sms.RemoteSyncResult
+	writeErr := a.smsDurableAfterProvider(ctx, "sync remote signatures", func(writeCtx context.Context) error {
+		var syncErr error
+		result, syncErr = a.sms.SyncRemoteSignatures(writeCtx, group.ID, listings, smsActorFrom(writeCtx, acc.snap))
+		return syncErr
+	})
+	if writeErr != nil {
+		return nil, writeErr
+	}
+	out := &smsRemoteSyncOutput{CacheControl: "no-store"}
+	out.Body = result
+	return out, nil
+}
+
 // ---------------------------------------------------------------------------
 // template handlers
 // ---------------------------------------------------------------------------
@@ -2081,8 +1948,8 @@ func (a *api) smsTemplatesList(ctx context.Context, in *smsTemplateListInput) (*
 	if err != nil {
 		return nil, smsMapError(a, "get group", err)
 	}
-	if !acc.canReadGroup(group.ID) {
-		return nil, smsForbidden("没有该短信分组的访问权限", "请让管理员把你加入该分组")
+	if !acc.canRead() {
+		return nil, smsForbidden("没有该短信分组的访问权限", "当前账号没有短信访问能力")
 	}
 	items, err := a.sms.ListTemplates(ctx, group.ID, strings.TrimSpace(in.Category), strings.TrimSpace(in.Status))
 	if err != nil {
@@ -2108,8 +1975,8 @@ func (a *api) smsTemplateGet(ctx context.Context, in *smsTemplateIDInput) (*smsT
 	if err != nil {
 		return nil, smsMapError(a, "get template", err)
 	}
-	if !acc.canReadGroup(tpl.GroupID) {
-		return nil, smsForbidden("没有该短信模板的访问权限", "请让管理员把你加入所属分组")
+	if !acc.canRead() {
+		return nil, smsForbidden("没有该短信模板的访问权限", "当前账号没有短信访问能力")
 	}
 	return &smsTemplateOutput{CacheControl: "no-store", Body: struct {
 		Template sms.Template `json:"template" doc:"短信模板"`
@@ -2145,8 +2012,8 @@ func (a *api) smsTemplateLoadWritable(ctx context.Context, id string) (smsAccess
 	if err != nil {
 		return acc, sms.Template{}, smsMapError(a, "get template", err)
 	}
-	if !acc.canWriteContent(tpl.GroupID) {
-		return acc, sms.Template{}, smsForbidden("修改该模板需要分组 manager 或 sms:write 能力", "当前账号没有写入权限")
+	if !acc.canWriteContent() {
+		return acc, sms.Template{}, smsForbidden("修改该模板需要 sms:write 能力", "当前账号没有 sms:write 能力")
 	}
 	return acc, tpl, nil
 }
@@ -2167,20 +2034,6 @@ func (a *api) smsTemplateUpdate(ctx context.Context, in *smsTemplateUpdateInput)
 	}, smsActorFrom(ctx, acc.snap))
 	if err != nil {
 		return nil, smsMapError(a, "update template", err)
-	}
-	return &smsTemplateOutput{CacheControl: "no-store", Body: struct {
-		Template sms.Template `json:"template" doc:"短信模板"`
-	}{Template: updated}}, nil
-}
-
-func (a *api) smsTemplateApprove(ctx context.Context, in *smsTemplateApproveInput) (*smsTemplateOutput, error) {
-	acc, tpl, apiErr := a.smsTemplateLoadWritable(ctx, in.ID)
-	if apiErr != nil {
-		return nil, apiErr
-	}
-	updated, err := a.sms.ApproveTemplate(ctx, tpl.ID, in.Body.ProviderRefs, smsActorFrom(ctx, acc.snap))
-	if err != nil {
-		return nil, smsMapError(a, "approve template", err)
 	}
 	return &smsTemplateOutput{CacheControl: "no-store", Body: struct {
 		Template sms.Template `json:"template" doc:"短信模板"`
@@ -2442,6 +2295,37 @@ func (a *api) smsTemplateSync(ctx context.Context, in *smsTemplateIDInput) (*sms
 	return out, nil
 }
 
+// smsTemplateSyncRemote pulls the provider's full template list
+// (QuerySmsTemplateList) and reconciles it into the group by TemplateCode.
+func (a *api) smsTemplateSyncRemote(ctx context.Context, in *smsGroupPathIDInput) (*smsRemoteSyncOutput, error) {
+	acc, group, apiErr := a.smsWritableGroup(ctx, in.GroupID, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	_, cfg, provider, cfgErr := a.smsGroupActiveProvider(ctx, group.ID)
+	if cfgErr != nil {
+		return nil, cfgErr
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	listings, err := provider.ListTemplates(callCtx, cfg)
+	if err != nil {
+		return nil, smsProviderFailure(err)
+	}
+	var result sms.RemoteSyncResult
+	writeErr := a.smsDurableAfterProvider(ctx, "sync remote templates", func(writeCtx context.Context) error {
+		var syncErr error
+		result, syncErr = a.sms.SyncRemoteTemplates(writeCtx, group.ID, listings, smsActorFrom(writeCtx, acc.snap))
+		return syncErr
+	})
+	if writeErr != nil {
+		return nil, writeErr
+	}
+	out := &smsRemoteSyncOutput{CacheControl: "no-store"}
+	out.Body = result
+	return out, nil
+}
+
 // ---------------------------------------------------------------------------
 // send / messages / usage
 // ---------------------------------------------------------------------------
@@ -2459,8 +2343,8 @@ func (a *api) smsSend(ctx context.Context, in *smsSendInput) (*smsSendOutput, er
 	if err != nil {
 		return nil, smsMapError(a, "get group", err)
 	}
-	if !acc.canSendGroup(group.ID) {
-		return nil, smsForbidden("在该分组发送短信需要分组 operator/manager 或 sms:send 能力", "当前账号没有发送权限")
+	if !acc.canSend() {
+		return nil, smsForbidden("发送短信需要 sms:send 能力", "当前账号没有 sms:send 能力")
 	}
 	requestID := strings.TrimSpace(body.RequestID)
 	if len([]rune(requestID)) > 128 {
@@ -2497,7 +2381,7 @@ func (a *api) smsSend(ctx context.Context, in *smsSendInput) (*smsSendOutput, er
 	if tpl.Status != sms.TemplateApproved {
 		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "模板未审核通过，不能发送").
 			WithHint("当前模板状态：" + tpl.Status).
-			WithAction("请先审核通过模板并配置上游 templateCode")
+			WithAction("请先将模板提交阿里云审核并同步通过（approved）")
 	}
 	templateCode := ""
 	if tpl.ProviderRefs.Aliyun != nil {
@@ -2505,7 +2389,7 @@ func (a *api) smsSend(ctx context.Context, in *smsSendInput) (*smsSendOutput, er
 	}
 	if templateCode == "" {
 		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "模板缺少上游 templateCode 映射").
-			WithAction("请审核通过模板并填写 providerRefs.aliyun.templateCode")
+			WithAction("请先提交模板到阿里云审核，通过后同步保存 providerRefs.aliyun.templateCode")
 	}
 
 	// Signature: explicit id → name (request / template ref / channel default) → earliest approved.
@@ -2535,10 +2419,10 @@ func (a *api) smsSend(ctx context.Context, in *smsSendInput) (*smsSendOutput, er
 		if errors.Is(err, sms.ErrNotFound) {
 			if sigName != "" {
 				return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "未找到已审核通过的签名："+sigName).
-					WithAction("请在签名管理中登记并标记为 approved")
+					WithAction("请在签名管理中提交签名到阿里云审核并同步通过（approved）")
 			}
 			return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "该分组没有已审核通过的签名").
-				WithAction("请在签名管理中登记签名并标记为 approved")
+				WithAction("请在签名管理中登记签名并提交阿里云审核，审核通过后同步状态")
 		}
 		if err != nil {
 			return nil, smsMapError(a, "resolve signature", err)
@@ -2708,8 +2592,8 @@ func (a *api) smsMessagesList(ctx context.Context, in *smsMessageListInput) (*sm
 		if err != nil {
 			return nil, smsMapError(a, "get group", err)
 		}
-		if !acc.canReadGroup(group.ID) {
-			return nil, smsForbidden("没有该短信分组的访问权限", "请让管理员把你加入该分组")
+		if !acc.canRead() {
+			return nil, smsForbidden("没有该短信分组的访问权限", "当前账号没有短信访问能力")
 		}
 		filter.GroupID = group.ID
 	} else {
@@ -2744,8 +2628,8 @@ func (a *api) smsMessageLoadReadable(ctx context.Context, id string) (smsAccess,
 	if err != nil {
 		return acc, sms.Message{}, smsMapError(a, "get message", err)
 	}
-	if !acc.canReadGroup(message.GroupID) {
-		return acc, sms.Message{}, smsForbidden("没有该短信记录的访问权限", "请让管理员把你加入所属分组")
+	if !acc.canRead() {
+		return acc, sms.Message{}, smsForbidden("没有该短信记录的访问权限", "当前账号没有短信访问能力")
 	}
 	return acc, message, nil
 }
@@ -2784,8 +2668,8 @@ func (a *api) smsMessageLoadSyncable(ctx context.Context, id string) (smsAccess,
 	if err != nil {
 		return acc, sms.Message{}, smsMapError(a, "get message", err)
 	}
-	if !acc.canSendGroup(message.GroupID) {
-		return acc, sms.Message{}, smsForbidden("同步该短信记录需要分组 operator/manager 或 sms:send 能力", "当前账号没有发送权限")
+	if !acc.canSend() {
+		return acc, sms.Message{}, smsForbidden("同步该短信记录需要 sms:send 能力或管理员权限", "当前账号没有 sms:send 能力")
 	}
 	return acc, message, nil
 }
@@ -2868,8 +2752,8 @@ func (a *api) smsUsage(ctx context.Context, in *smsUsageInput) (*smsUsageOutput,
 		if err != nil {
 			return nil, smsMapError(a, "get group", err)
 		}
-		if !acc.canReadGroup(group.ID) {
-			return nil, smsForbidden("没有该短信分组的访问权限", "请让管理员把你加入该分组")
+		if !acc.canRead() {
+			return nil, smsForbidden("没有该短信分组的访问权限", "当前账号没有短信访问能力")
 		}
 		groupIDs = []string{group.ID}
 	} else {

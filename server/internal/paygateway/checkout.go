@@ -225,7 +225,7 @@ func (g *Gateway) publicCheckoutQRSVG(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := requestContext(r)
 	defer cancel()
-	payload, err := g.store.ChannelCodePayload(ctx, order.ChannelID)
+	payload, err := g.store.ChannelCodePayloadForAmount(ctx, order.ChannelID, order.PayableCents)
 	if err != nil || strings.TrimSpace(payload) == "" {
 		writeGatewayError(w, r, http.StatusNotFound, "qr_unavailable", "收款码暂不可用", 0)
 		return

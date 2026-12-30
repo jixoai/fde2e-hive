@@ -257,11 +257,10 @@ hive token-api devices delete
 hive token-api usage --api-key <key>
 hive token-api me --api-key <key>
 hive sms       groups list|get|create|update|delete
-hive sms       members list|set|remove
 hive sms       ram-accounts list
 hive sms       channels list|get|create|update|delete|test
-hive sms       signatures list|create|update|delete
-hive sms       templates list|get|create|update|approve|delete
+hive sms       signatures list|create|update|delete|submit|sync|sync-remote <groupId>
+hive sms       templates list|get|create|update|delete|submit|sync|sync-remote <groupId>
 hive sms       send
 hive sms       messages list|get|sync
 hive sms       usage

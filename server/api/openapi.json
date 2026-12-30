@@ -4412,7 +4412,7 @@
             "type": "string"
           },
           "source": {
-            "description": "授予来源原始值；admin＝管理员直通；group＝分组成员派生；pay_assignment＝交易应用分配派生",
+            "description": "授予来源原始值；admin＝管理员直通；group＝历史分组成员派生（已废弃，仅存量数据可能保留）；pay_assignment＝交易应用分配派生",
             "enum": [
               "manual",
               "invite",
@@ -4885,6 +4885,68 @@
         ],
         "type": "object"
       },
+      "ChatDMOnlineOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accountId",
+          "online"
+        ],
+        "type": "object"
+      },
+      "ChatDMRelayInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "frame": {
+            "additionalProperties": true,
+            "description": "客户端 DM 帧对象（必填 JSON 对象，原始字节 ≤6MiB，不做空白压缩；服务端不解密不解释内层）",
+            "type": "object"
+          },
+          "toAccountId": {
+            "description": "目标账号 id（UUID，存在且 active，不得为本人）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "toAccountId",
+          "frame"
+        ],
+        "type": "object"
+      },
+      "ChatDMRelayOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "delivered": {
+            "description": "是否至少投递到一个对端活跃 SSE 连接",
+            "type": "boolean"
+          },
+          "online": {
+            "description": "对端当前是否有活跃 SSE 连接",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "delivered=false 时的原因：OFFLINE（对端无活跃 SSE 连接）或 DROPPED（连接队列满/字节预算耗尽/瞬间断开，均不排队不存储）",
+            "type": "string"
+          },
+          "relaySeq": {
+            "description": "本次投递的进程内临时 seq（不持久，不保证跨重连；也出现在 dm-relay data.seq）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "delivered",
+          "online"
+        ],
+        "type": "object"
+      },
       "ChatEventPublishInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -5127,6 +5189,70 @@
         ],
         "type": "object"
       },
+      "ChatMessageKeyGetOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "algorithm": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "kemPublicKey": {
+            "type": "string"
+          },
+          "keyFingerprint": {
+            "type": "string"
+          },
+          "signPublicKey": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "username",
+          "displayName",
+          "kemPublicKey",
+          "signPublicKey",
+          "keyFingerprint",
+          "algorithm",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "ChatMessageKeyInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "kemPublicKey": {
+            "description": "ML-KEM-768 封装公钥（1184 字节 base64url 无 padding）",
+            "type": "string"
+          },
+          "keyFingerprint": {
+            "description": "base64url(sha3-256(kemRaw||signRaw))[:16]（22 字符）",
+            "type": "string"
+          },
+          "signPublicKey": {
+            "description": "ML-DSA-65 签名公钥（1952 字节 base64url 无 padding）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kemPublicKey",
+          "signPublicKey",
+          "keyFingerprint"
+        ],
+        "type": "object"
+      },
       "ChatModelConfig": {
         "additionalProperties": false,
         "properties": {
@@ -5356,7 +5482,7 @@
         "additionalProperties": false,
         "properties": {
           "signature": {
-            "description": "对 canonicalString 的 ECDSA P-256 DER 签名（base64url）；缺失或不可验返回 401 E_TRADE_SIGNATURE_INVALID",
+            "description": "对 canonicalString 的 ML-DSA-65 签名（3309 字节 base64url 无 padding）；缺失或不可验返回 401 E_TRADE_SIGNATURE_INVALID",
             "type": "string"
           }
         },
@@ -5404,11 +5530,11 @@
         "additionalProperties": false,
         "properties": {
           "publicKeyEnc": {
-            "description": "P-256 未压缩点（65 字节 base64url）",
+            "description": "ML-KEM-768 封装公钥（1184 字节 base64url 无 padding）",
             "type": "string"
           },
           "publicKeySign": {
-            "description": "P-256 未压缩点（65 字节 base64url）",
+            "description": "ML-DSA-65 签名公钥（1952 字节 base64url 无 padding）",
             "type": "string"
           }
         },
@@ -5450,15 +5576,15 @@
         "additionalProperties": false,
         "properties": {
           "previousSignature": {
-            "description": "旧 sign 私钥对轮换规范串的 ECDSA P-256 DER 签名（base64url）",
+            "description": "旧 ML-DSA-65 sign 私钥对轮换规范串的签名（3309 字节 base64url 无 padding）",
             "type": "string"
           },
           "publicKeyEnc": {
-            "description": "新加密公钥（65 字节未压缩点 base64url）",
+            "description": "新 ML-KEM-768 封装公钥（1184 字节 base64url 无 padding）",
             "type": "string"
           },
           "publicKeySign": {
-            "description": "新签名公钥（65 字节未压缩点 base64url）",
+            "description": "新 ML-DSA-65 签名公钥（1952 字节 base64url 无 padding）",
             "type": "string"
           }
         },
@@ -5542,7 +5668,7 @@
         "additionalProperties": false,
         "properties": {
           "buyerInputCipher": {
-            "description": "买家输入密文信封 {v,alg,epk,iv,ct}（≤32KB）"
+            "description": "买家输入密文信封 {v:2,alg:MLKEM768-HKDF-SHA3-AES256GCM,kemCt,iv,ct}（≤64KB）"
           },
           "idempotencyKey": {
             "description": "幂等键（1..128）",
@@ -5588,7 +5714,7 @@
         "additionalProperties": false,
         "properties": {
           "deliveryCipher": {
-            "description": "发货密文信封 {v,alg,epk,iv,ct}（≤32KB）"
+            "description": "发货密文信封 {v:2,alg:MLKEM768-HKDF-SHA3-AES256GCM,kemCt,iv,ct}（≤64KB）"
           },
           "idempotencyKey": {
             "description": "幂等键（可选）",
@@ -8031,7 +8157,9 @@
               "pay_delivery_already_succeeded",
               "pay_rate_limited",
               "pay_internal",
-              "E_ORG_CREATION_REQUIRES_REVIEW"
+              "E_ORG_CREATION_REQUIRES_REVIEW",
+              "E_MESSAGE_KEY_EXISTS",
+              "E_KEY_NOT_REGISTERED"
             ],
             "type": "string"
           },
@@ -9708,40 +9836,6 @@
         ],
         "type": "object"
       },
-      "Member": {
-        "additionalProperties": false,
-        "properties": {
-          "accountId": {
-            "type": "string"
-          },
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "displayName": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string"
-          },
-          "updatedAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "username": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "accountId",
-          "username",
-          "displayName",
-          "role",
-          "createdAt",
-          "updatedAt"
-        ],
-        "type": "object"
-      },
       "Message": {
         "additionalProperties": false,
         "properties": {
@@ -9868,6 +9962,43 @@
           "sentAt",
           "deliveredAt",
           "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "MessageKeyMutationBody": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "algorithm": {
+            "type": "string"
+          },
+          "created": {
+            "type": "boolean"
+          },
+          "kemPublicKey": {
+            "type": "string"
+          },
+          "keyFingerprint": {
+            "type": "string"
+          },
+          "signPublicKey": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "kemPublicKey",
+          "signPublicKey",
+          "keyFingerprint",
+          "algorithm",
+          "created",
           "updatedAt"
         ],
         "type": "object"
@@ -11680,7 +11811,7 @@
         "additionalProperties": false,
         "properties": {
           "apiSecret": {
-            "description": "一次性 API 密钥明文（仅此处出现）",
+            "description": "API 密钥明文（创建响应返回；之后可在详情页按 pay:secrets 按需查看）",
             "type": "string"
           },
           "app": {
@@ -11692,7 +11823,7 @@
             "type": "string"
           },
           "webhookSecret": {
-            "description": "一次性通知签名密钥明文",
+            "description": "通知签名密钥明文（创建响应返回；之后可在详情页按 pay:secrets 按需查看）",
             "type": "string"
           }
         },
@@ -11947,6 +12078,13 @@
             "description": "支付宝根证书 SN",
             "type": "string"
           },
+          "amountQrCodes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "按金额收款码库（金额分十进制键 → 收款码内容；可选，最多 1000 条；只写，密封存储）",
+            "type": "object"
+          },
           "appCertSn": {
             "description": "支付宝应用公钥证书 SN",
             "type": "string"
@@ -11974,6 +12112,51 @@
           "alipayPublicKeyPem",
           "qrCodePayload"
         ],
+        "type": "object"
+      },
+      "PayChannelConfigPatchBody": {
+        "additionalProperties": false,
+        "properties": {
+          "alipayAppId": {
+            "description": "支付宝应用 ID（留空保持已存值）",
+            "type": "string"
+          },
+          "alipayPublicKeyPem": {
+            "description": "支付宝公钥（PEM；留空保持已存值；只写，密封存储）",
+            "type": "string"
+          },
+          "alipayRootCertSn": {
+            "description": "支付宝根证书 SN（留空保持已存值）",
+            "type": "string"
+          },
+          "amountQrCodes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "按金额收款码库（金额分十进制键 → 收款码内容；省略保持既有码库，{} 清空，最多 1000 条；只写，密封存储）",
+            "type": "object"
+          },
+          "appCertSn": {
+            "description": "支付宝应用公钥证书 SN（留空保持已存值）",
+            "type": "string"
+          },
+          "endpoint": {
+            "description": "支付宝网关地址（留空保持已存值）",
+            "type": "string"
+          },
+          "expectedAlipayCertSn": {
+            "description": "期望的支付宝公钥证书 SN（留空保持已存值）",
+            "type": "string"
+          },
+          "privateKeyPem": {
+            "description": "支付宝应用私钥（PEM；留空保持已存值；只写，密封存储）",
+            "type": "string"
+          },
+          "qrCodePayload": {
+            "description": "支付宝收款码内容（留空保持已存值）",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "PayChannelCreateInputBody": {
@@ -12146,7 +12329,8 @@
         "additionalProperties": false,
         "properties": {
           "config": {
-            "$ref": "#/components/schemas/PayChannelConfigBody"
+            "$ref": "#/components/schemas/PayChannelConfigPatchBody",
+            "description": "局部渠道配置（省略字段保持已存值；amountQrCodes 省略保持码库、{} 清空）"
           },
           "cooldownMs": {
             "format": "int64",
@@ -13118,6 +13302,68 @@
         ],
         "type": "object"
       },
+      "RemoteItemResult": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "status",
+          "action"
+        ],
+        "type": "object"
+      },
+      "RemoteSyncResult": {
+        "additionalProperties": false,
+        "properties": {
+          "imported": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RemoteItemResult"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "skipped": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unchanged": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "imported",
+          "updated",
+          "unchanged",
+          "skipped",
+          "items"
+        ],
+        "type": "object"
+      },
       "ScopeDTO": {
         "additionalProperties": false,
         "properties": {
@@ -13580,15 +13826,15 @@
         "additionalProperties": false,
         "properties": {
           "canManage": {
-            "description": "当前账号是否可管理此分组（成员/通道）",
+            "description": "当前账号是否可管理通道/分组（sms:admin 或 admin）",
             "type": "boolean"
           },
           "canSend": {
-            "description": "当前账号是否可在此分组发送",
+            "description": "当前账号是否可发送（sms:send 或 admin）",
             "type": "boolean"
           },
           "canWrite": {
-            "description": "当前账号是否可编辑此分组模板/签名",
+            "description": "当前账号是否可编辑模板/签名与提交/同步（sms:write 或 admin）",
             "type": "boolean"
           },
           "channelCount": {
@@ -13607,15 +13853,6 @@
           },
           "id": {
             "description": "分组 id",
-            "type": "string"
-          },
-          "memberCount": {
-            "description": "成员数",
-            "format": "int64",
-            "type": "integer"
-          },
-          "myRole": {
-            "description": "当前账号在该分组的分组成员角色（非成员为空串）",
             "type": "string"
           },
           "name": {
@@ -13656,11 +13893,9 @@
           "name",
           "description",
           "status",
-          "memberCount",
           "channelCount",
           "signatureCount",
           "templateCount",
-          "myRole",
           "canSend",
           "canWrite",
           "canManage",
@@ -13723,56 +13958,6 @@
             "type": "string"
           }
         },
-        "type": "object"
-      },
-      "SmsMemberListOutputBody": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "description": "分组成员列表",
-            "items": {
-              "$ref": "#/components/schemas/Member"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "type": "object"
-      },
-      "SmsMemberOutputBody": {
-        "additionalProperties": false,
-        "properties": {
-          "member": {
-            "$ref": "#/components/schemas/Member",
-            "description": "分组成员"
-          }
-        },
-        "required": [
-          "member"
-        ],
-        "type": "object"
-      },
-      "SmsMemberSetInputBody": {
-        "additionalProperties": false,
-        "properties": {
-          "role": {
-            "description": "分组角色",
-            "enum": [
-              "viewer",
-              "operator",
-              "manager"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "role"
-        ],
         "type": "object"
       },
       "SmsMessageListOutputBody": {
@@ -14097,27 +14282,6 @@
           "notes": {
             "description": "新备注",
             "type": "string"
-          },
-          "status": {
-            "description": "新状态",
-            "enum": [
-              "draft",
-              "submitted",
-              "approved",
-              "rejected",
-              "disabled"
-            ],
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "SmsTemplateApproveInputBody": {
-        "additionalProperties": false,
-        "properties": {
-          "providerRefs": {
-            "$ref": "#/components/schemas/ProviderRefs",
-            "description": "厂商映射（须含 aliyun.templateCode）"
           }
         },
         "type": "object"
@@ -33774,6 +33938,261 @@
         "x-hive-reason": "chat.fde2e.com 登录会话的运行时模型/提示词与本人专属 Key 状态面，只能由 chat 浏览器站点会话读取；CLI 管理员使用 hive chat config"
       }
     },
+    "/api/chat/dm/online": {
+      "get": {
+        "description": "chat Bearer。按 accountId（UUID）查询目标账号当前是否有活跃 SSE 连接（/api/chat/events/stream），返回 {accountId, online}；账号不存在 404 E_NOT_FOUND；非法 400 E_VALIDATION。仅用于联系人列表在线点/发送前判断，非持久 presence。",
+        "operationId": "chat-dm-online",
+        "parameters": [
+          {
+            "description": "账号 id（UUID）",
+            "explode": false,
+            "in": "query",
+            "name": "accountId",
+            "schema": {
+              "description": "账号 id（UUID）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatDMOnlineOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "查询账号 SSE 在线状态",
+        "tags": [
+          "chat",
+          "dm"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的临时 DM 中继（仅在线 SSE 直投、不落库）：消息加解密只在浏览器本地持有，CLI 不得代持消息私钥或长连接消费面"
+      }
+    },
+    "/api/chat/dm/relay": {
+      "post": {
+        "description": "chat Bearer（鉴权/限流/并发门均先于 body 读取：匿名请求即使携带超限 body 也先返回 401；同一时刻仅 1 个 relay 请求读取 body，其余 429 + Retry-After）。请求 {toAccountId, frame}：toAccountId 为目标账号 UUID（存在、active、不得为本人），frame 为必填 JSON 对象（OpenAPI type=object；原始字节 ≤6MiB，不做空白压缩，超限 400 E_VALIDATION；行数上限 1024 行（CR/LF/CRLF 计一行），超出 400 E_VALIDATION；请求体上限 6MiB+64KiB 超限 413；顶层仅允许 toAccountId/frame 两键且不得重复，额外字段 422 E_VALIDATION（错误消息固定，不回显未知字段名）；Content-Type 缺失时按 application/json 处理，非 application/json（或 +json）415 E_VALIDATION；null/非对象 body 422 E_VALIDATION；服务端不解密不解释内层，frame 原始字节透传，含换行空白的 frame 由 SSE 多行 data 承载，客户端按 SSE 规范以 LF 重拼后 JSON 语义不变；U+2028/U+2029 原字节保留）。每账号限流 600 帧/分（burst 60）超限 429 E_RATE_LIMITED + Retry-After，配额在 body 读取/schema 校验前扣除（无效/超限请求同样计数）。服务端不写 event_log/任何表，只向目标账号当前活跃 SSE 连接（/api/chat/events/stream）投递 `event: dm-relay` 帧：**不输出 SSE `id:` 行**，data={seq(进程内临时值，不持久、不跨重连),topic:\"dm\",subid:\"\",from:\"dm:\u003csenderAccountId\u003e\",data:{type:\"dm.relay\",fromAccountId:\u003csender\u003e,toAccountId:\u003ctarget\u003e,frame:\u003c客户端帧\u003e},createdAt}；客户端必须按 SSE event 名 `dm-relay` 分发且不得把 data.seq 写入 lastEventId/lastSeq。内存预算：relay 排队/写阻塞字节按**每条成功入队连接**各计一份（每条 SSE 连接在写阻塞期间持有自己的已序列化写入缓冲），每连接排队/写阻塞 2×最大帧、每目标账号排队 2×最大帧、进程全局排队 2×最大帧、每目标/全局在途字节各 2×最大帧（最大帧=6MiB frame 实测 136B 外壳，预算按 6MiB+512B 计）；最大帧同时最多投递给 2 条阻塞连接，其余连接被丢弃；多连接 fan-out 为逐连接尽力投递，delivered=true 表示至少 1 条连接已入队（个别慢/满/字节预算不足连接可被该连接丢弃）；全部连接均超出/队列满/瞬间断开返回 {delivered:false,online:true,reason:\"DROPPED\"}；对方无活跃 SSE 连接时 200 {delivered:false,online:false,reason:\"OFFLINE\"}。返回成功 {delivered:true,online:true,relaySeq}。frame 缺失/非对象/非法 JSON 422 E_VALIDATION；toAccountId 不存在/非 active/非法/发给本人 400 E_VALIDATION。",
+        "operationId": "chat-dm-relay",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatDMRelayInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatDMRelayOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "临时 DM 中继（不落库、仅在线直投）",
+        "tags": [
+          "chat",
+          "dm"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的临时 DM 中继（仅在线 SSE 直投、不落库）：消息加解密只在浏览器本地持有，CLI 不得代持消息私钥或长连接消费面"
+      }
+    },
     "/api/chat/events/publish": {
       "post": {
         "description": "请求 {topic, data}；topic 必须 session: 前缀（否则 403 E_TOPIC_FORBIDDEN）；data 任意 JSON ≤32KB；事件仅本人命名空间可订阅/收到；返回 {event:{seq,topic,data,createdAt}}。",
@@ -33879,7 +34298,7 @@
     },
     "/api/chat/events/stream": {
       "get": {
-        "description": "chat Bearer SSE：连接建立时自动订阅 account:\u003cselfId\u003e 与当前账号全部订阅主题；支持 Last-Event-Id 请求头或 ?since=\u003cseq\u003e 补发（seq 升序），随后实时推送；每 15s `: keep-alive`；鉴权失败 401。",
+        "description": "chat Bearer SSE：连接建立时自动订阅 account:\u003cselfId\u003e 与当前账号全部订阅主题；支持 Last-Event-Id 请求头或 ?since=\u003cseq\u003e 补发（seq 升序；越界游标自动钳制到当前 event_log 最大 seq），随后实时推送 `event: trade-event`（id 为 event_log seq）。临时 DM 中继帧以独立 `event: dm-relay` 推送（不带 `id:`，不参与补发/游标/去重；data 含进程内 seq 与 from=dm:\u003csenderAccountId\u003e）。每 15s `: keep-alive`；鉴权失败 401；同账号最多 4 条/进程最多 128 条 SSE 连接，超限 429 E_RATE_LIMITED。",
         "operationId": "chat-events-stream",
         "parameters": [
           {
@@ -33911,7 +34330,7 @@
                 }
               }
             },
-            "description": "SSE 事件流（trade-event，id 为 seq）"
+            "description": "SSE 事件流（event: trade-event，id 为 event_log seq；另含独立事件 event: dm-relay，不带 id）"
           },
           "401": {
             "content": {
@@ -33942,6 +34361,23 @@
               }
             },
             "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -34407,6 +34843,369 @@
         "x-hive-reason": "chat.fde2e.com 浏览器站点的登录令牌与本人专属 Key 下发面，只能由浏览器站点会话使用；CLI 登录走 hive auth login"
       }
     },
+    "/api/chat/message-keys": {
+      "post": {
+        "description": "上传本人抗量子消息公钥：kemPublicKey = ML-KEM-768 封装公钥（1184B base64url 无 padding），signPublicKey = ML-DSA-65 公钥（1952B base64url 无 padding），keyFingerprint = base64url(sha3-256(kemRaw||signRaw))[:16]（必须等于服务端计算）。algorithm 固定 MLKEM768-MLDSA65-SHA3-AES256GCM。首次 201 created=true；已存在且两公钥相同 200 created=false（幂等）；不同 409 E_MESSAGE_KEY_EXISTS（轮换请用 PUT）。非法公钥/指纹不匹配 400 E_VALIDATION。",
+        "operationId": "chat-message-keys-register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatMessageKeyInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageKeyMutationBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageKeyMutationBody"
+                }
+              }
+            },
+            "description": "Created（首次注册/首次 PUT 创建）",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "注册消息公钥",
+        "tags": [
+          "chat",
+          "message-keys"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的抗量子消息公钥目录：公私钥只在浏览器本地派生并持有，CLI 不得代持或代为轮换消息公钥"
+      },
+      "put": {
+        "description": "用已登录 chat 会话直接覆盖本人消息公钥（无旧钥签名要求：消息公钥仅用于加密与验签的公钥目录，身份由 chat Bearer 会话保证；登录者即本人）。body 同 POST；首次调用也创建（created=true, 201），已存在则更新（created=false, 200）。非法公钥/指纹不匹配 400 E_VALIDATION。",
+        "operationId": "chat-message-keys-rotate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatMessageKeyInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageKeyMutationBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageKeyMutationBody"
+                }
+              }
+            },
+            "description": "Created（首次注册/首次 PUT 创建）",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "覆盖/轮换消息公钥",
+        "tags": [
+          "chat",
+          "message-keys"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的抗量子消息公钥目录：公私钥只在浏览器本地派生并持有，CLI 不得代持或代为轮换消息公钥"
+      }
+    },
+    "/api/chat/message-keys/{accountId}": {
+      "get": {
+        "description": "按 accountId 读取对端消息公钥目录项：{accountId, username, displayName, kemPublicKey, signPublicKey, keyFingerprint, algorithm, updatedAt}。账号未注册消息公钥或账号不存在 404 E_KEY_NOT_REGISTERED；accountId 非 UUID 400 E_VALIDATION。",
+        "operationId": "chat-message-keys-get",
+        "parameters": [
+          {
+            "description": "账号 id（UUID）",
+            "in": "path",
+            "name": "accountId",
+            "required": true,
+            "schema": {
+              "description": "账号 id（UUID）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessageKeyGetOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "查询账号消息公钥",
+        "tags": [
+          "chat",
+          "message-keys"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的抗量子消息公钥目录：公私钥只在浏览器本地派生并持有，CLI 不得代持或代为轮换消息公钥"
+      }
+    },
     "/api/chat/trade/intents": {
       "get": {
         "description": "返回 from 或 to 为当前账号的意图（按 createdAt desc，游标分页），不含 confirmNonce 与签名；可按 status 过滤。",
@@ -34775,7 +35574,7 @@
     },
     "/api/chat/trade/intents/{id}/confirm": {
       "post": {
-        "description": "仅发起方可确认 pending 未过期意图；用发起方 publicKeySign 验证 ECDSA P-256 DER 签名（base64url）。成功后原子更新双方积分、写两条 points_ledger、同步 Magpie limit/off-key、写审计并在提交后发布事件；payment 同事务置订单 paid。重复确认 409 不重复扣款。",
+        "description": "仅发起方可确认 pending 未过期意图；用发起方 publicKeySign（ML-DSA-65）验证对 canonicalString（fde2e-trade-confirm-v2 规范串）的签名（3309 字节 base64url 无 padding）。成功后原子更新双方积分、写两条 points_ledger、同步 Magpie limit/off-key、写审计并在提交后发布事件；payment 同事务置订单 paid。重复确认 409 不重复扣款。",
         "operationId": "chat-trade-intent-confirm",
         "parameters": [
           {
@@ -34920,7 +35719,7 @@
     },
     "/api/chat/trade/key": {
       "post": {
-        "description": "提交 P-256 未压缩点 publicKeyEnc/publicKeySign（base64url）。首次 201 created=true；已存在且两公钥相同 200 created=false（幂等）；不同 409 E_TRADE_KEY_EXISTS；非法点 400 E_VALIDATION。",
+        "description": "提交抗量子公钥对：publicKeyEnc = ML-KEM-768 封装公钥（1184B base64url 无 padding），publicKeySign = ML-DSA-65 公钥（1952B base64url 无 padding）。首次 201 created=true；已存在且两公钥相同 200 created=false（幂等）；不同 409 E_TRADE_KEY_EXISTS；非法公钥 400 E_VALIDATION。keyFingerprint = base64url(sha3-256(kemRaw||signRaw))[:16]。",
         "operationId": "chat-trade-key-register",
         "requestBody": {
           "content": {
@@ -35031,7 +35830,7 @@
         "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
       },
       "put": {
-        "description": "提交新公钥对及 previousSignature（对 fde2e-trade-rotate-v1 规范串用旧 sign 私钥签名）。无既有公钥 409 E_TRADE_KEY_NOT_SET；验签失败 401 E_TRADE_SIGNATURE_INVALID。",
+        "description": "提交新抗量子公钥对及 previousSignature（对 fde2e-trade-rotate-v2 规范串用旧 ML-DSA-65 sign 私钥签名，签名 3309 字节 base64url 无 padding）。无既有公钥 409 E_TRADE_KEY_NOT_SET；验签失败 401 E_TRADE_SIGNATURE_INVALID。",
         "operationId": "chat-trade-key-rotate",
         "requestBody": {
           "content": {
@@ -47255,7 +48054,7 @@
         "x-hive-name": "hive pay apps list"
       },
       "post": {
-        "description": "需要 pay:operate 或 pay:admin；写入 pay.app.created 审计；返回一次性明文密钥。",
+        "description": "需要 pay:operate 或 pay:admin；写入 pay.app.created 审计；响应返回密钥明文（之后可在详情页按 pay:secrets 按需查看）。",
         "operationId": "pay-apps-create",
         "requestBody": {
           "content": {
@@ -50993,7 +51792,7 @@
     },
     "/api/sms/channels/{id}": {
       "delete": {
-        "description": "需要分组 manager、sms:admin 或 admin。",
+        "description": "需要 sms:admin 或 admin。",
         "operationId": "sms-channels-delete",
         "parameters": [
           {
@@ -51096,7 +51895,7 @@
         "x-hive-name": "hive sms channels delete"
       },
       "get": {
-        "description": "需要该通道所属分组的读权限。",
+        "description": "需要 sms:read 能力或 admin。",
         "operationId": "sms-channels-get",
         "parameters": [
           {
@@ -51199,7 +51998,7 @@
         "x-hive-name": "hive sms channels get"
       },
       "put": {
-        "description": "需要分组 manager、sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）、修改 region/endpoint（空串视为未提供、保持原值；生产 endpoint 仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com；仅提交空串等未提供字段的 PATCH 返回 400 E_VALIDATION）；启用通道要求绑定账户 active。",
+        "description": "需要 sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）、修改 region/endpoint（空串视为未提供、保持原值；生产 endpoint 仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com；仅提交空串等未提供字段的 PATCH 返回 400 E_VALIDATION）；启用通道要求绑定账户 active。",
         "operationId": "sms-channels-update",
         "parameters": [
           {
@@ -51459,7 +52258,7 @@
     },
     "/api/sms/groups": {
       "get": {
-        "description": "admin 或全局 sms:* 能力可见全部分组；其余仅见所属分组成员关系。",
+        "description": "需要任一 sms:* 能力或 admin；返回全部分组。",
         "operationId": "sms-groups-list",
         "responses": {
           "200": {
@@ -51641,7 +52440,7 @@
     },
     "/api/sms/groups/{groupId}/channels": {
       "post": {
-        "description": "需要分组 manager、sms:admin 或 admin；绑定一个已启用的阿里云 RAM 账户（AccessKey 由账户托管），通道自带 region/endpoint（缺省 cn-hangzhou / https://dysmsapi.aliyuncs.com/；生产仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com，回环/内网/其他公网域名写入即拒）。",
+        "description": "需要 sms:admin 或 admin；绑定一个已启用的阿里云 RAM 账户（AccessKey 由账户托管），通道自带 region/endpoint（缺省 cn-hangzhou / https://dysmsapi.aliyuncs.com/；生产仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com，回环/内网/其他公网域名写入即拒）。",
         "operationId": "sms-channels-create",
         "parameters": [
           {
@@ -51774,257 +52573,9 @@
         "x-hive-name": "hive sms channels create"
       }
     },
-    "/api/sms/groups/{groupId}/members/{accountId}": {
-      "delete": {
-        "description": "需要分组 manager、sms:admin 或 admin；写 sms.member.remove 审计。",
-        "operationId": "sms-members-remove",
-        "parameters": [
-          {
-            "description": "短信分组 id",
-            "in": "path",
-            "name": "groupId",
-            "required": true,
-            "schema": {
-              "description": "短信分组 id",
-              "type": "string"
-            }
-          },
-          {
-            "description": "账号 id",
-            "in": "path",
-            "name": "accountId",
-            "required": true,
-            "schema": {
-              "description": "账号 id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SmsOKOutputBody"
-                }
-              }
-            },
-            "description": "OK",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "移除分组成员",
-        "tags": [
-          "sms",
-          "members"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": true,
-        "x-hive-name": "hive sms members remove"
-      },
-      "put": {
-        "description": "需要分组 manager、sms:admin 或 admin；role ∈ viewer|operator|manager；写 sms.member.set 审计。",
-        "operationId": "sms-members-set",
-        "parameters": [
-          {
-            "description": "短信分组 id",
-            "in": "path",
-            "name": "groupId",
-            "required": true,
-            "schema": {
-              "description": "短信分组 id",
-              "type": "string"
-            }
-          },
-          {
-            "description": "账号 id",
-            "in": "path",
-            "name": "accountId",
-            "required": true,
-            "schema": {
-              "description": "账号 id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SmsMemberSetInputBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SmsMemberOutputBody"
-                }
-              }
-            },
-            "description": "OK",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "设置分组成员角色",
-        "tags": [
-          "sms",
-          "members"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": true,
-        "x-hive-name": "hive sms members set"
-      }
-    },
     "/api/sms/groups/{groupId}/signatures": {
       "post": {
-        "description": "需要分组 manager、sms:write+ 或 admin；签名审核在厂商控制台完成，此处登记状态与映射。",
+        "description": "需要 sms:write、sms:admin 或 admin；登记本地签名草稿（draft），审核状态由阿里云 submit/sync 决定。",
         "operationId": "sms-signatures-create",
         "parameters": [
           {
@@ -52157,9 +52708,134 @@
         "x-hive-name": "hive sms signatures create"
       }
     },
+    "/api/sms/groups/{groupId}/signatures/sync-remote": {
+      "post": {
+        "description": "需要 sms:write、sms:admin 或 admin；用分组 active 通道绑定的 RAM 凭据调用阿里云 QuerySmsSignList 翻页拉取全量签名，按 SignName 对账：本地已存在则按阿里云审核状态更新（AUDIT_STATE_INIT→submitted、AUDIT_STATE_PASS→approved、AUDIT_STATE_NOT_PASS→rejected、AUDIT_SATE_CANCEL/AUDIT_STATE_CANCEL→disabled），本地不存在则导入为本地记录；本地草稿不被批量覆盖，本地有而阿里云无的不自动删除；返回 {imported,updated,unchanged,skipped,items}（明细只含 key/name/status/action，不含上游拒绝原文），写 sms.signature.sync_remote 审计。分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER。",
+        "operationId": "sms-signatures-sync-remote",
+        "parameters": [
+          {
+            "description": "短信分组 id",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "短信分组 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteSyncResult"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "从阿里云同步签名列表",
+        "tags": [
+          "sms",
+          "signatures"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms signatures sync-remote"
+      }
+    },
     "/api/sms/groups/{groupId}/templates": {
       "get": {
-        "description": "需要分组读权限；可按 category/status 过滤。",
+        "description": "需要 sms:read 能力或 admin；可按 category/status 过滤。",
         "operationId": "sms-templates-list",
         "parameters": [
           {
@@ -52415,9 +53091,134 @@
         "x-hive-name": "hive sms templates create"
       }
     },
+    "/api/sms/groups/{groupId}/templates/sync-remote": {
+      "post": {
+        "description": "需要 sms:write、sms:admin 或 admin；用分组 active 通道绑定的 RAM 凭据调用阿里云 QuerySmsTemplateList 翻页拉取全量模板，按 TemplateCode 对账：本地已存在则按阿里云审核状态更新（AUDIT_STATE_INIT→submitted、AUDIT_STATE_PASS→approved、AUDIT_STATE_NOT_PASS→rejected、AUDIT_SATE_CANCEL→disabled），本地不存在则导入（OuterTemplateType→category：0=otp/1=notification/2=marketing；内容 ${var} 转回 {{var}} 方言并推导 variables；写 providerRefs.aliyun.templateCode/signName 与状态）；本地草稿不被批量覆盖，本地有而阿里云无的不自动删除；内容不符合本地方言/分类规则或名称与已绑定其它 code 的本地模板冲突的行跳过并计入 skipped；返回 {imported,updated,unchanged,skipped,items}（明细只含 key/name/status/action，不含上游拒绝原文），写 sms.template.sync_remote 审计。分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER。",
+        "operationId": "sms-templates-sync-remote",
+        "parameters": [
+          {
+            "description": "短信分组 id",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "短信分组 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteSyncResult"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "从阿里云同步模板列表",
+        "tags": [
+          "sms",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms templates sync-remote"
+      }
+    },
     "/api/sms/groups/{id}": {
       "delete": {
-        "description": "需要 admin 或 sms:admin；级联删除组内通道/签名/模板/消息与成员，操作不可恢复。",
+        "description": "需要 admin 或 sms:admin；级联删除组内通道/签名/模板/消息与用量，操作不可恢复。",
         "operationId": "sms-groups-delete",
         "parameters": [
           {
@@ -52519,7 +53320,7 @@
         "x-hive-name": "hive sms groups delete"
       },
       "get": {
-        "description": "需要该分组的读权限。",
+        "description": "需要 sms:read 能力或 admin。",
         "operationId": "sms-groups-get",
         "parameters": [
           {
@@ -52621,7 +53422,7 @@
         "x-hive-name": "hive sms groups get"
       },
       "patch": {
-        "description": "需要分组 manager、全局 sms:admin 或 admin；写入 sms.group.update 审计。",
+        "description": "需要 sms:admin 或 admin；写入 sms.group.update 审计。",
         "operationId": "sms-groups-update",
         "parameters": [
           {
@@ -52745,7 +53546,7 @@
     },
     "/api/sms/groups/{id}/channels": {
       "get": {
-        "description": "需要分组读权限；密钥只回是否配置与掩码。",
+        "description": "需要 sms:read 能力或 admin；密钥只回是否配置与掩码。",
         "operationId": "sms-channels-list",
         "parameters": [
           {
@@ -52848,114 +53649,9 @@
         "x-hive-name": "hive sms channels list"
       }
     },
-    "/api/sms/groups/{id}/members": {
-      "get": {
-        "description": "需要分组 manager、sms:admin 或 admin。",
-        "operationId": "sms-members-list",
-        "parameters": [
-          {
-            "description": "短信分组 id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "description": "短信分组 id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SmsMemberListOutputBody"
-                }
-              }
-            },
-            "description": "OK",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "列出分组成员",
-        "tags": [
-          "sms",
-          "members"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": false,
-        "x-hive-name": "hive sms members list"
-      }
-    },
     "/api/sms/groups/{id}/signatures": {
       "get": {
-        "description": "需要分组读权限。",
+        "description": "需要 sms:read 能力或 admin。",
         "operationId": "sms-signatures-list",
         "parameters": [
           {
@@ -53060,7 +53756,7 @@
     },
     "/api/sms/messages": {
       "get": {
-        "description": "仅返回可访问分组的记录；号码/正文只回掩码。",
+        "description": "需要 sms:read 能力或 admin；返回全部分组的记录，号码/正文只回掩码。",
         "operationId": "sms-messages-list",
         "parameters": [
           {
@@ -53425,7 +54121,7 @@
     },
     "/api/sms/ram-accounts": {
       "get": {
-        "description": "创建/编辑短信通道时选择绑定账户的下拉选项：需要 sms:read 作用域且为 admin、持有 sms:admin 或任一短信分组 manager。只返回 id/名称/描述/掩码/状态，不含 endpoint 与密钥明文。",
+        "description": "创建/编辑短信通道时选择绑定账户的下拉选项：需要 sms:read 作用域且为 admin 或 sms:admin。只返回 id/名称/描述/掩码/状态，不含 endpoint 与密钥明文。",
         "operationId": "sms-ram-accounts-list",
         "responses": {
           "200": {
@@ -53619,7 +54315,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "通过已审核模板发送短信",
+        "summary": "通过阿里云已审核模板发送短信",
         "tags": [
           "sms"
         ],
@@ -53630,7 +54326,7 @@
     },
     "/api/sms/signatures/{id}": {
       "delete": {
-        "description": "需要分组 manager、sms:write+ 或 admin。",
+        "description": "需要 sms:write、sms:admin 或 admin。",
         "operationId": "sms-signatures-delete",
         "parameters": [
           {
@@ -53733,7 +54429,7 @@
         "x-hive-name": "hive sms signatures delete"
       },
       "put": {
-        "description": "需要分组 manager、sms:write+ 或 admin；status 反映厂商审核结果。仅 draft 签名可改名（submitted/rejected/approved/disabled 已绑定上游 SignName，改名返回 409「审核中或已通过的签名不能改名」）。",
+        "description": "需要 sms:write、sms:admin 或 admin；只改名称/备注，不接受 status（审核状态只来自阿里云 submit/sync，本地手工改状态已删除）。仅 draft 签名可改名（submitted/rejected/approved/disabled 已绑定上游 SignName，改名返回 409「审核中或已通过的签名不能改名」）。",
         "operationId": "sms-signatures-update",
         "parameters": [
           {
@@ -53868,7 +54564,7 @@
     },
     "/api/sms/signatures/{id}/submit": {
       "post": {
-        "description": "需要分组 manager、sms:write+ 或 admin；用分组 active 通道绑定的 RAM 凭据调用阿里云 CreateSmsSign（SignName/SignSource/QualificationId/SignType/Remark）；rejected 签名重提走 UpdateSmsSign（同名 Create 会被上游判重），body 可带更新后的 Remark。签名名须 2–18 字且不含【】()[] 或空格（阿里云签名规范，提交前预检）。仅 draft/rejected 签名可提交；成功后状态置 submitted 并写 sms.signature.submit 审计（上游已接受后的本地落库/审计脱离请求取消并重试一次，客户端断开不会丢失）。分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案（不回显上游原文）。",
+        "description": "需要 sms:write、sms:admin 或 admin；用分组 active 通道绑定的 RAM 凭据调用阿里云 CreateSmsSign（SignName/SignSource/QualificationId/SignType/Remark）；rejected 签名重提走 UpdateSmsSign（同名 Create 会被上游判重），body 可带更新后的 Remark。签名名须 2–18 字且不含【】()[] 或空格（阿里云签名规范，提交前预检）。仅 draft/rejected 签名可提交；成功后状态置 submitted 并写 sms.signature.submit 审计（上游已接受后的本地落库/审计脱离请求取消并重试一次，客户端断开不会丢失）。分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案（不回显上游原文）。",
         "operationId": "sms-signatures-submit",
         "parameters": [
           {
@@ -54013,7 +54709,7 @@
     },
     "/api/sms/signatures/{id}/sync": {
       "post": {
-        "description": "需要分组 manager、sms:write+ 或 admin；仅 submitted/approved/rejected/disabled 签名可同步（draft 返回 409「签名未提交审核，无法同步审核状态」）；调用阿里云 GetSmsSign 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态。sync 以上游审核状态为准，可覆盖本地 approved（含降级为 rejected/disabled/submitted），降级后发送门拒绝直到重新 approved；上游仍为 approved 时保持。写 sms.signature.sync 审计（仅状态变化时），上游已接受后的本地落库/审计脱离请求取消并重试一次。上游拒绝原因原文不落库不回显。",
+        "description": "需要 sms:write、sms:admin 或 admin；仅 submitted/approved/rejected/disabled 签名可同步（draft 返回 409「签名未提交审核，无法同步审核状态」）；调用阿里云 GetSmsSign 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态。sync 以上游审核状态为准，可覆盖本地 approved（含降级为 rejected/disabled/submitted），降级后发送门拒绝直到重新 approved；上游仍为 approved 时保持。写 sms.signature.sync 审计（仅状态变化时），上游已接受后的本地落库/审计脱离请求取消并重试一次。上游拒绝原因原文不落库不回显。",
         "operationId": "sms-signatures-sync",
         "parameters": [
           {
@@ -54148,7 +54844,7 @@
     },
     "/api/sms/templates/{id}": {
       "delete": {
-        "description": "需要分组 manager、sms:write+ 或 admin。",
+        "description": "需要 sms:write、sms:admin 或 admin。",
         "operationId": "sms-templates-delete",
         "parameters": [
           {
@@ -54251,7 +54947,7 @@
         "x-hive-name": "hive sms templates delete"
       },
       "get": {
-        "description": "需要模板所属分组的读权限。",
+        "description": "需要 sms:read 能力或 admin。",
         "operationId": "sms-templates-get",
         "parameters": [
           {
@@ -54354,7 +55050,7 @@
         "x-hive-name": "hive sms templates get"
       },
       "put": {
-        "description": "内容/分类/变量变化会递增 version 并重置为 draft（需重新审核）。",
+        "description": "名称/描述可自由更新；内容/分类/变量变化会递增 version、清空旧 templateCode 并重置为本地草稿 draft（需重新提交阿里云审核）。",
         "operationId": "sms-templates-update",
         "parameters": [
           {
@@ -54487,134 +55183,9 @@
         "x-hive-name": "hive sms templates update"
       }
     },
-    "/api/sms/templates/{id}/approve": {
-      "post": {
-        "description": "标记模板为 approved 并合并厂商映射（必须提供 providerRefs.aliyun.templateCode）；审核通过后方可发送。",
-        "operationId": "sms-templates-approve",
-        "parameters": [
-          {
-            "description": "模板 id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "description": "模板 id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SmsTemplateApproveInputBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SmsTemplateOutputBody"
-                }
-              }
-            },
-            "description": "OK",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "审核通过短信模板",
-        "tags": [
-          "sms",
-          "templates"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": true,
-        "x-hive-name": "hive sms templates approve"
-      }
-    },
     "/api/sms/templates/{id}/submit": {
       "post": {
-        "description": "需要分组 manager、sms:write+ 或 admin；调用阿里云 CreateSmsTemplate；rejected 模板重提走 UpdateSmsTemplate（带已存的 providerRefs.aliyun.templateCode；被拒绝模板缺 templateCode 返回 409，需新建模板）。内容 {{var}} 转 ${var} 并剥离匹配关联签名的开头【签名】前缀（内容含【】或 ${ 等非 Hive 方言写法返回 400），按 category 映射 TemplateType（otp=0/notification=1/marketing=2；推广短信（marketing）仅企业认证账号可申请），生成或接受 templateRule；模板名须 ≤30 字、关联签名须为该分组已 approved 签名（body.signName → providerRefs.aliyun.signName → 通道默认签名 → 分组最早 approved 签名）；响应 note 字段对 marketing 模板给出企业认证提示。仅 draft/rejected 模板可提交；成功后保存 providerRefs.aliyun.templateCode 与 signName、状态置 submitted 并写 sms.template.submit 审计（上游已接受后的本地落库/审计脱离请求取消并重试一次）。内容编辑会清空旧 templateCode 并重置 draft。分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案。",
+        "description": "需要 sms:write、sms:admin 或 admin；调用阿里云 CreateSmsTemplate；rejected 模板重提走 UpdateSmsTemplate（带已存的 providerRefs.aliyun.templateCode；被拒绝模板缺 templateCode 返回 409，需新建模板）。内容 {{var}} 转 ${var} 并剥离匹配关联签名的开头【签名】前缀（内容含【】或 ${ 等非 Hive 方言写法返回 400），按 category 映射 TemplateType（otp=0/notification=1/marketing=2；推广短信（marketing）仅企业认证账号可申请），生成或接受 templateRule；模板名须 ≤30 字、关联签名须为该分组已 approved 签名（body.signName → providerRefs.aliyun.signName → 通道默认签名 → 分组最早 approved 签名）；响应 note 字段对 marketing 模板给出企业认证提示。仅 draft/rejected 模板可提交；成功后保存 providerRefs.aliyun.templateCode 与 signName、状态置 submitted 并写 sms.template.submit 审计（上游已接受后的本地落库/审计脱离请求取消并重试一次）。内容编辑会清空旧 templateCode 并重置 draft。分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503、上游失败 502 E_SMS_PROVIDER 固定文案。",
         "operationId": "sms-templates-submit",
         "parameters": [
           {
@@ -54759,7 +55330,7 @@
     },
     "/api/sms/templates/{id}/sync": {
       "post": {
-        "description": "需要分组 manager、sms:write+ 或 admin；仅 submitted/approved/rejected/disabled 模板可同步（draft 返回 409「模板未提交审核，无法同步审核状态」），且要求模板已有 providerRefs.aliyun.templateCode（否则 409）。调用阿里云 GetSmsTemplate 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态；sync 以上游审核状态为准，可覆盖本地 approved（含降级为 rejected/disabled/submitted），降级后发送门拒绝直到重新 approved。写 sms.template.sync 审计（仅状态变化时），上游已接受后的本地落库/审计脱离请求取消并重试一次。上游拒绝原因原文不落库不回显。",
+        "description": "需要 sms:write、sms:admin 或 admin；仅 submitted/approved/rejected/disabled 模板可同步（draft 返回 409「模板未提交审核，无法同步审核状态」），且要求模板已有 providerRefs.aliyun.templateCode（否则 409）。调用阿里云 GetSmsTemplate 并按 0→submitted、1→approved、2→rejected、10→disabled 映射更新本地状态；sync 以上游审核状态为准，可覆盖本地 approved（含降级为 rejected/disabled/submitted），降级后发送门拒绝直到重新 approved。写 sms.template.sync 审计（仅状态变化时），上游已接受后的本地落库/审计脱离请求取消并重试一次。上游拒绝原因原文不落库不回显。",
         "operationId": "sms-templates-sync",
         "parameters": [
           {
