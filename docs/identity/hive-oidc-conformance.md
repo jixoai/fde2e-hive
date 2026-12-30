@@ -8,7 +8,7 @@
 
 | 项 | 值 |
 |---|---|
-| 测试库 | `hive-dev-db` → `postgres://hive:hive@127.0.0.1:15432/hive_go_dev` |
+| 测试库 | 本机 PostgreSQL 18（127.0.0.1:15432，原 `hive-dev-db` 容器）→ `postgres://hive:hive@127.0.0.1:15432/hive_go_dev` |
 | 迁移 | 已应用到 `0018_oidc_provider` |
 | issuer（测试） | `http://127.0.0.1:<ephemeral>`（`op.WithAllowInsecure`，测试专用） |
 | issuer（生产） | `https://account.fde2e.com`（`OIDC_ISSUER`；change hive-account-domains 已切 accounts） |

@@ -75,7 +75,7 @@ cp apps/tunnel-worker/.env.example apps/tunnel-worker/.env
 
 | 服务 | 端口 | 说明 |
 |---|---|---|
-| PostgreSQL（compose） | 127.0.0.1:15432 | 库 `hive`；测试库 `hive_test`/`hive_test_site`/`hive_test_tunnel`/`hive_test_webrtc`（测试自动建库） |
+| PostgreSQL（本机原生） | 127.0.0.1:15432 | 库 `hive`；测试库 `hive_test`/`hive_test_site`/`hive_test_tunnel`/`hive_test_webrtc`（测试自动建库）。用户 `hive`/密码 `hive`（scram）。本机 PG 优先，不要为数据库跑容器（省内存） |
 | apps/api | 127.0.0.1:15433 | 配置经 `apps/api/.env`（复制 `.env.example`） |
 | apps/web（Vite） | 15434 | `/api` 代理到 15433 |
 | apps/site-worker | 127.0.0.1:15440 | 站点网关；配置经 `apps/site-worker/.env`（复制 `.env.example`） |
@@ -87,7 +87,10 @@ cp apps/tunnel-worker/.env.example apps/tunnel-worker/.env
 
 ```bash
 pnpm install
-docker compose -f docker-compose.dev.yml up -d db     # PG（仅宿主回环 15432）
+# PG：本机原生 PostgreSQL 18（Homebrew），不要为数据库起 Docker 容器
+brew install postgresql@18            # 一次性；初始化数据目录 /opt/homebrew/var/postgresql@18
+pg_ctl -D /opt/homebrew/var/postgresql@18 -o "-p 15432 -c listen_addresses=127.0.0.1" -l /opt/homebrew/var/postgresql@18/server.log start
+# 首次：psql -h 127.0.0.1 -p 15432 -d postgres -c "CREATE ROLE hive WITH LOGIN SUPERUSER PASSWORD 'hive';"
 # 环境文件：见上方 Quickstart（未用向导时手动复制，逐项填）
 cp apps/api/.env.example apps/api/.env               # 填 DATABASE_URL 与 BETTER_AUTH_SECRET
 cp apps/site-worker/.env.example apps/site-worker/.env   # SERVICE_SECRET 与 api 保持一致
@@ -131,7 +134,7 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   frps 不设全局 token（frp 的 auth.token 同时是控制连接加密密钥），认证完全由 frps
   server plugin 校验通道令牌完成；TLS 承担传输加密。
 - 本地全链路实证：`pnpm e2e:tunnel`（docker compose 起 frps+frpc+echo；断言 200→吊销 404
-  →配额 409→审计行；自动清理，保留 `hive-dev-db`）。
+  →配额 409→审计行；自动清理，保留本机 PostgreSQL 15432 的 dev/test 库）。
 
 ### Dive 远程配置同步（change `dive-remote-config`）
 

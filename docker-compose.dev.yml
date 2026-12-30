@@ -1,6 +1,8 @@
 # Hive 开发档 PostgreSQL（隔离端口 15432，仅宿主回环）
-# 起：docker compose -f docker-compose.dev.yml up -d db
-# 停：docker compose -f docker-compose.dev.yml down   （数据卷 hive-dev-pgdata 保留）
+# 默认用本机原生 PG（Homebrew postgresql@18，见 README「起法」）；本 compose 仅作可选回退，
+# 不要与本机 PG 同时在 15432 监听（二选一）。
+# 起（可选）：docker compose -f docker-compose.dev.yml up -d db
+# 停（可选）：docker compose -f docker-compose.dev.yml down   （数据卷 hive-dev-pgdata 保留）
 name: fde2e-hive-dev
 
 services:

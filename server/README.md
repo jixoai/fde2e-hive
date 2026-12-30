@@ -146,6 +146,7 @@ go run ./cmd/hive spec check
 
 - `go test ./...` 的 DB 集成用例连 **`hive_go_dev`**（默认
   `postgres://hive:hive@127.0.0.1:15432/hive_go_dev`，绝不碰 Node 的 `hive` 库）。
+  15432 由本机原生 PostgreSQL 18（Homebrew `postgresql@18`）提供，不要用 Docker 容器做测试库。
 - 覆盖：`TEST_DATABASE_URL` 存在 → **必须连通**，否则 fail；未设置且默认库不可达 → 显式
   `t.Skip` 并打印跳过原因（无 DB 环境仍可跑纯单测）。
 - 测试自动迁移，并清理自己创建的账号/审计行；审计 fail-closed 用**临时触发器注入写失败**验证。
