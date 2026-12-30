@@ -69,8 +69,8 @@ func alidnsErrorMessage(code string) string {
 		return "解析记录类型不支持"
 	case "InvalidValue":
 		return "解析记录值格式不正确"
-	case "InvalidTTL":
-		return "TTL 取值不合法"
+	case "InvalidTTL", "QuotaExceeded.TTL":
+		return "TTL 取值不合法（600–86400 秒）"
 	case "DomainRecordConflict":
 		return "解析记录冲突"
 	}

@@ -329,7 +329,7 @@ func TestDomainRecordsCreateUpdateDelete(t *testing.T) {
 
 		code, stdout, stderr := runCLI(t, app, "", "domains", "records", "create", "example.com",
 			"--rr", "www", "--type", "A", "--value", "1.2.3.4",
-			"--ttl", "300", "--priority", "10", "--line", "telecom",
+			"--ttl", "900", "--priority", "10", "--line", "telecom",
 			"--channel-id", "dc-1", "--yes")
 		if code != 0 {
 			t.Fatalf("create exit = %d\nstderr=%s", code, stderr)
@@ -342,7 +342,7 @@ func TestDomainRecordsCreateUpdateDelete(t *testing.T) {
 		if body["rr"] != "www" || body["type"] != "A" || body["value"] != "1.2.3.4" {
 			t.Fatalf("body = %#v", body)
 		}
-		if body["ttl"] != float64(300) || body["priority"] != float64(10) ||
+		if body["ttl"] != float64(900) || body["priority"] != float64(10) ||
 			body["line"] != "telecom" || body["channelId"] != "dc-1" {
 			t.Fatalf("body = %#v", body)
 		}
@@ -364,6 +364,55 @@ func TestDomainRecordsCreateUpdateDelete(t *testing.T) {
 		if _, ok := body2["channelId"]; ok {
 			t.Fatalf("create without --channel-id must not send channelId: %#v", body2)
 		}
+	})
+
+	t.Run("ttl flag must be 600–86400", func(t *testing.T) {
+		app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
+			return http.StatusCreated, dnsRecordFixture
+		})
+		for _, ttl := range []string{"599", "86401"} {
+			code, _, stderr := runCLI(t, app, "", "domains", "records", "create", "example.com",
+				"--rr", "www", "--type", "A", "--value", "1.2.3.4", "--ttl", ttl, "--yes")
+			if code != 2 || log.count() != 0 {
+				t.Fatalf("create --ttl %s exit = %d requests = %d, want 2/0\nstderr=%s", ttl, code, log.count(), stderr)
+			}
+			mustContain(t, stderr, "600–86400", "ttl range message")
+			code, _, stderr = runCLI(t, app, "", "domains", "records", "update", "rec-1",
+				"--rr", "www", "--type", "A", "--value", "1.2.3.4", "--ttl", ttl, "--yes")
+			if code != 2 || log.count() != 0 {
+				t.Fatalf("update --ttl %s exit = %d requests = %d, want 2/0\nstderr=%s", ttl, code, log.count(), stderr)
+			}
+			mustContain(t, stderr, "600–86400", "ttl range message")
+		}
+		// Boundaries accepted.
+		for _, ttl := range []string{"600", "86400"} {
+			code, _, stderr := runCLI(t, app, "", "domains", "records", "create", "example.com",
+				"--rr", "www", "--type", "A", "--value", "1.2.3.4", "--ttl", ttl, "--yes")
+			if code != 0 {
+				t.Fatalf("create --ttl %s exit = %d\nstderr=%s", ttl, code, stderr)
+			}
+		}
+		// Update without --ttl omits the field entirely.
+		before := log.count()
+		code, _, stderr := runCLI(t, app, "", "domains", "records", "update", "rec-1",
+			"--rr", "www", "--type", "A", "--value", "1.2.3.4", "--yes")
+		if code != 0 {
+			t.Fatalf("update without --ttl exit = %d\nstderr=%s", code, stderr)
+		}
+		body := decodeCallBody(t, log.snapshot()[before].Body)
+		if _, ok := body["ttl"]; ok {
+			t.Fatalf("update without --ttl must omit ttl: %#v", body)
+		}
+	})
+
+	t.Run("help mentions ttl range", func(t *testing.T) {
+		app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
+			return http.StatusOK, dnsRecordFixture
+		})
+		_, stdout, stderr := runCLI(t, app, "", "domains", "records", "create", "--help")
+		mustContain(t, stdout+stderr, "TTL 秒（600–86400，默认 600）", "create help ttl range")
+		_, stdout, stderr = runCLI(t, app, "", "domains", "records", "update", "--help")
+		mustContain(t, stdout+stderr, "TTL 秒（显式提供须 600–86400；省略保持原记录值）", "update help ttl range")
 	})
 
 	t.Run("path segments are escaped", func(t *testing.T) {
@@ -392,7 +441,7 @@ func TestDomainRecordsCreateUpdateDelete(t *testing.T) {
 		}
 		code, stdout, stderr := runCLI(t, app, "", "domains", "records", "update", "rec-1",
 			"--rr", "www", "--type", "CNAME", "--value", "target.example.com",
-			"--ttl", "120", "--priority", "5", "--line", "unicom",
+			"--ttl", "1200", "--priority", "5", "--line", "unicom",
 			"--channel-id", "dc-2", "--yes")
 		if code != 0 {
 			t.Fatalf("update exit = %d\nstderr=%s", code, stderr)
@@ -405,7 +454,7 @@ func TestDomainRecordsCreateUpdateDelete(t *testing.T) {
 		if body["rr"] != "www" || body["type"] != "CNAME" || body["value"] != "target.example.com" {
 			t.Fatalf("body = %#v", body)
 		}
-		if body["ttl"] != float64(120) || body["priority"] != float64(5) ||
+		if body["ttl"] != float64(1200) || body["priority"] != float64(5) ||
 			body["line"] != "unicom" || body["channelId"] != "dc-2" {
 			t.Fatalf("body = %#v", body)
 		}

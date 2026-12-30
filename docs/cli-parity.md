@@ -102,6 +102,7 @@ meta 含 method/path/scope/issuedVia），发信另有 `mail.webmail.send`；读
 | groups 创建/删除 | POST/DELETE | `sms:write` | 需 admin 或 `sms:admin` 能力 |
 | groups 更新、members/channels 写操作、`POST /api/sms/channels/{id}/test` | PUT/PATCH/DELETE/POST | `sms:write` | 需分组 manager、`sms:admin` 或 admin；通道密钥走绑定 RAM 账户（`ramAccountId` 必填、须 active）；通道自带 `region`/`endpoint`（默认 `cn-hangzhou` / `https://dysmsapi.aliyuncs.com/`；生产仅允许 https `dysmsapi.*.aliyuncs.com`） |
 | signatures/templates 创建/更新/删除/审核 | POST/PUT/DELETE | `sms:write` | 需分组 manager 或全局 `sms:write`+（`sms:admin` 蕴含） |
+| `POST /api/sms/signatures/{id}/submit`、`/sync`、`POST /api/sms/templates/{id}/submit`、`/sync` | POST | `sms:write` | 签名/模板上游申请与审核同步（draft 走阿里云 CreateSmsSign/CreateSmsTemplate，rejected 重提走 UpdateSmsSign/UpdateSmsTemplate，状态查询 GetSmsSign/GetSmsTemplate；用分组 active 通道绑定的 RAM 凭据）；权限需分组 manager 或全局 `sms:write`+（`sms:admin` 蕴含）；写审计 `sms.signature.submit\|sync`、`sms.template.submit\|sync`；状态 `draft\|submitted\|approved\|rejected\|disabled`（映射 0/1/2/10）；sync 以上游为准可覆盖/降级本地 approved，draft 模板 sync 409；内容编辑清旧 templateCode 并重置 draft；上游错误 502 `E_SMS_PROVIDER` 固定文案不回显 RejectInfo/Message（hint 仅已知白名单 Code）；分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503；上游已接受后的本地落库/审计脱离请求取消并重试一次。CLI：`hive sms signatures submit\|sync`、`hive sms templates submit\|sync`（submit 需 `--yes`，sync 非破坏） |
 
 访问默认范围由 `sms_group_members` 决定；`/api/auth/me` 为分组成员派生 `sms:read|send|write`
 （source=group），并为已存储的全局 `sms:send|write|admin` 补齐蕴含条目的 `/me` 发布
@@ -150,7 +151,7 @@ RAM 账户名/状态/掩码。审计记 `aliyun.ram.account.create|update|delete
 | `domains ram-accounts list`、`domains channels list/get`、`domains list`、`domains records list` | GET | `domains:read` | 只读；通道只回掩码/账户名/状态；`domains list` 缺省选最高优先级 active 通道；无可用通道 409 |
 | `domains channels create/update/delete` | POST/PUT/DELETE | `domains:write` | 创建/更新/删除域名通道；绑定账户须 active；endpoint 空＝默认 `https://alidns.aliyuncs.com/`（生产仅允许 https `alidns.*.aliyuncs.com`）；写 `domain.channel.*` 审计 |
 | `domains channels test` | POST | `domains:write` | DescribeDomains 探针，返回 `provider:"aliyun-dns"`；失败 502 `E_ALIYUN_PROVIDER`；写 `domain.channel.test` 审计 |
-| `domains records create/update/delete` | POST/PUT/DELETE | `domains:write` | 解析记录写操作（rr/type/value 必填；创建默认 TTL 600、priority 0、line `default`，更新省略 ttl/priority/line 时保持原记录值）；写 `domain.record.*` 审计（meta 含 domainName/rr/type，不含密钥/上游原文） |
+| `domains records create/update/delete` | POST/PUT/DELETE | `domains:write` | 解析记录写操作（rr/type/value 必填；创建默认 TTL 600、priority 0、line `default`；显式 TTL 须 600–86400，CLI/HTTP 越界报 400 `E_VALIDATION`；更新省略 ttl/priority/line 时保持原记录值）；写 `domain.record.*` 审计（meta 含 domainName/rr/type，不含密钥/上游原文） |
 
 绑定 RAM 账户 disabled 或凭据缺失返回 409 `E_CONFLICT`/503；所有响应 `Cache-Control: no-store`；
 上游错误固定文案不回显原文。CLI 写操作（通道/记录的 create/update/delete）需 `--yes`。

@@ -36,7 +36,7 @@
 
 - 采用「**分层作业台**」单一方向：RAM = 凭据池（Pool），短信 = 频道运营台（Console），域名 = DNS 控制台。三页共享壳层，但各自以不同的主任务结构组织：
   - RAM 页：左侧「凭据池」表（首屏即见使用情况聚合单元：`短信通道 N`、`域名通道 N` 可点击跳到对应服务），右侧「服务绑定」与「最近凭据测试」聚合卡；新增/编辑对话框按字段分组（凭据更新折叠在「更换 AccessKey」），删除对话框演示删除保护（仍被绑定则按钮禁用并给出原因）。
-  - 短信页：顶部「频道切换器」（频道胶囊 + 角色），其下 4 张 KPI 卡（启用通道/待审核/近7天发送/已送达率）→ Tab 面板（模板/通道/签名/成员/记录/用量）。通道以卡片呈现：绑定 RAM 账户（掩码 + 状态 +「查看 RAM 账户」链接）、区域、Endpoint、默认签名、优先级；RAM 已停用时在原位给出Alert。低频表单（Endpoint/区域、幂等 id）进 `details` 或对话框。
+  - 短信页：顶部「频道切换器」（频道胶囊 + 角色）与同行快照事实行（启用通道 / 待审核——当前快照计数，**不做统计卡**）；其下 1 张可溯源统计卡「近 7 天发送」（汇总 + 已送达率 + 7 天迷你堆叠柱状图，整卡可点 → 详情对话框：完整 7 天堆叠柱状图 + 按天明细表）→ Tab 面板（模板/通道/签名/成员/记录/用量）。通道以卡片呈现：绑定 RAM 账户（掩码 + 状态 +「查看 RAM 账户」链接）、区域、Endpoint、默认签名、优先级；RAM 已停用时在原位给出Alert。低频表单（Endpoint/区域、幂等 id）进 `details` 或对话框。
   - 域名页：顶部「域名通道上下文条」（通道选择器 + 绑定 RAM 掩码 + 通道状态 + 测试/编辑/新建）→ 两栏工作台：左域名列表（搜索/分页/选中态），右解析记录面板（搜索 + 类型筛选 chips + 表格/移动卡片 + 新建/编辑/删除对话框）。
 
 ## 2. 信息架构
@@ -46,7 +46,8 @@ Hive 控制台（Sidebar：总览 / 接入 / 应用 / 业务 / 账户 / 管理�
 └─ 应用
    ├─ 短信服务 /sms            [sms:read]
    │   ├─ 频道切换器（运营短信 · 管理员 / 营销短信 · 只读）
-   │   ├─ KPI（启用通道 / 待审核 / 近7天发送 / 已送达率）
+   │   ├─ 频道切换器 + 快照事实行（启用通道 / 待审核）
+   │   ├─ 可溯源统计卡「近 7 天发送」（迷你 7 天柱状图 → 点击展开详情对话框）
    │   └─ Tabs：模板 · 通道 · 签名 · 成员 · 记录 · 用量
    │        └─ 通道卡片 → RAM 账户（掩码/状态）→ 跳转 /aliyun-ram#ram-1
    ├─ 阿里云 RAM /aliyun-ram   [admin-only]
@@ -62,7 +63,7 @@ Hive 控制台（Sidebar：总览 / 接入 / 应用 / 业务 / 账户 / 管理�
 ### 三页核心流程
 
 1. **新环境开通**：RAM 空态 →「新增账户」（对话框：名称/描述/AccessKeyId/Secret/状态）→ 测试「凭据有效（aliyun-sts，182 ms）」→ 侧栏「服务绑定」进入短信/域名 → 新建通道绑定该账户。
-2. **短信频道运营**：进入 `/sms` → 选择频道（角色立即显示：只读频道隐藏写入动作并禁用发送）→ 查看 KPI → 模板待审核项点「审核通过」（对话框填阿里云模板 code）→ 「发送短信」（模板+号码+变量，幂等 id 折叠在高级）→ 记录 tab 查看详情抽屉（Sheet）与同步状态。
+2. **短信频道运营**：进入 `/sms` → 选择频道（角色立即显示：只读频道隐藏写入动作并禁用发送）→ 查看统计卡（点击展开 7 天按天明细）→ 模板待审核项点「审核通过」（对话框填阿里云模板 code）→ 「发送短信」（模板+号码+变量，幂等 id 折叠在高级）→ 记录 tab 查看详情抽屉（Sheet）与同步状态。
 3. **域名解析变更**：`/domains` → 上下文条选择/确认域名通道与绑定 RAM → 左列选择域名 → 右列搜索/类型筛选 → 「新建记录」（RR/类型/值/线路/TTL/优先级按 MX 自动显示）→ 删除记录二次确认 → 空域名显示引导式空态。
 
 ## 3. shadcn 官方件映射（实现侧禁手写）
@@ -71,7 +72,7 @@ Hive 控制台（Sidebar：总览 / 接入 / 应用 / 业务 / 账户 / 管理�
 |---|---|---|
 | 壳层/侧栏/顶栏 | `Sidebar`, `SidebarInset`, `SidebarProvider`, `Separator`, `Breadcrumb` | 复用 `AppShell` + `AppSidebar`（sidebar-07），设计稿只镜像外观 |
 | 页头 | 组合 `h1` + `Badge` + `Button`（或 `PageHeader` 组合件） | 生产 `blocks/page-header.tsx`；描述文字已删除 |
-| KPI 卡/面板 | `Card`（`bg-card` + ring） | 对应 `CardHeader/CardContent`；生产 `StatTile` 复用 |
+| 可溯源统计卡 | `Card` + `Chart`（Recharts，官方 base-nova chart 件）+ `Dialog` + `Table` | 生产 `blocks/stat-card-chart.tsx`（`ChartStatCard`；无后端 series 不渲染）；数据来自 `GET /api/sms/usage?bucket=day` |
 | 频道切换器 / Tabs | `Tabs`（`data-variant="default"`，`TabsList`/`TabsTrigger`） | 频道切换用 `Tabs` 变体；面板内 6 tab 用官方 `Tabs` |
 | 表格 | `Table`, `TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell` | 生产 `components/ui/table.tsx` |
 | 移动卡片列表 | `ItemGroup`, `Item`（`variant="outline"`）, `ItemContent`, `ItemTitle`, `ItemDescription`, `ItemActions` | 生产 `MobileCardList` + `Item` 族 |
@@ -91,11 +92,11 @@ Hive 控制台（Sidebar：总览 / 接入 / 应用 / 业务 / 账户 / 管理�
 
 | 状态 | 阿里云 RAM | 短信服务 | 域名管理 |
 |---|---|---|---|
-| 加载 | 凭据池骨架行（每行 5 列占位）+ 侧栏骨架；「新增账户」disabled 带 Spinner | 4 张 KPI 卡骨架 + 模板面板骨架；「发送短信」disabled | 通道条骨架 + 域名列表/记录面板骨架 |
+| 加载 | 凭据池骨架行（每行 5 列占位）+ 侧栏骨架；「新增账户」disabled 带 Spinner | 统计卡骨架 + 模板面板骨架；「发送短信」disabled | 通道条骨架 + 域名列表/记录面板骨架 |
 | 空 | 引导式：`还没有 RAM 账户` + 说明下一步（新增账户 / 前往短信服务） | `还没有短信分组` + 新建分组（仅 canAdminGroups 可见） | `还没有域名通道` + 新建通道 / 管理 RAM 账户；选中无记录域名时另给「这个域名还没有解析记录」空态 |
 | 错误 | `RAM 账户列表暂时无法加载` + 原因 + 重试 + 技术详情（E_INTERNAL / 请求 ID 折叠） | `短信分组暂时无法加载` 同结构 | `域名通道暂时无法加载`（E_ALIYUN_PROVIDER）同结构 |
 | 权限不足 | `仅管理员可查看 RAM 账户` + 前往短信服务 | `无法查看短信服务`：说明需 `sms:read` 或分组授权 + 前往 RAM | `无法查看域名管理`：说明需「读取域名」能力（`domains:read`）+ 管理 RAM 账户 |
-| 成功 | 表行状态 + 使用情况单元 + 测试 toast `凭据有效 / aliyun-sts · 182 ms`；测试中按钮 disabled + Spinner | 频道 KPI + tab 内容 + 发送/审核 toast（`已提交发送`、`模板已审核通过`） | 记录表/卡片 + 新建/编辑/删除 toast（`已保存解析记录 / 生效时间取决于 TTL`） |
+| 成功 | 表行状态 + 使用情况单元 + 测试 toast `凭据有效 / aliyun-sts · 182 ms`；测试中按钮 disabled + Spinner | 快照事实行 + 可溯源统计卡（迷你图 + 详情对话框）+ tab 内容 + 发送/审核 toast（`已提交发送`、`模板已审核通过`） | 记录表/卡片 + 新建/编辑/删除 toast（`已保存解析记录 / 生效时间取决于 TTL`） |
 | 额外：删除保护/确认 | 删除 RAM 账户对话框：仍被绑定 → 红框原因 + 删除按钮 disabled | 删除通道/模板/签名确认对话框；只读频道隐藏写操作 | 删除记录/通道二次确认；无通道时空态引导 |
 
 ## 5. 删除测试审查（界面文案）
@@ -118,22 +119,35 @@ Hive 控制台（Sidebar：总览 / 接入 / 应用 / 业务 / 账户 / 管理�
 | 模板表单说明 | `标准方言使用 {{变量}}；变量不重复…`（CardDescription） | 删除；改为「新建模板」对话框，字段标签为主机语法 `模板内容` + placeholder 示例 | 说明文字 → 删（若需校验错误在字段级 error 呈现） |
 | 用量 | `只做客观计量（条数、分段与结果），不含价格字段。` | 删除；统计数字与图例自证 | 说明文字 → 删 |
 | 记录空态 | `通过已审核模板发送后，记录会出现在这里（号码与正文只显示掩码）。` | 删除；`还没有发送记录` + 说明为什么空（1 句：该频道还没有通过已审核模板发送过短信） | 保留空态必需的一句状态，删除用法/掩码解释 |
+| 记录筛选空态 | — | `没有符合条件的发送记录` + `换一个状态筛选试试。` + `清除筛选`（按钮） | 筛选无结果时给出清除入口（与生产 `sms-page` 一致） |
 | 分组成员空态 | `按分组授予不同账号只读/可发送/管理员角色；admin 与 sms:admin 能力持有者直通全部组。` | 删除；`还没有分组成员` | 说明文字 → 删 |
 | 域名页 | 无原基线；本稿遵循同标准：页头无描述、面板无说明段落；空态/错误/权限仅状态与下一步 | `域名管理` + 元信息 `2 个通道 · 5 个域名` | 新设计即过删除测试 |
 | 域名记录空态 | — | `这个域名还没有解析记录` + `添加第一条 A 或 CNAME 记录后，解析即可生效。` + 新建记录 | 空态必需（说清下一步），非功能说明 |
 
 保留的文案（删不掉）：字段标签、placeholder、按钮动作（`新建通道`/`测试`/`编辑`/`删除`/`保存修改`/`审核通过`/`发送短信`/`创建记录`）、状态徽章（启用/已停用/凭据有效/校验失败/未检测/待审核/已通过）、错误人话 + 错误码折叠、能力名（`sms:read`/`domains:read`）、计量单位（`aliyun-sts · 182 ms`、`TTL`、`优先级`）。
 
+## 5b. 统计展示规范与数据来源（Owner 2026-12-30）
+
+- 规范：`fde2e-frontend-standards/references/stats-cards.md`——统计卡片必须对应后端可溯源历史时序（按桶聚合），卡内嵌只读迷你图，点击展开只读详细图表与明细；无历史时序不做统计卡；当前快照计数不做统计卡。
+- 数据来源：`sms_usage_events`（append-only：`group_id`、`message_id`、`outcome`、`segments`、`created_at`）→ `GET /api/sms/usage?bucket=day` 的 `series`（`day` 为 UTC 日 `YYYY-MM-DD`，字段 `total/sent/delivered/failed/deliveryFailed/segments`；每条消息按窗口内最早事件日归入唯一桶、按最新 outcome 归类；空桶省略、升序；各桶求和 == 同窗口 `summary`）。前端按请求窗口（近 7 天 = 今日 UTC 零点往前 6 天）铺 7 格，无数据日为 0 高度（不伪造数据点）。
+- 本稿数据（逐日合计恒等于卡片/详情汇总，含分段；脚本已核对）：
+  - 运营短信 7 天合计 `46 / 已送达 44 / 失败 2 / 分段 48`：12-24 `4/4/0/4`、12-25 `6/5/1/6`、12-26 `3/3/0/3`、12-27 `3/3/0/3`、12-28 `6/6/0/6`、12-29 `12/11/1/13`、12-30 `12/12/0/13`（字段顺序：发送/已送达/失败/分段；`failed=1+1`，`delivered=44`，`total=46`，`segments=48`）。
+  - 营销短信 7 天合计 `12 / 已送达 11 / 失败 1 / 分段 14`：12-24 `0/0/0/0`、12-25 `2/2/0/2`、12-26 `0/0/0/0`、12-27 `1/1/0/1`、12-28 `2/1/1/3`、12-29 `4/4/0/5`、12-30 `3/3/0/3`。
+  - 迷你图/详情柱与按天表逐日同值（迷你图 7 根柱按同一 `days` 数组几何生成）。
+- 与生产演示数据的关系：字段与统计口径同源（同一 `series` 结构），数值不同——生产截图脚本 `tools/screenshot-sms.mjs` 的 `USAGE` fixture 是 2 条（1 送达 1 失败：12-27 `1/1/0/1`、12-28 `1/0/1/1`）。
+- 组件：`ChartStatCard`（`apps/web/src/components/blocks/stat-card-chart.tsx`）＝ `Card` + 官方 `Chart`（Recharts）+ `Dialog` + `Table`；柱为方形（`radius=0`）、直线网格、语义令牌 `--success`/`--danger`；无 `series` 返回 `null`。
+- 推广：先以 `/sms` 为样板并经 Owner 确认，再逐页清点全项目所有统计展示（每个统计卡必须有后端时序支撑，否则改造或移除）。
+
 ## 6. 验证与已知不足
 
 - **设计 lint**：`design-lint.mjs` 对四个 HTML × `design-system.md` 均 `0 violation(s), 0 warning(s)`（65 个 token 色、2 个字体族；颜色全部来自 `design-system.md`）。`--spacing` 模式有少量非刻度像素（`1px` 边框/`-1px` 定位、`5px`/`9px` 等控件微距、`18px` 面板内距），属控件尺寸与几何微调，未逐项纳入 spacing token（设计系统的 spacing 表按 Tailwind 半档给出，圆角/控件高度不在其中）。
 - **design audit（`audit.mjs --surface operate`）**：四页在 1440/1024/768/390 均 `must-fix 0`；仅剩 advisory：`domains` 在 1440/1024 的 `tableNumbers`（值列 `47.98.120.66` 被数值正则误判为数值列）与 `states` 在 390 的 `noSectionNav`（长页无锚点），均为可解释的误报/可接受项。
-- **截图**：`screenshots/` 共 43 张：每页 1440 + 390 的 success 与 loading/empty/error/forbidden，`states__1440/390`，另有对话框/Sheet/频道 tab/用量/域名无记录态截图。已用原生 vision 读图检查：无横向溢出、无裁切；对比度实算全部 ≥4.5:1（正文/弱化/语义色/占位符）；无说明文字、无 emoji、无外部资源（standalone file:// 可开）。
+- **截图**：`screenshots/` 共 45 张：每页 1440 + 390 的 success 与 loading/empty/error/forbidden，`states__1440/390`，另有对话框/Sheet/频道 tab/用量/统计详情对话框（`sms-dialog-stats-detail__1440.png`）/记录筛选空态（`sms-messages-filtered-empty__1440.png`）/域名无记录态截图。已用原生 vision 读图检查：无横向溢出、无裁切；对比度实算全部 ≥4.5:1（正文/弱化/语义色/占位符）；无说明文字、无 emoji、无外部资源（standalone file:// 可开）。
 - **交互**：用真实 pointer 操作验证了 RAM 新增/编辑/删除保护/测试、短信频道切换/只读降级/发送校验/模板审核/消息详情 Sheet、域名选择/搜索/类型筛选/无结果空态/新建校验/删除确认，均无 console error。
 - **已知不足**：
-  1. 设计稿为静态演示数据（fixtures 与 production screenshot scripts 的演示数据一致：`短信主账号`/`运营短信`/`hive.example.cn`），不是真实后端返回；`使用情况` 中 `域名通道 N` 依赖新 `usedBy` 契约实现。
+  1. 设计稿为静态演示数据（命名类演示数据与 production screenshot scripts 一致：`短信主账号`/`运营短信`/`hive.example.cn`；统计卡数值不同，见 §5b），不是真实后端返回；`使用情况` 中 `域名通道 N` 依赖新 `usedBy` 契约实现。
   2. 频道切换器在移动端横向滚动；若生产频道多于 2 个需换 `TabsList` 可滚动或下拉。
-  3. 短信频道 KPI「近 7 天发送/已送达率」需要后端聚合（当前生产 `SmsGroup` 无此字段，`usage` 接口可推导）；若后端未补，实现可降级为「用量 tab」内的统计，不阻塞。
+  3. 短信统计卡「近 7 天发送 / 已送达率」由 `GET /api/sms/usage?bucket=day&from=<7 天 UTC 窗口>` 的 `series` 驱动（`sms_usage_events` 按 UTC 日分桶：每条消息按窗口内最早事件日归桶、按最新 outcome 归类，各桶求和恒等于 `summary`；空桶省略，前端按 7 日 UTC 窗口补 0 高度坐标）。后端无 `series` 时前端**不渲染统计卡**（规范 `fde2e-frontend-standards/references/stats-cards.md`：无历史时序不做统计卡）。「启用通道」「待审核」是当前快照计数，只作频道切换器旁的普通事实行，不做卡片。
   4. 域名记录表在 1024 宽度下需横向滚动承载 8 列（设计稿用 1024 断点单列工作台 + 表格内部横滚）；生产实现沿用 `Table` 的 `overflow-x-auto`。
   5. RAM 页的「服务绑定」「最近凭据测试」聚合卡由现有 `usedBy`/`lastCheckedAt` 可推导，无新增接口。
   6. 未提供亮色变体（solid-glass 暗色是设计原态；亮色由令牌自动翻面，不在本设计稿范围）。
@@ -142,12 +156,12 @@ Hive 控制台（Sidebar：总览 / 接入 / 应用 / 业务 / 账户 / 管理�
 
 ```
 design/hive-cloud/
-├─ README.md              本文件（边界 / IA / 流程 / 映射 / 五态 / 删除测试 / 检查）
+├─ README.md              本文件（边界 / IA / 流程 / 映射 / 五态 / 删除测试 / 统计规范 / 检查）
 ├─ design-system.md        hive-cloud 设计系统（Colors/Fonts/Spacing/Radii/Usage；design-lint 读取）
 ├─ brief.md                设计 brief（OpenDesign 口径：产品框架、目标、约束）
 ├─ aliyun-ram.html         /aliyun-ram 设计稿（1440 + 390；五态切换 + 对话框）
 ├─ sms.html                /sms 设计稿（频道切换 + 6 tab + 发送/审核/记录 Sheet）
 ├─ domains.html            /domains 设计稿（通道上下文条 + 域名列表 + 解析记录 CRUD）
 ├─ states.html             五态汇总（3 列 × 5 态）
-└─ screenshots/            43 张 PNG（1440/390 各态 + 对话框 + tab 态 + 五态汇总）
+└─ screenshots/            45 张 PNG（1440/390 各态 + 对话框 + tab 态 + 统计详情对话框 + 筛选空态 + 五态汇总）
 ```

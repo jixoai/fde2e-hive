@@ -236,6 +236,18 @@ type UsageBreakdown struct {
 	Segments int    `json:"segments"`
 }
 
+// UsageDayBucket is one UTC day of the usage series. Empty days are omitted
+// (never fabricated as zeros); the series is ordered by Day ascending.
+type UsageDayBucket struct {
+	Day            string `json:"day"`
+	Total          int    `json:"total"`
+	Sent           int    `json:"sent"`
+	Delivered      int    `json:"delivered"`
+	Failed         int    `json:"failed"`
+	DeliveryFailed int    `json:"deliveryFailed"`
+	Segments       int    `json:"segments"`
+}
+
 type MessageFilter struct {
 	GroupID   string
 	Status    string
@@ -960,6 +972,14 @@ func validSignatureStatus(status string) bool {
 	return false
 }
 
+func validTemplateStatus(status string) bool {
+	switch status {
+	case TemplateDraft, TemplateSubmitted, TemplateApproved, TemplateRejected, TemplateDisabled:
+		return true
+	}
+	return false
+}
+
 func (s *Store) CreateSignature(ctx context.Context, groupID, name, provider, notes string, actor Actor) (Signature, error) {
 	if _, err := s.GetGroup(ctx, groupID); err != nil {
 		return Signature{}, err
@@ -1015,10 +1035,15 @@ func (s *Store) UpdateSignature(ctx context.Context, id string, patch SignatureP
 		return Signature{}, err
 	}
 	name, status, notes := current.Name, current.Status, current.Notes
+	renamed := false
 	if patch.Name != nil {
-		name = strings.TrimSpace(*patch.Name)
-		if n := len([]rune(name)); n < 2 || n > 25 {
+		candidate := strings.TrimSpace(*patch.Name)
+		if n := len([]rune(candidate)); n < 2 || n > 25 {
 			return Signature{}, fmt.Errorf("%w: 签名名称长度须为 2–25 字", ErrInvalid)
+		}
+		if candidate != current.Name {
+			renamed = true
+			name = candidate
 		}
 	}
 	if patch.Status != nil {
@@ -1026,6 +1051,14 @@ func (s *Store) UpdateSignature(ctx context.Context, id string, patch SignatureP
 		if !validSignatureStatus(status) {
 			return Signature{}, fmt.Errorf("%w: 签名状态不合法", ErrInvalid)
 		}
+	}
+	// A signature name is the provider-side identity (CreateSmsSign /
+	// UpdateSmsSign / GetSmsSign all address it by SignName). Only draft
+	// signatures may be renamed: submitted/rejected/approved/disabled rows
+	// already refer to an upstream SignName, and renaming them would make a
+	// later rejected resubmit (UpdateSmsSign) or sync target a different name.
+	if renamed && (current.Status != SignatureDraft || status != SignatureDraft) {
+		return Signature{}, fmt.Errorf("%w: 审核中或已通过的签名不能改名", ErrConflict)
 	}
 	if patch.Notes != nil {
 		notes = strings.TrimSpace(*patch.Notes)
@@ -1062,6 +1095,128 @@ func (s *Store) DeleteSignature(ctx context.Context, id string, actor Actor) err
 		}
 		return smsAudit(ctx, tx, actor, "sms.signature.delete", "删除短信签名", "sms_signature", id, nil)
 	})
+}
+
+// SignatureSubmission is the local transition recorded after a provider
+// accepted a signature application (status → submitted).
+type SignatureSubmission struct {
+	SignSource      int
+	QualificationID int
+	SignType        *int
+	Remark          string
+	// Resubmit marks a rejected → submitted transition (provider UpdateSmsSign
+	// path) in the audit metadata.
+	Resubmit bool
+}
+
+// MarkSignatureSubmitted records that the provider accepted the signature
+// application: draft/rejected → submitted, plus audit sms.signature.submit.
+func (s *Store) MarkSignatureSubmitted(ctx context.Context, id string, sub SignatureSubmission, actor Actor) (Signature, error) {
+	remark := strings.TrimSpace(sub.Remark)
+	if len([]rune(remark)) > 200 {
+		return Signature{}, fmt.Errorf("%w: 备注不能超过 200 字", ErrInvalid)
+	}
+	if sub.SignSource < 0 || sub.SignSource > 5 {
+		return Signature{}, fmt.Errorf("%w: signSource 须在 0–5", ErrInvalid)
+	}
+	if sub.QualificationID <= 0 {
+		return Signature{}, fmt.Errorf("%w: qualificationId 必须为正整数", ErrInvalid)
+	}
+	var out Signature
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		cur, err := scanSignature(tx.QueryRow(ctx, signatureSelect+` WHERE id = $1::uuid FOR UPDATE`, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if cur.Status != SignatureDraft && cur.Status != SignatureRejected {
+			return fmt.Errorf("%w: 只有 draft 或 rejected 状态的签名可以提交审核（当前 %s）", ErrConflict, cur.Status)
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE sms_signatures SET status = 'submitted', updated_at = now() WHERE id = $1::uuid`, id); err != nil {
+			return err
+		}
+		meta := map[string]any{
+			"groupId": cur.GroupID, "name": cur.Name, "from": cur.Status, "status": SignatureSubmitted,
+			"signSource": sub.SignSource, "qualificationId": sub.QualificationID,
+		}
+		if sub.SignType != nil {
+			meta["signType"] = *sub.SignType
+		}
+		if remark != "" {
+			meta["remark"] = remark
+		}
+		if sub.Resubmit {
+			meta["resubmit"] = true
+		}
+		if err := smsAudit(ctx, tx, actor, "sms.signature.submit", "提交短信签名审核", "sms_signature", id, meta); err != nil {
+			return err
+		}
+		out, err = scanSignature(tx.QueryRow(ctx, signatureSelect+` WHERE id = $1::uuid`, id))
+		return err
+	})
+	if err != nil {
+		return Signature{}, wrapStoreError("mark signature submitted", err)
+	}
+	return out, nil
+}
+
+// ApplySignatureSyncStatus updates the local signature status with the
+// provider-reported review state and writes sms.signature.sync audit. An
+// already-approved signature stays approved when the provider still reports
+// approved (no change, no audit rewrite of status). Returns the updated row
+// and whether it changed.
+func (s *Store) ApplySignatureSyncStatus(ctx context.Context, id, status string, actor Actor) (Signature, bool, error) {
+	if !validSignatureStatus(status) {
+		return Signature{}, false, fmt.Errorf("%w: 签名状态不合法", ErrInvalid)
+	}
+	var (
+		out     Signature
+		changed bool
+	)
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		cur, err := scanSignature(tx.QueryRow(ctx, signatureSelect+` WHERE id = $1::uuid FOR UPDATE`, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if cur.Status == SignatureApproved && status == SignatureApproved {
+			out = cur
+			return nil
+		}
+		if cur.Status == status {
+			out = cur
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE sms_signatures SET status = $2, updated_at = now() WHERE id = $1::uuid`, id, status); err != nil {
+			return err
+		}
+		if err := smsAudit(ctx, tx, actor, "sms.signature.sync", "同步短信签名审核状态", "sms_signature", id, map[string]any{
+			"groupId": cur.GroupID, "name": cur.Name, "from": cur.Status, "to": status,
+		}); err != nil {
+			return err
+		}
+		out, err = scanSignature(tx.QueryRow(ctx, signatureSelect+` WHERE id = $1::uuid`, id))
+		changed = true
+		return err
+	})
+	if err != nil {
+		return Signature{}, false, wrapStoreError("apply signature sync status", err)
+	}
+	return out, changed, nil
+}
+
+func wrapStoreError(op string, err error) error {
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalid) ||
+		errors.Is(err, ErrUnsupportedProvider) || errors.Is(err, ErrNotConfigured) {
+		return err
+	}
+	return fmt.Errorf("sms: %s: %w", op, err)
 }
 
 // ---------------------------------------------------------------------------
@@ -1271,15 +1426,21 @@ func (s *Store) UpdateTemplate(ctx context.Context, id string, patch TemplatePat
 		}
 		refs = next
 	}
-	varsJSON, _ := json.Marshal(variables)
-	refsJSON, _ := json.Marshal(refs)
 	status := current.Status
 	version := current.Version
 	if contentChanged {
-		// Content edits always bump version and require re-approval.
+		// Content edits always bump version and require re-approval. The old
+		// upstream templateCode describes the previous content, so it is
+		// cleared (signName is kept) — otherwise a stale mapping could be
+		// synced/sent against the edited content and bypass review.
 		version++
 		status = TemplateDraft
+		if refs.Aliyun != nil {
+			refs.Aliyun.TemplateCode = ""
+		}
 	}
+	varsJSON, _ := json.Marshal(variables)
+	refsJSON, _ := json.Marshal(refs)
 	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
 UPDATE sms_templates
@@ -1350,6 +1511,113 @@ func (s *Store) DeleteTemplate(ctx context.Context, id string, actor Actor) erro
 		}
 		return smsAudit(ctx, tx, actor, "sms.template.delete", "删除短信模板", "sms_template", id, nil)
 	})
+}
+
+// MarkTemplateSubmitted records that the provider accepted the template
+// application: draft/rejected → submitted, provider_refs.aliyun gains the
+// provider TemplateCode (and SignName when supplied), plus audit
+// sms.template.submit. The provider code may be the Create result or the
+// existing code of a rejected template updated via UpdateSmsTemplate; the
+// handler passes the stored code back when Update echoes an empty code. A
+// rejected → submitted transition is flagged `resubmit: true` in the audit.
+func (s *Store) MarkTemplateSubmitted(ctx context.Context, id, templateCode, signName string, actor Actor) (Template, error) {
+	templateCode = strings.TrimSpace(templateCode)
+	signName = strings.TrimSpace(signName)
+	if templateCode == "" {
+		return Template{}, fmt.Errorf("%w: 上游未返回 templateCode", ErrInvalid)
+	}
+	if len([]rune(templateCode)) > 128 {
+		return Template{}, fmt.Errorf("%w: templateCode 过长", ErrInvalid)
+	}
+	var out Template
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		cur, err := scanTemplate(tx.QueryRow(ctx, templateSelect+` WHERE id = $1::uuid FOR UPDATE`, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if cur.Status != TemplateDraft && cur.Status != TemplateRejected {
+			return fmt.Errorf("%w: 只有 draft 或 rejected 状态的模板可以提交审核（当前 %s）", ErrConflict, cur.Status)
+		}
+		refs := cur.ProviderRefs
+		if refs.Aliyun == nil {
+			refs.Aliyun = &ProviderRef{}
+		}
+		refs.Aliyun.TemplateCode = templateCode
+		if signName != "" {
+			refs.Aliyun.SignName = signName
+		}
+		refsJSON, _ := json.Marshal(refs)
+		if _, err := tx.Exec(ctx, `
+UPDATE sms_templates SET status = 'submitted', provider_refs = $2::jsonb, updated_at = now()
+WHERE id = $1::uuid`, id, string(refsJSON)); err != nil {
+			return err
+		}
+		meta := map[string]any{
+			"groupId": cur.GroupID, "name": cur.Name, "category": cur.Category,
+			"from": cur.Status, "status": TemplateSubmitted, "templateCode": templateCode, "signName": refs.Aliyun.SignName,
+		}
+		if cur.Status == TemplateRejected {
+			meta["resubmit"] = true
+		}
+		if err := smsAudit(ctx, tx, actor, "sms.template.submit", "提交短信模板审核", "sms_template", id, meta); err != nil {
+			return err
+		}
+		out, err = scanTemplate(tx.QueryRow(ctx, templateSelect+` WHERE id = $1::uuid`, id))
+		return err
+	})
+	if err != nil {
+		return Template{}, wrapStoreError("mark template submitted", err)
+	}
+	return out, nil
+}
+
+// ApplyTemplateSyncStatus updates the local template status with the
+// provider-reported review state and writes sms.template.sync audit. Returns
+// the updated row and whether it changed.
+func (s *Store) ApplyTemplateSyncStatus(ctx context.Context, id, status string, actor Actor) (Template, bool, error) {
+	if !validTemplateStatus(status) {
+		return Template{}, false, fmt.Errorf("%w: 模板状态不合法", ErrInvalid)
+	}
+	var (
+		out     Template
+		changed bool
+	)
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		cur, err := scanTemplate(tx.QueryRow(ctx, templateSelect+` WHERE id = $1::uuid FOR UPDATE`, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if cur.Status == TemplateApproved && status == TemplateApproved {
+			out = cur
+			return nil
+		}
+		if cur.Status == status {
+			out = cur
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE sms_templates SET status = $2, updated_at = now() WHERE id = $1::uuid`, id, status); err != nil {
+			return err
+		}
+		if err := smsAudit(ctx, tx, actor, "sms.template.sync", "同步短信模板审核状态", "sms_template", id, map[string]any{
+			"groupId": cur.GroupID, "name": cur.Name, "from": cur.Status, "to": status,
+		}); err != nil {
+			return err
+		}
+		out, err = scanTemplate(tx.QueryRow(ctx, templateSelect+` WHERE id = $1::uuid`, id))
+		changed = true
+		return err
+	})
+	if err != nil {
+		return Template{}, false, wrapStoreError("apply template sync status", err)
+	}
+	return out, changed, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1431,8 +1699,14 @@ func (s *Store) ListMessages(ctx context.Context, filter MessageFilter) ([]Messa
 		where = append(where, fmt.Sprintf("group_id = ANY($%d::uuid[])", len(args)))
 	}
 	if filter.Status != "" {
-		args = append(args, filter.Status)
-		where = append(where, fmt.Sprintf("status = $%d", len(args)))
+		if filter.Status == StatusFailed {
+			// "failed" covers both send failures and delivery failures, matching
+			// the KPI/usage "失败" figure (failed + deliveryFailed).
+			where = append(where, "status IN ('failed', 'delivery_failed')")
+		} else {
+			args = append(args, filter.Status)
+			where = append(where, fmt.Sprintf("status = $%d", len(args)))
+		}
 	}
 	if filter.RequestID != "" {
 		args = append(args, filter.RequestID)
@@ -1728,14 +2002,16 @@ VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7)`,
 // usage
 // ---------------------------------------------------------------------------
 
-// Usage returns the append-only metering summary for the accessible groups.
-func (s *Store) Usage(ctx context.Context, groupIDs []string, from, to *time.Time) (UsageSummary, []UsageBreakdown, error) {
+// usageQuerier is implemented by both *pgxpool.Pool and pgx.Tx so the summary
+// and series queries can run in one snapshot.
+type usageQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func usageWhereArgs(groupIDs []string, from, to *time.Time) (string, []any) {
 	where := []string{"1=1"}
 	args := []any{}
 	if groupIDs != nil {
-		if len(groupIDs) == 0 {
-			return UsageSummary{}, []UsageBreakdown{}, nil
-		}
 		args = append(args, groupIDs)
 		where = append(where, fmt.Sprintf("group_id = ANY($%d::uuid[])", len(args)))
 	}
@@ -1747,8 +2023,12 @@ func (s *Store) Usage(ctx context.Context, groupIDs []string, from, to *time.Tim
 		args = append(args, *to)
 		where = append(where, fmt.Sprintf("created_at < $%d", len(args)))
 	}
-	clause := " WHERE " + strings.Join(where, " AND ")
-	rows, err := s.pool.Query(ctx, `
+	return " WHERE " + strings.Join(where, " AND "), args
+}
+
+func usageSummaryQuery(ctx context.Context, q usageQuerier, groupIDs []string, from, to *time.Time) (UsageSummary, []UsageBreakdown, error) {
+	clause, args := usageWhereArgs(groupIDs, from, to)
+	rows, err := q.Query(ctx, `
 WITH latest_events AS (
   SELECT DISTINCT ON (COALESCE(message_id::text, id::text)) message_id, provider, group_id, outcome, segments
   FROM sms_usage_events`+clause+`
@@ -1787,6 +2067,130 @@ ORDER BY provider, group_id, outcome`, args...)
 		return UsageSummary{}, nil, err
 	}
 	return summary, items, nil
+}
+
+func usageSeriesQuery(ctx context.Context, q usageQuerier, groupIDs []string, from, to *time.Time) ([]UsageDayBucket, error) {
+	clause, args := usageWhereArgs(groupIDs, from, to)
+	rows, err := q.Query(ctx, `
+WITH filtered AS (
+  SELECT COALESCE(message_id::text, id::text) AS message_key, id, created_at, outcome, segments
+  FROM sms_usage_events`+clause+`
+), per_message AS (
+  SELECT message_key,
+         (array_agg(date_trunc('day', created_at AT TIME ZONE 'UTC') ORDER BY created_at ASC, id ASC))[1] AS bucket_day,
+         (array_agg(outcome ORDER BY created_at DESC, id DESC))[1] AS last_outcome,
+         (array_agg(segments ORDER BY created_at DESC, id DESC))[1] AS last_segments
+  FROM filtered
+  GROUP BY message_key
+)
+SELECT to_char(bucket_day, 'YYYY-MM-DD') AS day, last_outcome, count(*)::int, COALESCE(sum(last_segments), 0)::int
+FROM per_message
+GROUP BY bucket_day, last_outcome
+ORDER BY bucket_day ASC, last_outcome ASC`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("sms: usage series: %w", err)
+	}
+	defer rows.Close()
+	series := make([]UsageDayBucket, 0)
+	index := map[string]int{}
+	for rows.Next() {
+		var (
+			day      string
+			outcome  string
+			count    int
+			segments int
+		)
+		if err := rows.Scan(&day, &outcome, &count, &segments); err != nil {
+			return nil, err
+		}
+		idx, ok := index[day]
+		if !ok {
+			series = append(series, UsageDayBucket{Day: day})
+			idx = len(series) - 1
+			index[day] = idx
+		}
+		b := &series[idx]
+		b.Total += count
+		b.Segments += segments
+		switch outcome {
+		case StatusSent:
+			b.Sent += count
+		case StatusDelivered:
+			b.Delivered += count
+		case StatusFailed:
+			b.Failed += count
+		case StatusDeliveryFailed:
+			b.DeliveryFailed += count
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return series, nil
+}
+
+// usageSeriesBetweenQueriesHook lets tests inject a concurrent committed write
+// between the summary and series queries to prove both read one snapshot.
+var usageSeriesBetweenQueriesHook func()
+
+// Usage returns the append-only metering summary for the accessible groups.
+func (s *Store) Usage(ctx context.Context, groupIDs []string, from, to *time.Time) (UsageSummary, []UsageBreakdown, error) {
+	if groupIDs != nil && len(groupIDs) == 0 {
+		return UsageSummary{}, []UsageBreakdown{}, nil
+	}
+	return usageSummaryQuery(ctx, s.pool, groupIDs, from, to)
+}
+
+// UsageSeries returns the per-UTC-day usage series for the accessible groups.
+// Each message in the window is assigned to exactly one bucket — the UTC day of
+// its earliest event in the window (normally the send day) — and classified by
+// its latest outcome in the window (same latest-event semantics as Usage).
+// Because the buckets partition the same message keys and outcomes as the
+// summary, summing every bucket field equals Usage's summary for the same
+// window and group set. Empty days are omitted (no fabricated zeros); buckets
+// are ordered by day ascending.
+func (s *Store) UsageSeries(ctx context.Context, groupIDs []string, from, to *time.Time) ([]UsageDayBucket, error) {
+	if groupIDs != nil && len(groupIDs) == 0 {
+		return []UsageDayBucket{}, nil
+	}
+	return usageSeriesQuery(ctx, s.pool, groupIDs, from, to)
+}
+
+// UsageWithSeries returns the summary, breakdown and (when withSeries is true)
+// the per-day series from a single repeatable-read read-only transaction, so
+// the series buckets always sum to the returned summary even while concurrent
+// sends append events. The series is non-nil when requested (empty slice when
+// the window has no events).
+func (s *Store) UsageWithSeries(ctx context.Context, groupIDs []string, from, to *time.Time, withSeries bool) (UsageSummary, []UsageBreakdown, []UsageDayBucket, error) {
+	if groupIDs != nil && len(groupIDs) == 0 {
+		return UsageSummary{}, []UsageBreakdown{}, []UsageDayBucket{}, nil
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return UsageSummary{}, nil, nil, fmt.Errorf("sms: usage snapshot begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	summary, items, err := usageSummaryQuery(ctx, tx, groupIDs, from, to)
+	if err != nil {
+		return UsageSummary{}, nil, nil, err
+	}
+	if hook := usageSeriesBetweenQueriesHook; hook != nil {
+		hook()
+	}
+	var series []UsageDayBucket
+	if withSeries {
+		series, err = usageSeriesQuery(ctx, tx, groupIDs, from, to)
+		if err != nil {
+			return UsageSummary{}, nil, nil, err
+		}
+		if series == nil {
+			series = []UsageDayBucket{}
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return UsageSummary{}, nil, nil, fmt.Errorf("sms: usage snapshot commit: %w", err)
+	}
+	return summary, items, series, nil
 }
 
 func nullableActorID(actor Actor) any {

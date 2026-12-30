@@ -17,13 +17,14 @@ import (
 
 // fakeAliyunDNS is a tiny AliDNS RPC stub (POST form-signed).
 type fakeAliyunDNS struct {
-	mu         sync.Mutex
-	actions    []string
-	calls      []map[string]string
-	rejectCode string
-	domains    []map[string]any
-	records    []map[string]any
-	server     *httptest.Server
+	mu            sync.Mutex
+	actions       []string
+	calls         []map[string]string
+	rejectCode    string
+	rejectMessage string
+	domains       []map[string]any
+	records       []map[string]any
+	server        *httptest.Server
 }
 
 func newFakeAliyunDNS(t *testing.T) *fakeAliyunDNS {
@@ -59,8 +60,12 @@ func newFakeAliyunDNS(t *testing.T) *fakeAliyunDNS {
 		}
 		f.calls = append(f.calls, params)
 		if f.rejectCode != "" {
+			msg := f.rejectMessage
+			if msg == "" {
+				msg = "RAW-UPSTREAM-DNS-MESSAGE"
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"Code": f.rejectCode, "Message": "RAW-UPSTREAM-DNS-MESSAGE", "RequestId": "r-rej",
+				"Code": f.rejectCode, "Message": msg, "RequestId": "r-rej",
 			})
 			return
 		}
@@ -535,11 +540,24 @@ VALUES ($1, 'aliyun', $2::uuid, 'https://attacker.example.com/', 'active', 9999)
 		{"rr": "www", "type": "", "value": "1.2.3.4"},
 		{"rr": "www", "type": "A", "value": ""},
 		{"rr": "www", "type": "A", "value": "1.2.3.4", "ttl": 0},
+		{"rr": "www", "type": "A", "value": "1.2.3.4", "ttl": 599},
+		{"rr": "www", "type": "A", "value": "1.2.3.4", "ttl": 86401},
 		{"rr": "www", "type": "A", "value": "1.2.3.4", "ttl": 100000},
 	} {
 		res := adminEnv.do(t, http.MethodPost, "/api/domains/alpha.example.com/records", mustJSON(t, body), nil)
 		if res.status != http.StatusBadRequest {
 			t.Errorf("bad record create #%d status = %d, want 400 (body %s)", i, res.status, res.body)
+		}
+		assertErrorCode(t, decode(t, res.body), "E_VALIDATION")
+	}
+	// create: valid TTL boundaries (600 and 86400) succeed.
+	for _, ttl := range []int{600, 86400} {
+		boundaryRes := adminEnv.do(t, http.MethodPost, "/api/domains/alpha.example.com/records", mustJSON(t, map[string]any{
+			"rr": "edge", "type": "A", "value": "5.6.7.8", "ttl": ttl,
+		}), nil)
+		boundaryRec := objectField(t, assertStatus(t, boundaryRes, http.StatusCreated), "record")
+		if boundaryRec["ttl"] != float64(ttl) {
+			t.Errorf("create ttl=%d record = %v", ttl, boundaryRec)
 		}
 	}
 	createRecRes := adminEnv.do(t, http.MethodPost, "/api/domains/alpha.example.com/records", mustJSON(t, map[string]any{
@@ -563,12 +581,12 @@ VALUES ($1, 'aliyun', $2::uuid, 'https://attacker.example.com/', 'active', 9999)
 		t.Errorf("AddDomainRecord params = %v", addCall)
 	}
 	if n := countRows(t, pool,
-		`SELECT count(*) FROM audit_events WHERE event_type = 'domain.record.create' AND target_id = 'rec-new'`); n != 1 {
+		`SELECT count(*) FROM audit_events WHERE event_type = 'domain.record.create' AND target_id = 'rec-new' AND meta->>'rr' = 'api'`); n != 1 {
 		t.Errorf("record create audits = %d, want 1", n)
 	}
 	var createAudit string
 	if err := pool.QueryRow(context.Background(),
-		`SELECT meta::text FROM audit_events WHERE event_type = 'domain.record.create' AND target_id = 'rec-new'`).Scan(&createAudit); err != nil {
+		`SELECT meta::text FROM audit_events WHERE event_type = 'domain.record.create' AND target_id = 'rec-new' AND meta->>'rr' = 'api'`).Scan(&createAudit); err != nil {
 		t.Fatalf("load record audit meta: %v", err)
 	}
 	if !strings.Contains(createAudit, "alpha.example.com") || strings.Contains(createAudit, "SECRET-DNS") {
@@ -577,10 +595,10 @@ VALUES ($1, 'aliyun', $2::uuid, 'https://attacker.example.com/', 'active', 9999)
 
 	// update: explicit values
 	updRecRes := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, map[string]any{
-		"rr": "www", "type": "A", "value": "9.9.9.9", "ttl": 300, "line": "telecom",
+		"rr": "www", "type": "A", "value": "9.9.9.9", "ttl": 900, "line": "telecom",
 	}), nil)
 	updRec := objectField(t, assertStatus(t, updRecRes, http.StatusOK), "record")
-	if updRec["recordId"] != "rec-1" || updRec["value"] != "9.9.9.9" || updRec["ttl"] != float64(300) || updRec["line"] != "telecom" {
+	if updRec["recordId"] != "rec-1" || updRec["value"] != "9.9.9.9" || updRec["ttl"] != float64(900) || updRec["line"] != "telecom" {
 		t.Errorf("updated record = %v", updRec)
 	}
 	if n := countRows(t, pool,
@@ -601,24 +619,68 @@ VALUES ($1, 'aliyun', $2::uuid, 'https://attacker.example.com/', 'active', 9999)
 		t.Errorf("record update audit leaked secret: %s", updateAudit)
 	}
 	// update: omitted ttl/priority/line keep the existing record values (rec-1 is
-	// now TTL 300 / line telecom; body only sends rr/type/value).
+	// now TTL 900 / line telecom; body only sends rr/type/value).
 	omitRecRes := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, map[string]any{
 		"rr": "www", "type": "A", "value": "10.10.10.10",
 	}), nil)
 	omitRec := objectField(t, assertStatus(t, omitRecRes, http.StatusOK), "record")
-	if omitRec["ttl"] != float64(300) || omitRec["line"] != "telecom" || omitRec["priority"] != float64(0) || omitRec["value"] != "10.10.10.10" {
+	if omitRec["ttl"] != float64(900) || omitRec["line"] != "telecom" || omitRec["priority"] != float64(0) || omitRec["value"] != "10.10.10.10" {
 		t.Errorf("omitted fields update did not keep existing values: %v", omitRec)
 	}
 	fake.mu.Lock()
 	omitCall := fake.calls[len(fake.calls)-1]
 	fake.mu.Unlock()
-	if omitCall["Action"] != "UpdateDomainRecord" || omitCall["TTL"] != "300" || omitCall["Line"] != "telecom" {
+	if omitCall["Action"] != "UpdateDomainRecord" || omitCall["TTL"] != "900" || omitCall["Line"] != "telecom" {
 		t.Errorf("UpdateDomainRecord omitted fields forwarded = %v", omitCall)
+	}
+	// update: explicit TTL boundaries (600 and 86400) succeed.
+	for _, ttl := range []int{600, 86400} {
+		boundaryUpd := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, map[string]any{
+			"rr": "www", "type": "A", "value": "10.10.10.10", "ttl": ttl,
+		}), nil)
+		boundaryRec := objectField(t, assertStatus(t, boundaryUpd, http.StatusOK), "record")
+		if boundaryRec["ttl"] != float64(ttl) {
+			t.Errorf("update ttl=%d record = %v", ttl, boundaryRec)
+		}
+	}
+	// update: explicit ttl out of range → 400 E_VALIDATION.
+	for _, body := range []map[string]any{
+		{"rr": "www", "type": "A", "value": "9.9.9.9", "ttl": 599},
+		{"rr": "www", "type": "A", "value": "9.9.9.9", "ttl": 86401},
+	} {
+		badTTL := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, body), nil)
+		badBody := assertStatus(t, badTTL, http.StatusBadRequest)
+		assertErrorCode(t, badBody, "E_VALIDATION")
+		if !strings.Contains(string(badTTL.body), "ttl 须在 600–86400 秒") {
+			t.Errorf("bad update ttl body = %s", badTTL.body)
+		}
 	}
 	badRecUpd := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, map[string]any{
 		"rr": "", "type": "A", "value": "9.9.9.9",
 	}), nil)
 	assertErrorCode(t, assertStatus(t, badRecUpd, http.StatusBadRequest), "E_VALIDATION")
+	// update: omitted ttl on a legacy record below the current range keeps the
+	// original value (not rewritten to default or rejected here; upstream owns
+	// the final decision and any rejection maps to fixed text).
+	fake.mu.Lock()
+	fake.records = append(fake.records, map[string]any{
+		"RecordId": "rec-legacy", "DomainName": "alpha.example.com", "RR": "old", "Type": "A",
+		"Value": "11.11.11.11", "TTL": 300, "Priority": 0, "Line": "default", "Status": "ENABLE",
+	})
+	fake.mu.Unlock()
+	legacyUpd := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-legacy", mustJSON(t, map[string]any{
+		"rr": "old", "type": "A", "value": "12.12.12.12",
+	}), nil)
+	legacyRec := objectField(t, assertStatus(t, legacyUpd, http.StatusOK), "record")
+	if legacyRec["ttl"] != float64(300) {
+		t.Errorf("legacy omitted ttl record = %v, want ttl 300 kept", legacyRec)
+	}
+	fake.mu.Lock()
+	legacyCall := fake.calls[len(fake.calls)-1]
+	fake.mu.Unlock()
+	if legacyCall["Action"] != "UpdateDomainRecord" || legacyCall["TTL"] != "300" {
+		t.Errorf("legacy omitted ttl forwarded = %v, want TTL=300", legacyCall)
+	}
 	badLine := adminEnv.do(t, http.MethodPost, "/api/domains/alpha.example.com/records", mustJSON(t, map[string]any{
 		"rr": "api", "type": "A", "value": "5.6.7.8", "line": strings.Repeat("l", 65),
 	}), nil)
@@ -676,6 +738,28 @@ VALUES ($1, 'aliyun', $2::uuid, 'https://attacker.example.com/', 'active', 9999)
 	fake.rejectCode = ""
 	fake.mu.Unlock()
 
+	// upstream QuotaExceeded.TTL (real AliDNS AddDomainRecord rejection for
+	// TTL < 600) maps to fixed TTL text and never echoes the upstream Message.
+	fake.mu.Lock()
+	fake.rejectCode = "QuotaExceeded.TTL"
+	fake.rejectMessage = "RAW-UPSTREAM-TTL-MSG"
+	fake.mu.Unlock()
+	ttlReject := adminEnv.do(t, http.MethodPost, "/api/domains/alpha.example.com/records", mustJSON(t, map[string]any{
+		"rr": "api", "type": "A", "value": "5.6.7.8", "ttl": 600,
+	}), nil)
+	assertErrorCode(t, assertStatus(t, ttlReject, http.StatusBadGateway), "E_ALIYUN_PROVIDER")
+	if !strings.Contains(string(ttlReject.body), "TTL 取值不合法（600–86400 秒）") {
+		t.Errorf("QuotaExceeded.TTL body = %s", ttlReject.body)
+	}
+	if strings.Contains(string(ttlReject.body), "RAW-UPSTREAM-TTL-MSG") ||
+		strings.Contains(string(ttlReject.body), "QuotaExceeded.TTL") {
+		t.Errorf("QuotaExceeded.TTL leaked upstream text/code: %s", ttlReject.body)
+	}
+	fake.mu.Lock()
+	fake.rejectCode = ""
+	fake.rejectMessage = ""
+	fake.mu.Unlock()
+
 	// ---------------------------------------------------------------------
 	// disabled RAM account / no active channel contracts
 	// ---------------------------------------------------------------------
@@ -720,6 +804,43 @@ VALUES ($1, 'aliyun', $2::uuid, 'https://attacker.example.com/', 'active', 9999)
 	assertErrorCode(t, noChannelBody, "E_CONFLICT")
 	if !strings.Contains(string(noChannel.body), "没有可用的域名通道") {
 		t.Errorf("no channel body = %s", noChannel.body)
+	}
+	// Invalid explicit ttl is rejected locally before channel resolution / any
+	// upstream call: 400 even with no active channel (not 409) and no RPC.
+	fake.mu.Lock()
+	callsBeforeBadTTL := len(fake.calls)
+	fake.mu.Unlock()
+	for _, body := range []map[string]any{
+		{"rr": "api", "type": "A", "value": "5.6.7.8", "ttl": 599},
+		{"rr": "api", "type": "A", "value": "5.6.7.8", "ttl": 86401},
+	} {
+		badCreate := adminEnv.do(t, http.MethodPost, "/api/domains/alpha.example.com/records", mustJSON(t, body), nil)
+		badCreateBody := assertStatus(t, badCreate, http.StatusBadRequest)
+		assertErrorCode(t, badCreateBody, "E_VALIDATION")
+		if !strings.Contains(string(badCreate.body), "ttl 须在 600–86400 秒") {
+			t.Errorf("no-channel bad create ttl body = %s", badCreate.body)
+		}
+		badUpdate := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, body), nil)
+		badUpdateBody := assertStatus(t, badUpdate, http.StatusBadRequest)
+		assertErrorCode(t, badUpdateBody, "E_VALIDATION")
+		if !strings.Contains(string(badUpdate.body), "ttl 须在 600–86400 秒") {
+			t.Errorf("no-channel bad update ttl body = %s", badUpdate.body)
+		}
+	}
+	// Disabled explicit channel: invalid ttl is still 400 (not 409) and no RPC.
+	for _, body := range []map[string]any{
+		{"rr": "api", "type": "A", "value": "5.6.7.8", "ttl": 599, "channelId": defaultChannelID},
+	} {
+		badCreate := adminEnv.do(t, http.MethodPost, "/api/domains/alpha.example.com/records", mustJSON(t, body), nil)
+		assertErrorCode(t, assertStatus(t, badCreate, http.StatusBadRequest), "E_VALIDATION")
+		badUpdate := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, body), nil)
+		assertErrorCode(t, assertStatus(t, badUpdate, http.StatusBadRequest), "E_VALIDATION")
+	}
+	fake.mu.Lock()
+	callsAfterBadTTL := len(fake.calls)
+	fake.mu.Unlock()
+	if callsAfterBadTTL != callsBeforeBadTTL {
+		t.Errorf("invalid ttl reached upstream: calls %d -> %d", callsBeforeBadTTL, callsAfterBadTTL)
 	}
 	// Only a disabled channel remains → same no-active-channel 409 for default.
 	_ = defaultChannelID

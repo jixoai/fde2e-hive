@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -697,6 +698,8 @@ func newSMSSignaturesCommand(a *App) *cobra.Command {
 		newSMSSignaturesCreateCommand(a),
 		newSMSSignaturesUpdateCommand(a),
 		newSMSSignaturesDeleteCommand(a),
+		newSMSSignaturesSubmitCommand(a),
+		newSMSSignaturesSyncCommand(a),
 	)
 	return command
 }
@@ -858,6 +861,97 @@ func newSMSSignaturesDeleteCommand(a *App) *cobra.Command {
 	return command
 }
 
+func newSMSSignaturesSubmitCommand(a *App) *cobra.Command {
+	var qualificationID, signSource, signType int
+	var remark string
+	var yes bool
+	command := &cobra.Command{
+		Use:   "submit <id>",
+		Short: "提交短信签名审核（POST /api/sms/signatures/{id}/submit；draft 走 CreateSmsSign，rejected 重提走 UpdateSmsSign）",
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if qualificationID <= 0 {
+				return newUsageError("--qualification-id 必填且为正整数")
+			}
+			if !cmd.Flags().Changed("sign-source") {
+				return newUsageError("--sign-source 必填（0–5）")
+			}
+			if signSource < 0 || signSource > 5 {
+				return newUsageError("--sign-source 须在 0–5")
+			}
+			body := map[string]any{
+				"qualificationId": qualificationID,
+				"signSource":      signSource,
+			}
+			if cmd.Flags().Changed("sign-type") {
+				if signType != 0 && signType != 1 {
+					return newUsageError("--sign-type 只能是 0（验证码）或 1（通用）")
+				}
+				body["signType"] = signType
+			}
+			if cmd.Flags().Changed("remark") {
+				if strings.TrimSpace(remark) != "" {
+					body["remark"] = strings.TrimSpace(remark)
+				}
+			}
+			plan := fmt.Sprintf("提交短信签名 %s 审核（draft 走阿里云 CreateSmsSign，rejected 重提走 UpdateSmsSign；QualificationId=%d，SignSource=%d）",
+				args[0], qualificationID, signSource)
+			if err := a.confirmDestructive(plan, yes); err != nil {
+				return err
+			}
+			auth, err := a.requireAuth()
+			if err != nil {
+				return err
+			}
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost, smsPath("signatures", args[0], "submit"), body)
+			if err != nil {
+				return err
+			}
+			return a.renderValue(auth.Resolved, value, "table", func() error {
+				sig, err := unwrapObject(value, "signature", "提交签名审核")
+				if err != nil {
+					return err
+				}
+				return writeDetailTable(a.Out, tokenAPIRows(sig, "id", "groupId", "name", "provider", "status", "notes"))
+			})
+		},
+	}
+	command.Flags().IntVar(&qualificationID, "qualification-id", 0, "阿里云资质 id（正整数，必填）")
+	command.Flags().IntVar(&signSource, "sign-source", 0, "签名来源（0–5，必填）")
+	command.Flags().IntVar(&signType, "sign-type", 0, "签名类型（0 验证码 / 1 通用，可选）")
+	command.Flags().StringVar(&remark, "remark", "", "备注（≤200，可选；rejected 重提时可修改后由 UpdateSmsSign 送审）")
+	addYesFlag(command, &yes)
+	return command
+}
+
+func newSMSSignaturesSyncCommand(a *App) *cobra.Command {
+	return &cobra.Command{
+		Use:   "sync <id>",
+		Short: "同步短信签名审核状态（POST /api/sms/signatures/{id}/sync；调用阿里云 GetSmsSign）",
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			auth, err := a.requireAuth()
+			if err != nil {
+				return err
+			}
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost, smsPath("signatures", args[0], "sync"), nil)
+			if err != nil {
+				return err
+			}
+			return a.renderValue(auth.Resolved, value, "table", func() error {
+				body := objectOf(value)
+				sig := objectOf(body["signature"])
+				return writeDetailTable(a.Out, [][2]string{
+					{"ID", tokenAPIField(sig, "id")},
+					{"NAME", tokenAPIField(sig, "name")},
+					{"STATUS", tokenAPIField(sig, "status")},
+					{"CHANGED", tokenAPIField(body, "changed")},
+				})
+			})
+		},
+	}
+}
+
 // ---------------------------------------------------------------------------
 // templates
 // ---------------------------------------------------------------------------
@@ -871,6 +965,8 @@ func newSMSTemplatesCommand(a *App) *cobra.Command {
 		newSMSTemplatesUpdateCommand(a),
 		newSMSTemplatesApproveCommand(a),
 		newSMSTemplatesDeleteCommand(a),
+		newSMSTemplatesSubmitCommand(a),
+		newSMSTemplatesSyncCommand(a),
 	)
 	return command
 }
@@ -923,7 +1019,7 @@ func newSMSTemplatesListCommand(a *App) *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&category, "category", "", "分类过滤：otp|notification|marketing")
-	command.Flags().StringVar(&status, "status", "", "状态过滤：draft|approved|disabled")
+	command.Flags().StringVar(&status, "status", "", "状态过滤：draft|submitted|approved|rejected|disabled")
 	return command
 }
 
@@ -1183,6 +1279,85 @@ func newSMSTemplatesDeleteCommand(a *App) *cobra.Command {
 	return command
 }
 
+func newSMSTemplatesSubmitCommand(a *App) *cobra.Command {
+	var signName, remark, templateRule string
+	var yes bool
+	command := &cobra.Command{
+		Use:   "submit <id>",
+		Short: "提交短信模板审核（POST /api/sms/templates/{id}/submit；draft 走 CreateSmsTemplate，rejected 重提走 UpdateSmsTemplate）",
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			body := map[string]any{}
+			if strings.TrimSpace(signName) != "" {
+				body["signName"] = strings.TrimSpace(signName)
+			}
+			if strings.TrimSpace(remark) != "" {
+				body["remark"] = strings.TrimSpace(remark)
+			}
+			if strings.TrimSpace(templateRule) != "" {
+				body["templateRule"] = strings.TrimSpace(templateRule)
+			}
+			plan := "提交短信模板 " + args[0] + " 审核（draft 走阿里云 CreateSmsTemplate，rejected 重提走 UpdateSmsTemplate；内容 {{var}} 转 ${var} 并剥离匹配关联签名的【签名】前缀；推广短信（marketing）仅企业认证账号可申请）"
+			if err := a.confirmDestructive(plan, yes); err != nil {
+				return err
+			}
+			auth, err := a.requireAuth()
+			if err != nil {
+				return err
+			}
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost, smsPath("templates", args[0], "submit"), body)
+			if err != nil {
+				return err
+			}
+			return a.renderValue(auth.Resolved, value, "table", func() error {
+				tpl, err := unwrapObject(value, "template", "提交模板审核")
+				if err != nil {
+					return err
+				}
+				rows := tokenAPIRows(tpl, "id", "groupId", "name", "category", "status", "version", "providerRefs")
+				if note := tokenAPIField(objectOf(value), "note"); note != "" {
+					rows = append(rows, [2]string{"NOTE", note})
+				}
+				return writeDetailTable(a.Out, rows)
+			})
+		},
+	}
+	command.Flags().StringVar(&signName, "sign-name", "", "关联的已审核签名名称（缺省按模板映射 → 通道默认签名 → 分组最早 approved 签名解析）")
+	command.Flags().StringVar(&remark, "remark", "", "备注（≤200，可选）")
+	command.Flags().StringVar(&templateRule, "template-rule", "", "变量规则 JSON 字符串（缺省自动生成，如 {\"code\":\"numberCaptcha\"}）；推广短信（marketing）仅企业认证账号可申请")
+	addYesFlag(command, &yes)
+	return command
+}
+
+func newSMSTemplatesSyncCommand(a *App) *cobra.Command {
+	return &cobra.Command{
+		Use:   "sync <id>",
+		Short: "同步短信模板审核状态（POST /api/sms/templates/{id}/sync；调用阿里云 GetSmsTemplate）",
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			auth, err := a.requireAuth()
+			if err != nil {
+				return err
+			}
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost, smsPath("templates", args[0], "sync"), nil)
+			if err != nil {
+				return err
+			}
+			return a.renderValue(auth.Resolved, value, "table", func() error {
+				body := objectOf(value)
+				tpl := objectOf(body["template"])
+				return writeDetailTable(a.Out, [][2]string{
+					{"ID", tokenAPIField(tpl, "id")},
+					{"NAME", tokenAPIField(tpl, "name")},
+					{"STATUS", tokenAPIField(tpl, "status")},
+					{"PROVIDERREFS", tokenAPIField(tpl, "providerRefs")},
+					{"CHANGED", tokenAPIField(body, "changed")},
+				})
+			})
+		},
+	}
+}
+
 // ---------------------------------------------------------------------------
 // send / messages / usage
 // ---------------------------------------------------------------------------
@@ -1345,7 +1520,7 @@ func newSMSMessagesListCommand(a *App) *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&groupID, "group-id", "", "分组 id 过滤")
-	command.Flags().StringVar(&status, "status", "", "状态过滤：sent|delivered|failed|delivery_failed")
+	command.Flags().StringVar(&status, "status", "", "状态过滤：sent|delivered|failed|delivery_failed；failed 含 delivery_failed")
 	command.Flags().StringVar(&requestID, "request-id", "", "requestId 过滤")
 	command.Flags().IntVar(&page, "page", 1, "页码")
 	command.Flags().IntVar(&pageSize, "page-size", 20, "每页数量（≤100）")
@@ -1409,10 +1584,10 @@ func newSMSMessagesSyncCommand(a *App) *cobra.Command {
 }
 
 func newSMSUsageCommand(a *App) *cobra.Command {
-	var groupID, from, to string
+	var groupID, from, to, bucket string
 	command := &cobra.Command{
 		Use:   "usage",
-		Short: "短信用量汇总（GET /api/sms/usage；只含条数与分段，不含价格）",
+		Short: "短信用量汇总（GET /api/sms/usage；只含条数与分段，不含价格；--bucket day 附按天序列）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			auth, err := a.requireAuth()
@@ -1429,6 +1604,9 @@ func newSMSUsageCommand(a *App) *cobra.Command {
 			if strings.TrimSpace(to) != "" {
 				query.Set("to", strings.TrimSpace(to))
 			}
+			if strings.TrimSpace(bucket) != "" {
+				query.Set("bucket", strings.TrimSpace(bucket))
+			}
 			path := "/api/sms/usage"
 			if encoded := query.Encode(); encoded != "" {
 				path += "?" + encoded
@@ -1443,6 +1621,24 @@ func newSMSUsageCommand(a *App) *cobra.Command {
 				if err := writeDetailTable(a.Out, tokenAPIRows(summary,
 					"total", "sent", "delivered", "failed", "deliveryFailed", "segments")); err != nil {
 					return err
+				}
+				series, _ := body["series"].([]any)
+				if len(series) > 0 {
+					dayRows := make([][]string, 0, len(series))
+					for _, raw := range series {
+						day := objectOf(raw)
+						failed, _ := day["failed"].(float64)
+						deliveryFailed, _ := day["deliveryFailed"].(float64)
+						dayRows = append(dayRows, []string{
+							tokenAPIField(day, "day"), tokenAPIField(day, "total"),
+							tokenAPIField(day, "delivered"),
+							strconv.Itoa(int(failed + deliveryFailed)),
+							tokenAPIField(day, "segments"),
+						})
+					}
+					if err := output.Table(a.Out, []string{"DAY", "TOTAL", "DELIVERED", "FAILED", "SEGMENTS"}, dayRows); err != nil {
+						return err
+					}
 				}
 				items, _ := body["items"].([]any)
 				if len(items) == 0 {
@@ -1464,5 +1660,6 @@ func newSMSUsageCommand(a *App) *cobra.Command {
 	command.Flags().StringVar(&groupID, "group-id", "", "分组 id 过滤")
 	command.Flags().StringVar(&from, "from", "", "开始时间（RFC3339）")
 	command.Flags().StringVar(&to, "to", "", "结束时间（RFC3339，不含）")
+	command.Flags().StringVar(&bucket, "bucket", "", "时间桶粒度（仅 day）：返回按 UTC 日分桶序列")
 	return command
 }

@@ -16,7 +16,8 @@
 当非 admin 账号缺少该能力时 MUST 隐藏（admin 直通）。隧道（`tunnels:read`）、WebRTC
 （`webrtc:read`）、域名管理（`domains:read`）、Dive（`dive:read`）、模型管理（`models:read`）、
 Token API（`tokenapi:read`）、短信服务（`sms:read`）条目 MUST 按各自能力显隐（admin 直通）；
-管理端「应用」组包含应用目录与域名管理（`domains:read`，admin 直通）。
+管理端「应用」组包含应用目录与域名管理（`domains:read`，admin 直通），且短信服务 → 阿里云 RAM
+→ 域名管理相邻成组。
 
 #### Scenario: 无能力时隐藏模块入口
 - GIVEN 非 admin 账号无任何能力
@@ -36,7 +37,7 @@ Token API（`tokenapi:read`）、短信服务（`sms:read`）条目 MUST 按各�
   domain alidns」）；未授予时隐藏，持有 `domains:write` 时 `/me` 派生 `domains:read` 故可见（admin 直通）。
 - GIVEN internal admin
 - WHEN 渲染管理端侧栏（「应用」组）
-- THEN 「域名管理」条目可见（admin 直通）。
+- THEN 「域名管理」条目可见（admin 直通），且与短信服务、阿里云 RAM 相邻成组。
 
 ### Requirement: 路由与 API 同源权限门
 

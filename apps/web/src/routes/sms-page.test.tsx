@@ -2,9 +2,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
-import type { SmsGroup } from "@/lib/sms-api";
+import { EntryProvider } from "@/lib/entry-context";
+import { hiveOrigin } from "@/lib/entry";
+import type { SmsGroup, SmsTemplate } from "@/lib/sms-api";
 import { SmsPage } from "@/routes/sms-page";
-import { json, makeMe, mountApi, renderPage } from "@/test/list-harness";
+import { json, makeMe, mountApi, mountMobileViewport, renderPage, resetViewport } from "@/test/list-harness";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -111,8 +113,8 @@ describe("SmsPage", () => {
       throw new Error(`unexpected request: ${url}`);
     });
     renderPage(<SmsPage />);
-    expect(await screen.findByText("还没有短信分组（频道）")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /新建短信分组/ })).toBeInTheDocument();
+    expect(await screen.findByText("还没有短信分组")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /新建分组/ })).toBeInTheDocument();
   });
 
   it("分组视图：模板列表与发送入口；发送使用掩码结果", async () => {
@@ -236,9 +238,10 @@ describe("SmsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    // Switch to the second group and open the send dialog again: the old
-    // template/params/phone must be reset (and the template must belong to g-2).
-    fireEvent.click(screen.getByRole("button", { name: /营销短信/ }));
+    // Switch to the second group via the channel switcher and open the send dialog again:
+    // the old template/params/phone must be reset (and the template must belong to g-2).
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /营销短信/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /营销短信/ }));
     await screen.findByText("营销通知");
     fireEvent.click(screen.getByRole("button", { name: /发送短信/ }));
     await screen.findByRole("dialog");
@@ -369,6 +372,41 @@ describe("SmsPage", () => {
     });
   });
 
+  it("accounts 入口：新建通道的 RAM 链接指向 hive 域（不是账号域 /aliyun-ram 死链）", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) {
+        const me = makeMeWithSms();
+        return json({ ...me, account: { ...me.account, role: "admin" } });
+      }
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [] });
+      if (url === "/api/sms/ram-accounts") return json({ items: [] });
+      if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(
+      <EntryProvider entry="accounts">
+        <SmsPage />
+      </EntryProvider>,
+    );
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "通道" }));
+    fireEvent.click(screen.getByRole("tab", { name: "通道" }));
+    fireEvent.click(await screen.findByRole("button", { name: /新建通道/ }));
+    const dialog = await screen.findByRole("dialog");
+    const link = await within(dialog).findByRole("link", { name: /阿里云 RAM 管理/ });
+    expect(link).toHaveAttribute("href", `${hiveOrigin()}/aliyun-ram`);
+  });
+
   it("无可用 RAM 账户时新建通道提示前往阿里云 RAM 管理（仅 admin 显示链接）", async () => {
     function handler(admin: boolean) {
       return (url: string, init: RequestInit) => {
@@ -394,7 +432,7 @@ describe("SmsPage", () => {
     }
 
     mountApi(handler(false));
-    renderPage(<SmsPage />);
+    const nonAdminView = renderPage(<SmsPage />);
     await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
     fireEvent.mouseDown(screen.getByRole("tab", { name: "通道" }));
     fireEvent.click(screen.getByRole("tab", { name: "通道" }));
@@ -404,5 +442,673 @@ describe("SmsPage", () => {
     expect(within(dialog).queryByRole("link", { name: /阿里云 RAM 管理/ })).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    nonAdminView.unmount();
+
+    // admin 分支：显示「前往阿里云 RAM 管理」链接（/aliyun-ram）
+    vi.unstubAllGlobals();
+    window.localStorage.clear();
+    mountApi(handler(true));
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "通道" }));
+    fireEvent.click(screen.getByRole("tab", { name: "通道" }));
+    fireEvent.click(await screen.findByRole("button", { name: /新建通道/ }));
+    const adminDialog = await screen.findByRole("dialog");
+    const adminLink = await within(adminDialog).findByRole("link", { name: /阿里云 RAM 管理/ });
+    expect(adminLink).toHaveAttribute("href", "/aliyun-ram");
+    fireEvent.click(within(adminDialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("频道运营台：快照事实行（启用通道/待审核）非卡片 + 可溯源统计卡（迷你图 + 点击展开明细）", async () => {
+    const today = new Date();
+    const todayKey = `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, "0")}-${String(today.getUTCDate()).padStart(2, "0")}`;
+    const calls = mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url.startsWith("/api/sms/groups/g-1/templates")) return json({ items: [TEMPLATE] });
+      if (url.startsWith("/api/sms/groups/g-1/channels")) return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) {
+        return json({
+          items: [
+            {
+              id: "s-1",
+              groupId: "g-1",
+              name: "Hive",
+              provider: "aliyun",
+              status: "submitted",
+              notes: "",
+              createdAt: "2026-12-28T00:00:00.000Z",
+              updatedAt: "2026-12-28T00:00:00.000Z",
+            },
+          ],
+        });
+      }
+      if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 46, sent: 0, delivered: 44, failed: 1, deliveryFailed: 1, segments: 48 },
+          items: [],
+          series: [
+            { day: todayKey, total: 46, sent: 0, delivered: 44, failed: 1, deliveryFailed: 1, segments: 48 },
+          ],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+
+    expect(screen.getByText("1 个频道 · ops · 我的角色 管理员")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /运营短信/ })).toHaveTextContent("管理员");
+
+    // 快照计数（启用通道/待审核）不再是统计卡片：作为普通事实行呈现。
+    expect(screen.getByText("启用通道")).toBeInTheDocument();
+    expect(screen.getByText("全部可用")).toBeInTheDocument();
+    expect(screen.getAllByText("待审核").length).toBeGreaterThan(0);
+    expect(await screen.findByText("模板 0 · 签名 1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /启用通道：点击查看统计明细/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /待审核：点击查看统计明细/ })).toBeNull();
+    // 快照事实行不是卡片（无 Card 包裹）：它在频道切换器同一行内，不含 data-slot=card。
+    expect(screen.getByText("启用通道").closest('[data-slot="card"]')).toBeNull();
+
+    // 统计卡：请求带 bucket=day，卡内嵌迷你柱状图（角色 img），点击展开只读明细与按天表。
+    const trigger = await screen.findByRole("button", { name: /近 7 天发送：点击查看统计明细/ });
+    expect(calls.calls.some((u) => u.includes("/api/sms/usage") && u.includes("bucket=day"))).toBe(true);
+    // 两个 usage 请求（统计卡 7 日窗口 + 用量 tab 366 日窗口）都必须带 from 与 to，
+    // 且 from/to 与图表窗口同挂载时刻派生：跨午夜 refetch 汇总与按天表不脱节。
+    const usageCalls = calls.calls.filter((u) => u.includes("/api/sms/usage") && u.includes("bucket=day"));
+    const usageUrls = usageCalls.map((u) => new URL(u, "http://localhost"));
+    // 7 日窗口（统计卡）
+    const kpiUrl = usageUrls.find((url) => {
+      const from = url.searchParams.get("from");
+      const to = url.searchParams.get("to");
+      if (!from || !to) return false;
+      const span = Date.parse(to) - Date.parse(from);
+      return span >= 6 * 24 * 60 * 60 * 1000 && span < 7 * 24 * 60 * 60 * 1000;
+    });
+    expect(kpiUrl).toBeDefined();
+    expect(kpiUrl!.searchParams.get("to")).toBeTruthy();
+    const fromMs = Date.parse(kpiUrl!.searchParams.get("from")!);
+    const toMs = Date.parse(kpiUrl!.searchParams.get("to")!);
+    expect(toMs - fromMs).toBeGreaterThanOrEqual(6 * 24 * 60 * 60 * 1000);
+    expect(toMs - fromMs).toBeLessThan(7 * 24 * 60 * 60 * 1000);
+    // 366 日窗口（用量 tab）：同样带 to，跨度 365~366 日，to 与 kpi 同一挂载时刻。
+    const usageTabUrl = usageUrls.find((url) => {
+      const from = url.searchParams.get("from");
+      const to = url.searchParams.get("to");
+      if (!from || !to) return false;
+      const span = Date.parse(to) - Date.parse(from);
+      return span >= 365 * 24 * 60 * 60 * 1000 && span <= 366 * 24 * 60 * 60 * 1000;
+    });
+    expect(usageTabUrl).toBeDefined();
+    expect(usageTabUrl!.searchParams.get("to")).toBe(kpiUrl!.searchParams.get("to"));
+    expect(screen.getByRole("img", { name: "近 7 天发送迷你柱状图" })).toBeInTheDocument();
+    expect(screen.getAllByText("46").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("95.7%").length).toBeGreaterThan(0);
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("近 7 天发送")).toBeInTheDocument();
+    expect(within(dialog).getByRole("img", { name: "近 7 天发送详细图表" })).toBeInTheDocument();
+    const dayTable = within(dialog).getByRole("table", { name: "按天明细" });
+    expect(dayTable).toBeInTheDocument();
+    // 当日行：发送 46 / 已送达 44 / 失败 2（failed 1 + deliveryFailed 1 合并）/ 分段 48
+    const todayRow = within(dayTable).getAllByRole("row").find((row) =>
+      within(row).queryByText(todayKey),
+    )!;
+    expect(within(todayRow).getByText(todayKey)).toBeInTheDocument();
+    const cells = within(todayRow).getAllByRole("cell").map((cell) => cell.textContent);
+    expect(cells).toEqual([todayKey, "46", "44", "2", "48"]);
+    // 7 天窗口铺满 7 行数据（空日补 0，不跳过日期）
+    expect(within(dayTable).getAllByRole("row")).toHaveLength(8);
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+  });
+
+  it("统计接口失败：不渲染统计卡（非卡片提示），其它内容仍可用", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+      if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({ code: "E_INTERNAL", message: "服务暂时不可用" }, 500);
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    expect(await screen.findByText("近 7 天发送暂时无法加载")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /近 7 天发送：点击查看统计明细/ })).toBeNull();
+    expect(screen.queryByRole("img", { name: "近 7 天发送迷你柱状图" })).toBeNull();
+    // 非卡片：失败提示不包在 data-slot=card 内
+    expect(screen.getByText("近 7 天发送暂时无法加载").closest('[data-slot="card"]')).toBeNull();
+  });
+
+  it("待审核查询加载中：事实行显示「加载中…」而不是「加载失败」", async () => {
+    const deferred: { release: (() => void) | null } = { release: null };
+    const api = mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) {
+        return new Promise<Response>((resolve) => {
+          deferred.release = () =>
+            resolve(
+              json({
+                items: [
+                  {
+                    id: "s-1",
+                    groupId: "g-1",
+                    name: "Hive",
+                    provider: "aliyun",
+                    status: "submitted",
+                    notes: "",
+                    createdAt: "2026-12-28T00:00:00.000Z",
+                    updatedAt: "2026-12-28T00:00:00.000Z",
+                  },
+                ],
+              }),
+            );
+        }) as unknown as Response;
+      }
+      if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    expect(screen.getAllByText("待审核").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("加载中…").length).toBeGreaterThan(0);
+    expect(screen.queryByText("加载失败")).toBeNull();
+    deferred.release?.();
+    await waitFor(() => expect(api.calls.length).toBeGreaterThan(0));
+  });
+
+  it("后端无 series（旧接口）→ 不渲染统计卡；用量 tab 也不显示按天图", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url.startsWith("/api/sms/groups/g-1/templates")) return json({ items: [TEMPLATE] });
+      if (url.startsWith("/api/sms/groups/g-1/channels")) return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+      if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 46, sent: 0, delivered: 44, failed: 1, deliveryFailed: 1, segments: 48 },
+          items: [{ provider: "aliyun", groupId: "g-1", outcome: "delivered", count: 44, segments: 46 }],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    expect(screen.queryByRole("button", { name: /近 7 天发送：点击查看统计明细/ })).toBeNull();
+    expect(screen.queryByText("近 7 天发送")).toBeNull();
+    expect(screen.queryByRole("img", { name: "近 7 天发送迷你柱状图" })).toBeNull();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "用量" }));
+    fireEvent.click(screen.getByRole("tab", { name: "用量" }));
+    expect(await screen.findByText("送达构成")).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "按天用量图表" })).toBeNull();
+  });
+
+  it("通道卡片：admin 显示「查看 RAM 账户」链接指向 /aliyun-ram，非 admin 不显示", async () => {
+    function handler(admin: boolean) {
+      return (url: string, init: RequestInit) => {
+        if (url.startsWith("/api/auth/me")) {
+          const me = makeMeWithSms();
+          return json(admin ? { ...me, account: { ...me.account, role: "admin" } } : me);
+        }
+        if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+        if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+        if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+        if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+        if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+          return json({ items: [], total: 0, page: 1, pageSize: 20 });
+        }
+        if (url.startsWith("/api/sms/usage")) {
+          return json({
+            summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+            items: [],
+          });
+        }
+        throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
+      };
+    }
+
+    mountApi(handler(true));
+    const adminView = renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "通道" }));
+    fireEvent.click(screen.getByRole("tab", { name: "通道" }));
+    const link = await screen.findByRole("link", { name: /查看 RAM 账户/ });
+    expect(link).toHaveAttribute("href", "/aliyun-ram");
+    adminView.unmount();
+
+    vi.unstubAllGlobals();
+    window.localStorage.clear();
+    mountApi(handler(false));
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "通道" }));
+    fireEvent.click(screen.getByRole("tab", { name: "通道" }));
+    expect(await screen.findByText("短信主账号")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /查看 RAM 账户/ })).toBeNull();
+  });
+
+  it("模板列表显示 v{version} · {templateCode}；submitted/rejected 状态徽章", async () => {
+    const submitted: SmsTemplate = { ...TEMPLATE, id: "t-sub", name: "审核中模板", status: "submitted", version: 2 };
+    const rejected: SmsTemplate = { ...TEMPLATE, id: "t-rej", name: "被拒模板", status: "rejected" };
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE, submitted, rejected] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+      if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("审核中模板");
+    expect(screen.getAllByText("v1 · SMS_1").length).toBeGreaterThan(0);
+    expect(screen.getByText("审核中")).toBeInTheDocument();
+    expect(screen.getByText("已拒绝")).toBeInTheDocument();
+    // 待审核 KPI 计入 draft + submitted → 仅 submitted 1 个（approved/rejected 不计）
+    expect(await screen.findByText("模板 1 · 签名 0")).toBeInTheDocument();
+  });
+
+  it("移动端（<1024）：模板与通道以卡片列表渲染", async () => {
+    mountMobileViewport();
+    try {
+      mountApi((url) => {
+        if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+        if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+        if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+        if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+        if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+        if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+          return json({ items: [], total: 0, page: 1, pageSize: 20 });
+        }
+        if (url.startsWith("/api/sms/usage")) {
+          return json({
+            summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+            items: [],
+          });
+        }
+        throw new Error(`unexpected request: ${url}`);
+      });
+      renderPage(<SmsPage />);
+      await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+      expect(screen.getByRole("listitem")).toBeInTheDocument();
+      fireEvent.mouseDown(screen.getByRole("tab", { name: "通道" }));
+      fireEvent.click(screen.getByRole("tab", { name: "通道" }));
+      expect(await screen.findByText("短信主账号")).toBeInTheDocument();
+    } finally {
+      resetViewport();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("P1-2：admin 且 myRole 为空 → 页头与频道 tab 显示「管理员（全局能力）」；全局 sms:read 非 admin →「非成员（全局能力）」", async () => {
+    const GROUP_EMPTY_ROLE: SmsGroup = { ...GROUP, myRole: "" };
+    function handler(admin: boolean) {
+      return (url: string, init: RequestInit) => {
+        if (url.startsWith("/api/auth/me")) {
+          if (admin) {
+            const me = makeMe({ role: "admin" });
+            me.capabilities = makeMeWithSms().capabilities;
+            return json(me);
+          }
+          const me = makeMe();
+          me.capabilities = [{ capability: "sms:read", source: "manual", expiresAt: null }];
+          return json(me);
+        }
+        if (url === "/api/sms/groups") return json({ items: [GROUP_EMPTY_ROLE], total: 1 });
+        if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+        if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+        if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+        if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+          return json({ items: [], total: 0, page: 1, pageSize: 20 });
+        }
+        if (url.startsWith("/api/sms/usage")) {
+          return json({
+            summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+            items: [],
+          });
+        }
+        throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
+      };
+    }
+
+    mountApi(handler(true));
+    const adminView = renderPage(<SmsPage />);
+    expect(await screen.findByText(/我的角色 管理员（全局能力）/)).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /运营短信/ })).toHaveTextContent("管理员（全局能力）");
+    adminView.unmount();
+
+    vi.unstubAllGlobals();
+    window.localStorage.clear();
+    mountApi(handler(false));
+    renderPage(<SmsPage />);
+    expect(await screen.findByText(/我的角色 非成员（全局能力）/)).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /运营短信/ })).toHaveTextContent("非成员（全局能力）");
+  });
+
+  it("P1-3：用量 tab 失败 = failed + deliveryFailed，并展示送达构成", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+      if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 12, sent: 0, delivered: 9, failed: 1, deliveryFailed: 1, segments: 14 },
+          items: [
+            { provider: "aliyun", groupId: "g-1", outcome: "delivered", count: 9, segments: 11 },
+            { provider: "aliyun", groupId: "g-1", outcome: "failed", count: 1, segments: 1 },
+            { provider: "aliyun", groupId: "g-1", outcome: "delivery_failed", count: 1, segments: 1 },
+          ],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "用量" }));
+    fireEvent.click(screen.getByRole("tab", { name: "用量" }));
+
+    expect(await screen.findByText("送达构成")).toBeInTheDocument();
+    expect(screen.getAllByText("失败 2").length).toBeGreaterThan(0);
+    expect(screen.getByText("已送达 9")).toBeInTheDocument();
+    expect(screen.getAllByText("分段 14").length).toBeGreaterThan(0);
+  });
+
+  it("P2-1：403 时页头显示无权限（非加载失败），并提供前往阿里云 RAM 动作", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ code: "E_FORBIDDEN", message: "无权限" }, 403);
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    expect(await screen.findByText("无法查看短信服务")).toBeInTheDocument();
+    expect(screen.getByText("无权限")).toBeInTheDocument();
+    expect(screen.queryByText("加载失败")).toBeNull();
+    expect(screen.getByRole("button", { name: "前往阿里云 RAM" })).toHaveAttribute("href", "/aliyun-ram");
+  });
+
+  it("P2-1：无 sms:read 权限不足态提供前往阿里云 RAM 动作且不请求业务接口", async () => {
+    const calls = mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe());
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    expect(await screen.findByText("无法查看短信服务")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "前往阿里云 RAM" })).toHaveAttribute("href", "/aliyun-ram");
+    expect(calls.calls.some((url) => url.startsWith("/api/sms/"))).toBe(false);
+  });
+
+  it("P2-5：记录 tab 支持状态筛选与翻页，并按筛选参数请求", async () => {
+    const message = {
+      id: "m-1",
+      groupId: "g-1",
+      channelId: "c-1",
+      signatureId: null,
+      templateId: "t-1",
+      provider: "aliyun",
+      providerMessageId: "biz-1",
+      providerRequestId: "req-1",
+      toMasked: "138****8000",
+      bodyMasked: "【Hive】您的验证码是••••••，5分钟内有效。",
+      status: "delivered" as const,
+      errorCode: null,
+      errorMessage: null,
+      requestId: "req-1",
+      sentAt: null,
+      deliveredAt: null,
+      createdAt: "2026-12-28T00:00:00.000Z",
+      updatedAt: "2026-12-28T00:00:00.000Z",
+    };
+    const api = mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+      if (url.includes("/api/sms/messages")) {
+        // 服务端语义：status=failed 同时含 failed 与 delivery_failed（与 KPI/用量「失败」同口径）。
+        if (url.includes("status=failed")) {
+          const failedRow = { ...message, id: "m-failed", status: "failed" as const };
+          const deliveryFailedRow = { ...message, id: "m-df", status: "delivery_failed" as const };
+          return json({
+            items: [failedRow, deliveryFailedRow],
+            total: 2,
+            page: 1,
+            pageSize: 20,
+          });
+        }
+        return json({ items: [message], total: 45, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "记录" }));
+    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+
+    expect(await screen.findByText("138****8000")).toBeInTheDocument();
+    expect(screen.getByText("第 1–20 条，共 45 条")).toBeInTheDocument();
+
+    // 翻页：发出 page=2 请求
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    await waitFor(() =>
+      expect(api.calls.some((url) => url.includes("/api/sms/messages") && url.includes("page=2"))).toBe(true),
+    );
+
+    // 状态筛选：失败 → status=failed 并回到第 1 页；结果同时包含 failed 与 delivery_failed，不含 delivered
+    fireEvent.click(screen.getByRole("button", { name: "失败" }));
+    await waitFor(() =>
+      expect(
+        api.calls.some(
+          (url) =>
+            url.includes("/api/sms/messages") &&
+            url.includes("status=failed") &&
+            url.includes("page=1"),
+        ),
+      ).toBe(true),
+    );
+    // 表格行断言（区分筛选按钮「已送达」）：仅 failed + delivery_failed 两行，无已送达徽章
+    const messagesTable = screen.getByRole("table");
+    expect(await within(messagesTable).findByText("送达失败")).toBeInTheDocument();
+    expect(within(messagesTable).getByText("发送失败")).toBeInTheDocument();
+    expect(within(messagesTable).queryByText("已送达")).toBeNull();
+    expect(within(messagesTable).getAllByRole("row")).toHaveLength(3); // header + 2 rows
+
+    // 搜索接收号码（本地过滤）：不匹配时给出清除入口
+    fireEvent.change(screen.getByLabelText("搜索发送记录"), { target: { value: "9999" } });
+    expect(await screen.findByText("没有匹配的发送记录")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
+    expect((await screen.findAllByText("138****8000")).length).toBeGreaterThan(0);
+  });
+
+  it("记录 tab：状态筛选无结果时给出清除筛选入口（不再是空记录文案）", async () => {
+    const api = mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+      if (url.includes("/api/sms/messages")) {
+        if (url.includes("status=failed")) return json({ items: [], total: 0, page: 1, pageSize: 20 });
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "记录" }));
+    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+    expect(await screen.findByText("还没有发送记录")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "失败" }));
+    expect(await screen.findByText("没有符合条件的发送记录")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+    expect(await screen.findByText("还没有发送记录")).toBeInTheDocument();
+    const last = api.calls.filter((u) => u.includes("/api/sms/messages")).at(-1)!;
+    expect(last).not.toContain("status=failed");
+  });
+
+  it("P2-6：发送对话框切换模板时清空旧模板参数", async () => {
+    const TEMPLATE_B = {
+      ...TEMPLATE,
+      id: "t-b",
+      name: "订单通知",
+      category: "notification" as const,
+      content: "【Hive】您的订单{{order}}已发货。",
+      variables: [{ key: "order", required: true, maxLength: 20 }],
+    };
+    const TEMPLATE_C = {
+      ...TEMPLATE,
+      id: "t-c",
+      name: "无变量通知",
+      category: "notification" as const,
+      content: "【Hive】系统维护通知。",
+      variables: [],
+    };
+    const api = mountApi((url, init) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE_B, TEMPLATE_C] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+      if (url.includes("/api/sms/messages")) return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      if (url === "/api/sms/send" && init.method === "POST") {
+        return json({ message: { id: "m-3", status: "sent", toMasked: "138****8000" }, duplicate: false });
+      }
+      throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的订单{{order}}已发货。");
+    fireEvent.click(screen.getByRole("button", { name: /发送短信/ }));
+    const dialog = await screen.findByRole("dialog");
+    // 模板 A（无变量）→ 切到 B（order）→ 填 order → 切回 C（无变量）
+    const trigger = within(dialog).getByLabelText("模板");
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    const optionB = await screen.findByRole("option", { name: /订单通知/ });
+    fireEvent.pointerDown(optionB, { button: 0, ctrlKey: false });
+    fireEvent.pointerUp(optionB, { button: 0, ctrlKey: false });
+    fireEvent.click(optionB);
+    const orderInput = await within(dialog).findByLabelText("order");
+    fireEvent.change(orderInput, { target: { value: "ORD-1" } });
+
+    const trigger2 = within(dialog).getByLabelText("模板");
+    fireEvent.pointerDown(trigger2, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger2);
+    const optionC = await screen.findByRole("option", { name: /无变量通知/ });
+    fireEvent.pointerDown(optionC, { button: 0, ctrlKey: false });
+    fireEvent.pointerUp(optionC, { button: 0, ctrlKey: false });
+    fireEvent.click(optionC);
+    await waitFor(() => expect(within(dialog).queryByLabelText("order")).toBeNull());
+
+    fireEvent.change(within(dialog).getByLabelText("接收号码"), { target: { value: "13800138000" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: /^发送短信$/ }));
+    await waitFor(() => expect(api.calls).toContain("/api/sms/send"));
+    const body = JSON.stringify(api.initOf("/api/sms/send").body ?? "");
+    expect(body).toContain("t-c");
+    expect(body).not.toContain("ORD-1");
+    expect(body).not.toContain("t-b");
+  });
+
+  it("P2-13：行操作带实体名 aria-label（通道/模板/签名）", async () => {
+    const DRAFT_TEMPLATE = { ...TEMPLATE, id: "t-draft", name: "草稿模板", status: "draft" as const };
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE, DRAFT_TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) {
+        return json({
+          items: [
+            {
+              id: "s-1",
+              groupId: "g-1",
+              name: "Hive",
+              provider: "aliyun",
+              status: "draft",
+              notes: "",
+              createdAt: "2026-12-28T00:00:00.000Z",
+              updatedAt: "2026-12-28T00:00:00.000Z",
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/sms/messages")) return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("草稿模板");
+    expect(await screen.findByRole("button", { name: "审核通过 草稿模板" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "删除 登录验证码" })).toBeInTheDocument();
+
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "通道" }));
+    fireEvent.click(screen.getByRole("tab", { name: "通道" }));
+    expect(await screen.findByRole("button", { name: "测试 阿里云" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "编辑 阿里云" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "删除 阿里云" })).toBeInTheDocument();
+
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "签名" }));
+    fireEvent.click(screen.getByRole("tab", { name: "签名" }));
+    expect(await screen.findByRole("button", { name: "标记通过 Hive" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "删除 Hive" })).toBeInTheDocument();
   });
 });

@@ -19,10 +19,10 @@ export const smsQueryKeys = {
   channels: (groupId: string) => ["sms", "channels", groupId] as const,
   signatures: (groupId: string) => ["sms", "signatures", groupId] as const,
   templates: (groupId: string) => ["sms", "templates", groupId] as const,
-  messages: (query: { groupId?: string; status?: string; page?: number; pageSize?: number }) =>
+  messages: (query: { groupId?: string; status?: string; requestId?: string; page?: number; pageSize?: number }) =>
     ["sms", "messages", query] as const,
   message: (id: string) => ["sms", "message", id] as const,
-  usage: (query: { groupId?: string; from?: string; to?: string }) =>
+  usage: (query: { groupId?: string; from?: string; to?: string; bucket?: "day" }) =>
     ["sms", "usage", query] as const,
 };
 
@@ -219,7 +219,7 @@ export function useSmsSend() {
 }
 
 export function useSmsMessages(
-  query: { groupId?: string; status?: string; page?: number; pageSize?: number },
+  query: { groupId?: string; status?: string; requestId?: string; page?: number; pageSize?: number },
   enabled = true,
 ) {
   return useQuery({
@@ -245,7 +245,10 @@ export function useSyncSmsMessage() {
   });
 }
 
-export function useSmsUsage(query: { groupId?: string; from?: string; to?: string }, enabled = true) {
+export function useSmsUsage(
+  query: { groupId?: string; from?: string; to?: string; bucket?: "day" },
+  enabled = true,
+) {
   return useQuery({
     queryKey: smsQueryKeys.usage(query),
     queryFn: () => smsApi.usage(query),

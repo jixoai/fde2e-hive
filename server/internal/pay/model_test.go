@@ -90,11 +90,12 @@ func TestMigrationUpDownUp(t *testing.T) {
 		t.Fatalf("seed org pay grant: %v", err)
 	}
 
-	// Down 0048, then 0047, verify tables + catalog removed, then Up again.
-	if err := gooseDownOne(ctx, url); err != nil {
-		t.Fatalf("down 0048: %v", err)
+	// Roll back to version 47 (0048 down), then 46 (0047 pay down): 0048 rolling
+	// back must keep the pay tables (0047 still applied). Pinning DownTo avoids
+	// depending on which migrations other changes appended after pay (e.g. 0049).
+	if err := gooseDownTo(ctx, url, 47); err != nil {
+		t.Fatalf("down to 47 (0048 + later): %v", err)
 	}
-	// 0048 rolling back must keep the pay tables (0047 still applied).
 	for _, table := range payTables {
 		var reg *string
 		if err := pool.QueryRow(ctx, `SELECT to_regclass($1)::text`, table).Scan(&reg); err != nil {
@@ -104,8 +105,8 @@ func TestMigrationUpDownUp(t *testing.T) {
 			t.Fatalf("table %s dropped by 0048 down", table)
 		}
 	}
-	if err := gooseDownOne(ctx, url); err != nil {
-		t.Fatalf("down 0047: %v", err)
+	if err := gooseDownTo(ctx, url, 46); err != nil {
+		t.Fatalf("down to 46 (0047 pay): %v", err)
 	}
 	for _, table := range payTables {
 		var reg *string
@@ -1235,6 +1236,10 @@ func TestFakeLedgerProviderInterface(t *testing.T) {
 // helpers to run goose up/down through internal/db provider (test-only).
 func gooseDownOne(ctx context.Context, url string) error {
 	return gooseApply(ctx, url, false)
+}
+
+func gooseDownTo(ctx context.Context, url string, version int64) error {
+	return runGooseTarget(ctx, url, false, version)
 }
 
 func gooseUp(ctx context.Context, url string) error {

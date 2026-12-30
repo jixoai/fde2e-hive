@@ -184,11 +184,35 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   `sms:admin` 建通道时选择。
 - 通用 RPC：`server/internal/aliyunrpc`（PercentEncode/Sign/Call/GetCallerIdentity；固定错误文案、
   10s 超时、不跟随重定向），供短信、RAM 测试与域名共用；首个适配器 `server/internal/sms` 的 Aliyun
-  （SendSms、QuerySendDetails 状态同步、QuerySmsSignList 通道自检，保留 `AliyunSign` 薄包装），
+  （SendSms、QuerySendDetails 状态同步、QuerySmsSignList 通道自检、CreateSmsSign/GetSmsSign/
+  CreateSmsTemplate/GetSmsTemplate 签名/模板申请与审核查询，保留 `AliyunSign` 薄包装），
   零额外依赖；号码/正文/参数密文落库，读接口只回掩码，审计/日志不含明文。状态同步单调
   （delivered/failed 终态，sent 不回退、不重复计量，用量按消息最新事件去重）；同分组 requestId
   幂等重放在所有前置校验之前解析；号码去重键为部署密钥派生 HMAC-SHA256；上游错误文本只映射固定
-  文案不原样回显/落库。
+  文案不原样回显/落库（`NoPermission`/`isp.RAM_PERMISSION_DENY` →「AccessKey 权限不足」）。
+- 签名/模板上游申请与审核同步（change `feat-hive-sms-provider-application`，迁移
+  `0051_sms_provider_application.sql` 把 `sms_templates.status` 扩展为
+  `draft|submitted|approved|rejected|disabled`）：`POST /api/sms/signatures/{id}/submit`（draft 走阿里云
+  CreateSmsSign，rejected 重提走 UpdateSmsSign，body `qualificationId`/`signSource`/可选 `signType`/`remark`；
+  签名名须 2–18 字且不含【】()[]/空格，否则 400）、`/sync`（GetSmsSign）、
+  `POST /api/sms/templates/{id}/submit`（draft 走 CreateSmsTemplate，rejected 重提走 UpdateSmsTemplate 并带已存
+  `providerRefs.aliyun.templateCode`，被拒绝模板缺 code 409 需新建；内容 `{{var}}`→`${var}` 并剥离匹配关联签名的开头
+  `【签名】`前缀，残留【】或字面 `${`/`${}`/孤立 `}` 返回 400；按 category 映射 TemplateType
+  otp=0/notification=1/marketing=2，推广短信仅企业认证账号可申请且响应带 note 提示；自动生成或接受
+  `templateRule`；模板名 ≤30 字、关联签名须为该分组 approved 签名（解析顺序 body.signName →
+  providerRefs→通道默认→分组最早 approved），否则 400/409；`signName` ≤25）、`/sync`（GetSmsTemplate，draft 返回
+  409「模板未提交审核」，缺 `providerRefs.aliyun.templateCode` 409）。内容/分类/变量编辑清除旧
+  `templateCode`（保留 signName）并重置 draft，须重新 submit。审核状态映射
+  0→submitted/1→approved/2→rejected/10→disabled；sync 以上游为准可覆盖本地 approved（含降级，降级后发送门拒绝
+  直到重新 approved；上游仍 approved 时保持）；提交成功置 submitted（模板保存
+  `providerRefs.aliyun.templateCode` 与 `signName`），写审计 `sms.signature.submit|sync`、
+  `sms.template.submit|sync`；上游已接受后的本地落库/审计脱离客户端请求取消并重试一次；上游
+  RejectInfo/Message 原文不落库、不回显、不进审计，错误统一 502 `E_SMS_PROVIDER` 固定文案（hint 只出现已知白名单
+  Code，含 `InvalidSignName.Duplicate`/`SignNameExist`→签名名称已存在、`TemplateNameExist`/`TemplateName.Duplicate`→
+  模板名称已存在、`SmsContent.Illegal`/`TemplateContent.Illegal`→模板内容不符合阿里云规范、
+  `InvalidSignName`/`SignName.Illegal`→签名名称不符合阿里云规范、`NoPermission`）；权限同 signatures/templates 写操作
+  （分组 manager / `sms:write`+ / admin + `sms:write` scope），分组停用/无 active 通道 409、绑定账户停用 409、缺凭据
+  503；`ApproveTemplate` 手工审核保留，只有 approved 可发送（现状保持）。
 - 短信通道自有 `region`/`endpoint`（默认 `cn-hangzhou` / `https://dysmsapi.aliyuncs.com/`，update 空串
   保持原值）；endpoint 走 SSRF 守卫（生产仅 https 短信服务阿里云官方域名 `dysmsapi.*.aliyuncs.com`，回环/内网/保留 IP
   与其他公网域名（含阿里云其它服务域名）写入即拒，避免绑定 RAM 凭据与签名请求发往任意主机；拨号层 netguard 二次校验，
@@ -201,7 +225,9 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   `hive sms groups|members|ram-accounts|channels|signatures|templates|send|messages|usage`、
   `hive aliyun-ram accounts list|get|create|update|delete|test`（RAM 账户无 `--region/--endpoint`，
   list 列 ID/NAME/STATUS/ACCESSKEY/USAGE/CONFIGURED/LASTCHECK；短信通道 create/update 用
-  `--region/--endpoint/--ram-account-id`，list/get 输出 REGION/ENDPOINT）。
+  `--region/--endpoint/--ram-account-id`，list/get 输出 REGION/ENDPOINT）；签名/模板申请
+  `hive sms signatures submit|sync`、`hive sms templates submit|sync`（submit 破坏性确认 `--yes`、
+  sync 非破坏；状态枚举含 submitted/rejected，`templates list --status` 同）。
 - 导航与页面能力门同步（`fix-hive-nav-capability-gating`：tunnels/webrtc/dive/models/tokenapi 补能力定义
   `0035_nav_capabilities.sql` 与 `CapabilityGate`，新建账号默认授予 plan 能力）。
 
@@ -214,8 +240,9 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   回环/内网/其他公网域名（含阿里云其它服务域名）写入即拒）。
 - 域名与解析记录**实时**经阿里云 AliDNS 读写（`server/internal/dns`：DescribeDomains /
   DescribeDomainRecords / DescribeDomainRecordInfo / AddDomainRecord / UpdateDomainRecord /
-  DeleteDomainRecord，Version `2015-01-09`），不落 Hive 数据库；记录默认 TTL 600、line `default`、
-  priority 0，更新省略 ttl/priority/line 保持原值；上游错误映射固定文案，不回显上游原文；
+  DeleteDomainRecord，Version `2015-01-09`），不落 Hive 数据库；记录 TTL 600–86400、缺省 600（显式越界 400
+  `E_VALIDATION`）、line `default`、priority 0，更新省略 ttl/priority/line 保持原值；上游错误映射固定文案，
+  不回显上游原文（`QuotaExceeded.TTL`/`InvalidTTL` → 「TTL 取值不合法（600–86400 秒）」）；
   成功响应须含服务形状（DescribeDomains/DescribeDomainRecords 的 TotalCount，空结果允许省略集合；
   DescribeDomainRecordInfo 的 RecordId+DomainName、更新/删除的 RequestId），`{}` 视为 invalid_response；
   非 JSON/302 不跟随。

@@ -2,7 +2,7 @@
  * 域名管理页（/domains）视觉截图矩阵（确定性 mock）
  *
  * 视口：375×667 / 390×844 / 768×1024 / 1440×900
- * 状态：loading / empty / error / forbidden / success + 解析记录视图（1440）+ 新建通道对话框（1440）。
+ * 状态：loading / empty / error / forbidden / success + 解析记录视图（1440）+ 新建解析记录对话框（1440）+ 新建通道对话框（1440）。
  *
  * 用法：
  *   (cd apps/web && ./node_modules/.bin/vite build)
@@ -52,7 +52,7 @@ const meAccount = {
   username: "hiveowner",
   displayName: "Hive Owner",
   email: "hiveowner@users.hive.internal",
-  role: "user",
+  role: "admin",
   banned: false,
   kind: "personal",
   parentAccountId: null,
@@ -174,6 +174,19 @@ const RECORDS = [
     priority: 0,
     line: "ct",
     status: "DISABLE",
+  },
+  // 长 TXT 记录值：验证值列在限定宽度内换行/截断，不覆盖线路/TTL/状态/操作列。
+  {
+    recordId: "r-4",
+    domainName: "example.com",
+    rr: "_domainkey",
+    type: "TXT",
+    value:
+      "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAv3x7lZ0uYb1q2s6jJk8fD9WdX3cV7bN4mQp2rT5yH8kL1sA6zX0cV3bN7mQp4rT9yH2kL5sA8zX1cV6bN3mQp8rT4yH7kL0sA3zX9cV2bN5mQp7rT1yH6kL8sA4zX5cV9bN0mQp3rT2yH8kL7sA1zX6cV4bN9mQp5rT0yH3kL2sA7zX8cV1bN6mQp9rT5yH4kL3sA9zX0",
+    ttl: 600,
+    priority: 0,
+    line: "default",
+    status: "ENABLE",
   },
 ];
 
@@ -300,20 +313,42 @@ try {
     }
   }
 
-  // 解析记录视图（1440）
+  // 解析记录视图（1440）：默认选中首个域名并自动加载解析记录。
   {
     const { context, page } = await newPage(browser);
     await page.goto(`${baseUrl}/domains`, { waitUntil: "domcontentloaded" });
-    await page.getByText("example.com").first().waitFor({ timeout: 10_000 });
-    await page.getByRole("button", { name: "查看记录" }).first().click();
-    await page.getByText("解析记录 · example.com").first().waitFor({ timeout: 10_000 });
+    await page.getByRole("region", { name: "解析记录" }).waitFor({ timeout: 10_000 });
     await page.getByText("203.0.113.10").first().waitFor({ timeout: 10_000 });
+    await page.getByTitle(/^v=DKIM1/).first().waitFor({ timeout: 10_000 });
     await page.waitForTimeout(400);
     const fileName = "domains-records__1440.png";
     await page.screenshot({ path: path.join(outDir, fileName), fullPage: true });
     manifest.push({
       state: "records",
-      path: "/domains?domain=example.com",
+      path: "/domains",
+      note: "默认选中首个域名（example.com）并自动加载解析记录",
+      viewport: "1440",
+      theme: "dark",
+      file: fileName,
+    });
+    console.log(`[shot] ${fileName}`);
+    await context.close();
+  }
+
+  // 新建解析记录对话框（1440）
+  {
+    const { context, page } = await newPage(browser);
+    await page.goto(`${baseUrl}/domains`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "新建记录" }).first().waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: "新建记录" }).first().click();
+    await page.getByRole("dialog").waitFor({ timeout: 5000 });
+    await page.waitForTimeout(400);
+    const fileName = "domains-dialog-record-create__1440.png";
+    await page.screenshot({ path: path.join(outDir, fileName), fullPage: true });
+    manifest.push({
+      state: "create-record-dialog",
+      path: "/domains",
+      note: "进入页面后点击「新建记录」打开对话框",
       viewport: "1440",
       theme: "dark",
       file: fileName,
@@ -334,7 +369,8 @@ try {
     await page.screenshot({ path: path.join(outDir, fileName), fullPage: true });
     manifest.push({
       state: "create-channel-dialog",
-      path: "/domains?new=1",
+      path: "/domains",
+      note: "进入页面后点击「新建通道」打开对话框",
       viewport: "1440",
       theme: "dark",
       file: fileName,

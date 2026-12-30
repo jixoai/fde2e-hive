@@ -155,6 +155,10 @@ type api struct {
 	// emission; PAY control-plane handlers then answer 503 pay_not_configured).
 	pay *payStore
 
+	// smsProviderFactory is a test hook replacing sms.New for upstream
+	// signature/template selector operations (nil in production).
+	smsProviderFactory func(name string) (sms.Provider, error)
+
 	// mailDomain backs username@domain email identities; systemMailer is nil
 	// when system mail delivery is not configured.
 	mailDomain   string

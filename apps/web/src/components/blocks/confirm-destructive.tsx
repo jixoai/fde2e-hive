@@ -38,6 +38,7 @@ export function ConfirmDestructive({
   reasonHint = "必填；将记入审计日志，供后续追溯。",
   reasonPlaceholder = "请说明禁用该账户的原因",
   pending = false,
+  confirmDisabled = false,
   cancelClassName,
   confirmClassName,
   onConfirm,
@@ -54,6 +55,8 @@ export function ConfirmDestructive({
   reasonHint?: string;
   reasonPlaceholder?: string;
   pending?: boolean;
+  /** 业务前置条件不满足（如仍被服务绑定）时禁用确认键；描述里说明原因 */
+  confirmDisabled?: boolean;
   /** 原因仅在 requireReason 为真时回传（已 trim 非空） */
   onConfirm: (reason?: string) => void;
   /** 取消键额外类（如 390 触控 `max-md:h-11 pointer-coarse:h-11`）。 */
@@ -138,7 +141,7 @@ export function ConfirmDestructive({
           <AlertDialogAction
             variant="destructive"
             className={confirmClassName ?? "max-md:h-11 pointer-coarse:h-11"}
-            disabled={!confirmed || pending}
+            disabled={!confirmed || pending || confirmDisabled}
             onClick={() => onConfirm(requireReason ? trimmedReason : undefined)}
           >
             {confirmLabel}

@@ -96,4 +96,23 @@ describe("ConfirmDestructive", () => {
     expect(onOpenChange).toHaveBeenCalledTimes(1);
     expect(onOpenChange.mock.calls[0]?.[0]).toBe(false);
   });
+
+  it("confirmDisabled：业务前置条件不满足时禁用确认键且不回调", async () => {
+    const { onConfirm } = renderConfirm({ confirmDisabled: true });
+
+    const dialog = await screen.findByRole("alertdialog");
+    const confirm = within(dialog).getByRole("button", { name: "吊销令牌" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("confirmDisabled=false 时可正常确认", async () => {
+    const { onConfirm } = renderConfirm({ confirmDisabled: false });
+    const dialog = await screen.findByRole("alertdialog");
+    const confirm = within(dialog).getByRole("button", { name: "吊销令牌" });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
 });

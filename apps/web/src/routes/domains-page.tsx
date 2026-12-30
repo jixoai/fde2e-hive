@@ -1,17 +1,25 @@
-// FDE2E Hive web —— 域名管理 `/domains`（AliDNS 域名与解析记录）
+// FDE2E Hive web —— 域名管理 `/domains`（AliDNS DNS 控制台）
 //
 // 权限门：进入需 domains:read（页面内 can 判定，保留 PageHeader 权限态）；写动作按
 // domains:write 能力显示（admin 直通）。域名通道绑定通用阿里云 RAM 账户。
+// 结构：页头（标题 + 通道/域名元信息 + 刷新）→ 通道上下文条（通道选择 / 绑定 RAM /
+// 通道状态 / 测试 / 编辑 / 删除 / 新建通道）→ 双栏工作台（左域名列表，右解析记录：
+// 搜索 / 类型筛选 chips / 表格或移动卡片 / 新建 / 编辑 / 删除）。
 // 五态：加载骨架 / 引导式空态 / 错误可重试 / 权限不足 / 成功 toast。
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Link } from "react-router";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
+  ChevronRightIcon,
+  ExternalLinkIcon,
   GlobeIcon,
+  KeyRoundIcon,
   NetworkIcon,
   PencilIcon,
   PlusIcon,
   RefreshCcwIcon,
   SearchIcon,
+  SearchXIcon,
   Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -26,11 +34,12 @@ import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -47,7 +56,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -59,6 +68,8 @@ import {
 } from "@/components/ui/table";
 import { ApiError } from "@/lib/api";
 import { CapabilityDenied, useCapabilities } from "@/lib/capability-gate";
+import { hiveOrigin } from "@/lib/entry";
+import { useEntry } from "@/lib/entry-context";
 import {
   useCreateDnsRecord,
   useCreateDomainChannel,
@@ -79,17 +90,20 @@ import type {
   DomainRamAccount,
 } from "@/lib/domains-api";
 import { errorMessage } from "@/lib/errors";
-import { formatDateTime } from "@/lib/format";
-import { useDebouncedValue } from "@/lib/hooks";
+import { useDebouncedValue, useMe } from "@/lib/hooks";
+import { isAdminAccount } from "@/lib/scope";
 
 const PAGE_TITLE = "域名管理";
 const DEFAULT_ENDPOINT_PLACEHOLDER = "https://alidns.aliyuncs.com/";
 const DEFAULT_PAGE_SIZE = 20;
 const DNS_TYPES = ["A", "AAAA", "CNAME", "TXT", "MX", "NS", "SRV", "CAA"] as const;
 const TOUCH_BUTTON = "max-md:h-11 pointer-coarse:h-11";
+const TTL_MIN = 600;
+const TTL_MAX = 86400;
+const TTL_ERROR = "TTL 须在 600–86400 秒";
 
 const CHANNEL_STATUS: Record<string, { tone: "success" | "neutral"; label: string }> = {
-  active: { tone: "success", label: "启用" },
+  active: { tone: "success", label: "通道正常" },
   disabled: { tone: "neutral", label: "已停用" },
 };
 
@@ -116,6 +130,37 @@ function ramAccountLabel(account: DomainRamAccount): string {
   const statusLabel = account.status === "active" ? "启用" : "已停用";
   const mask = account.accessKeyIdMask || "••••••••";
   return `${account.name} · ${mask} · ${statusLabel}`;
+}
+
+function channelOptionLabel(channel: DomainChannel): string {
+  return `${channel.name} · 优先级 ${channel.priority}`;
+}
+
+/** 入口感知的 RAM 账户管理链接：hive 入口走内部路由 /aliyun-ram；accounts 入口
+ * 路由表没有 /aliyun-ram，改指向 hive 域的 RAM 页面，避免死链。 */
+function RamAdminLink({ className, children }: { className: string; children: ReactNode }) {
+  const entry = useEntry();
+  if (entry === "hive") {
+    return (
+      <Link to="/aliyun-ram" className={className}>
+        {children}
+      </Link>
+    );
+  }
+  return (
+    <a href={`${hiveOrigin()}/aliyun-ram`} className={className}>
+      {children}
+    </a>
+  );
+}
+
+/** 显式 TTL 必须是 600–86400 的整数；空/NaN/小数/越界统一拒绝。 */
+function ttlErrorFor(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return TTL_ERROR;
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < TTL_MIN || value > TTL_MAX) return TTL_ERROR;
+  return null;
 }
 
 /** 默认域名通道＝最高优先级的 active 通道（与后端 ActiveChannel 同序：priority
@@ -161,8 +206,10 @@ function DomainChannelDialog({
   const create = useCreateDomainChannel();
   const update = useUpdateDomainChannel();
   const ramAccounts = useDomainsRamAccounts(open);
+  const isAdmin = isAdminAccount(useMe().data?.account.role);
   const [form, setForm] = useState<ChannelForm>(EMPTY_CHANNEL_FORM);
   const [formError, setFormError] = useState<string | null>(null);
+  const [ramTouched, setRamTouched] = useState(false);
 
   const [seedKey, setSeedKey] = useState("");
   const nextSeed = `${open ? "open" : "closed"}:${channel?.id ?? "new"}`;
@@ -180,6 +227,7 @@ function DomainChannelDialog({
         : EMPTY_CHANNEL_FORM,
     );
     setFormError(null);
+    setRamTouched(false);
   }
 
   const accounts = ramAccounts.data?.items ?? [];
@@ -191,6 +239,7 @@ function DomainChannelDialog({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    setRamTouched(true);
     if (invalid || pending) return;
     setFormError(null);
     const payload = {
@@ -237,6 +286,12 @@ function DomainChannelDialog({
       <DialogContent className="grid-cols-1 overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{editing ? "编辑域名通道" : "新建域名通道"}</DialogTitle>
+          {editing && channel ? (
+            <DialogDescription>
+              {channel.name} · {channel.ramAccountName || "未绑定"} ·{" "}
+              <span className="font-mono">{channel.accessKeyIdMask || "••••••••"}</span>
+            </DialogDescription>
+          ) : null}
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
           <Field data-invalid={nameError ? true : undefined}>
@@ -251,18 +306,32 @@ function DomainChannelDialog({
             />
             {nameError ? <FieldError>{nameError}</FieldError> : null}
           </Field>
-          <Field data-invalid={ramError ? true : undefined}>
+          <Field data-invalid={ramTouched && ramError ? true : undefined}>
             <FieldLabel htmlFor="domain-channel-ram-account">RAM 账户</FieldLabel>
             <Select
-              value={form.ramAccountId}
-              onValueChange={(value) => value && setForm((f) => ({ ...f, ramAccountId: value }))}
+              value={form.ramAccountId || null}
+              onValueChange={(value) => {
+                if (!value) return;
+                setRamTouched(true);
+                setForm((f) => ({ ...f, ramAccountId: value }));
+              }}
+              onOpenChange={(next) => {
+                if (!next) setRamTouched(true);
+              }}
               items={accounts.map((account) => ({
                 label: ramAccountLabel(account),
                 value: account.id,
               }))}
             >
-              <SelectTrigger id="domain-channel-ram-account" className="w-full" aria-invalid={ramError ? true : undefined}>
-                <SelectValue placeholder={ramAccounts.isPending ? "加载 RAM 账户…" : "选择 RAM 账户"} />
+              <SelectTrigger
+                id="domain-channel-ram-account"
+                className="w-full"
+                aria-invalid={ramTouched && ramError ? true : undefined}
+                onBlur={() => setRamTouched(true)}
+              >
+                <SelectValue
+                  placeholder={ramAccounts.isPending ? "加载 RAM 账户…" : "选择 RAM 账户"}
+                />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
@@ -279,8 +348,25 @@ function DomainChannelDialog({
                 </SelectGroup>
               </SelectContent>
             </Select>
+            {ramTouched && ramError ? <FieldError>{ramError}</FieldError> : null}
             {!ramAccounts.isPending && activeCount === 0 ? (
-              <FieldDescription>请先在阿里云 RAM 管理登记账户</FieldDescription>
+              <FieldDescription>
+                请先在阿里云 RAM 管理登记账户
+                {isAdmin ? (
+                  <>
+                    {" "}
+                    <RamAdminLink className="inline-flex items-center gap-1 font-medium underline underline-offset-4">
+                      管理 RAM 账户
+                      <ExternalLinkIcon className="size-3" aria-hidden="true" />
+                    </RamAdminLink>
+                  </>
+                ) : null}
+              </FieldDescription>
+            ) : isAdmin ? (
+              <RamAdminLink className="inline-flex w-fit items-center gap-1 text-xs font-medium underline underline-offset-4">
+                管理 RAM 账户
+                <ExternalLinkIcon className="size-3" aria-hidden="true" />
+              </RamAdminLink>
             ) : null}
           </Field>
           <Field>
@@ -365,7 +451,7 @@ const EMPTY_RECORD_FORM: RecordForm = {
   rr: "",
   type: "A",
   value: "",
-  ttl: "600",
+  ttl: String(TTL_MIN),
   priority: "0",
   line: "default",
 };
@@ -410,7 +496,12 @@ function RecordDialog({
 
   const rrError = form.rr.trim() ? null : "主机记录不能为空";
   const valueError = form.value.trim() ? null : "记录值不能为空";
-  const invalid = Boolean(rrError || valueError);
+  // 编辑历史记录（可能 TTL < 600）时，未改动的 TTL 保持原值：不校验、提交时省略，
+  // 服务端省略 ttl 即保持原值；仅当用户显式改动 TTL 才按 600–86400 校验。
+  const initialTtl = record ? String(record.ttl) : null;
+  const ttlDirty = initialTtl === null || form.ttl !== initialTtl;
+  const ttlError = ttlDirty ? ttlErrorFor(form.ttl) : null;
+  const invalid = Boolean(rrError || valueError || ttlError);
   const pending = create.isPending || update.isPending;
 
   const submit = (event: FormEvent) => {
@@ -422,9 +513,10 @@ function RecordDialog({
       rr: form.rr.trim(),
       type: form.type,
       value: form.value.trim(),
-      ttl: Number(form.ttl) || 600,
       priority: Number(form.priority) || 0,
       line: form.line.trim() || "default",
+      // 新建：显式提供校验过的 TTL；编辑：仅当 TTL 改动时提供，未改省略（服务端保持原值）。
+      ...(initialTtl === null || form.ttl !== initialTtl ? { ttl: Number(form.ttl) } : {}),
     };
     if (editing && record) {
       update.mutate(
@@ -456,6 +548,7 @@ function RecordDialog({
       <DialogContent className="grid-cols-1 w-[calc(100vw-2rem)] sm:max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{editing ? "编辑解析记录" : "新建解析记录"}</DialogTitle>
+          <DialogDescription className="font-mono">{domainName}</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -505,16 +598,30 @@ function RecordDialog({
             />
             {valueError ? <FieldError>{valueError}</FieldError> : null}
           </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
             <Field>
+              <FieldLabel htmlFor="dns-record-line">线路</FieldLabel>
+              <Input
+                id="dns-record-line"
+                value={form.line}
+                placeholder="default"
+                autoComplete="off"
+                onChange={(event) => setForm((f) => ({ ...f, line: event.target.value }))}
+              />
+            </Field>
+            <Field data-invalid={ttlError ? true : undefined}>
               <FieldLabel htmlFor="dns-record-ttl">TTL</FieldLabel>
               <Input
                 id="dns-record-ttl"
                 type="number"
-                min={1}
+                min={TTL_MIN}
+                max={TTL_MAX}
+                step={1}
                 value={form.ttl}
+                aria-invalid={ttlError ? true : undefined}
                 onChange={(event) => setForm((f) => ({ ...f, ttl: event.target.value }))}
               />
+              {ttlError ? <FieldError>{ttlError}</FieldError> : null}
             </Field>
             <Field>
               <FieldLabel htmlFor="dns-record-priority">优先级</FieldLabel>
@@ -527,16 +634,6 @@ function RecordDialog({
               />
             </Field>
           </div>
-          <Field>
-            <FieldLabel htmlFor="dns-record-line">线路</FieldLabel>
-            <Input
-              id="dns-record-line"
-              value={form.line}
-              placeholder="default"
-              autoComplete="off"
-              onChange={(event) => setForm((f) => ({ ...f, line: event.target.value }))}
-            />
-          </Field>
           {formError ? <FieldError>{formError}</FieldError> : null}
           <DialogFooter>
             <Button type="button" variant="outline" className={TOUCH_BUTTON} onClick={() => onOpenChange(false)}>
@@ -554,10 +651,130 @@ function RecordDialog({
 }
 
 // ---------------------------------------------------------------------------
-// records section
+// channel context bar
 // ---------------------------------------------------------------------------
 
-function RecordsSection({
+type RamDisplay = {
+  name: string;
+  mask: string;
+  status: "active" | "disabled";
+};
+
+function ChannelContextBar({
+  channels,
+  activeChannel,
+  ramDisplay,
+  canWrite,
+  isAdmin,
+  testPending,
+  onSelectChannel,
+  onTest,
+  onEdit,
+  onDelete,
+  onCreate,
+}: {
+  channels: DomainChannel[];
+  activeChannel: DomainChannel;
+  ramDisplay: RamDisplay;
+  canWrite: boolean;
+  isAdmin: boolean;
+  testPending: boolean;
+  onSelectChannel: (channelId: string) => void;
+  onTest: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+  onCreate: () => void;
+}) {
+  const meta = channelStatusMeta(activeChannel.status);
+  const ramStatusActive = ramDisplay.status === "active";
+  return (
+    <Card role="region" aria-label="域名通道">
+      <CardContent className="flex flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="whitespace-nowrap text-xs text-muted-foreground">域名通道</span>
+          <div className="w-56 max-w-full">
+            <Select
+              value={activeChannel.id}
+              onValueChange={(value) => value && onSelectChannel(value)}
+              items={channels.map((channel) => ({
+                label: channelOptionLabel(channel),
+                value: channel.id,
+              }))}
+            >
+              <SelectTrigger
+                id="domain-channel-select"
+                className="w-full max-md:h-11 pointer-coarse:h-11"
+                aria-label="选择域名通道"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {channels.map((channel) => (
+                    <SelectItem
+                      key={channel.id}
+                      value={channel.id}
+                      label={channelOptionLabel(channel)}
+                    >
+                      {channelOptionLabel(channel)}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <KeyRoundIcon className="size-3.5" aria-hidden="true" />
+          <span className="min-w-0 truncate">{ramDisplay.name}</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono">{ramDisplay.mask}</span>
+          <StatusBadge
+            tone={ramStatusActive ? "success" : "danger"}
+            label={ramStatusActive ? "启用" : "账户已停用"}
+          />
+          {isAdmin ? (
+            <RamAdminLink className="inline-flex items-center gap-1 font-medium underline underline-offset-4">
+              管理 RAM 账户
+              <ExternalLinkIcon className="size-3" aria-hidden="true" />
+            </RamAdminLink>
+          ) : null}
+        </div>
+
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <StatusBadge tone={meta.tone} label={meta.label} />
+          {canWrite ? (
+            <>
+              <Button size="sm" variant="outline" className={TOUCH_BUTTON} disabled={testPending} onClick={onTest}>
+                <RefreshCcwIcon data-icon="inline-start" />
+                测试
+              </Button>
+              <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={onEdit}>
+                <PencilIcon data-icon="inline-start" />
+                编辑
+              </Button>
+              <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={onDelete}>
+                <Trash2Icon data-icon="inline-start" />
+                删除通道
+              </Button>
+              <Button size="sm" className={TOUCH_BUTTON} onClick={onCreate}>
+                <PlusIcon data-icon="inline-start" />
+                新建通道
+              </Button>
+            </>
+          ) : null}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// records panel
+// ---------------------------------------------------------------------------
+
+function RecordsPanel({
   channelId,
   domainName,
   canWrite,
@@ -629,9 +846,14 @@ function RecordsSection({
   };
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-3">
-        <CardTitle>{`解析记录 · ${domainName}`}</CardTitle>
+    <Card role="region" aria-label="解析记录" data-domain-name={domainName} className="min-w-0">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <CardTitle className="min-w-0 truncate font-mono">{domainName}</CardTitle>
+          <Badge variant="secondary" className="tabular-nums">
+            {total} 条记录
+          </Badge>
+        </div>
         {canWrite ? (
           <Button size="sm" className={TOUCH_BUTTON} onClick={openCreate}>
             <PlusIcon data-icon="inline-start" />
@@ -640,56 +862,55 @@ function RecordsSection({
         ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="max-w-xs">
-            <InputGroup>
-              <InputGroupAddon align="inline-start">
-                <SearchIcon />
-              </InputGroupAddon>
-              <InputGroupInput
-                value={rrInput}
-                placeholder="搜索主机记录"
-                aria-label="搜索主机记录"
-                onChange={(event) => setRrInput(event.target.value)}
-              />
-            </InputGroup>
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="min-w-0 sm:max-w-xs">
+              <InputGroup>
+                <InputGroupAddon align="inline-start">
+                  <SearchIcon />
+                </InputGroupAddon>
+                <InputGroupInput
+                  value={rrInput}
+                  placeholder="搜索主机记录"
+                  aria-label="搜索主机记录"
+                  onChange={(event) => setRrInput(event.target.value)}
+                />
+              </InputGroup>
+            </div>
+            <div className="min-w-0 sm:max-w-xs">
+              <InputGroup>
+                <InputGroupAddon align="inline-start">
+                  <SearchIcon />
+                </InputGroupAddon>
+                <InputGroupInput
+                  value={valueInput}
+                  placeholder="搜索记录值"
+                  aria-label="搜索记录值"
+                  onChange={(event) => setValueInput(event.target.value)}
+                />
+              </InputGroup>
+            </div>
           </div>
-          <div className="w-36">
-            <Select
-              value={typeFilter}
-              onValueChange={(value) => value && setTypeFilter(value)}
-              items={[
-                { label: "全部类型", value: "all" },
-                ...DNS_TYPES.map((type) => ({ label: type, value: type })),
-              ]}
+          <div role="group" aria-label="记录类型" className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="xs"
+              variant={typeFilter === "all" ? "secondary" : "outline"}
+              aria-pressed={typeFilter === "all"}
+              onClick={() => setTypeFilter("all")}
             >
-              <SelectTrigger className="w-full" aria-label="记录类型">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="all">全部类型</SelectItem>
-                  {DNS_TYPES.map((type) => (
-                    <SelectItem key={type} value={type} label={type}>
-                      {type}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="max-w-xs">
-            <InputGroup>
-              <InputGroupAddon align="inline-start">
-                <SearchIcon />
-              </InputGroupAddon>
-              <InputGroupInput
-                value={valueInput}
-                placeholder="搜索记录值"
-                aria-label="搜索记录值"
-                onChange={(event) => setValueInput(event.target.value)}
-              />
-            </InputGroup>
+              全部
+            </Button>
+            {DNS_TYPES.map((type) => (
+              <Button
+                key={type}
+                size="xs"
+                variant={typeFilter === type ? "secondary" : "outline"}
+                aria-pressed={typeFilter === type}
+                onClick={() => setTypeFilter(type)}
+              >
+                {type}
+              </Button>
+            ))}
           </div>
         </div>
 
@@ -703,6 +924,12 @@ function RecordsSection({
               </TableBody>
             </Table>
           )
+        ) : isForbidden(recordsQuery.error) ? (
+          <CapabilityDenied
+            need="domains:read"
+            title="无法查看解析记录"
+            description="查看解析记录需要「读取域名」能力；请联系管理员授权。"
+          />
         ) : recordsQuery.isError ? (
           <ErrorState
             title="解析记录暂时无法加载"
@@ -711,9 +938,13 @@ function RecordsSection({
           />
         ) : items.length === 0 ? (
           <EmptyState
-            icon={<NetworkIcon />}
-            title={filtered ? "没有匹配的解析记录" : "还没有解析记录"}
-            description={filtered ? undefined : "当前域名下没有解析记录。"}
+            icon={filtered ? <SearchXIcon /> : <NetworkIcon />}
+            title={filtered ? "没有匹配的记录" : "这个域名还没有解析记录"}
+            description={
+              filtered
+                ? "换一个关键词，或清除类型筛选。"
+                : "添加第一条 A 或 CNAME 记录后，解析即可生效。"
+            }
             action={
               filtered ? (
                 <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={clearFilters}>
@@ -739,7 +970,10 @@ function RecordsSection({
                       <Badge variant="outline">{record.type}</Badge>
                       <StatusBadge tone={meta.tone} label={meta.label} />
                     </div>
-                    <p className="font-mono text-xs text-muted-foreground break-all">
+                    <p
+                      className="break-all font-mono text-xs text-muted-foreground"
+                      title={record.value}
+                    >
                       {record.value}
                     </p>
                     <p className="text-xs text-muted-foreground">
@@ -749,11 +983,23 @@ function RecordsSection({
                   {canWrite ? (
                     <ItemActions>
                       <div className="flex flex-wrap justify-end gap-1.5">
-                        <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={() => openEdit(record)}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className={TOUCH_BUTTON}
+                          aria-label={`编辑记录 ${record.rr} ${record.type}`}
+                          onClick={() => openEdit(record)}
+                        >
                           <PencilIcon data-icon="inline-start" />
                           编辑
                         </Button>
-                        <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={() => setDeleteTarget(record)}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className={TOUCH_BUTTON}
+                          aria-label={`删除记录 ${record.rr} ${record.type}`}
+                          onClick={() => setDeleteTarget(record)}
+                        >
                           <Trash2Icon data-icon="inline-start" />
                           删除记录
                         </Button>
@@ -765,17 +1011,17 @@ function RecordsSection({
             })}
           </MobileCardList>
         ) : (
-          <Table>
+          <Table className="min-w-2xl table-fixed">
             <TableHeader>
               <TableRow>
-                <TableHead>主机记录</TableHead>
-                <TableHead>类型</TableHead>
+                <TableHead className="w-24">主机记录</TableHead>
+                <TableHead className="w-20">类型</TableHead>
                 <TableHead>记录值</TableHead>
-                <TableHead>线路</TableHead>
-                <TableHead>TTL</TableHead>
-                <TableHead>优先级</TableHead>
-                <TableHead>状态</TableHead>
-                <TableHead className="text-right">操作</TableHead>
+                <TableHead className="w-16">线路</TableHead>
+                <TableHead className="w-14 text-right">TTL</TableHead>
+                <TableHead className="w-16 text-right">优先级</TableHead>
+                <TableHead className="w-16">状态</TableHead>
+                <TableHead className="w-24 text-right">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -783,31 +1029,48 @@ function RecordsSection({
                 const meta = recordStatusMeta(record.status);
                 return (
                   <TableRow key={record.recordId}>
-                    <TableCell className="font-mono text-xs">{record.rr}</TableCell>
+                    <TableCell className="truncate font-mono text-xs" title={record.rr}>
+                      {record.rr}
+                    </TableCell>
                     <TableCell>
                       <Badge variant="outline">{record.type}</Badge>
                     </TableCell>
-                    <TableCell className="max-w-md break-all font-mono text-xs">
-                      {record.value}
+                    <TableCell className="whitespace-normal">
+                      <span
+                        className="line-clamp-2 max-w-md break-all font-mono text-xs"
+                        title={record.value}
+                      >
+                        {record.value}
+                      </span>
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
+                    <TableCell className="truncate text-xs text-muted-foreground">
                       {record.line || "default"}
                     </TableCell>
-                    <TableCell className="tabular-nums">{record.ttl}</TableCell>
-                    <TableCell className="tabular-nums">{record.priority}</TableCell>
+                    <TableCell className="text-right tabular-nums">{record.ttl}</TableCell>
+                    <TableCell className="text-right tabular-nums">{record.priority}</TableCell>
                     <TableCell>
                       <StatusBadge tone={meta.tone} label={meta.label} />
                     </TableCell>
                     <TableCell className="text-right">
                       {canWrite ? (
-                        <div className="flex flex-wrap justify-end gap-1.5">
-                          <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={() => openEdit(record)}>
-                            <PencilIcon data-icon="inline-start" />
-                            编辑
+                        <div className="flex justify-end gap-1">
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            className={TOUCH_BUTTON}
+                            aria-label={`编辑记录 ${record.rr} ${record.type}`}
+                            onClick={() => openEdit(record)}
+                          >
+                            <PencilIcon />
                           </Button>
-                          <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={() => setDeleteTarget(record)}>
-                            <Trash2Icon data-icon="inline-start" />
-                            删除记录
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            className={`${TOUCH_BUTTON} text-destructive hover:text-destructive`}
+                            aria-label={`删除记录 ${record.rr} ${record.type}`}
+                            onClick={() => setDeleteTarget(record)}
+                          >
+                            <Trash2Icon />
                           </Button>
                         </div>
                       ) : (
@@ -873,12 +1136,71 @@ function RecordsSection({
 }
 
 // ---------------------------------------------------------------------------
+// loading skeleton
+// ---------------------------------------------------------------------------
+
+function DomainsSkeleton({ isMobile }: { isMobile: boolean }) {
+  return (
+    <div className="flex flex-col gap-4" role="status" aria-busy="true" aria-label="域名管理加载中">
+      <Card size="sm">
+        <CardContent className="flex flex-wrap items-center gap-3">
+          <Skeleton className="h-5 w-24" />
+          <Skeleton className="h-8 w-56" />
+          <Skeleton className="h-4 w-36" />
+          <Skeleton className="ml-auto h-7 w-20" />
+        </CardContent>
+      </Card>
+      <div className="flex flex-col gap-4 @min-[844px]:grid @min-[844px]:grid-cols-[336px_minmax(0,1fr)]">
+        <Card className="min-w-0">
+          <CardHeader>
+            <Skeleton className="h-5 w-16" />
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <Skeleton className="h-8 w-full" />
+            {isMobile ? (
+              <MobileCardSkeleton rows={3} />
+            ) : (
+              <div className="flex flex-col gap-2">
+                <Skeleton className="h-8 w-full" />
+                <Skeleton className="h-8 w-full" />
+                <Skeleton className="h-8 w-full" />
+              </div>
+            )}
+          </CardContent>
+        </Card>
+        <Card className="min-w-0">
+          <CardHeader>
+            <Skeleton className="h-5 w-32" />
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <div className="flex flex-wrap gap-2">
+              <Skeleton className="h-8 w-56" />
+              <Skeleton className="h-8 w-36" />
+            </div>
+            {isMobile ? (
+              <MobileCardSkeleton rows={3} />
+            ) : (
+              <div className="flex flex-col gap-2">
+                <Skeleton className="h-9 w-full" />
+                <Skeleton className="h-9 w-full" />
+                <Skeleton className="h-9 w-full" />
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // page
 // ---------------------------------------------------------------------------
 
 export function DomainsPage() {
   const isMobile = useIsMobile(1024);
   const { can, isLoading: capabilitiesLoading } = useCapabilities();
+  const isAdmin = isAdminAccount(useMe().data?.account.role);
   const canRead = can("domains:read");
   const canWrite = can("domains:write");
   const readEnabled = !capabilitiesLoading && canRead;
@@ -891,6 +1213,9 @@ export function DomainsPage() {
     channels.find((channel) => channel.id === selectedChannelId) ?? defaultChannel;
   const activeChannelId = activeChannel?.id ?? null;
   const activeChannelUsable = activeChannel?.status === "active";
+
+  const ramAccountsQuery = useDomainsRamAccounts(readEnabled && channels.length > 0);
+  const ramAccounts = ramAccountsQuery.data?.items ?? [];
 
   const [domainSearchInput, setDomainSearchInput] = useState("");
   const [domainPage, setDomainPage] = useState(1);
@@ -918,6 +1243,26 @@ export function DomainsPage() {
   );
   const domains = domainsQuery.data?.items ?? [];
   const domainsTotal = domainsQuery.data?.total ?? 0;
+  // 仅当选中域名属于当前通道已加载的列表时才渲染记录面板：切换通道的当帧
+  // selectedDomain 尚未被 effect 重置，派生守卫避免以「旧域名 + 新 channelId」发请求。
+  const activeSelectedDomain =
+    selectedDomain && domains.some((domain) => domain.domainName === selectedDomain)
+      ? selectedDomain
+      : domainsQuery.data
+        ? (domains[0]?.domainName ?? null)
+        : null;
+
+  // 默认选中列表里的第一个域名（设计稿：进入即展示解析记录）；刷新后若选中项
+  // 已不在当前页则回落到首个域名，空列表清空选中。
+  useEffect(() => {
+    const names = domains.map((domain) => domain.domainName);
+    if (names.length === 0) {
+      if (selectedDomain !== null) setSelectedDomain(null);
+      return;
+    }
+    if (selectedDomain && names.includes(selectedDomain)) return;
+    setSelectedDomain(names[0] ?? null);
+  }, [domains, selectedDomain]);
 
   const test = useTestDomainChannel();
   const removeChannel = useDeleteDomainChannel();
@@ -951,82 +1296,83 @@ export function DomainsPage() {
 
   if (capabilitiesLoading) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="@container flex flex-col gap-4" data-app="domains">
         <PageHeader title={PAGE_TITLE} />
-        {isMobile ? (
-          <MobileCardSkeleton rows={3} />
-        ) : (
-          <Table>
-            <TableBody>
-              <TableSkeletonRows rows={3} columns={4} />
-            </TableBody>
-          </Table>
-        )}
+        <DomainsSkeleton isMobile={isMobile} />
       </div>
     );
   }
 
   if (!canRead) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="@container flex flex-col gap-4" data-app="domains">
         <PageHeader title={PAGE_TITLE} />
         <CapabilityDenied
           need="domains:read"
           title="无法查看域名管理"
           description="查看域名管理需要「读取域名」能力；请联系管理员授权。"
+          action={
+            isAdmin ? (
+              <RamAdminLink className={buttonVariants({ variant: "outline" })}>
+                管理 RAM 账户
+              </RamAdminLink>
+            ) : undefined
+          }
         />
       </div>
     );
   }
 
-  const channelsForbidden = isForbidden(channelsQuery.error);
+  if (channelsQuery.isPending) {
+    return (
+      <div className="@container flex flex-col gap-4" data-app="domains">
+        <PageHeader title={PAGE_TITLE} />
+        <DomainsSkeleton isMobile={isMobile} />
+      </div>
+    );
+  }
 
-  return (
-    <div className="flex flex-col gap-4" data-app="domains">
-      <PageHeader
-        title={PAGE_TITLE}
-        actions={
-          <Button
-            variant="outline"
-            className={TOUCH_BUTTON}
-            onClick={() => {
-              void channelsQuery.refetch();
-              if (activeChannelId) void domainsQuery.refetch();
-            }}
-          >
-            <RefreshCcwIcon data-icon="inline-start" />
-            刷新
-          </Button>
-        }
-      />
-
-      {channelsQuery.isPending ? (
-        isMobile ? (
-          <MobileCardSkeleton rows={3} />
-        ) : (
-          <Table>
-            <TableBody>
-              <TableSkeletonRows rows={3} columns={4} />
-            </TableBody>
-          </Table>
-        )
-      ) : channelsForbidden ? (
+  if (isForbidden(channelsQuery.error)) {
+    return (
+      <div className="@container flex flex-col gap-4" data-app="domains">
+        <PageHeader title={PAGE_TITLE} />
         <CapabilityDenied
           need="domains:read"
           title="无法查看域名管理"
           description="查看域名管理需要「读取域名」能力；请联系管理员授权。"
+          action={
+            isAdmin ? (
+              <RamAdminLink className={buttonVariants({ variant: "outline" })}>
+                管理 RAM 账户
+              </RamAdminLink>
+            ) : undefined
+          }
         />
-      ) : channelsQuery.isError ? (
+      </div>
+    );
+  }
+
+  if (channelsQuery.isError) {
+    return (
+      <div className="@container flex flex-col gap-4" data-app="domains">
+        <PageHeader title={PAGE_TITLE} />
         <ErrorState
           title="域名通道暂时无法加载"
           message={errorMessage(channelsQuery.error)}
           onRetry={() => void channelsQuery.refetch()}
         />
-      ) : channels.length === 0 ? (
+      </div>
+    );
+  }
+
+  if (channels.length === 0) {
+    return (
+      <div className="@container flex flex-col gap-4" data-app="domains">
+        <PageHeader title={PAGE_TITLE} description="0 个通道 · 0 个域名" />
         <EmptyState
           icon={<NetworkIcon />}
           title="还没有域名通道"
-          description="绑定阿里云 RAM 账户后读取域名与解析记录。"
+          description="绑定一个阿里云 RAM 账户来读取并管理域名解析。"
           action={
             canWrite ? (
               <Button className={TOUCH_BUTTON} onClick={openCreateChannel}>
@@ -1035,262 +1381,252 @@ export function DomainsPage() {
               </Button>
             ) : undefined
           }
+          secondaryAction={
+            isAdmin ? (
+              <RamAdminLink className={buttonVariants({ variant: "outline" })}>
+                管理 RAM 账户
+              </RamAdminLink>
+            ) : undefined
+          }
         />
-      ) : (
+      </div>
+    );
+  }
+
+  const activeRamAccount: DomainRamAccount | undefined = activeChannel
+    ? ramAccounts.find((account) => account.id === activeChannel.ramAccountId)
+    : undefined;
+  const ramDisplay: RamDisplay | null = activeChannel
+    ? {
+        name: activeRamAccount?.name || activeChannel.ramAccountName || "未绑定",
+        mask: activeRamAccount?.accessKeyIdMask || activeChannel.accessKeyIdMask || "••••••••",
+        status: activeRamAccount?.status ?? activeChannel.ramAccountStatus,
+      }
+    : null;
+
+  return (
+    <div className="@container flex flex-col gap-4" data-app="domains">
+      <PageHeader
+        title={PAGE_TITLE}
+        description={
+          activeChannelUsable && domainsQuery.data
+            ? `${channels.length} 个通道 · ${domainsTotal} 个域名`
+            : `${channels.length} 个通道`
+        }
+        actions={
+          <Button
+            variant="outline"
+            className={TOUCH_BUTTON}
+            onClick={() => {
+              void channelsQuery.refetch();
+              if (activeChannelUsable && activeChannelId) void domainsQuery.refetch();
+              void ramAccountsQuery.refetch();
+            }}
+          >
+            <RefreshCcwIcon data-icon="inline-start" />
+            刷新
+          </Button>
+        }
+      />
+
+      {activeChannel && ramDisplay ? (
         <>
-          <Card>
-            <CardHeader className="flex flex-row items-start justify-between gap-3">
-              <CardTitle>域名通道</CardTitle>
-              {canWrite ? (
-                <Button size="sm" className={TOUCH_BUTTON} onClick={openCreateChannel}>
-                  <PlusIcon data-icon="inline-start" />
-                  新建通道
-                </Button>
-              ) : null}
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              <div className="flex flex-wrap gap-2">
-                {channels.map((channel) => {
-                  const meta = channelStatusMeta(channel.status);
-                  const active = channel.id === activeChannel?.id;
-                  return (
-                    <Button
-                      key={channel.id}
-                      size="sm"
-                      variant={active ? "default" : "outline"}
-                      className={TOUCH_BUTTON}
-                      onClick={() => setSelectedChannelId(channel.id)}
-                    >
-                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className="truncate">{channel.name}</span>
-                        <StatusBadge tone={meta.tone} label={meta.label} />
-                        <span className="font-mono text-xs opacity-80">
-                          {channel.accessKeyIdMask || "••••••••"}
-                        </span>
-                      </span>
+          <ChannelContextBar
+            channels={channels}
+            activeChannel={activeChannel}
+            ramDisplay={ramDisplay}
+            canWrite={canWrite}
+            isAdmin={isAdmin}
+            testPending={test.isPending}
+            onSelectChannel={setSelectedChannelId}
+            onTest={() =>
+              test.mutate(activeChannel.id, {
+                onSuccess: (result) =>
+                  toast.success(`通道连通（${result.provider}，${result.latencyMs} ms）`),
+                onError: (err) => toast.error(errorMessage(err)),
+              })
+            }
+            onEdit={() => openEditChannel(activeChannel)}
+            onDelete={() => setDeleteChannelTarget(activeChannel)}
+            onCreate={openCreateChannel}
+          />
+
+          {activeChannel.status === "disabled" ? (
+            <Alert variant="destructive">
+              <AlertTitle>通道已停用</AlertTitle>
+              <AlertDescription>
+                停用的通道不会用于域名查询；选择一个已启用的通道，或编辑该通道并将其启用。
+              </AlertDescription>
+            </Alert>
+          ) : null}
+        </>
+      ) : null}
+
+      <div className="flex flex-col gap-4 @min-[844px]:grid @min-[844px]:grid-cols-[336px_minmax(0,1fr)]">
+        <Card role="region" aria-label="域名" className="min-w-0">
+          <CardHeader className="flex flex-row items-center justify-between gap-3">
+            <CardTitle>域名</CardTitle>
+            <Badge variant="secondary" className="tabular-nums">
+              {domainsTotal}
+            </Badge>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <InputGroup>
+              <InputGroupAddon align="inline-start">
+                <SearchIcon />
+              </InputGroupAddon>
+              <InputGroupInput
+                value={domainSearchInput}
+                placeholder="搜索域名"
+                aria-label="搜索域名"
+                onChange={(event) => setDomainSearchInput(event.target.value)}
+              />
+            </InputGroup>
+
+            {!activeChannelUsable ? (
+              <EmptyState
+                icon={<NetworkIcon />}
+                title="当前域名通道已停用"
+                description="选择一个已启用的通道，或编辑该通道并将其启用后再查看域名。"
+              />
+            ) : domainsQuery.isPending ? (
+              isMobile ? (
+                <MobileCardSkeleton rows={3} />
+              ) : (
+                <Table>
+                  <TableBody>
+                    <TableSkeletonRows rows={3} columns={3} />
+                  </TableBody>
+                </Table>
+              )
+            ) : isForbidden(domainsQuery.error) ? (
+              <CapabilityDenied
+                need="domains:read"
+                title="无法查看域名列表"
+                description="查看域名列表需要「读取域名」能力；请联系管理员授权。"
+              />
+            ) : domainsQuery.isError ? (
+              <ErrorState
+                title="域名列表暂时无法加载"
+                message={errorMessage(domainsQuery.error)}
+                onRetry={() => void domainsQuery.refetch()}
+              />
+            ) : domains.length === 0 ? (
+              <EmptyState
+                icon={<GlobeIcon />}
+                title={domainKeyword ? "没有匹配的域名" : "还没有域名"}
+                description={
+                  domainKeyword ? "换个关键词再试。" : "当前通道下没有可管理的域名。"
+                }
+                action={
+                  domainKeyword ? (
+                    <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={clearDomainSearch}>
+                      清除搜索
                     </Button>
+                  ) : (
+                    <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={() => void domainsQuery.refetch()}>
+                      <RefreshCcwIcon data-icon="inline-start" />
+                      刷新
+                    </Button>
+                  )
+                }
+              />
+            ) : isMobile ? (
+              <MobileCardList>
+                {domains.map((domain) => {
+                  const active = domain.domainName === selectedDomain;
+                  return (
+                    <Item key={domain.domainId} variant="outline" role="listitem">
+                      <ItemContent className="min-w-0">
+                        <ItemTitle className="min-w-0 truncate font-mono">
+                          {domain.domainName}
+                        </ItemTitle>
+                        <p className="truncate font-mono text-xs text-muted-foreground">
+                          {domain.domainId}
+                        </p>
+                      </ItemContent>
+                      <ItemActions>
+                        <Button
+                          size="sm"
+                          variant={active ? "default" : "outline"}
+                          className={TOUCH_BUTTON}
+                          aria-label={`查看记录 ${domain.domainName}`}
+                          aria-current={active ? "true" : undefined}
+                          onClick={() => setSelectedDomain(domain.domainName)}
+                        >
+                          查看记录
+                        </Button>
+                      </ItemActions>
+                    </Item>
+                  );
+                })}
+              </MobileCardList>
+            ) : (
+              <div role="list" aria-label="域名列表" className="flex flex-col gap-1">
+                {domains.map((domain) => {
+                  const active = domain.domainName === selectedDomain;
+                  return (
+                    <div key={domain.domainId} role="listitem">
+                      <Button
+                        variant={active ? "secondary" : "ghost"}
+                        className="w-full justify-between"
+                        aria-current={active ? "true" : undefined}
+                        onClick={() => setSelectedDomain(domain.domainName)}
+                      >
+                        <span className="min-w-0 flex-1 truncate text-left font-mono text-xs">
+                          {domain.domainName}
+                        </span>
+                        <ChevronRightIcon data-icon="inline-end" aria-hidden="true" />
+                      </Button>
+                    </div>
                   );
                 })}
               </div>
-              {activeChannel ? (
-                <>
-                  <Separator />
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
-                    <span>优先级 {activeChannel.priority}</span>
-                    <span className="break-all font-mono text-xs">
-                      {activeChannel.endpoint || "默认 Endpoint"}
-                    </span>
-                    {activeChannel.lastCheckedAt ? (
-                      <span className="text-xs">
-                        最近检测 {formatDateTime(activeChannel.lastCheckedAt)} ·{" "}
-                        {activeChannel.lastCheckOk === true
-                          ? "成功"
-                          : activeChannel.lastCheckOk === false
-                            ? "失败"
-                            : "结果未知"}
-                      </span>
-                    ) : null}
-                  </div>
-                  {activeChannel.status === "disabled" ? (
-                    <Alert variant="destructive">
-                      <AlertTitle>通道已停用</AlertTitle>
-                      <AlertDescription>
-                        停用的通道不会用于域名查询；选择一个已启用的通道，或编辑该通道并将其启用。
-                      </AlertDescription>
-                    </Alert>
-                  ) : null}
-                  {canWrite ? (
-                    <div className="flex flex-wrap justify-end gap-1.5">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className={TOUCH_BUTTON}
-                        disabled={test.isPending}
-                        onClick={() =>
-                          test.mutate(activeChannel.id, {
-                            onSuccess: (result) =>
-                              toast.success(
-                                `通道连通（${result.provider}，${result.latencyMs} ms）`,
-                              ),
-                            onError: (err) => toast.error(errorMessage(err)),
-                          })
-                        }
-                      >
-                        测试
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className={TOUCH_BUTTON}
-                        onClick={() => openEditChannel(activeChannel)}
-                      >
-                        <PencilIcon data-icon="inline-start" />
-                        编辑
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className={TOUCH_BUTTON}
-                        onClick={() => setDeleteChannelTarget(activeChannel)}
-                      >
-                        <Trash2Icon data-icon="inline-start" />
-                        删除通道
-                      </Button>
-                    </div>
-                  ) : null}
-                </>
-              ) : null}
-            </CardContent>
-          </Card>
+            )}
 
-          <Card>
-            <CardHeader className="flex flex-row items-start justify-between gap-3">
-              <CardTitle>域名</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              <div className="max-w-sm">
-                <InputGroup>
-                  <InputGroupAddon align="inline-start">
-                    <SearchIcon />
-                  </InputGroupAddon>
-                  <InputGroupInput
-                    value={domainSearchInput}
-                    placeholder="搜索域名"
-                    aria-label="搜索域名"
-                    onChange={(event) => setDomainSearchInput(event.target.value)}
-                  />
-                </InputGroup>
-              </div>
+            <DataPagination
+              page={domainPage}
+              pageSize={domainPageSize}
+              total={domainsTotal}
+              hrefFor={domainHrefFor}
+              onPageChange={setDomainPage}
+              onPageSizeChange={(next) => {
+                setDomainPageSize(next);
+                setDomainPage(1);
+              }}
+            />
+          </CardContent>
+        </Card>
 
-              {!activeChannelUsable ? (
-                <EmptyState
-                  icon={<NetworkIcon />}
-                  title="当前域名通道已停用"
-                  description="选择一个已启用的通道，或编辑该通道并将其启用后再查看域名。"
-                />
-              ) : domainsQuery.isPending ? (
-                isMobile ? (
+        {activeChannelUsable && activeChannelId ? (
+          activeSelectedDomain ? (
+            <RecordsPanel
+              key={`${activeChannelId}:${activeSelectedDomain}`}
+              channelId={activeChannelId}
+              domainName={activeSelectedDomain}
+              canWrite={canWrite}
+              isMobile={isMobile}
+            />
+          ) : domainsQuery.isPending ? (
+            <Card role="region" aria-label="解析记录" className="min-w-0">
+              <CardHeader>
+                <Skeleton className="h-5 w-32" />
+              </CardHeader>
+              <CardContent>
+                {isMobile ? (
                   <MobileCardSkeleton rows={3} />
                 ) : (
                   <Table>
                     <TableBody>
-                      <TableSkeletonRows rows={3} columns={3} />
+                      <TableSkeletonRows rows={3} columns={8} />
                     </TableBody>
                   </Table>
-                )
-              ) : domainsQuery.isError ? (
-                <ErrorState
-                  title="域名列表暂时无法加载"
-                  message={errorMessage(domainsQuery.error)}
-                  onRetry={() => void domainsQuery.refetch()}
-                />
-              ) : domains.length === 0 ? (
-                <EmptyState
-                  icon={<GlobeIcon />}
-                  title={domainKeyword ? "没有匹配的域名" : "还没有域名"}
-                  description={
-                    domainKeyword ? "换个关键词再试。" : "当前通道下没有可管理的域名。"
-                  }
-                  action={
-                    domainKeyword ? (
-                      <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={clearDomainSearch}>
-                        清除搜索
-                      </Button>
-                    ) : (
-                      <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={() => void domainsQuery.refetch()}>
-                        <RefreshCcwIcon data-icon="inline-start" />
-                        刷新
-                      </Button>
-                    )
-                  }
-                />
-              ) : isMobile ? (
-                <MobileCardList>
-                  {domains.map((domain) => {
-                    const active = domain.domainName === selectedDomain;
-                    return (
-                      <Item key={domain.domainId} variant="outline" role="listitem">
-                        <ItemContent className="min-w-0">
-                          <ItemTitle className="min-w-0 truncate font-mono">
-                            {domain.domainName}
-                          </ItemTitle>
-                          <p className="font-mono text-xs text-muted-foreground break-all">
-                            {domain.domainId}
-                          </p>
-                        </ItemContent>
-                        <ItemActions>
-                          <Button
-                            size="sm"
-                            variant={active ? "default" : "outline"}
-                            className={TOUCH_BUTTON}
-                            onClick={() => setSelectedDomain(domain.domainName)}
-                          >
-                            查看记录
-                          </Button>
-                        </ItemActions>
-                      </Item>
-                    );
-                  })}
-                </MobileCardList>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>域名</TableHead>
-                      <TableHead>域名 ID</TableHead>
-                      <TableHead className="text-right">操作</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {domains.map((domain) => {
-                      const active = domain.domainName === selectedDomain;
-                      return (
-                        <TableRow key={domain.domainId}>
-                          <TableCell className="font-mono text-xs">{domain.domainName}</TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground">
-                            {domain.domainId}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <Button
-                              size="sm"
-                              variant={active ? "default" : "outline"}
-                              className={TOUCH_BUTTON}
-                              onClick={() => setSelectedDomain(domain.domainName)}
-                            >
-                              查看记录
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              )}
-
-              <DataPagination
-                page={domainPage}
-                pageSize={domainPageSize}
-                total={domainsTotal}
-                hrefFor={domainHrefFor}
-                onPageChange={setDomainPage}
-                onPageSizeChange={(next) => {
-                  setDomainPageSize(next);
-                  setDomainPage(1);
-                }}
-              />
-            </CardContent>
-          </Card>
-
-          {selectedDomain && activeChannelId && activeChannelUsable ? (
-            <RecordsSection
-              channelId={activeChannelId}
-              domainName={selectedDomain}
-              canWrite={canWrite}
-              isMobile={isMobile}
-            />
-          ) : null}
-        </>
-      )}
+                )}
+              </CardContent>
+            </Card>
+          ) : null
+        ) : null}
+      </div>
 
       <DomainChannelDialog
         open={channelDialogOpen}

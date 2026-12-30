@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -22,7 +24,17 @@ type fakeAliyunSMS struct {
 	rejectCode string
 	delivered  bool
 	sendStatus int // when >0, overrides QueryStatus SendStatus (e.g. 1 in-flight)
-	server     *httptest.Server
+	// Provider application actions (Create/Update SmsSign/Template, Get
+	// SmsSign/Template): every call's Action + params is recorded in appCalls.
+	appCalls       []map[string]string
+	signStatus     string // GetSmsSign SignStatus (numeric string: 0/1/2/10; "" → "0")
+	templateStatus string // GetSmsTemplate TemplateStatus (string: 0/1/2/10; "" → "0")
+	templateCode   string // CreateSmsTemplate TemplateCode ("" → "SMS_NEW")
+	// Raw upstream audit/error text that must never leak into responses,
+	// database rows or audits.
+	rawRejectInfo   string
+	rawErrorMessage string
+	server          *httptest.Server
 }
 
 func newFakeAliyunSMS(t *testing.T) *fakeAliyunSMS {
@@ -71,6 +83,70 @@ func newFakeAliyunSMS(t *testing.T) *fakeAliyunSMS {
 			_, _ = w.Write([]byte(`{"Code":"OK","SmsSignList":{"SmsSign":[]}}`))
 		case "GetCallerIdentity":
 			_, _ = w.Write([]byte(`{"AccountId":"1234567890","UserId":"u-1","Arn":"acs:ram::1234567890:user/hive","IdentityType":"RAMUser","PrincipalId":"p-1","RequestId":"req-sts"}`))
+		case "CreateSmsSign", "UpdateSmsSign", "GetSmsSign", "CreateSmsTemplate", "UpdateSmsTemplate", "GetSmsTemplate":
+			params := map[string]string{}
+			for k := range q {
+				params[k] = q.Get(k)
+			}
+			f.appCalls = append(f.appCalls, params)
+			if f.rejectCode != "" {
+				rejectInfo := f.rawRejectInfo
+				if rejectInfo == "" {
+					rejectInfo = "RAW-REJECT-SECRET"
+				}
+				rawMessage := f.rawErrorMessage
+				if rawMessage == "" {
+					rawMessage = "RAW-UPSTREAM-SECRET"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Code": f.rejectCode, "Message": rawMessage, "RequestId": "r-app-rej",
+					"AuditInfo": map[string]any{"RejectInfo": rejectInfo, "AuditDate": "2026-01-02"},
+				})
+				return
+			}
+			switch q.Get("Action") {
+			case "CreateSmsSign", "UpdateSmsSign":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Code": "OK", "Message": "OK", "SignName": q.Get("SignName"), "RequestId": "r-cs",
+				})
+			case "GetSmsSign":
+				status := f.signStatus
+				if status == "" {
+					status = "0"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Code": "OK", "SignName": q.Get("SignName"), "SignStatus": json.RawMessage(status),
+					"AuditInfo": map[string]any{"RejectInfo": "RAW-REJECT-SECRET", "AuditDate": "2026-01-02"},
+					"RequestId": "r-gs",
+				})
+			case "CreateSmsTemplate":
+				code := f.templateCode
+				if code == "" {
+					code = "SMS_NEW"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Code": "OK", "Message": "OK", "TemplateCode": code, "RequestId": "r-ct",
+				})
+			case "UpdateSmsTemplate":
+				// UpdateSmsTemplate may echo only RequestId; with templateCode
+				// empty the handler must keep the stored code instead.
+				resp := map[string]any{"Code": "OK", "Message": "OK", "RequestId": "r-ut"}
+				if f.templateCode != "" {
+					resp["TemplateCode"] = f.templateCode
+				}
+				_ = json.NewEncoder(w).Encode(resp)
+			case "GetSmsTemplate":
+				status := f.templateStatus
+				if status == "" {
+					status = "0"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Code": "OK", "TemplateCode": q.Get("TemplateCode"), "TemplateName": "验证码",
+					"TemplateStatus": status, "RelatedSignName": "Hive",
+					"AuditInfo": map[string]any{"RejectInfo": "RAW-REJECT-SECRET", "AuditDate": "2026-01-02"},
+					"RequestId": "r-gt",
+				})
+			}
 		default:
 			t.Errorf("unexpected action %q", q.Get("Action"))
 			http.Error(w, "bad", 400)
@@ -832,4 +908,174 @@ func TestSMSUnauthenticatedAndTokenScope(t *testing.T) {
 	if res := doBearer(t, adminEnv, http.MethodPost, "/api/sms/messages/"+msgID+"/sync", "", secret); res.status != http.StatusForbidden {
 		t.Fatalf("sms:read token sync status = %d, want 403 (body %s)", res.status, res.body)
 	}
+}
+
+func TestSMSUsageBucketDaySeries(t *testing.T) {
+	pool := requireDatabase(t)
+	smsEnv(t, pool)
+	suffix := randomSuffix(t)
+	_, adminName := smsSeed(t, pool, "us", true)
+	adminEnv := smsEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "sms test password 123")
+
+	group := objectField(t, assertStatus(t,
+		adminEnv.do(t, http.MethodPost, "/api/sms/groups",
+			mustJSON(t, map[string]any{"slug": "usg" + suffix, "name": "用量组"}), nil),
+		http.StatusCreated), "group")
+	groupID := stringField(t, group, "id")
+
+	ctx := context.Background()
+	day1 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	insertMsg := func(created time.Time, hashChar string) string {
+		var id string
+		if err := pool.QueryRow(ctx, `
+INSERT INTO sms_messages (group_id, provider, to_masked, to_hash, status, created_at, updated_at)
+VALUES ($1::uuid, 'aliyun', '138****0000', $2, 'sent', $3, $3) RETURNING id::text`,
+			groupID, strings.Repeat(hashChar, 64), created).Scan(&id); err != nil {
+			t.Fatalf("insert message: %v", err)
+		}
+		return id
+	}
+	insertEv := func(messageID, outcome string, segments int, at time.Time) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `
+INSERT INTO sms_usage_events (group_id, message_id, provider, segments, outcome, created_at)
+VALUES ($1::uuid, $2::uuid, 'aliyun', $3, $4, $5)`, groupID, messageID, segments, outcome, at); err != nil {
+			t.Fatalf("insert event: %v", err)
+		}
+	}
+	m1 := insertMsg(day1, "a")
+	insertEv(m1, "sent", 2, day1)
+	insertEv(m1, "delivered", 2, day1.Add(time.Minute))
+	m2 := insertMsg(day1, "b")
+	insertEv(m2, "failed", 1, day1.Add(2*time.Minute))
+	m3 := insertMsg(day2, "c")
+	insertEv(m3, "sent", 1, day2)
+	insertEv(m3, "delivered", 1, day2.Add(time.Minute))
+
+	from := url.QueryEscape(time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC).Format(time.RFC3339))
+	to := url.QueryEscape(time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC).Format(time.RFC3339))
+	res := assertStatus(t, adminEnv.do(t, http.MethodGet,
+		"/api/sms/usage?groupId="+groupID+"&bucket=day&from="+from+"&to="+to, "", nil), http.StatusOK)
+	series := arrayField(t, res, "series")
+	if len(series) != 2 {
+		t.Fatalf("series = %v, want 2 buckets", series)
+	}
+	first := series[0].(map[string]any)
+	second := series[1].(map[string]any)
+	if first["day"] != "2026-12-20" || second["day"] != "2026-12-21" {
+		t.Fatalf("series days = %v / %v", first["day"], second["day"])
+	}
+	if numberField(t, first, "total") != 2 || numberField(t, first, "delivered") != 1 || numberField(t, first, "failed") != 1 || numberField(t, first, "segments") != 3 {
+		t.Fatalf("day1 bucket = %v", first)
+	}
+	if numberField(t, second, "total") != 1 || numberField(t, second, "delivered") != 1 || numberField(t, second, "segments") != 1 {
+		t.Fatalf("day2 bucket = %v", second)
+	}
+	summary := objectField(t, res, "summary")
+	if numberField(t, summary, "total") != 3 || numberField(t, summary, "delivered") != 2 || numberField(t, summary, "failed") != 1 || numberField(t, summary, "segments") != 4 {
+		t.Fatalf("summary = %v", summary)
+	}
+	// No price / plaintext in series response.
+	text := strings.ToLower(mustJSON(t, res))
+	for _, forbidden := range []string{"price", "amount", "cost", "cents"} {
+		if strings.Contains(text, forbidden) {
+			t.Errorf("series response contains %q", forbidden)
+		}
+	}
+
+	// Omitting bucket keeps the original response shape (no series).
+	plain := assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/sms/usage?groupId="+groupID, "", nil), http.StatusOK)
+	if _, ok := plain["series"]; ok {
+		t.Errorf("usage without bucket returned series: %v", plain)
+	}
+	// bucket=day with an empty window MUST still include "series": [] (distinct
+	// from the no-series legacy shape) so the client can render an all-zero card.
+	emptyFrom := url.QueryEscape(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339))
+	emptyTo := url.QueryEscape(time.Date(2027, 1, 8, 0, 0, 0, 0, time.UTC).Format(time.RFC3339))
+	emptyRes := adminEnv.do(t, http.MethodGet,
+		"/api/sms/usage?groupId="+groupID+"&bucket=day&from="+emptyFrom+"&to="+emptyTo, "", nil)
+	empty := assertStatus(t, emptyRes, http.StatusOK)
+	rawEmpty := string(emptyRes.body)
+	if !strings.Contains(rawEmpty, `"series":[]`) {
+		t.Fatalf("empty bucket=day response missing series:[]: %s", rawEmpty)
+	}
+	if emptySeries, ok := empty["series"].([]any); !ok || len(emptySeries) != 0 {
+		t.Fatalf("empty window series = %v, want []", empty["series"])
+	}
+	// Invalid bucket → 400 validation.
+	assertErrorCode(t, assertStatus(t, adminEnv.do(t, http.MethodGet,
+		"/api/sms/usage?groupId="+groupID+"&bucket=week", "", nil), http.StatusBadRequest), "E_VALIDATION")
+
+	// Non-member cannot read series.
+	_, memberName := smsSeed(t, pool, "usm", false)
+	memberEnv := newTestEnv(t, pool, nil)
+	loginOK(t, memberEnv, memberName, "sms test password 123")
+	if res := memberEnv.do(t, http.MethodGet,
+		"/api/sms/usage?groupId="+groupID+"&bucket=day", "", nil); res.status != http.StatusForbidden {
+		t.Fatalf("non-member series status = %d, want 403", res.status)
+	}
+
+	// Cleanup rows created by this test.
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM sms_groups WHERE id = $1::uuid`, groupID)
+	})
+}
+
+func TestSMSMessageListFailedIncludesDeliveryFailed(t *testing.T) {
+	pool := requireDatabase(t)
+	smsEnv(t, pool)
+	suffix := randomSuffix(t)
+	_, adminName := smsSeed(t, pool, "mf", true)
+	adminEnv := smsEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "sms test password 123")
+
+	group := objectField(t, assertStatus(t,
+		adminEnv.do(t, http.MethodPost, "/api/sms/groups",
+			mustJSON(t, map[string]any{"slug": "mfg" + suffix, "name": "筛选组"}), nil),
+		http.StatusCreated), "group")
+	groupID := stringField(t, group, "id")
+
+	insertMsg := func(status, hashChar string) string {
+		var id string
+		if err := pool.QueryRow(context.Background(), `
+INSERT INTO sms_messages (group_id, provider, to_masked, to_hash, status)
+VALUES ($1::uuid, 'aliyun', '138****0000', $2, $3) RETURNING id::text`,
+			groupID, strings.Repeat(hashChar, 64), status).Scan(&id); err != nil {
+			t.Fatalf("insert message: %v", err)
+		}
+		return id
+	}
+	failedID := insertMsg("failed", "a")
+	deliveryFailedID := insertMsg("delivery_failed", "b")
+	deliveredID := insertMsg("delivered", "c")
+	_ = deliveredID
+
+	// status=failed covers both send failures and delivery failures (same "失败"
+	// figure as the KPI/usage aggregation).
+	res := assertStatus(t, adminEnv.do(t, http.MethodGet,
+		"/api/sms/messages?groupId="+groupID+"&status=failed", "", nil), http.StatusOK)
+	items := arrayField(t, res, "items")
+	ids := map[string]bool{}
+	for _, raw := range items {
+		ids[stringField(t, raw.(map[string]any), "id")] = true
+	}
+	if !ids[failedID] || !ids[deliveryFailedID] || ids[deliveredID] {
+		t.Fatalf("status=failed items = %v, want failed+delivery_failed only", ids)
+	}
+	if numberField(t, res, "total") != 2 {
+		t.Fatalf("status=failed total = %v, want 2", res["total"])
+	}
+	// delivery_failed remains an exact single-status filter.
+	exact := assertStatus(t, adminEnv.do(t, http.MethodGet,
+		"/api/sms/messages?groupId="+groupID+"&status=delivery_failed", "", nil), http.StatusOK)
+	exactItems := arrayField(t, exact, "items")
+	if len(exactItems) != 1 || stringField(t, exactItems[0].(map[string]any), "id") != deliveryFailedID {
+		t.Fatalf("status=delivery_failed items = %v, want only %s", exactItems, deliveryFailedID)
+	}
+
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM sms_groups WHERE id = $1::uuid`, groupID)
+	})
 }

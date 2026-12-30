@@ -315,6 +315,9 @@ func TestSMSPartialUpdatesSendOnlyChangedFields(t *testing.T) {
 func TestSMSMessagesAndUsage(t *testing.T) {
 	app, log := newCallLogApp(t, func(index int, call httpCall) (int, string) {
 		if strings.HasPrefix(call.Path, "/api/sms/usage") {
+			if call.Query.Get("bucket") == "day" {
+				return http.StatusOK, `{"summary":{"total":3,"sent":0,"delivered":2,"failed":1,"deliveryFailed":0,"segments":4},"items":[{"provider":"aliyun","groupId":"g-1","outcome":"delivered","count":2,"segments":3}],"series":[{"day":"2026-12-20","total":2,"sent":0,"delivered":1,"failed":1,"deliveryFailed":0,"segments":3},{"day":"2026-12-21","total":1,"sent":0,"delivered":1,"failed":0,"deliveryFailed":0,"segments":1}]}`
+			}
 			return http.StatusOK, `{"summary":{"total":1,"sent":1,"delivered":1,"failed":0,"deliveryFailed":0,"segments":1},"items":[{"provider":"aliyun","groupId":"g-1","outcome":"sent","count":1,"segments":1}]}`
 		}
 		if strings.Contains(call.Path, "/messages/m-1") {
@@ -341,4 +344,155 @@ func TestSMSMessagesAndUsage(t *testing.T) {
 		t.Fatalf("usage call = %s?%s", calls[2].Path, calls[2].Query.Encode())
 	}
 	mustNotContain(t, strings.ToLower(stdout), "price", "usage output must not carry price fields")
+
+	// --bucket day forwards the query and prints the per-day rows.
+	code, stdout, stderr = runCLI(t, app, "", "sms", "usage", "--group-id", "g-1", "--bucket", "day")
+	if code != 0 {
+		t.Fatalf("usage --bucket day exit = %d\nstderr=%s", code, stderr)
+	}
+	dayCall := log.snapshot()[3]
+	if dayCall.Path != "/api/sms/usage" || dayCall.Query.Get("bucket") != "day" || dayCall.Query.Get("groupId") != "g-1" {
+		t.Fatalf("usage day call = %s?%s", dayCall.Path, dayCall.Query.Encode())
+	}
+	mustContain(t, stdout, "2026-12-20", "usage --bucket day day row")
+	mustContain(t, stdout, "2026-12-21", "usage --bucket day second day row")
+}
+
+func TestSMSSignatureSubmitAndSync(t *testing.T) {
+	sigFixture := `{"signature":{"id":"s-1","groupId":"g-1","name":"Hive","provider":"aliyun","status":"submitted","notes":""}}`
+	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, sigFixture
+	})
+	// Missing --qualification-id / --sign-source → usage error, no request.
+	code, _, _ := runCLI(t, app, "", "sms", "signatures", "submit", "s-1", "--yes")
+	if code != 2 || log.count() != 0 {
+		t.Fatalf("submit without flags exit = %d requests = %d, want 2/0", code, log.count())
+	}
+	code, _, _ = runCLI(t, app, "", "sms", "signatures", "submit", "s-1",
+		"--qualification-id", "12345", "--yes")
+	if code != 2 || log.count() != 0 {
+		t.Fatalf("submit without --sign-source exit = %d requests = %d, want 2/0", code, log.count())
+	}
+	// Destructive gate without --yes refuses and sends nothing.
+	code, _, stderr := runCLI(t, app, "", "sms", "signatures", "submit", "s-1",
+		"--qualification-id", "12345", "--sign-source", "3")
+	if code != 2 || log.count() != 0 {
+		t.Fatalf("submit without --yes exit = %d requests = %d, want 2/0\nstderr=%s", code, log.count(), stderr)
+	}
+	code, stdout, stderr := runCLI(t, app, "", "sms", "signatures", "submit", "s-1",
+		"--qualification-id", "12345", "--sign-source", "3", "--sign-type", "1", "--remark", "官网签名", "--yes")
+	if code != 0 {
+		t.Fatalf("submit exit = %d\nstderr=%s", code, stderr)
+	}
+	call := log.snapshot()[0]
+	if call.Method != http.MethodPost || call.Path != "/api/sms/signatures/s-1/submit" {
+		t.Fatalf("call = %s %s", call.Method, call.Path)
+	}
+	body := decodeCallBody(t, call.Body)
+	if body["qualificationId"] != float64(12345) || body["signSource"] != float64(3) ||
+		body["signType"] != float64(1) || body["remark"] != "官网签名" {
+		t.Fatalf("submit body = %#v", body)
+	}
+	mustContain(t, stdout, "submitted", "submitted status")
+	mustContain(t, stdout, "Hive", "signature name")
+
+	// Optional --sign-type/--remark omitted when not passed.
+	app2, log2 := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, sigFixture
+	})
+	code, _, stderr = runCLI(t, app2, "", "sms", "signatures", "submit", "s-1",
+		"--qualification-id", "1", "--sign-source", "0", "--yes")
+	if code != 0 {
+		t.Fatalf("minimal submit exit = %d\nstderr=%s", code, stderr)
+	}
+	body2 := decodeCallBody(t, log2.snapshot()[0].Body)
+	if _, ok := body2["signType"]; ok {
+		t.Fatalf("omitted --sign-type sent: %#v", body2)
+	}
+	if _, ok := body2["remark"]; ok {
+		t.Fatalf("omitted --remark sent: %#v", body2)
+	}
+
+	// Sync is non-destructive (no --yes) and calls POST /sync.
+	syncFixture := `{"signature":{"id":"s-1","name":"Hive","status":"approved"},"changed":true}`
+	app3, log3 := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, syncFixture
+	})
+	code, stdout, stderr = runCLI(t, app3, "", "sms", "signatures", "sync", "s-1")
+	if code != 0 {
+		t.Fatalf("sync exit = %d\nstderr=%s", code, stderr)
+	}
+	syncCall := log3.snapshot()[0]
+	if syncCall.Method != http.MethodPost || syncCall.Path != "/api/sms/signatures/s-1/sync" {
+		t.Fatalf("sync call = %s %s", syncCall.Method, syncCall.Path)
+	}
+	mustContain(t, stdout, "approved", "synced status")
+	mustContain(t, stdout, "true", "changed flag")
+}
+
+func TestSMSTemplateSubmitAndSync(t *testing.T) {
+	tplFixture := `{"template":{"id":"t-1","groupId":"g-1","name":"验证码","category":"otp","status":"submitted","version":1,"providerRefs":{"aliyun":{"templateCode":"SMS_NEW","signName":"FDE2E"}}}}`
+	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, tplFixture
+	})
+	// Destructive gate without --yes refuses and sends nothing.
+	code, _, stderr := runCLI(t, app, "", "sms", "templates", "submit", "t-1")
+	if code != 2 || log.count() != 0 {
+		t.Fatalf("template submit without --yes exit = %d requests = %d, want 2/0\nstderr=%s", code, log.count(), stderr)
+	}
+	code, stdout, stderr := runCLI(t, app, "", "sms", "templates", "submit", "t-1",
+		"--sign-name", "FDE2E", "--remark", "测试", "--template-rule", `{"code":"numberCaptcha"}`, "--yes")
+	if code != 0 {
+		t.Fatalf("template submit exit = %d\nstderr=%s", code, stderr)
+	}
+	call := log.snapshot()[0]
+	if call.Method != http.MethodPost || call.Path != "/api/sms/templates/t-1/submit" {
+		t.Fatalf("call = %s %s", call.Method, call.Path)
+	}
+	body := decodeCallBody(t, call.Body)
+	if body["signName"] != "FDE2E" || body["remark"] != "测试" || body["templateRule"] != `{"code":"numberCaptcha"}` {
+		t.Fatalf("template submit body = %#v", body)
+	}
+	mustContain(t, stdout, "SMS_NEW", "template code")
+	mustContain(t, stdout, "submitted", "status")
+
+	// Without optional flags the body is empty (server resolves defaults).
+	app2, log2 := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, tplFixture
+	})
+	code, _, stderr = runCLI(t, app2, "", "sms", "templates", "submit", "t-1", "--yes")
+	if code != 0 {
+		t.Fatalf("minimal template submit exit = %d\nstderr=%s", code, stderr)
+	}
+	if body2 := decodeCallBody(t, log2.snapshot()[0].Body); len(body2) != 0 {
+		t.Fatalf("minimal template submit body = %#v, want empty", body2)
+	}
+
+	// Sync: non-destructive, calls POST /sync.
+	syncFixture := `{"template":{"id":"t-1","name":"验证码","status":"approved","providerRefs":{"aliyun":{"templateCode":"SMS_NEW"}}},"changed":true}`
+	app3, log3 := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, syncFixture
+	})
+	code, stdout, stderr = runCLI(t, app3, "", "sms", "templates", "sync", "t-1")
+	if code != 0 {
+		t.Fatalf("template sync exit = %d\nstderr=%s", code, stderr)
+	}
+	syncCall := log3.snapshot()[0]
+	if syncCall.Method != http.MethodPost || syncCall.Path != "/api/sms/templates/t-1/sync" {
+		t.Fatalf("sync call = %s %s", syncCall.Method, syncCall.Path)
+	}
+	mustContain(t, stdout, "approved", "synced template status")
+}
+
+func TestSMSTemplateSubmitMarketingNote(t *testing.T) {
+	fixture := `{"template":{"id":"t-2","groupId":"g-1","name":"推广","category":"marketing","status":"submitted","version":1,"providerRefs":{"aliyun":{"templateCode":"SMS_MKT","signName":"FDE2E"}}},"note":"推广短信（marketing）仅企业认证账号可申请，审核可能被阿里云拒绝"}`
+	app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, fixture
+	})
+	code, stdout, stderr := runCLI(t, app, "", "sms", "templates", "submit", "t-2", "--sign-name", "FDE2E", "--yes")
+	if code != 0 {
+		t.Fatalf("marketing template submit exit = %d\nstderr=%s", code, stderr)
+	}
+	mustContain(t, stdout, "企业认证", "marketing note")
+	mustContain(t, stdout, "SMS_MKT", "template code")
 }
