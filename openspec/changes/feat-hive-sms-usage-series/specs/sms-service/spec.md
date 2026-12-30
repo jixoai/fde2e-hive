@@ -28,7 +28,7 @@
 - WHEN 调用 `bucket=day`
 - THEN 响应不出现 price/amount/cost/cents 字段，也不含号码/正文/参数等明文（仅聚合计数与分段）。
 
-## MODIFIED Requirements
+## ADDED Requirements
 
 ### Requirement: 发送记录状态筛选口径
 
