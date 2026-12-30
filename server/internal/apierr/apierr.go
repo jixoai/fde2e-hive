@@ -77,18 +77,12 @@ const (
 	// code; the raw provider code travels in technical details only.
 	CodeSmsProvider Code = "E_SMS_PROVIDER"
 	// Trade points P2P codes (change trade-points-p2p).
-	CodeTradeKeyExists        Code = "E_TRADE_KEY_EXISTS"
-	CodeTradeKeyNotSet        Code = "E_TRADE_KEY_NOT_SET"
-	CodeTradeSignatureInvalid Code = "E_TRADE_SIGNATURE_INVALID"
-	CodeTradeActivePending    Code = "E_TRADE_ACTIVE_PENDING"
-	CodeTradeIntentExpired    Code = "E_TRADE_INTENT_EXPIRED"
-	CodeTradeInvalidState     Code = "E_TRADE_INVALID_STATE"
-	CodePointsCapExceeded     Code = "E_POINTS_CAP_EXCEEDED"
-	CodeInsufficientPoints    Code = "E_INSUFFICIENT_POINTS"
-	CodeSellerOffline         Code = "E_SELLER_OFFLINE"
-	CodeOrderInvalidState     Code = "E_ORDER_INVALID_STATE"
-	CodeSubscriptionExists    Code = "E_SUBSCRIPTION_EXISTS"
-	CodeTopicForbidden        Code = "E_TOPIC_FORBIDDEN"
+	CodeTradeActivePending      Code = "E_TRADE_ACTIVE_PENDING"
+	CodeTradeIntentExpired      Code = "E_TRADE_INTENT_EXPIRED"
+	CodeTradeInvalidState       Code = "E_TRADE_INVALID_STATE"
+	CodePointsCapExceeded       Code = "E_POINTS_CAP_EXCEEDED"
+	CodeInsufficientPoints      Code = "E_INSUFFICIENT_POINTS"
+	CodeChannelSignatureInvalid Code = "E_CHANNEL_SIGNATURE_INVALID"
 	// Generic Aliyun provider code: credential validation (STS) and DNS
 	// (AliDNS) failures with fixed user-facing text (never the upstream
 	// Message).
@@ -162,18 +156,12 @@ var AllCodes = []Code{
 	CodeWebmailSendFailed,
 	CodeContactIncompletePersonal,
 	CodeSmsProvider,
-	CodeTradeKeyExists,
-	CodeTradeKeyNotSet,
-	CodeTradeSignatureInvalid,
 	CodeTradeActivePending,
 	CodeTradeIntentExpired,
 	CodeTradeInvalidState,
 	CodePointsCapExceeded,
 	CodeInsufficientPoints,
-	CodeSellerOffline,
-	CodeOrderInvalidState,
-	CodeSubscriptionExists,
-	CodeTopicForbidden,
+	CodeChannelSignatureInvalid,
 	CodeAliyunProvider,
 	CodePayNotConfigured,
 	CodePayInvalid,
@@ -194,8 +182,6 @@ var AllCodes = []Code{
 	CodePayRateLimited,
 	CodePayInternal,
 	CodeOrgCreationRequiresReview,
-	CodeMessageKeyExists,
-	CodeKeyNotRegistered,
 }
 
 // Detail is one machine-readable validation/structure detail.

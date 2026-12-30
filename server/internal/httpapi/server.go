@@ -129,11 +129,23 @@ type Config struct {
 	// in oidc_ratelimit.go).
 	OIDCRateLimits OIDCRateLimitConfig
 
-	// DMRelayRateLimitPerMinute / DMRelayRateLimitBurst configure the transient
-	// DM relay per-sender budget. Zero uses the production defaults
+	// CommRelayRateLimitPerMinute / CommRelayRateLimitBurst configure the
+	// WebSocket relay per-sender budget. Zero uses the production defaults
 	// (600/min, burst 60).
-	DMRelayRateLimitPerMinute int
-	DMRelayRateLimitBurst     int
+	CommRelayRateLimitPerMinute int
+	CommRelayRateLimitBurst     int
+
+	// HostGatewaySuffix is HOST_GATEWAY_SUFFIX (default .user.chat.fde2e.com):
+	// Host suffix that routes to the user-subdomain host gateway.
+	HostGatewaySuffix string
+
+	// HostGatewayTimeout overrides the host-request wait (default 10s; tests
+	// shorten it).
+	HostGatewayTimeout time.Duration
+
+	// CommIntentTTL overrides the in-memory pending transfer TTL (default
+	// 10 minutes; tests shorten it to exercise expiry).
+	CommIntentTTL time.Duration
 
 	// WebAuthN configures the Relying Party for Passkeys. WebAuthNRPID empty
 	// (or an unusable config, or an empty AuthSecret) disables the passkey
@@ -255,20 +267,18 @@ type api struct {
 	// tokenAPIWSLimiter bounds Token API WebSocket handshakes per client IP.
 	tokenAPIWSLimiter *oidcRateLimiter
 
-	// tradeEvents tracks live /api/chat/events/stream connections per account
-	// (sellerOnline and event dispatch to connected subscribers).
-	tradeEvents *tradeEventHub
+	// commHub is the zero-storage in-memory WebSocket hub (relay, channel
+	// pub/sub, host gateway request/response).
+	commHub *commHub
+	// commRelayLimiter bounds WS relay frames per sender account (per-minute,
+	// burst). nil in directly constructed test api values.
+	commRelayLimiter *oidcRateLimiter
+	// pointsIntents is the in-memory pending transfer store (one per sender,
+	// 10-minute TTL, lost on process restart).
+	pointsIntents *pointsIntentStore
 	// payEvents is the shared LISTEN hub for /api/pay/events/stream (one DB
 	// connection per API process, fanned out to all browser streams).
 	payEvents *payEventHub
-
-	// dmRelayLimiter bounds transient DM relay publishes per sender account
-	// (per-minute, burst). nil in directly constructed test api values.
-	dmRelayLimiter *oidcRateLimiter
-	// dmRelayGate is a capacity-1 semaphore serializing relay request body
-	// reads/processing so concurrent 6MiB body buffers cannot stack in the 48m
-	// API container. nil in directly constructed test api values.
-	dmRelayGate chan struct{}
 }
 
 // New builds the HTTP server. A nil pool is only acceptable for OpenAPI
@@ -350,17 +360,17 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 		oidc:           cfg.OIDC,
 	}
 	a.tokenAPIHub = newTokenAPIHub()
-	a.tradeEvents = newTradeEventHub()
 	a.payEvents = newPayEventHub()
-	relayPerMinute, relayBurst := cfg.DMRelayRateLimitPerMinute, cfg.DMRelayRateLimitBurst
+	a.commHub = newCommHub()
+	a.pointsIntents = newPointsIntentStore()
+	relayPerMinute, relayBurst := cfg.CommRelayRateLimitPerMinute, cfg.CommRelayRateLimitBurst
 	if relayPerMinute <= 0 {
-		relayPerMinute = dmRelayRateLimitPerMinute
+		relayPerMinute = commMaxRelayRatePerMinute
 	}
 	if relayBurst <= 0 {
-		relayBurst = dmRelayRateLimitBurst
+		relayBurst = commMaxRelayRateBurst
 	}
-	a.dmRelayLimiter = newOIDCRateLimiter(relayPerMinute, relayBurst)
-	a.dmRelayGate = make(chan struct{}, dmRelayMaxConcurrentRequests)
+	a.commRelayLimiter = newOIDCRateLimiter(relayPerMinute, relayBurst)
 	a.tokenAPIUsageLimiter = newOIDCRateLimiter(120, 20)
 	a.tokenAPIMagpieClients = map[string]*magpie.Client{}
 	a.tokenAPIWSLimiter = newOIDCRateLimiter(600, 60)
@@ -414,6 +424,12 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	router.Use(middleware.RequestID)
 	router.Use(middleware.Recoverer)
 	router.Use(requestMetaMiddleware(cfg.TrustProxy))
+	// User-subdomain host gateway runs before originGuard/session: those
+	// requests are anonymous public data-plane calls that never carry cookies
+	// (forwarded headers strip cookie/authorization; responses never set
+	// cookies), so they cannot be CSRF-driven even though chat origins POST
+	// cross-origin to {username}.user.chat.fde2e.com.
+	router.Use(a.hostGatewayMiddleware)
 	router.Use(originGuard(cfg.WebOrigins, chatOriginsFor(cfg.ChatClientOrigins), cfg.TrustProxy))
 	router.Use(a.chatCORSMiddleware)
 	// Skill names are category trees (a/b/c); fold raw multi-segment names into
@@ -446,6 +462,9 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	// Chat 积分充值 PAY 回调：匿名 + perpay:webhook:v1 验签，必须读取原始
 	// 请求字节并返回逐字节精确的 ACK JSON（不经 huma 封装），因此走 raw 路由。
 	router.Post("/api/chat/recharge/pay-webhook", a.chatRechargePayWebhook)
+	// Chat 零存储通讯 WebSocket（hello 帧 Bearer 认证；不是 huma 操作，不进入
+	// OpenAPI/会话门，同 token-api ws 的 mount-before-huma 规则）。
+	router.HandleFunc("/api/chat/ws", a.chatWebSocket)
 
 	// huma derives the OpenAPI document from the real registrations, so the
 	// committed spec cannot describe endpoints that do not exist.
@@ -529,8 +548,10 @@ func OpenAPIDocument() ([]byte, error) {
 	humaAPI := humachi.New(router, humaConfig)
 
 	deps := &api{
-		sessions: session.NewManager(nil, session.Config{}),
-		logger:   slog.Default(),
+		sessions:      session.NewManager(nil, session.Config{}),
+		logger:        slog.Default(),
+		commHub:       newCommHub(),
+		pointsIntents: newPointsIntentStore(),
 	}
 	registerHealth(humaAPI, nil, deps.logger)
 	registerAuth(humaAPI, deps)

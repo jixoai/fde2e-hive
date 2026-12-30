@@ -70,6 +70,12 @@ func Summary(eventType, reason string) string {
 		return "退出登录"
 	case "chat.login.ok":
 		return "Chat 站点登录成功"
+	case "points.transfer.create":
+		return "发起积分转账"
+	case "points.transfer.confirm":
+		return "确认积分转账并结算"
+	case "points.transfer.cancel":
+		return "取消积分转账"
 	case "chat.recharge.order.created":
 		return "创建 Chat 积分充值订单"
 	case "chat.recharge.credited":

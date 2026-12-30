@@ -341,6 +341,8 @@ var auditMetaReadAllowlist = map[string]bool{
 	"rechargeOrderId": true, "payOrderId": true, "packId": true, "packsCount": true,
 	"creditsCents": true, "priceCents": true, "balanceAfterCents": true, "keyId": true,
 	"enabled": true, "payAppId": true,
+	// 零存储积分转账事实（无凭据）：意图 id、金额与备注长度。
+	"intentId": true, "newFromCents": true, "newToCents": true, "memoLen": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {

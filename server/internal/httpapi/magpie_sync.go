@@ -1,6 +1,6 @@
 // Magpie 用户 Key 用量/余额缓存：触发式写路径刷新（H1b）与兜底定时同步（H2/H3）。
 //
-// 触发式：既有绑定的写路径（管理员调整绑定/分发、trade 结算）在 per-account
+// 触发式：既有绑定的写路径（管理员调整绑定/分发、积分转账结算）在 per-account
 // binding advisory lock 内，拿 Magpie 写动作响应里的更新后 AdminKey 顺手刷新
 // used_cents / remaining_cents / usage_synced_at。首绑/改绑是新 Key 无历史用量，
 // 只写初始列（used=0、remaining=balanceCents、usage_synced_at=NULL）。

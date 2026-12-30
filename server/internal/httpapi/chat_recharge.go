@@ -927,12 +927,12 @@ func (a *api) chatRechargePayWebhook(w http.ResponseWriter, r *http.Request) {
 		writeRechargeWebhookError(w, http.StatusUnprocessableEntity, "cap_exceeded", "积分将超过账号上限")
 		return
 	}
-	gateway := &tradeSettlementGateway{clients: map[string]*magpie.Client{}}
+	gateway := &settlementGateway{clients: map[string]*magpie.Client{}}
 	rollback := func() {
 		_ = tx.Rollback(ctx)
-		a.tradeGatewayRollback(ctx, gateway)
+		a.settlementGatewayRollback(ctx, gateway)
 	}
-	if syncErr := a.tradeGatewaySync(ctx, qtx, detail, int(newCap), gateway); syncErr != nil {
+	if syncErr := a.settlementGatewaySync(ctx, qtx, detail, int(newCap), gateway); syncErr != nil {
 		rollback()
 		a.chatRechargeWebhookAuditFailed(ctx, row.AccountID, "pay-webhook", "gateway_sync_failed", row.PayOrderID)
 		status := syncErr.Status()
@@ -960,6 +960,7 @@ func (a *api) chatRechargePayWebhook(w http.ResponseWriter, r *http.Request) {
 		CounterpartyUsername:  "",
 		Reason:                "recharge",
 		RefID:                 row.ID,
+		Memo:                  "",
 	}); err != nil {
 		rollback()
 		a.logger.Error("chat recharge webhook insert ledger failed", "error", err)
@@ -1011,29 +1012,13 @@ func (a *api) chatRechargePayWebhook(w http.ResponseWriter, r *http.Request) {
 		writeRechargeWebhookError(w, http.StatusInternalServerError, "internal_error", "服务暂时不可用")
 		return
 	}
-	eventData, _ := json.Marshal(map[string]any{
-		"type":            "points.recharged",
-		"rechargeOrderId": row.ID,
-		"payOrderId":      row.PayOrderID,
-		"packId":          row.PackID,
-		"creditsCents":    row.CreditsCents,
-		"balanceCents":    int(newCap),
-	})
-	env, evErr := tradeInsertEvent(ctx, qtx, "account:"+accountID, accountID, eventData)
-	if evErr != nil {
-		rollback()
-		a.logger.Error("chat recharge webhook insert event failed", "error", evErr)
-		writeRechargeWebhookError(w, http.StatusInternalServerError, "internal_error", "服务暂时不可用")
-		return
-	}
 	if err := tx.Commit(ctx); err != nil {
-		a.tradeGatewayRollback(ctx, gateway)
+		a.settlementGatewayRollback(ctx, gateway)
 		a.logger.Error("chat recharge webhook commit failed", "error", err)
 		writeRechargeWebhookError(w, http.StatusInternalServerError, "internal_error", "服务暂时不可用")
 		return
 	}
 	committed = true
-	a.tradeBroadcastEvent(ctx, env)
 	a.logger.Info("chat recharge credited",
 		"account_id", accountID, "recharge_order_id", row.ID, "pay_order_id", row.PayOrderID,
 		"credits_cents", row.CreditsCents)

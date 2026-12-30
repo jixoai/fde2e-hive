@@ -1,0 +1,273 @@
+// 用户子域 HTTP 网关：Hive 按 Host 后缀（HOST_GATEWAY_SUFFIX，默认
+// .user.chat.fde2e.com；本地 E2E 用 .user.chat.fde2e.localhost）识别
+// {username}.user.chat.fde2e.com 请求并转交给该账号在线的 host 客户端
+// （WebSocket host.register 连接）应答；离线 503，无此账号 404，超时 504。
+//
+// 安全边界：
+//   - 匿名公开数据面：不读取/不下发任何 cookie（请求头 cookie/authorization 被
+//     剥离，响应 Set-Cookie 被丢弃，故跳过 originGuard 也不会被 CSRF 利用）。
+//   - 服务器自身产生的状态/错误响应与 OPTIONS 预检一律带 CORS 头（chat 允许
+//     来源回显 Origin，否则 *）。
+//   - 请求体 ≤1MiB，响应体 ≤4MiB，10s 超时。
+package httpapi
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	hostGatewayDefaultSuffix   = ".user.chat.fde2e.com"
+	hostGatewayTimeout         = 10 * time.Second
+	hostGatewayMaxRequestBytes = 1 << 20
+)
+
+func hostGatewaySuffix(configured string) string {
+	suffix := strings.ToLower(strings.TrimSpace(configured))
+	if suffix == "" {
+		return hostGatewayDefaultSuffix
+	}
+	if !strings.HasPrefix(suffix, ".") {
+		suffix = "." + suffix
+	}
+	return suffix
+}
+
+// hostGatewaySubdomain returns the username when Host matches
+// "<username><suffix>" (the port is stripped).
+func hostGatewaySubdomain(host, suffix string) (string, bool) {
+	suffix = hostGatewaySuffix(suffix)
+	host = strings.ToLower(strings.TrimSpace(host))
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if !strings.HasSuffix(host, suffix) {
+		return "", false
+	}
+	label := strings.TrimSuffix(host, suffix)
+	// 子域 must be a single account username label (lowercase alnum, 3..30).
+	if label == "" || strings.Contains(label, ".") || len(label) < 3 || len(label) > 30 {
+		return "", false
+	}
+	for i := 0; i < len(label); i++ {
+		c := label[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+			return "", false
+		}
+	}
+	return label, true
+}
+
+// hostGatewayCORS writes CORS headers for gateway-generated responses and
+// preflights: echo the Origin when it is a chat-allowed origin, else "*".
+func (a *api) hostGatewayCORS(w http.ResponseWriter, r *http.Request) {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin != "" {
+		w.Header().Add("Vary", "Origin")
+		if allowed, ok := a.chatCORSOrigin(origin); ok {
+			w.Header().Set("Access-Control-Allow-Origin", allowed)
+		} else {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
+	} else {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+}
+
+func writeHostGatewayError(w http.ResponseWriter, _ *http.Request, status int, code string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, `{"error":"`+code+`"}`+"\n")
+}
+
+// hostGatewayMiddleware intercepts requests whose Host matches the configured
+// user-subdomain suffix. It runs before originGuard/session middleware: these
+// requests are anonymous public data-plane calls that never carry cookies.
+func (a *api) hostGatewayMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		username, ok := hostGatewaySubdomain(r.Host, a.cfg.HostGatewaySuffix)
+		if !ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		a.hostGatewayServe(w, r, username)
+	})
+}
+
+func (a *api) hostGatewayServe(w http.ResponseWriter, r *http.Request, username string) {
+	// Gateway paths never read or issue cookies: the request is an anonymous
+	// public data-plane call (forwarded cookie/authorization are stripped and
+	// response Set-Cookie is dropped), which is why it can skip originGuard.
+	w.Header().Set("Cache-Control", "no-store")
+	// CORS headers apply to every gateway response, including forwarded ones
+	// unless the client handler itself returns Access-Control-Allow-Origin.
+	a.hostGatewayCORS(w, r)
+	if r.Method == http.MethodOptions {
+		w.Header().Set("Access-Control-Max-Age", "86400")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if a.commHub == nil || a.queries == nil {
+		writeHostGatewayError(w, r, http.StatusServiceUnavailable, "HOST_UNAVAILABLE")
+		return
+	}
+	dbCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	account, err := a.queries.GetChatAccountByUsername(dbCtx, username)
+	cancel()
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeHostGatewayError(w, r, http.StatusNotFound, "ACCOUNT_NOT_FOUND")
+			return
+		}
+		a.logger.Error("host gateway load account failed", "error", err)
+		writeHostGatewayError(w, r, http.StatusServiceUnavailable, "HOST_UNAVAILABLE")
+		return
+	}
+	if account.Status != "active" {
+		writeHostGatewayError(w, r, http.StatusNotFound, "ACCOUNT_NOT_FOUND")
+		return
+	}
+
+	// Request body ≤1MiB.
+	body, readErr := io.ReadAll(io.LimitReader(r.Body, hostGatewayMaxRequestBytes+1))
+	if readErr != nil {
+		writeHostGatewayError(w, r, http.StatusBadRequest, "BAD_REQUEST")
+		return
+	}
+	if len(body) > hostGatewayMaxRequestBytes {
+		writeHostGatewayError(w, r, http.StatusRequestEntityTooLarge, "REQUEST_TOO_LARGE")
+		return
+	}
+
+	// Sanitized headers: drop cookie/authorization and hop-by-hop headers;
+	// keep content-type/accept/origin and other end-to-end headers.
+	forwardHeaders := make(map[string]string, len(r.Header))
+	for key, values := range r.Header {
+		lower := strings.ToLower(key)
+		switch lower {
+		case "cookie", "authorization", "proxy-authorization", "connection", "keep-alive",
+			"proxy-connection", "transfer-encoding", "upgrade", "te", "trailer", "content-length",
+			"host", "accept-encoding":
+			continue
+		}
+		if len(values) > 0 {
+			forwardHeaders[lower] = strings.Join(values, ", ")
+		}
+	}
+	// The contract guarantees these three keys are always present on
+	// host.request.headers (empty string when the browser did not send one).
+	for _, key := range []string{"content-type", "origin", "accept"} {
+		if _, ok := forwardHeaders[key]; !ok {
+			forwardHeaders[key] = ""
+		}
+	}
+	if forwardHeaders["content-type"] == "" && len(body) > 0 {
+		forwardHeaders["content-type"] = "application/json"
+	}
+
+	reqID := randomUUIDv4()
+	reqJSON, encErr := encodeHostRequest(reqID, hostGatewayWireRequest{
+		Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery,
+		Headers: forwardHeaders, Body: body,
+	})
+	if encErr != nil {
+		writeHostGatewayError(w, r, http.StatusInternalServerError, "HOST_UNAVAILABLE")
+		return
+	}
+	timeout := a.hostGatewayTimeout()
+	waitCtx, waitCancel := context.WithTimeout(r.Context(), timeout)
+	defer waitCancel()
+	res, code := a.commHub.dispatchHostRequest(waitCtx, account.ID, reqID, reqJSON, timeout)
+	switch code {
+	case "":
+	case "OFFLINE":
+		writeHostGatewayError(w, r, http.StatusServiceUnavailable, "HOST_OFFLINE")
+		return
+	case "TIMEOUT":
+		writeHostGatewayError(w, r, http.StatusGatewayTimeout, "HOST_TIMEOUT")
+		return
+	default:
+		writeHostGatewayError(w, r, http.StatusBadGateway, "HOST_UNAVAILABLE")
+		return
+	}
+	if res.bad {
+		writeHostGatewayError(w, r, http.StatusBadGateway, "HOST_BAD_RESPONSE")
+		return
+	}
+	// Copy client-returned headers except hop-by-hop and Set-Cookie. A client
+	// Access-Control-Allow-Origin replaces the gateway's default instead of
+	// duplicating the header.
+	for key := range res.headers {
+		if strings.EqualFold(key, "Access-Control-Allow-Origin") {
+			w.Header().Del("Access-Control-Allow-Origin")
+			break
+		}
+	}
+	for key, values := range res.headers {
+		lower := strings.ToLower(key)
+		switch lower {
+		case "set-cookie", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+			"te", "trailer", "transfer-encoding", "upgrade", "content-length":
+			continue
+		}
+		for _, value := range values {
+			w.Header().Add(key, value)
+		}
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(res.status)
+	_, _ = w.Write(res.body)
+}
+
+func (a *api) hostGatewayTimeout() time.Duration {
+	if a != nil && a.cfg.HostGatewayTimeout > 0 {
+		return a.cfg.HostGatewayTimeout
+	}
+	return hostGatewayTimeout
+}
+
+// hostGatewayWireRequest is the decoded request side of a host.request frame.
+type hostGatewayWireRequest struct {
+	Method  string
+	Path    string
+	Query   string
+	Headers map[string]string
+	Body    []byte
+}
+
+// encodeHostRequest builds the host.request wire JSON shared by the gateway
+// middleware and tests.
+func encodeHostRequest(reqID string, req hostGatewayWireRequest) ([]byte, error) {
+	bodyB64 := ""
+	if len(req.Body) > 0 {
+		bodyB64 = base64.StdEncoding.EncodeToString(req.Body)
+	}
+	return json.Marshal(struct {
+		Type       string            `json:"type"`
+		ReqID      string            `json:"reqId"`
+		Method     string            `json:"method"`
+		Path       string            `json:"path"`
+		Query      string            `json:"query"`
+		Headers    map[string]string `json:"headers"`
+		BodyBase64 string            `json:"bodyBase64"`
+	}{
+		Type: "host.request", ReqID: reqID,
+		Method: req.Method, Path: req.Path, Query: req.Query,
+		Headers: req.Headers, BodyBase64: bodyB64,
+	})
+}

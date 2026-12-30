@@ -50,11 +50,15 @@ type Config struct {
 	// ChatOrigins is the CHAT_CLIENT_ORIGINS allowlist for the public chat config
 	// endpoint; empty uses the defaults declared in httpapi.
 	ChatOrigins []string
-	Service     Service
-	Turn        Turn
-	Frps        Frps
-	Mail        Mail
-	OIDC        OIDC
+	// HostGatewaySuffix is HOST_GATEWAY_SUFFIX (default .user.chat.fde2e.com):
+	// request Host suffix that identifies a user subdomain served by the
+	// zero-storage host gateway (local E2E uses .user.chat.fde2e.localhost).
+	HostGatewaySuffix string
+	Service           Service
+	Turn              Turn
+	Frps              Frps
+	Mail              Mail
+	OIDC              OIDC
 	// WebAuthN configures the Passkey relying party (WEBAUTHN_RP_ID /
 	// WEBAUTHN_RP_ORIGINS). By default Passkeys are enabled and derive from
 	// OIDC_ISSUER (RPID = issuer host, RPOrigins = issuer origin);
@@ -340,8 +344,9 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			SessionTTL:   r.duration("SESSION_TTL_HOURS", 168*time.Hour),
 			AllowedHosts: r.csv("BETTER_AUTH_ALLOWED_HOSTS"),
 		},
-		WebOrigins:  r.csv("WEB_ORIGINS"),
-		ChatOrigins: r.csv("CHAT_CLIENT_ORIGINS"),
+		WebOrigins:        r.csv("WEB_ORIGINS"),
+		ChatOrigins:       r.csv("CHAT_CLIENT_ORIGINS"),
+		HostGatewaySuffix: strings.ToLower(strings.TrimSpace(r.str("HOST_GATEWAY_SUFFIX", ".user.chat.fde2e.com"))),
 		Service: Service{
 			Secret:       r.str("SERVICE_SECRET", ""),
 			TunnelSecret: r.str("TUNNEL_SERVICE_SECRET", ""),

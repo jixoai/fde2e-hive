@@ -1,10 +1,11 @@
-// Admin points API (contract §4):
+// Admin points API (zero-storage comm, contract §2):
 //
 //	GET /api/apps/points/accounts?q=&page=&pageSize=
-//	GET /api/apps/points/transactions?type=&status=&q=&page=&pageSize=
+//	GET /api/apps/points/transactions?q=&accountId=&reason=&page=&pageSize=
 //	GET /api/apps/points/stats
 //
 // 仅管理员会话/管理员 CLI 令牌可调用；普通用户 403。
+// 数据源：accounts + magpie_user_keys + points_ledger（唯一写库；无 trade 表）。
 package httpapi
 
 import (
@@ -26,7 +27,7 @@ func registerPointsAdminOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/apps/points/accounts",
 		Summary:     "列出积分账户（管理员）",
-		Description: "分页/搜索账号的积分（magpie_user_keys.balance_cents）、分组、交易公钥指纹、累计转入/转出与交易数。",
+		Description: "分页/搜索账号的积分（magpie_user_keys.balance_cents）、分组、累计转入/转出与交易数；不含任何 trade key 字段。",
 		Tags:        []string{"apps", "points"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 500, 503},
@@ -36,8 +37,8 @@ func registerPointsAdminOperations(humaAPI huma.API, a *api) {
 		OperationID: "apps-points-transactions-list",
 		Method:      http.MethodGet,
 		Path:        "/api/apps/points/transactions",
-		Summary:     "列出积分交易记录（管理员）",
-		Description: "trade_intents 投影：按类型 transfer|payment、状态与关键词筛选，createdAt 倒序分页。",
+		Summary:     "列出积分流水（管理员）",
+		Description: "points_ledger 投影 join accounts：字段含 accountId/accountUsername/accountDisplayName/deltaCents/balanceAfterCents/counterpartyAccountId/counterpartyUsername/reason/refId/memo/createdAt；可按 q（用户名/对方/备注）、accountId、reason 筛选，createdAt 倒序分页。",
 		Tags:        []string{"apps", "points"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 500, 503},
@@ -48,7 +49,7 @@ func registerPointsAdminOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/apps/points/stats",
 		Summary:     "积分总览统计（管理员）",
-		Description: "账户数、已绑定数、积分总量、累计转入/转出、交易总数、pending 意图、已支付/已交付订单数。",
+		Description: "账户数、已绑定数、积分总量、累计转入/转出、流水总数。",
 		Tags:        []string{"apps", "points"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
@@ -68,8 +69,6 @@ type pointsAccountDTO struct {
 	GroupKey            string    `json:"groupKey"`
 	GroupName           string    `json:"groupName"`
 	BalanceCents        int       `json:"balanceCents"`
-	KeyRegistered       bool      `json:"keyRegistered"`
-	KeyFingerprint      string    `json:"keyFingerprint"`
 	TransferredInCents  int       `json:"transferredInCents"`
 	TransferredOutCents int       `json:"transferredOutCents"`
 	TransactionCount    int       `json:"transactionCount"`
@@ -93,29 +92,26 @@ type pointsAccountsListOutput struct {
 }
 
 type pointsTransactionDTO struct {
-	ID              string     `json:"id"`
-	Kind            string     `json:"kind"`
-	Status          string     `json:"status"`
-	FromAccountID   string     `json:"fromAccountId"`
-	FromUsername    string     `json:"fromUsername"`
-	FromDisplayName string     `json:"fromDisplayName"`
-	ToAccountID     string     `json:"toAccountId"`
-	ToUsername      string     `json:"toUsername"`
-	ToDisplayName   string     `json:"toDisplayName"`
-	AmountCents     int        `json:"amountCents"`
-	Memo            string     `json:"memo"`
-	RefOrderID      string     `json:"refOrderId,omitempty"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	CompletedAt     *time.Time `json:"completedAt,omitempty"`
-	CancelledAt     *time.Time `json:"cancelledAt,omitempty"`
+	ID                    string    `json:"id"`
+	AccountID             string    `json:"accountId"`
+	AccountUsername       string    `json:"accountUsername"`
+	AccountDisplayName    string    `json:"accountDisplayName"`
+	DeltaCents            int       `json:"deltaCents"`
+	BalanceAfterCents     int       `json:"balanceAfterCents"`
+	CounterpartyAccountID string    `json:"counterpartyAccountId"`
+	CounterpartyUsername  string    `json:"counterpartyUsername"`
+	Reason                string    `json:"reason"`
+	RefID                 string    `json:"refId"`
+	Memo                  string    `json:"memo"`
+	CreatedAt             time.Time `json:"createdAt"`
 }
 
 type pointsTransactionsListInput struct {
-	Type     string `query:"type,omitempty" doc:"transfer | payment"`
-	Status   string `query:"status,omitempty" doc:"pending | completed | cancelled | expired"`
-	Q        string `query:"q,omitempty" doc:"搜索用户名或备注"`
-	Page     int    `query:"page,omitempty" doc:"页码（默认 1）"`
-	PageSize int    `query:"pageSize,omitempty" doc:"每页数量（默认 20，上限 100）"`
+	Q         string `query:"q,omitempty" doc:"搜索用户名/展示名/对方用户名/备注"`
+	AccountID string `query:"accountId,omitempty" doc:"按账号 id 过滤"`
+	Reason    string `query:"reason,omitempty" doc:"按流水类型过滤：transfer | payment | recharge"`
+	Page      int    `query:"page,omitempty" doc:"页码（默认 1）"`
+	PageSize  int    `query:"pageSize,omitempty" doc:"每页数量（默认 20，上限 100）"`
 }
 
 type pointsTransactionsListOutput struct {
@@ -137,9 +133,6 @@ type pointsStatsOutput struct {
 		TransferredInCents  int `json:"transferredInCents"`
 		TransferredOutCents int `json:"transferredOutCents"`
 		TransactionsTotal   int `json:"transactionsTotal"`
-		PendingIntents      int `json:"pendingIntents"`
-		OrdersPaid          int `json:"ordersPaid"`
-		OrdersDelivered     int `json:"ordersDelivered"`
 	}
 }
 
@@ -178,8 +171,6 @@ func (a *api) listPointsAccounts(ctx context.Context, in *pointsAccountsListInpu
 			GroupKey:            row.GroupKey,
 			GroupName:           row.GroupName,
 			BalanceCents:        int(row.BalanceCents),
-			KeyRegistered:       row.KeyRegistered,
-			KeyFingerprint:      row.KeyFingerprint,
 			TransferredInCents:  int(row.TransferredInCents),
 			TransferredOutCents: int(row.TransferredOutCents),
 			TransactionCount:    int(row.TransactionCount),
@@ -196,33 +187,33 @@ func (a *api) listPointsTransactions(ctx context.Context, in *pointsTransactions
 	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
 		return nil, apiErr
 	}
-	kind := strings.ToLower(strings.TrimSpace(in.Type))
-	if kind != "" && kind != "transfer" && kind != "payment" {
-		return nil, tradeValidationError("type 只能是 transfer 或 payment", "query.type")
-	}
-	status := strings.ToLower(strings.TrimSpace(in.Status))
-	switch status {
-	case "", "pending", "completed", "cancelled", "expired":
+	reason := strings.ToLower(strings.TrimSpace(in.Reason))
+	switch reason {
+	case "", "transfer", "payment", "recharge":
 	default:
-		return nil, tradeValidationError("status 只能是 pending/completed/cancelled/expired", "query.status")
+		return nil, pointsValidationError("reason 只能是 transfer/payment/recharge", "query.reason")
+	}
+	accountID := strings.ToLower(strings.TrimSpace(in.AccountID))
+	if accountID != "" && !pointsIDPattern.MatchString(accountID) {
+		return nil, pointsValidationError("accountId 必须是账号 id", "query.accountId")
 	}
 	page, pageSize, offset := normalizePage(in.Page, in.PageSize)
 	q := strings.TrimSpace(in.Q)
 	params := sqlcgen.ListPointsTransactionsAdminParams{
-		Kind:     stringPtrIf(kind),
-		Status:   stringPtrIf(status),
-		Q:        stringPtrIf(q),
-		Offset:   int32(offset),
-		PageSize: int32(pageSize),
+		AccountID: stringPtrIf(accountID),
+		Reason:    stringPtrIf(reason),
+		Q:         stringPtrIf(q),
+		Offset:    int32(offset),
+		PageSize:  int32(pageSize),
 	}
 	rows, err := a.queries.ListPointsTransactionsAdmin(ctx, params)
 	if err != nil {
 		return nil, internalError(a.logger, "points list transactions", err)
 	}
 	total, err := a.queries.CountPointsTransactionsAdmin(ctx, sqlcgen.CountPointsTransactionsAdminParams{
-		Kind:   stringPtrIf(kind),
-		Status: stringPtrIf(status),
-		Q:      stringPtrIf(q),
+		AccountID: stringPtrIf(accountID),
+		Reason:    stringPtrIf(reason),
+		Q:         stringPtrIf(q),
 	})
 	if err != nil {
 		return nil, internalError(a.logger, "points count transactions", err)
@@ -231,21 +222,18 @@ func (a *api) listPointsTransactions(ctx context.Context, in *pointsTransactions
 	out.Body.Items = make([]pointsTransactionDTO, 0, len(rows))
 	for _, row := range rows {
 		out.Body.Items = append(out.Body.Items, pointsTransactionDTO{
-			ID:              row.ID,
-			Kind:            row.Kind,
-			Status:          row.Status,
-			FromAccountID:   row.FromAccountID,
-			FromUsername:    row.FromUsername,
-			FromDisplayName: row.FromDisplayName,
-			ToAccountID:     row.ToAccountID,
-			ToUsername:      row.ToUsername,
-			ToDisplayName:   row.ToDisplayName,
-			AmountCents:     int(row.AmountCents),
-			Memo:            row.Memo,
-			RefOrderID:      row.RefOrderID,
-			CreatedAt:       row.CreatedAt.Time,
-			CompletedAt:     timePtr(row.CompletedAt),
-			CancelledAt:     timePtr(row.CancelledAt),
+			ID:                    row.ID,
+			AccountID:             row.AccountID,
+			AccountUsername:       row.AccountUsername,
+			AccountDisplayName:    row.AccountDisplayName,
+			DeltaCents:            int(row.DeltaCents),
+			BalanceAfterCents:     int(row.BalanceAfterCents),
+			CounterpartyAccountID: row.CounterpartyAccountID,
+			CounterpartyUsername:  row.CounterpartyUsername,
+			Reason:                row.Reason,
+			RefID:                 row.RefID,
+			Memo:                  row.Memo,
+			CreatedAt:             row.CreatedAt.Time,
 		})
 	}
 	out.Body.Total = int(total)
@@ -269,8 +257,5 @@ func (a *api) getPointsStats(ctx context.Context, _ *struct{}) (*pointsStatsOutp
 	out.Body.TransferredInCents = int(row.TransferredInCents)
 	out.Body.TransferredOutCents = int(row.TransferredOutCents)
 	out.Body.TransactionsTotal = int(row.TransactionsTotal)
-	out.Body.PendingIntents = int(row.PendingIntents)
-	out.Body.OrdersPaid = int(row.OrdersPaid)
-	out.Body.OrdersDelivered = int(row.OrdersDelivered)
 	return out, nil
 }

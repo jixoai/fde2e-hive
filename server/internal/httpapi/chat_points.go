@@ -1,0 +1,926 @@
+// 积分账本 API（唯一写库；零存储通讯）：
+//
+//	GET  /api/chat/points/me
+//	GET  /api/chat/users?q=
+//	POST /api/chat/points/transfers
+//	POST /api/chat/points/transfers/{id}/confirm
+//	POST /api/chat/points/transfers/{id}/cancel
+//	GET  /api/chat/points/intents
+//	GET  /api/chat/points/ledger?limit=&cursor=
+//
+// pending 意图只存在进程内存（每账号唯一，TTL 10 分钟，进程重启即丢）；
+// confirm 在单个事务内原子更新双方 magpie_user_keys.balance_cents + 写两条
+// points_ledger（含 memo）+ Magpie limit/off-key 同步（失败回滚）。
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/audit"
+	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/magpie"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
+)
+
+func init() { registerAPISlice("chat-points", registerChatPointsOperations) }
+
+func registerChatPointsOperations(humaAPI huma.API, a *api) {
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "chat-points-me",
+		Method:      http.MethodGet,
+		Path:        "/api/chat/points/me",
+		Summary:     "当前账号积分信息",
+		Description: "返回当前 chat 登录账号基础信息与积分（magpie_user_keys.balance_cents，未绑定默认 0 与 normal 组），不含任何 trade key 字段。",
+		Tags:        []string{"chat", "points"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 500, 503},
+	}, a.chatPointsMe)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "chat-users-search",
+		Method:      http.MethodGet,
+		Path:        "/api/chat/users",
+		Summary:     "查询用户（只读 accounts）",
+		Description: "按 username 前缀或 accountId 前缀查询（q 长度 1..64，最多 20 条），返回 {items:[{accountId,username,displayName}],total}。",
+		Tags:        []string{"chat", "points"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 500, 503},
+	}, a.chatUsersSearch)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID:   "chat-points-transfer-create",
+		Method:        http.MethodPost,
+		Path:          "/api/chat/points/transfers",
+		Summary:       "创建积分转账",
+		Description:   "请求 {toAccountId, amountCents, memo?, kind?:\"transfer\"|\"payment\", refId?, idempotencyKey}：校验对方存在/active/非本人、金额 1..100000000、memo ≤200 字、refId ≤128；每账号同时仅一笔 pending（进程内存），已有 pending 返回 409 E_TRADE_ACTIVE_PENDING（details.existingIntentId）；同 idempotencyKey 重复请求返回同一 intent。",
+		Tags:          []string{"chat", "points"},
+		Middlewares:   noStore,
+		DefaultStatus: http.StatusCreated,
+		Errors:        []int{400, 401, 403, 404, 409, 500, 503},
+	}, a.chatPointsTransferCreate)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "chat-points-transfer-confirm",
+		Method:      http.MethodPost,
+		Path:        "/api/chat/points/transfers/{id}/confirm",
+		Summary:     "确认积分转账（原子结算）",
+		Description: "仅发起方可确认 pending 未过期意图（无签名校验，交易密码由客户端本地校验）；过期 409 E_TRADE_INTENT_EXPIRED；非 pending 409 E_TRADE_INVALID_STATE；余额不足 400 E_INSUFFICIENT_POINTS；成功后原子更新双方 balance_cents、写两条 points_ledger（含 memo/refId）并同步 Magpie limit/off-key（失败回滚）。重复确认 409 不重复扣款。",
+		Tags:        []string{"chat", "points"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 500, 502, 503},
+	}, a.chatPointsTransferConfirm)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "chat-points-transfer-cancel",
+		Method:      http.MethodPost,
+		Path:        "/api/chat/points/transfers/{id}/cancel",
+		Summary:     "取消 pending 积分转账",
+		Description: "仅发起方可取消 pending 意图；非 pending 409 E_TRADE_INVALID_STATE；非本人/不存在 404。",
+		Tags:        []string{"chat", "points"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
+	}, a.chatPointsTransferCancel)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "chat-points-intents-list",
+		Method:      http.MethodGet,
+		Path:        "/api/chat/points/intents",
+		Summary:     "列出本人 pending 转账",
+		Description: "返回当前账号进程内的 pending intent（仅本人，按 createdAt desc）。",
+		Tags:        []string{"chat", "points"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 500, 503},
+	}, a.chatPointsIntentsList)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "chat-points-ledger-list",
+		Method:      http.MethodGet,
+		Path:        "/api/chat/points/ledger",
+		Summary:     "当前账号积分流水",
+		Description: "返回当前账号 points_ledger（按 createdAt desc，游标分页，limit 默认 20 上限 100），条目含 memo。",
+		Tags:        []string{"chat", "points"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 500, 503},
+	}, a.chatPointsLedgerList)
+}
+
+// ---------------------------------------------------------------------------
+// in-memory pending intent store
+// ---------------------------------------------------------------------------
+
+type pointsIntent struct {
+	ID              string     `json:"id"`
+	Kind            string     `json:"kind"`
+	Status          string     `json:"status"`
+	FromAccountID   string     `json:"fromAccountId"`
+	FromUsername    string     `json:"fromUsername"`
+	FromDisplayName string     `json:"fromDisplayName"`
+	ToAccountID     string     `json:"toAccountId"`
+	ToUsername      string     `json:"toUsername"`
+	ToDisplayName   string     `json:"toDisplayName"`
+	AmountCents     int        `json:"amountCents"`
+	Memo            string     `json:"memo"`
+	RefID           string     `json:"refId,omitempty"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	CompletedAt     *time.Time `json:"completedAt,omitempty"`
+	CancelledAt     *time.Time `json:"cancelledAt,omitempty"`
+	ExpiresAt       time.Time  `json:"expiresAt"`
+	idempotencyKey  string
+}
+
+type pointsIntentStore struct {
+	mu        sync.Mutex
+	byID      map[string]*pointsIntent
+	pendingBy map[string]string // fromAccountID -> intent id
+	idemBy    map[string]string // fromAccountID + "\x00" + idempotencyKey -> intent id
+}
+
+func newPointsIntentStore() *pointsIntentStore {
+	return &pointsIntentStore{
+		byID:      map[string]*pointsIntent{},
+		pendingBy: map[string]string{},
+		idemBy:    map[string]string{},
+	}
+}
+
+func (s *pointsIntentStore) get(id string) (*pointsIntent, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it, ok := s.byID[id]
+	if !ok {
+		return nil, false
+	}
+	cp := *it
+	return &cp, true
+}
+
+func (s *pointsIntentStore) pendingFor(fromID string) (*pointsIntent, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id, ok := s.pendingBy[fromID]
+	if !ok {
+		return nil, false
+	}
+	it, ok := s.byID[id]
+	if !ok {
+		delete(s.pendingBy, fromID)
+		return nil, false
+	}
+	cp := *it
+	return &cp, true
+}
+
+func (s *pointsIntentStore) byIdempotency(fromID, key string) (*pointsIntent, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id, ok := s.idemBy[fromID+"\x00"+key]
+	if !ok {
+		return nil, false
+	}
+	it, ok := s.byID[id]
+	if !ok {
+		return nil, false
+	}
+	cp := *it
+	return &cp, true
+}
+
+func (s *pointsIntentStore) pruneExpiredLocked(now time.Time) {
+	for id, it := range s.byID {
+		if it.Status == "pending" && !it.ExpiresAt.After(now) {
+			it.Status = "expired"
+			if s.pendingBy[it.FromAccountID] == id {
+				delete(s.pendingBy, it.FromAccountID)
+			}
+		}
+	}
+}
+
+// create registers a pending intent. It returns the existing intent when the
+// same idempotency key was already used, and E_TRADE_ACTIVE_PENDING when the
+// sender still has another pending intent.
+func (s *pointsIntentStore) create(it *pointsIntent) (*pointsIntent, *pointsIntent, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	s.pruneExpiredLocked(now)
+	if id, ok := s.idemBy[it.FromAccountID+"\x00"+it.idempotencyKey]; ok {
+		if existing, ok := s.byID[id]; ok {
+			cp := *existing
+			return &cp, nil, "existing"
+		}
+	}
+	if pendingID, ok := s.pendingBy[it.FromAccountID]; ok {
+		if pending, ok := s.byID[pendingID]; ok && pending.Status == "pending" {
+			cp := *pending
+			return nil, &cp, "pending"
+		}
+		delete(s.pendingBy, it.FromAccountID)
+	}
+	// Keep memory bounded: prune non-pending records older than the recall window.
+	if len(s.byID) >= pointsPendingMaxSize {
+		for id, old := range s.byID {
+			if old.Status != "pending" && now.Sub(old.CreatedAt) > pointsIntentRecallTTL {
+				delete(s.byID, id)
+			}
+		}
+	}
+	cp := *it
+	s.byID[it.ID] = &cp
+	s.pendingBy[it.FromAccountID] = it.ID
+	s.idemBy[it.FromAccountID+"\x00"+it.idempotencyKey] = it.ID
+	out := *it
+	return &out, nil, ""
+}
+
+func (s *pointsIntentStore) listPending(fromID string) []*pointsIntent {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneExpiredLocked(time.Now())
+	out := make([]*pointsIntent, 0)
+	for _, it := range s.byID {
+		if it.FromAccountID == fromID && it.Status == "pending" {
+			cp := *it
+			out = append(out, &cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID > out[j].ID
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	return out
+}
+
+// transitionPending applies a status change for a pending intent of fromID.
+// Returns (intent, code): code "" ok, "notfound", "invalid".
+func (s *pointsIntentStore) transitionPending(id, fromID, newStatus string, at time.Time) (*pointsIntent, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it, ok := s.byID[id]
+	if !ok || it.FromAccountID != fromID {
+		return nil, "notfound"
+	}
+	if it.Status != "pending" {
+		return nil, "invalid"
+	}
+	it.Status = newStatus
+	switch newStatus {
+	case "completed":
+		it.CompletedAt = &at
+	case "cancelled":
+		it.CancelledAt = &at
+	}
+	if s.pendingBy[fromID] == id {
+		delete(s.pendingBy, fromID)
+	}
+	cp := *it
+	return &cp, ""
+}
+
+// ---------------------------------------------------------------------------
+// inputs / outputs
+// ---------------------------------------------------------------------------
+
+type chatPointsMeOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Account pointsAccountRefDTO `json:"account"`
+		Points  pointsBalanceDTO    `json:"points"`
+	}
+}
+
+type chatUsersSearchInput struct {
+	Q string `query:"q" doc:"username 或 accountId 前缀（长度 1..64）"`
+}
+
+type chatUsersSearchOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Items []chatUserItemDTO `json:"items"`
+		Total int               `json:"total"`
+	}
+}
+
+type chatUserItemDTO struct {
+	AccountID   string `json:"accountId"`
+	Username    string `json:"username"`
+	DisplayName string `json:"displayName"`
+}
+
+type chatPointsTransferCreateInput struct {
+	Body struct {
+		ToAccountID    string `json:"toAccountId" doc:"收款方账号 id"`
+		AmountCents    int    `json:"amountCents" doc:"金额（分），1..100000000"`
+		Memo           string `json:"memo,omitempty" doc:"备注（≤200 字）"`
+		Kind           string `json:"kind,omitempty" doc:"transfer（默认）| payment"`
+		RefID          string `json:"refId,omitempty" doc:"外部引用（≤128 字）"`
+		IdempotencyKey string `json:"idempotencyKey" doc:"幂等键（1..128）"`
+	}
+}
+
+type chatPointsTransferCreateOutput struct {
+	Status       int
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Intent pointsIntent `json:"intent"`
+	}
+}
+
+type chatPointsTransferIDInput struct {
+	ID string `path:"id" doc:"意图 id"`
+}
+
+type chatPointsTransferConfirmInput struct {
+	ID   string `path:"id" doc:"意图 id"`
+	Body struct {
+	} `json:"body,omitempty"`
+}
+
+type chatPointsLedgerEntryDTO struct {
+	ID                    string    `json:"id"`
+	DeltaCents            int       `json:"deltaCents"`
+	BalanceAfterCents     int       `json:"balanceAfterCents"`
+	CounterpartyAccountID *string   `json:"counterpartyAccountId"`
+	CounterpartyUsername  *string   `json:"counterpartyUsername"`
+	Reason                string    `json:"reason"`
+	RefID                 string    `json:"refId"`
+	Memo                  string    `json:"memo"`
+	CreatedAt             time.Time `json:"createdAt"`
+}
+
+type chatPointsTransferConfirmOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Intent pointsIntent `json:"intent"`
+		Points struct {
+			BalanceCents int `json:"balanceCents"`
+		} `json:"points"`
+		Ledger []chatPointsLedgerEntryDTO `json:"ledger"`
+	}
+}
+
+type chatPointsTransferCancelOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Intent pointsIntent `json:"intent"`
+	}
+}
+
+type chatPointsIntentsListOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Items []pointsIntent `json:"items"`
+	}
+}
+
+type chatPointsLedgerListInput struct {
+	Limit  int    `query:"limit,omitempty" doc:"每页数量（默认 20，上限 100）"`
+	Cursor string `query:"cursor,omitempty" doc:"游标（上一页 nextCursor）"`
+}
+
+type chatPointsLedgerListOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Items      []chatPointsLedgerEntryDTO `json:"items"`
+		Total      int                        `json:"total"`
+		NextCursor string                     `json:"nextCursor,omitempty"`
+	}
+}
+
+func (a *api) pointsIntentTTL() time.Duration {
+	if a != nil && a.cfg.CommIntentTTL > 0 {
+		return a.cfg.CommIntentTTL
+	}
+	return pointsIntentTTL
+}
+
+// ---------------------------------------------------------------------------
+// handlers
+// ---------------------------------------------------------------------------
+
+func (a *api) chatPointsMe(ctx context.Context, _ *struct{}) (*chatPointsMeOutput, error) {
+	snap, apiErr := a.chatRequireSession(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	out := &chatPointsMeOutput{CacheControl: "no-store"}
+	out.Body.Account = pointsSessionAccountDTO(snap)
+	out.Body.Points = pointsBalanceDTO{
+		BalanceCents: 0,
+		GroupKey:     pointsDefaultGroupKey,
+		GroupName:    pointsDefaultGroupName,
+		Concurrency:  pointsDefaultConcur,
+	}
+	detail, err := a.queries.GetMagpieUserKeyDetailByAccount(ctx, snap.AccountID)
+	switch {
+	case err == nil:
+		out.Body.Points.BalanceCents = int(detail.BalanceCents)
+		if key := strings.TrimSpace(detail.GroupKey); key != "" {
+			out.Body.Points.GroupKey = key
+		}
+		if name := strings.TrimSpace(detail.GroupName); name != "" {
+			out.Body.Points.GroupName = name
+		}
+		if detail.Concurrency > 0 {
+			out.Body.Points.Concurrency = int(detail.Concurrency)
+		}
+	case errors.Is(err, pgx.ErrNoRows):
+	default:
+		return nil, internalError(a.logger, "points me load magpie binding", err)
+	}
+	return out, nil
+}
+
+func (a *api) chatUsersSearch(ctx context.Context, in *chatUsersSearchInput) (*chatUsersSearchOutput, error) {
+	if _, apiErr := a.chatRequireSession(ctx); apiErr != nil {
+		return nil, apiErr
+	}
+	q := strings.TrimSpace(in.Q)
+	if q == "" || utf8.RuneCountInString(q) > 64 {
+		return nil, pointsValidationError("q 长度必须在 1 到 64 之间", "query.q")
+	}
+	rows, err := a.queries.SearchChatUsers(ctx, q)
+	if err != nil {
+		return nil, internalError(a.logger, "chat users search", err)
+	}
+	out := &chatUsersSearchOutput{CacheControl: "no-store"}
+	out.Body.Items = make([]chatUserItemDTO, 0, len(rows))
+	for _, row := range rows {
+		out.Body.Items = append(out.Body.Items, chatUserItemDTO{
+			AccountID: row.AccountID, Username: row.Username, DisplayName: row.DisplayName,
+		})
+	}
+	out.Body.Total = len(out.Body.Items)
+	return out, nil
+}
+
+func existingIntentError(intent *pointsIntent) *apierr.Error {
+	return apierr.New(http.StatusConflict, apierr.CodeTradeActivePending,
+		"已有未完成的交易，请先确认或取消后再发起新交易").
+		WithHint("同一发起方同时只能存在一笔 pending 交易").
+		WithDetails(apierr.Detail{Message: "existingIntentId=" + intent.ID, Location: "existingIntentId"}).
+		WithDetailsObject(map[string]any{
+			"existingIntentId": intent.ID,
+			"existingIntent":   intent,
+		})
+}
+
+func (a *api) chatPointsTransferCreate(ctx context.Context, in *chatPointsTransferCreateInput) (*chatPointsTransferCreateOutput, error) {
+	snap, apiErr := a.chatRequireSession(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	fromID := snap.AccountID
+	toID := strings.ToLower(strings.TrimSpace(in.Body.ToAccountID))
+	amount := in.Body.AmountCents
+	memo := strings.TrimSpace(in.Body.Memo)
+	kind := strings.ToLower(strings.TrimSpace(in.Body.Kind))
+	if kind == "" {
+		kind = "transfer"
+	}
+	refID := strings.TrimSpace(in.Body.RefID)
+	idemKey := strings.TrimSpace(in.Body.IdempotencyKey)
+
+	if !pointsIDPattern.MatchString(toID) {
+		return nil, pointsValidationError("toAccountId 必须是账号 id", "body.toAccountId")
+	}
+	if toID == fromID {
+		return nil, pointsValidationError("不能向自己转账", "body.toAccountId")
+	}
+	if amount < 1 || amount > pointsMaxAmountCents {
+		return nil, pointsValidationError("amountCents 必须在 1 到 100000000 之间", "body.amountCents")
+	}
+	if utf8.RuneCountInString(memo) > pointsMaxMemoRunes {
+		return nil, pointsValidationError("memo 最长 200 字", "body.memo")
+	}
+	if utf8.RuneCountInString(refID) > pointsMaxRefIDRunes {
+		return nil, pointsValidationError("refId 最长 128 字", "body.refId")
+	}
+	if kind != "transfer" && kind != "payment" {
+		return nil, pointsValidationError("kind 只能是 transfer 或 payment", "body.kind")
+	}
+	if idemKey == "" || utf8.RuneCountInString(idemKey) > 128 {
+		return nil, pointsValidationError("idempotencyKey 必填且最长 128 字符", "body.idempotencyKey")
+	}
+
+	// Idempotency first: the same key returns the same intent.
+	if existing, ok := a.pointsIntents.byIdempotency(fromID, idemKey); ok {
+		out := &chatPointsTransferCreateOutput{Status: http.StatusOK, CacheControl: "no-store"}
+		out.Body.Intent = *existing
+		return out, nil
+	}
+
+	toAccount, toErr := a.queries.GetAccountByID(ctx, toID)
+	if errors.Is(toErr, pgx.ErrNoRows) {
+		return nil, pointsValidationError("收款方账号不存在", "body.toAccountId")
+	}
+	if toErr != nil {
+		return nil, internalError(a.logger, "points transfer load recipient", toErr)
+	}
+	if toAccount.Status != "active" {
+		return nil, pointsValidationError("收款方账号不可用", "body.toAccountId")
+	}
+
+	now := time.Now().UTC()
+	intent := &pointsIntent{
+		ID:              randomUUIDv4(),
+		Kind:            kind,
+		Status:          "pending",
+		FromAccountID:   fromID,
+		FromUsername:    snap.Account.Username,
+		FromDisplayName: snap.Account.DisplayName,
+		ToAccountID:     toID,
+		ToUsername:      toAccount.Username,
+		ToDisplayName:   toAccount.DisplayName,
+		AmountCents:     amount,
+		Memo:            memo,
+		RefID:           refID,
+		CreatedAt:       now,
+		ExpiresAt:       now.Add(a.pointsIntentTTL()),
+		idempotencyKey:  idemKey,
+	}
+	created, pending, code := a.pointsIntents.create(intent)
+	switch code {
+	case "existing":
+		out := &chatPointsTransferCreateOutput{Status: http.StatusOK, CacheControl: "no-store"}
+		out.Body.Intent = *created
+		return out, nil
+	case "pending":
+		return nil, existingIntentError(pending)
+	}
+	if err := a.pointsAudit(ctx, snap, "points.transfer.create", created.ID, map[string]any{
+		"intentId":    created.ID,
+		"kind":        created.Kind,
+		"toAccountId": created.ToAccountID,
+		"amountCents": created.AmountCents,
+		"memoLen":     utf8.RuneCountInString(created.Memo),
+	}); err != nil {
+		return nil, internalError(a.logger, "points transfer audit", err)
+	}
+	out := &chatPointsTransferCreateOutput{Status: http.StatusCreated, CacheControl: "no-store"}
+	out.Body.Intent = *created
+	return out, nil
+}
+
+func (a *api) chatPointsTransferConfirm(ctx context.Context, in *chatPointsTransferConfirmInput) (*chatPointsTransferConfirmOutput, error) {
+	snap, apiErr := a.chatRequireSession(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	intentID := strings.ToLower(strings.TrimSpace(in.ID))
+	if !pointsIDPattern.MatchString(intentID) {
+		return nil, pointsNotFound("转账意图不存在")
+	}
+	intent, ok := a.pointsIntents.get(intentID)
+	if !ok || intent.FromAccountID != snap.AccountID {
+		return nil, pointsNotFound("转账意图不存在")
+	}
+	// Serialize settlement per involved accounts with the same advisory lock
+	// keys used by Magpie binding/grant/rebind (sorted to avoid deadlocks).
+	tx, err := a.pool.Begin(ctx)
+	if err != nil {
+		return nil, internalError(a.logger, "points confirm begin tx", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	qtx := a.queries.WithTx(tx)
+
+	lockAccounts := []string{intent.FromAccountID, intent.ToAccountID}
+	sort.Strings(lockAccounts)
+	for _, accountID := range lockAccounts {
+		if err := qtx.AcquireMagpieBindingLock(ctx, "magpie-binding:"+strings.ToLower(accountID)); err != nil {
+			return nil, internalError(a.logger, "points confirm acquire lock", err)
+		}
+	}
+
+	// Re-read the authoritative in-memory state under the locks.
+	intent, ok = a.pointsIntents.get(intentID)
+	if !ok || intent.FromAccountID != snap.AccountID {
+		return nil, pointsNotFound("转账意图不存在")
+	}
+	if intent.Status != "pending" {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeTradeInvalidState, "转账当前状态不可确认").
+			WithHint("状态为 " + intent.Status + " 的转账不能再次确认").
+			WithAction("如需新转账请发起一笔新的转账")
+	}
+	if !intent.ExpiresAt.After(time.Now()) {
+		_, _ = a.pointsIntents.transitionPending(intent.ID, snap.AccountID, "expired", time.Now())
+		return nil, apierr.New(http.StatusConflict, apierr.CodeTradeIntentExpired, "转账已过期，请重新发起").
+			WithAction("请发起一笔新的转账")
+	}
+
+	amount := int64(intent.AmountCents)
+	fromDetail, fromErr := qtx.GetMagpieUserKeyDetailByAccount(ctx, intent.FromAccountID)
+	if errors.Is(fromErr, pgx.ErrNoRows) {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeInsufficientPoints, "积分不足，无法完成转账").
+			WithDetails(apierr.Detail{Message: "发起方尚未绑定积分账户", Location: "intent"})
+	}
+	if fromErr != nil {
+		return nil, internalError(a.logger, "points confirm load sender binding", fromErr)
+	}
+	toDetail, toErr := qtx.GetMagpieUserKeyDetailByAccount(ctx, intent.ToAccountID)
+	if errors.Is(toErr, pgx.ErrNoRows) {
+		return nil, pointsValidationError("收款方尚未绑定积分账户，无法完成结算", "intent")
+	}
+	if toErr != nil {
+		return nil, internalError(a.logger, "points confirm load recipient binding", toErr)
+	}
+	if int64(fromDetail.BalanceCents) < amount {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeInsufficientPoints, "积分不足，无法完成转账").
+			WithHint("发起方当前积分小于转账金额").
+			WithDetails(apierr.Detail{
+				Message:  "balanceCents=" + itoa64(int64(fromDetail.BalanceCents)) + " < amountCents=" + itoa64(amount),
+				Location: "intent.amountCents",
+			})
+	}
+	newFrom := int64(fromDetail.BalanceCents) - amount
+	newTo := int64(toDetail.BalanceCents) + amount
+	if newTo > pointsMaxAmountCents {
+		return nil, pointsConflict("收款方积分将超过上限", apierr.CodePointsCapExceeded).
+			WithHint("单账号积分上限为 100000000 分（$1,000,000.00）")
+	}
+
+	// Apply gateway limits first while holding the locks: failure rolls back
+	// gateway to prior state and the DB transaction, leaving the intent pending.
+	gateway := &settlementGateway{clients: map[string]*magpie.Client{}}
+	if syncErr := a.settlementGatewaySync(ctx, qtx, fromDetail, int(newFrom), gateway); syncErr != nil {
+		_ = tx.Rollback(ctx)
+		a.settlementGatewayRollback(ctx, gateway)
+		return nil, syncErr
+	}
+	if syncErr := a.settlementGatewaySync(ctx, qtx, toDetail, int(newTo), gateway); syncErr != nil {
+		_ = tx.Rollback(ctx)
+		a.settlementGatewayRollback(ctx, gateway)
+		return nil, syncErr
+	}
+	failAfterGateway := func(msg string, failure error) (*chatPointsTransferConfirmOutput, error) {
+		_ = tx.Rollback(ctx)
+		a.settlementGatewayRollback(ctx, gateway)
+		return nil, internalError(a.logger, msg, failure)
+	}
+
+	if _, err := qtx.UpdateMagpieUserBalance(ctx, sqlcgen.UpdateMagpieUserBalanceParams{
+		BalanceCents: int32(newFrom), AccountID: intent.FromAccountID,
+	}); err != nil {
+		return failAfterGateway("points confirm update sender balance", err)
+	}
+	if _, err := qtx.UpdateMagpieUserBalance(ctx, sqlcgen.UpdateMagpieUserBalanceParams{
+		BalanceCents: int32(newTo), AccountID: intent.ToAccountID,
+	}); err != nil {
+		return failAfterGateway("points confirm update recipient balance", err)
+	}
+	reason := intent.Kind
+	toCounter := intent.ToAccountID
+	fromCounter := intent.FromAccountID
+	refID := intent.ID
+	if intent.RefID != "" {
+		refID = intent.RefID
+	}
+	fromLedger, err := qtx.InsertPointsLedger(ctx, sqlcgen.InsertPointsLedgerParams{
+		ID:                    randomUUIDv4(),
+		AccountID:             intent.FromAccountID,
+		DeltaCents:            int32(-amount),
+		BalanceAfterCents:     int32(newFrom),
+		CounterpartyAccountID: &toCounter,
+		CounterpartyUsername:  intent.ToUsername,
+		Reason:                reason,
+		RefID:                 refID,
+		Memo:                  intent.Memo,
+	})
+	if err != nil {
+		return failAfterGateway("points confirm insert sender ledger", err)
+	}
+	_, err = qtx.InsertPointsLedger(ctx, sqlcgen.InsertPointsLedgerParams{
+		ID:                    randomUUIDv4(),
+		AccountID:             intent.ToAccountID,
+		DeltaCents:            int32(amount),
+		BalanceAfterCents:     int32(newTo),
+		CounterpartyAccountID: &fromCounter,
+		CounterpartyUsername:  intent.FromUsername,
+		Reason:                reason,
+		RefID:                 refID,
+		Memo:                  intent.Memo,
+	})
+	if err != nil {
+		return failAfterGateway("points confirm insert recipient ledger", err)
+	}
+
+	// Mark completed in memory BEFORE committing the DB: a concurrent confirm
+	// sees a non-pending intent and cannot double-debit.
+	completed, code := a.pointsIntents.transitionPending(intent.ID, snap.AccountID, "completed", time.Now().UTC())
+	if code != "" {
+		// The in-memory state changed between checks (concurrent confirm or
+		// cancel): roll back the DB transaction and gateway.
+		_ = tx.Rollback(ctx)
+		a.settlementGatewayRollback(ctx, gateway)
+		if code == "notfound" {
+			return nil, pointsNotFound("转账意图不存在")
+		}
+		return nil, apierr.New(http.StatusConflict, apierr.CodeTradeInvalidState, "转账当前状态不可确认")
+	}
+
+	auditMeta := map[string]any{
+		"intentId":      intent.ID,
+		"kind":          intent.Kind,
+		"fromAccountId": intent.FromAccountID,
+		"toAccountId":   intent.ToAccountID,
+		"amountCents":   int(amount),
+		"newFromCents":  int(newFrom),
+		"newToCents":    int(newTo),
+		"memoLen":       utf8.RuneCountInString(intent.Memo),
+	}
+	meta := requestMetaFrom(ctx)
+	accountID := snap.AccountID
+	if err := audit.Insert(ctx, qtx, audit.Event{
+		AccountID:  &accountID,
+		ActorName:  snap.Account.Username,
+		EventType:  "points.transfer.confirm",
+		TargetKind: "account",
+		TargetID:   &intent.ID,
+		Summary:    audit.Summary("points.transfer.confirm", ""),
+		Severity:   audit.SeverityInfo,
+		IP:         meta.IP,
+		UserAgent:  meta.UserAgent,
+		Meta:       auditMeta,
+	}); err != nil {
+		// Restore the in-memory intent to pending on audit failure.
+		a.pointsIntents.transitionCompletedBackToPending(intent)
+		return failAfterGateway("points confirm audit", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		a.pointsIntents.transitionCompletedBackToPending(intent)
+		a.settlementGatewayRollback(ctx, gateway)
+		return nil, internalError(a.logger, "points confirm commit", err)
+	}
+
+	out := &chatPointsTransferConfirmOutput{CacheControl: "no-store"}
+	out.Body.Intent = *completed
+	out.Body.Points.BalanceCents = int(newFrom)
+	out.Body.Ledger = []chatPointsLedgerEntryDTO{chatLedgerEntryFromInsert(fromLedger)}
+	return out, nil
+}
+
+// transitionCompletedBackToPending restores the in-memory pending state after
+// a DB commit/audit failure so the client can retry.
+func (s *pointsIntentStore) transitionCompletedBackToPending(before *pointsIntent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it, ok := s.byID[before.ID]
+	if !ok || it.Status != "completed" {
+		return
+	}
+	it.Status = "pending"
+	it.CompletedAt = nil
+	if _, hasPending := s.pendingBy[it.FromAccountID]; !hasPending {
+		s.pendingBy[it.FromAccountID] = it.ID
+	}
+}
+
+func chatLedgerEntryFromInsert(row sqlcgen.InsertPointsLedgerRow) chatPointsLedgerEntryDTO {
+	entry := chatPointsLedgerEntryDTO{
+		ID:                row.ID,
+		DeltaCents:        int(row.DeltaCents),
+		BalanceAfterCents: int(row.BalanceAfterCents),
+		Reason:            row.Reason,
+		RefID:             row.RefID,
+		Memo:              row.Memo,
+		CreatedAt:         row.CreatedAt.Time,
+	}
+	if row.CounterpartyAccountID != "" {
+		cp := row.CounterpartyAccountID
+		entry.CounterpartyAccountID = &cp
+	}
+	if row.CounterpartyUsername != "" {
+		cp := row.CounterpartyUsername
+		entry.CounterpartyUsername = &cp
+	}
+	return entry
+}
+
+func chatLedgerEntryFromRow(row sqlcgen.ListPointsLedgerForAccountRow) chatPointsLedgerEntryDTO {
+	entry := chatPointsLedgerEntryDTO{
+		ID:                row.ID,
+		DeltaCents:        int(row.DeltaCents),
+		BalanceAfterCents: int(row.BalanceAfterCents),
+		Reason:            row.Reason,
+		RefID:             row.RefID,
+		Memo:              row.Memo,
+		CreatedAt:         row.CreatedAt.Time,
+	}
+	if row.CounterpartyAccountID != "" {
+		cp := row.CounterpartyAccountID
+		entry.CounterpartyAccountID = &cp
+	}
+	if row.CounterpartyUsername != "" {
+		cp := row.CounterpartyUsername
+		entry.CounterpartyUsername = &cp
+	}
+	return entry
+}
+
+func (a *api) chatPointsTransferCancel(ctx context.Context, in *chatPointsTransferIDInput) (*chatPointsTransferCancelOutput, error) {
+	snap, apiErr := a.chatRequireSession(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	intentID := strings.ToLower(strings.TrimSpace(in.ID))
+	if !pointsIDPattern.MatchString(intentID) {
+		return nil, pointsNotFound("转账意图不存在")
+	}
+	cancelled, code := a.pointsIntents.transitionPending(intentID, snap.AccountID, "cancelled", time.Now().UTC())
+	switch code {
+	case "notfound":
+		return nil, pointsNotFound("转账意图不存在")
+	case "invalid":
+		return nil, apierr.New(http.StatusConflict, apierr.CodeTradeInvalidState, "转账当前状态不可取消").
+			WithHint("仅 pending 状态可以取消")
+	}
+	if err := a.pointsAudit(ctx, snap, "points.transfer.cancel", intentID, map[string]any{
+		"intentId": intentID,
+		"kind":     cancelled.Kind,
+	}); err != nil {
+		return nil, internalError(a.logger, "points cancel audit", err)
+	}
+	out := &chatPointsTransferCancelOutput{CacheControl: "no-store"}
+	out.Body.Intent = *cancelled
+	return out, nil
+}
+
+func (a *api) chatPointsIntentsList(ctx context.Context, _ *struct{}) (*chatPointsIntentsListOutput, error) {
+	snap, apiErr := a.chatRequireSession(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	items := a.pointsIntents.listPending(snap.AccountID)
+	out := &chatPointsIntentsListOutput{CacheControl: "no-store"}
+	out.Body.Items = make([]pointsIntent, 0, len(items))
+	for _, item := range items {
+		out.Body.Items = append(out.Body.Items, *item)
+	}
+	return out, nil
+}
+
+func (a *api) chatPointsLedgerList(ctx context.Context, in *chatPointsLedgerListInput) (*chatPointsLedgerListOutput, error) {
+	snap, apiErr := a.chatRequireSession(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	limit := pointsClampLimit(in.Limit)
+	cursorAt, cursorID, cursorErr := pointsDecodeCursor(in.Cursor)
+	if cursorErr != nil {
+		return nil, cursorErr
+	}
+	rows, err := a.queries.ListPointsLedgerForAccount(ctx, sqlcgen.ListPointsLedgerForAccountParams{
+		AccountID:       snap.AccountID,
+		CursorCreatedAt: cursorAt,
+		CursorID:        cursorID,
+		Limit:           int32(limit),
+	})
+	if err != nil {
+		return nil, internalError(a.logger, "points list ledger", err)
+	}
+	total, err := a.queries.CountPointsLedgerForAccount(ctx, snap.AccountID)
+	if err != nil {
+		return nil, internalError(a.logger, "points count ledger", err)
+	}
+	out := &chatPointsLedgerListOutput{CacheControl: "no-store"}
+	out.Body.Items = make([]chatPointsLedgerEntryDTO, 0, len(rows))
+	for _, row := range rows {
+		out.Body.Items = append(out.Body.Items, chatLedgerEntryFromRow(row))
+	}
+	out.Body.Total = int(total)
+	if len(rows) == limit {
+		last := rows[len(rows)-1]
+		out.Body.NextCursor = pointsEncodeCursor(last.CreatedAt.Time, last.ID)
+	}
+	return out, nil
+}
+
+func (a *api) pointsAudit(ctx context.Context, snap session.Snapshot, eventType, targetID string, meta map[string]any) error {
+	rm := requestMetaFrom(ctx)
+	accountID := snap.AccountID
+	return audit.Insert(ctx, a.queries, audit.Event{
+		AccountID:  &accountID,
+		ActorName:  snap.Account.Username,
+		EventType:  eventType,
+		TargetKind: "account",
+		TargetID:   stringPtrIf(targetID),
+		Summary:    audit.Summary(eventType, ""),
+		Severity:   audit.SeverityInfo,
+		IP:         rm.IP,
+		UserAgent:  rm.UserAgent,
+		Meta:       meta,
+	})
+}

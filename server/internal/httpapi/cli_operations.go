@@ -64,8 +64,6 @@ const (
 	reasonChatOIDCExchange    = "chat.fde2e.com 浏览器站点的 OIDC access token 兑换 chat Bearer 会话面，只供浏览器静态站点在完成 OAuth 授权后调用；CLI 登录走 hive auth login"
 	reasonChatPublicConfig    = "chat.fde2e.com 匿名公共配置面只供浏览器静态站点读取，CLI 管理员使用 hive chat config 管理配置"
 	reasonChatRuntimeConfig   = "chat.fde2e.com 登录会话的运行时模型/提示词与本人专属 Key 状态面，只能由 chat 浏览器站点会话读取；CLI 管理员使用 hive chat config"
-	reasonChatTradeBrowser    = "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
-	reasonChatEventsBrowser   = "chat.fde2e.com 浏览器站点的事件订阅与 SSE 实时通道，需要浏览器会话维持长连接并按订阅注入会话；CLI 无等价长连接消费面"
 	// PAY secret plaintext viewing is a browser-only short-lived disclosure:
 	// the console clears the value after 60 seconds and on tab hide; a machine
 	// credential must not print API secrets into shell history/logs.
@@ -79,12 +77,12 @@ const (
 	// Message public keys are derived client-side from the account's E2EE
 	// password and registered from the chat browser session; a machine
 	// credential must not stand in for the browser-held key material.
-	reasonChatMessageKeysBrowser = "chat.fde2e.com 浏览器站点的抗量子消息公钥目录：公私钥只在浏览器本地派生并持有，CLI 不得代持或代为轮换消息公钥"
 	// DM relay is a transient browser-to-browser SSE channel (in-memory only,
 	// no persistence); the CLI has no long-lived consumer to receive frames.
-	reasonChatDMBrowser = "chat.fde2e.com 浏览器站点的临时 DM 中继（仅在线 SSE 直投、不落库）：消息加解密只在浏览器本地持有，CLI 不得代持消息私钥或长连接消费面"
 	// Chat points recharge orders belong to the chat browser session and end in
 	// a PAY checkout redirect; a machine credential must not stand in for it.
+	reasonChatPointsBrowser   = "chat.fde2e.com 浏览器站点的积分账本（转账/确认/流水）：交易密码与本地确认口令只在浏览器持有，CLI 不得代持确认"
+	reasonChatChannelBrowser  = "chat.fde2e.com 浏览器站点的签名频道消息（ML-DSA-65 验签/订阅流）：频道私钥与订阅连接只在浏览器本地持有，CLI 不得代签或消费长连接"
 	reasonChatRechargeBrowser = "chat.fde2e.com 浏览器站点的积分充值下单面：订单归属与 PAY 收银台跳转绑定 chat Bearer 会话，CLI 不得代持站点会话或代替用户付款"
 )
 
@@ -164,37 +162,17 @@ var cliOperations = map[string]cliOperation{
 	"chat-auth-logout":        browser(reasonChatSiteAuth),
 	"chat-runtime-config":     browser(reasonChatRuntimeConfig),
 	"chat-key-ensure":         browser(reasonChatSiteAuth),
-	// chat 交易协议 / 商品订单 / 事件订阅（浏览器站点面；CLI 不代持交易密码）
-	"chat-trade-me":                   browser(reasonChatTradeBrowser),
-	"chat-trade-key-register":         browser(reasonChatTradeBrowser),
-	"chat-trade-key-rotate":           browser(reasonChatTradeBrowser),
-	"chat-trade-lookup":               browser(reasonChatTradeBrowser),
-	"chat-trade-transfer-create":      browser(reasonChatTradeBrowser),
-	"chat-trade-intent-confirm":       browser(reasonChatTradeBrowser),
-	"chat-trade-intent-cancel":        browser(reasonChatTradeBrowser),
-	"chat-trade-intents-list":         browser(reasonChatTradeBrowser),
-	"chat-trade-intent-get":           browser(reasonChatTradeBrowser),
-	"chat-trade-ledger-list":          browser(reasonChatTradeBrowser),
-	"chat-trade-products-list":        browser(reasonChatTradeBrowser),
-	"chat-trade-products-create":      browser(reasonChatTradeBrowser),
-	"chat-trade-product-update":       browser(reasonChatTradeBrowser),
-	"chat-trade-product-get":          browser(reasonChatTradeBrowser),
-	"chat-trade-order-create":         browser(reasonChatTradeBrowser),
-	"chat-trade-orders-list":          browser(reasonChatTradeBrowser),
-	"chat-trade-order-get":            browser(reasonChatTradeBrowser),
-	"chat-trade-order-delivery-get":   browser(reasonChatTradeBrowser),
-	"chat-trade-order-deliver":        browser(reasonChatTradeBrowser),
-	"chat-events-subscription-create": browser(reasonChatEventsBrowser),
-	"chat-events-subscriptions-list":  browser(reasonChatEventsBrowser),
-	"chat-events-subscription-delete": browser(reasonChatEventsBrowser),
-	"chat-events-publish":             browser(reasonChatEventsBrowser),
-	"chat-events-stream":              browser(reasonChatEventsBrowser),
-	// 消息公钥目录与临时 DM 中继（浏览器站点面；CLI 不代持消息私钥/长连接）
-	"chat-message-keys-register": browser(reasonChatMessageKeysBrowser),
-	"chat-message-keys-rotate":   browser(reasonChatMessageKeysBrowser),
-	"chat-message-keys-get":      browser(reasonChatMessageKeysBrowser),
-	"chat-dm-relay":              browser(reasonChatDMBrowser),
-	"chat-dm-online":             browser(reasonChatDMBrowser),
+	// 零存储通讯（chat 站点面）：积分账本、用户查询、频道消息与 WS 中继
+	// 都绑定 chat Bearer 会话；CLI 不代持站点会话或加密载荷。
+	"chat-points-me":               browser(reasonChatPointsBrowser),
+	"chat-users-search":            browser(reasonChatPointsBrowser),
+	"chat-points-transfer-create":  browser(reasonChatPointsBrowser),
+	"chat-points-transfer-confirm": browser(reasonChatPointsBrowser),
+	"chat-points-transfer-cancel":  browser(reasonChatPointsBrowser),
+	"chat-points-intents-list":     browser(reasonChatPointsBrowser),
+	"chat-points-ledger-list":      browser(reasonChatPointsBrowser),
+	"chat-channel-publish":         browser(reasonChatChannelBrowser),
+	"chat-channel-subscribe":       browser(reasonChatChannelBrowser),
 	// Chat 积分充值（PAY 联动）：管理配置走管理员命令行；充值与 PAY 回调为站点面
 	"apps-chat-recharge-config-get": {Name: "hive chat recharge get", Audience: cliAudienceAdmin},
 	"apps-chat-recharge-config-put": {Name: "hive chat recharge set", Audience: cliAudienceAdmin, Destructive: true},

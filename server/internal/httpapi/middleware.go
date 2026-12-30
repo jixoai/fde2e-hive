@@ -58,23 +58,14 @@ var publicAPIPaths = map[string]bool{
 	"/api/chat/auth/logout":        true,
 	"/api/chat/config":             true,
 	"/api/chat/key/ensure":         true,
-	// Trade / events chat 站点面：同样是 chat Bearer 会话（chatAuthMiddleware +
-	// chatRequireSession），sessionMiddleware 不能要求 Hive cookie。具体路径与
-	// 参数化路径一并在此登记；sessionMiddleware 另对 /api/chat/ 前缀整体放行。
-	"/api/chat/trade/me":             true,
-	"/api/chat/trade/key":            true,
-	"/api/chat/trade/lookup":         true,
-	"/api/chat/trade/transfers":      true,
-	"/api/chat/trade/intents":        true,
-	"/api/chat/trade/ledger":         true,
-	"/api/chat/trade/products":       true,
-	"/api/chat/trade/orders":         true,
-	"/api/chat/events/subscriptions": true,
-	"/api/chat/events/publish":       true,
-	"/api/chat/events/stream":        true,
-	"/api/chat/message-keys":         true,
-	"/api/chat/dm/relay":             true,
-	"/api/chat/dm/online":            true,
+	// 零存储通讯 chat 站点面（积分账本 / 用户查询 / 频道）：同样是 chat Bearer
+	// 会话（chatAuthMiddleware + chatRequireSession），sessionMiddleware 不能要求
+	// Hive cookie。参数化路径由 /api/chat/ 前缀整体放行。
+	"/api/chat/points/me":        true,
+	"/api/chat/users":            true,
+	"/api/chat/points/transfers": true,
+	"/api/chat/points/intents":   true,
+	"/api/chat/points/ledger":    true,
 	// 积分充值：下单是 chat Bearer 站点面（/api/chat/ 前缀已整体放行 cookie 门）；
 	// 支付回调是匿名 POST（perpay:webhook:v1 验签），必须登记为 public。
 	"/api/chat/recharge/pay-webhook": true,
@@ -176,9 +167,9 @@ func (a *api) sessionMiddleware(next http.Handler) http.Handler {
 		if publicAPIPaths[path] || strings.HasPrefix(path, "/api/chat/") {
 			// Every /api/chat/* endpoint authenticates with its own chat Bearer
 			// token (chatAuthMiddleware + chatRequireSession), never the Hive
-			// cookie session. Parameterized chat paths (trade intents/products/
-			// orders, events subscriptions/stream) therefore bypass the cookie
-			// gate by prefix instead of needing a hand-kept entry per pattern.
+			// cookie session. Parameterized chat paths (points transfers, channel
+			// publish/subscribe) therefore bypass the cookie gate by prefix
+			// instead of needing a hand-kept entry per pattern.
 			next.ServeHTTP(w, r)
 			return
 		}
