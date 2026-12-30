@@ -30,5 +30,18 @@
 
 ## V. 复核与收尾
 
-- [ ] V1 独立子代理复核，P0/P1 清零
-- [ ] V2 归档 + PR 合并 main + fde2e 指针；部署后验证既有 Key `quotas` 已开启、缓存同步生效
+- [x] V1 独立子代理复核，P0/P1 清零
+- [x] V2 归档 + PR 合并 main + fde2e 指针；部署后验证既有 Key `quotas` 已开启、缓存同步生效
+
+## 归档记录（2026-12-30）
+
+- 最终 HEAD `cfa355d`（rebase 到 main `b1fdc53` 后：`1ce497a` impl + `5b07ca0` 复核修复 + 提案口径对齐）+ 归档提交；基线 `b1fdc53`。
+- 复核：round1 独立对抗复核（`agent_44e6e62e`，HEAD `969fb0f`，基线 `0f52637`）**NO-MERGE**（P0=0，P1×2，P2×8）：
+  - P1-1 兜底同步用写前 `CallerKeys` 快照覆盖触发式刷新的结果并伪造新 `usage_synced_at`；
+  - P1-2 trade 结算在缓存落库失败时 `gateway.applied` 未记录 → 当前账号网关 cap/off 不回滚，且映射成 502。
+  - 修复 `3306f71`（rebase 后 `5b07ca0`）：DB 时钟 `GetMagpieClockTime` 在 `CallerKeys` 前取 `snapshot_at`，usage/quotas 更新 SQL 加 `updated_at < snapshot_at` 守卫，写路径 cap 更新改 `clock_timestamp()` 且在自己 cap 更新后取快照，被守卫跳过的行不计 synced/healed；trade 结算先 append `gateway.applied` 再落缓存、错误按上游/DB 分开映射（502 vs 500）；P2 全修（未同步显示 `—` 门控、compose 透传 `MAGPIE_SYNC_INTERVAL_SECONDS`、spec 越界拒绝/首绑改绑初始列/spend 兜底、死代码清理与导出 `MagpieSyncInterval`/`MagpieSyncRunTimeout`、补改绑失败清理与单 Key 自愈失败隔离测试、文案与注释）；`cfa355d` 对齐 proposal 散文口径。
+- delta 复核（`5b07ca0` + `cfa355d` 文档，全新库 `hive_magpie_sync_delta_review` 用后删除）**VERDICT: MERGE**：P1×2、P2×8 全 Fixed（非空断言验证）；rebase 到 `b1fdc53` 的冲突解决（`newHandler` 返回 `(http.Handler, *payEventHub, *api)`，`Server` 同时保留 `payEvents`/`api`，`pay_events_shutdown_test.go` 调用点更新）无回归，仅本 change 的 33 个文件相对 main 有差异；迁移编号 0050 紧随 main 的 0049（0047–0049 已由 pay/domain-scope 占用）。仅余 P3 注记（`trade_intents.go` 解密失败由 502 改为 500 属合理行为变化；`used_cents` DTO 仍非 null 由 UI `usageSyncedAt` 门控；`trade_gateway_sync_test.go` 清理共享表在串行下安全）。
+- 归档校验：`openspec archive fix-magpie-balance-sync -y` → added 2 + modified 2（`magpie-service`、`chat-app`）；`openspec validate --specs` 50/50 passed、22 warnings（基线持平）；`magpie-service` / `chat-app` strict 0 issues。
+- 门禁（`5b07ca0`，隔离库 `hive_magpie_sync_rebased`）：server `internal/magpie ./internal/config ./internal/db ./internal/httpapi` 全 ok；`spec check` OK；`spec lint-cli` OK；cli tests + `gen --check` OK；`openspec validate fix-magpie-balance-sync --strict` valid；web 94 files / 956 tests、typecheck、build 全绿；`gofmt -l` / `git diff --check` 干净。
+- 未验证：真实 Magpie 与生产 11 个存量 Key 的 `quotas` 自愈 / 缓存同步（部署后验证）；未做浏览器 E2E 视觉检查。
+
