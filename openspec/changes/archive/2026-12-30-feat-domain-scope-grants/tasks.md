@@ -25,5 +25,19 @@
 
 ## V. 复核与收尾
 
-- [ ] V1 独立子代理复核（P0/P1 清零）
-- [ ] V2 更新 `domain-management` 基线规格同步与 docs（README/cli-parity 如涉及），PR 合并 main + 归档 change + fde2e 指针
+- [x] V1 独立子代理复核（P0/P1 清零）
+- [x] V2 更新 `domain-management` 基线规格同步与 docs（README/cli-parity 如涉及），PR 合并 main + 归档 change + fde2e 指针
+
+## 归档记录（2026-12-30）
+
+- 最终 HEAD `79b499e`（rebase 到 main `481a714` 后含复核修复）+ 归档提交；基线 `481a714`。
+- 复核：round1 独立对抗复核（`562b1ce2`，HEAD `83ab722`，基线 `0de98f2`）**NO-MERGE**（P0=0，P1×3）：
+  - P1-1 `domains:*` 的 `realm_scope` 仍为 `both`，external 账号可被授予 `domains:*` 并在 `/me` 暴露，与 account-realms delta「internal-only」矛盾；
+  - P1-2 `listScopedDomains` 的 `(page-1)*pageSize` 在超大 `page` 下溢出 panic；
+  - P1-3 `enforceDomainScope` 审计 meta 缺范围摘要（规格要求 `domainScopes`/`domainScopeCount`）。
+  - 修复 `97c83c1`（rebase 后 `79b499e`）：0049 回填 `realm_scope='internal'`、清理 external/组织存量 `domains:*` 授权、移除组织范围表（Down 重建对称）、新增带范围行授权改 `capability_slug` 防御触发器；`ListEffectiveDomainScopeRows` 改为直接授权单查询；`domainsAccess` realm 检查提前到 `requireModuleCapability` 之前（external 一律 `realm_external`）；`listScopedDomains` 溢出守卫 + 空范围短路不调用上游；审计 meta 加有界 `domainScopes`（前 20）+ `domainScopeCount`；`domainscope` 匹配硬化（拒绝单标签/前导重复点/空白/非 punycode）；测试修正 vacuous 断言并补超大 page、>100 域名多页、130 域名扫描、admin 授予 external `domains:*` 400、迁移回填/清理/触发器/Down 重建。
+- delta 复核（`79b499e`，全新库 `hive_domain_scope_delta_review`）**VERDICT: MERGE**：P1×3 全部 Fixed；P2-1..P2-8 已修/已确认；仅留非阻塞注记（原始 SQL 直插 external `domains:*` 无 DB 层 realm 触发器、external 权限模板残留 `domains:*` 行运行时跳过、`listScopedDomains` 直接调用 `page<1` 依赖 handler `normalizePage`、范围 `domains:release` HTTP 路径无专项测试、注释小瑕疵）。
+- 归档校验：`openspec archive feat-domain-scope-grants -y` → added 2（domain-management / account-realms 新增 Requirements）+ modified 2；`openspec validate --specs` 50/50 passed、22 warnings（基线逐项持平）；`validate domain-management/account-realms --type spec --strict` 均 0 issues。
+- 门禁：server `internal/domainscope ./internal/db ./internal/config ./internal/httpapi`（隔离库 `hive_domain_scope_fix2`）全 ok；`spec check` OK；`spec lint-cli` OK；cli tests + `gen --check` OK；`openspec validate feat-domain-scope-grants --strict` valid 0 issues；`gofmt -l` 干净。
+- 未验证：真实 AliDNS 实网调用（含 >1000 域名多页截断语义）；web 未跑 typecheck/test（仅类型文件 1 行新增）；不作分配 API/UI（Owner 明确等后续指令）。
+
