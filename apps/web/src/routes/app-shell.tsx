@@ -89,20 +89,22 @@ export function AppShell() {
               data-glass="flat"
               className="flex min-w-0 flex-1 flex-col gap-4 p-4 pt-4 lg:p-6"
             >
-              <Breadcrumb>
-                <BreadcrumbList>
-                  {entry === "hive" && meta?.group ? (
-                    <>
-                      <BreadcrumbItem className="hidden md:block">{meta.group}</BreadcrumbItem>
-                      <BreadcrumbSeparator className="hidden md:block" />
-                    </>
-                  ) : null}
-                  <BreadcrumbItem>
-                    <BreadcrumbPage>{meta?.title ?? (entry === "accounts" ? "首页" : "员工列表")}</BreadcrumbPage>
-                  </BreadcrumbItem>
-                </BreadcrumbList>
-              </Breadcrumb>
-              <Outlet />
+              <div className="mx-auto flex w-full min-w-0 max-w-page-wide flex-1 flex-col gap-4">
+                <Breadcrumb>
+                  <BreadcrumbList>
+                    {entry === "hive" && meta?.group ? (
+                      <>
+                        <BreadcrumbItem className="hidden md:block">{meta.group}</BreadcrumbItem>
+                        <BreadcrumbSeparator className="hidden md:block" />
+                      </>
+                    ) : null}
+                    <BreadcrumbItem>
+                      <BreadcrumbPage>{meta?.title ?? (entry === "accounts" ? "首页" : "员工列表")}</BreadcrumbPage>
+                    </BreadcrumbItem>
+                  </BreadcrumbList>
+                </Breadcrumb>
+                <Outlet />
+              </div>
             </div>
           )}
         </SidebarInset>

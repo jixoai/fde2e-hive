@@ -262,6 +262,23 @@ describe("AppShell 键盘与可访问性", () => {
     expect(within(footerMenu).queryByText("Hive 管理端")).toBeNull();
   });
 
+  it("非 webmail 内容区置于居中受限容器（max-w-page-wide）且包含面包屑与 Outlet", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      if (url.startsWith("/api/oauth/consents")) return json({ items: [] });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderShell("/account/authorized-apps");
+    const main = await screen.findByRole("main");
+    const container = main.querySelector(".max-w-page-wide");
+    expect(container).not.toBeNull();
+    expect(container?.className).toContain("mx-auto");
+    expect(container?.className).toContain("w-full");
+    /* 容器内同时承载面包屑与 Outlet 页面内容 */
+    expect(container?.querySelector('[data-slot="breadcrumb"]')).not.toBeNull();
+    expect(container?.textContent).toContain("已授权应用");
+  });
+
   it("Toast 区域以 aria-live=polite 播报（role=status 语义）且中文标注", () => {
     render(<Toaster containerAriaLabel="通知" />);
     const region = screen.getByLabelText(/通知/);

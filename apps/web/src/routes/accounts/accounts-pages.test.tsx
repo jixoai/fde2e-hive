@@ -1,6 +1,6 @@
 // FDE2E Hive web —— accounts 用户端页面（首页/我的应用/我的组织/关联的应用）空态与错误态单测
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 
@@ -251,7 +251,7 @@ describe("accounts 用户端页面", () => {
     expect(screen.getByRole("progressbar")).toBeInTheDocument();
   });
 
-  it("首页：展示账号与应用空态（不造假数据），空态带刷新与查看我的应用操作", async () => {
+  it("首页：展示 hero 与快捷入口；应用空态带刷新与查看我的应用操作", async () => {
     fetchMock.mockImplementation(async (input) => {
       if (String(input).startsWith("/api/auth/me")) return json(makeMe({ displayName: "Alice" }));
       if (String(input).startsWith("/api/me/apps")) return json({ items: [] });
@@ -259,12 +259,15 @@ describe("accounts 用户端页面", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     renderWith(<AccountsHomePage />);
-    expect(await screen.findByText("你好，Alice")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Alice" })).toBeInTheDocument();
     expect(await screen.findByText("还没有可用应用")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "查看我的应用" }).getAttribute("href")).toBe("/apps");
+    const links = Array.from(document.querySelectorAll("a")).map((a) => a.getAttribute("href"));
+    expect(links).toContain("/account/security#password");
+    expect(links).toContain("/account/security#passkey");
   });
 
-  it("首页：应用入口按 accounts 解析（chat → 产品 origin，tunnels → accounts 路由），不直接使用管理端 entryUrl", async () => {
+  it("首页：我的应用快捷卡（图标 tile + 名称 + chevron）按 accounts 解析链接；不可用/未知不渲染", async () => {
     fetchMock.mockImplementation(async (input) => {
       if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "external" }));
       if (String(input).startsWith("/api/me/apps")) {
@@ -290,5 +293,97 @@ describe("accounts 用户端页面", () => {
     expect(links).not.toContain("/apps/bugsink");
     expect(links).not.toContain("/apps/mystery");
     expect(links.filter((href) => href === "/apps/chat")).toHaveLength(0);
+    /* 快捷卡整卡可点（link 内含应用名与图标） */
+    const chatLink = Array.from(document.querySelectorAll("a")).find(
+      (a) => a.getAttribute("href") === "https://chat.fde2e.com/",
+    );
+    expect(chatLink?.textContent).toContain("Chat");
+    expect(chatLink?.querySelector("img")?.getAttribute("src")).toBe(
+      "https://center.fde2e.com/icons/chat/64.png",
+    );
+  });
+
+  it("我的应用：图标 tile 按 key 渲染母图 img 或字形（chat→img，bugsink→svg 无 img）", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "external" }));
+      if (String(input) === "/api/me/apps") {
+        return json({
+          items: [
+            { key: "chat", name: "Chat", state: "public_on", entryUrl: "/apps/chat" },
+            { key: "bugsink", name: "Bugsink", state: "internal_only", entryUrl: "/apps/bugsink" },
+          ],
+        });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWith(<MyAppsPage />);
+
+    expect(await screen.findByText("Chat")).toBeInTheDocument();
+    const images = Array.from(document.querySelectorAll("img"));
+    expect(images).toHaveLength(1);
+    expect(images[0].getAttribute("src")).toBe("https://center.fde2e.com/icons/chat/64.png");
+    expect(images[0].getAttribute("aria-hidden")).toBe("true");
+    expect(images[0].getAttribute("alt")).toBe("");
+    /* bugsink 不在图标库：无 img，卡片内有字形 svg，名称仍是文本 */
+    const bugCard = screen.getByText("Bugsink").closest("[data-slot='card']");
+    expect(bugCard?.querySelector("img")).toBeNull();
+    expect(bugCard?.querySelector("svg")).not.toBeNull();
+  });
+
+  it("我的应用：图标加载失败 onError 回退字形，不显示破图", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "external" }));
+      if (String(input) === "/api/me/apps") {
+        return json({
+          items: [{ key: "chat", name: "Chat", state: "public_on", entryUrl: "/apps/chat" }],
+        });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWith(<MyAppsPage />);
+
+    expect(await screen.findByText("Chat")).toBeInTheDocument();
+    const img = document.querySelector("img");
+    expect(img).not.toBeNull();
+    fireEvent.error(img!);
+    await waitFor(() => expect(document.querySelector("img")).toBeNull());
+    const card = screen.getByText("Chat").closest("[data-slot='card']");
+    expect(card?.querySelector("svg")).not.toBeNull();
+  });
+
+  it("我的应用：状态行（public_on→可用，beta→尝鲜，public_off→停止服务，internal_only 无徽标）且不展示描述", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "external" }));
+      if (String(input) === "/api/me/apps") {
+        return json({
+          items: [
+            {
+              key: "chat",
+              name: "Chat",
+              state: "public_on",
+              entryUrl: "/apps/chat",
+              description: "这是不应展示的描述长句",
+            },
+            { key: "domains", name: "域名", state: "beta", entryUrl: "/domains" },
+            { key: "tunnels", name: "隧道", state: "public_off" },
+            { key: "bugsink", name: "Bugsink", state: "internal_only", entryUrl: "/apps/bugsink" },
+          ],
+        });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWith(<MyAppsPage />);
+
+    expect(await screen.findByText("Chat")).toBeInTheDocument();
+    expect(screen.getByText("可用")).toBeInTheDocument();
+    expect(screen.getByText("尝鲜")).toBeInTheDocument();
+    expect(screen.getByText("停止服务")).toBeInTheDocument();
+    expect(screen.queryByText("这是不应展示的描述长句")).toBeNull();
+
+    const bugCard = screen.getByText("Bugsink").closest("[data-slot='card']");
+    expect(bugCard?.textContent).not.toContain("内部可用");
   });
 });

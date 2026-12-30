@@ -81,6 +81,14 @@
             "format": "int64",
             "type": "integer"
           },
+          "passwordUpdatedAt": {
+            "description": "密码凭证最近更新时间（无密码凭证则 null）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "realm": {
             "description": "账号 realm",
             "enum": [
@@ -148,6 +156,7 @@
           "createdVia",
           "createdViaLabel",
           "mustChangePassword",
+          "passwordUpdatedAt",
           "createdAt",
           "orgCount",
           "orgRequestCount",
@@ -457,6 +466,14 @@
             "format": "int64",
             "type": "integer"
           },
+          "passwordUpdatedAt": {
+            "description": "密码凭证最近更新时间（无密码凭证则 null）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "realm": {
             "description": "账号 realm",
             "enum": [
@@ -527,6 +544,7 @@
           "createdVia",
           "createdViaLabel",
           "mustChangePassword",
+          "passwordUpdatedAt",
           "createdAt",
           "orgCount",
           "orgRequestCount",

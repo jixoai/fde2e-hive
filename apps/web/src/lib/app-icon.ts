@@ -1,0 +1,74 @@
+// FDE2E Hive web —— 应用图标解析（图标库名称路由 + lucide 单色字形兜底）
+//
+// 官方图标库由主仓 change feat-app-icon-library 提供：`{centerOrigin}/icons/{appKey}/{size}.png`。
+// 只有已收录母图的 key 才走 <img>；其余（含未知 key）用 APP_GLYPHS 的 lucide 字形 tile 兜底，
+// 不出现破图占位。图标是装饰（aria-hidden），应用名称由卡片文本承担。
+import {
+  BugIcon,
+  DatabaseIcon,
+  GlobeIcon,
+  InboxIcon,
+  KeyRoundIcon,
+  KeySquareIcon,
+  LayersIcon,
+  MailIcon,
+  MessageSquareIcon,
+  NetworkIcon,
+  PackageIcon,
+  RadioTowerIcon,
+  SlidersHorizontalIcon,
+  WalletIcon,
+  WaypointsIcon,
+  type LucideIcon,
+} from "lucide-react";
+
+import { centerOrigin } from "@/lib/entry";
+
+export type AppIconSize = 32 | 64 | 128 | 256;
+
+/** 已收录官方图标库母图的 app key（其余 key 直接走字形兜底，不发图片请求）。 */
+export const ICON_LIBRARY_KEYS: ReadonlySet<string> = new Set([
+  "center",
+  "omni",
+  "omni-canary",
+  "cua",
+  "bu",
+  "skills",
+  "browser",
+  "chat",
+  "dive",
+  "tokenapi",
+]);
+
+/** 图标库名称路由：`{centerOrigin}/icons/{appKey}/{size}.png`。 */
+export function appIconUrl(appKey: string, size: AppIconSize = 64): string {
+  return `${centerOrigin()}/icons/${encodeURIComponent(appKey)}/${size}.png`;
+}
+
+/** 无母图应用的单色字形（lucide，视觉语言同源）。 */
+export const APP_GLYPHS: Record<string, LucideIcon> = {
+  chat: MessageSquareIcon,
+  dive: SlidersHorizontalIcon,
+  tokenapi: KeySquareIcon,
+  bugsink: BugIcon,
+  skills: PackageIcon,
+  magpie: DatabaseIcon,
+  models: WaypointsIcon,
+  contact: InboxIcon,
+  tunnels: GlobeIcon,
+  domains: NetworkIcon,
+  webrtc: RadioTowerIcon,
+  pay: WalletIcon,
+  tokens: KeyRoundIcon,
+  mail: MailIcon,
+  "mail-settings": MailIcon,
+};
+
+export const DEFAULT_APP_GLYPH: LucideIcon = LayersIcon;
+
+/** appKey → 字形组件；未映射 key 回退默认字形。 */
+export function appGlyphFor(appKey: string): LucideIcon {
+  return Object.prototype.hasOwnProperty.call(APP_GLYPHS, appKey)
+    ? (APP_GLYPHS[appKey] ?? DEFAULT_APP_GLYPH)
+    : DEFAULT_APP_GLYPH;
+}

@@ -90,6 +90,8 @@ export type Account = {
   orgRequestCount?: number;
   /** 工作邮箱地址（仅确有工作邮箱的账号下发；无则不出现）。 */
   workMailbox?: string | null;
+  /** 密码凭证最近更新时间（ISO RFC3339；无密码凭证时为 null，仅 /api/auth/me 填充）。 */
+  passwordUpdatedAt?: string | null;
 };
 
 export type Capability = {
