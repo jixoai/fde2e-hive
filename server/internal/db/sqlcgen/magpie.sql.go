@@ -225,6 +225,17 @@ func (q *Queries) GetDefaultMagpieService(ctx context.Context) (GetDefaultMagpie
 	return i, err
 }
 
+const getMagpieClockTime = `-- name: GetMagpieClockTime :one
+SELECT clock_timestamp()::timestamptz AS now
+`
+
+func (q *Queries) GetMagpieClockTime(ctx context.Context) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, getMagpieClockTime)
+	var now pgtype.Timestamptz
+	err := row.Scan(&now)
+	return now, err
+}
+
 const getMagpieGroup = `-- name: GetMagpieGroup :one
 SELECT g.key, g.name, g.default_balance_cents, g.concurrency, g.sort_order, g.created_at, g.updated_at,
   (SELECT count(*)::int FROM magpie_user_keys k WHERE k.group_key = g.key) AS member_count
@@ -466,7 +477,8 @@ SELECT k.account_id::text AS account_id, a.username, a.display_name,
   s.slug AS service_slug, s.name AS service_name, s.base_url, s.enabled AS service_enabled,
   k.magpie_key_id, k.magpie_key_name, k.magpie_key_masked, k.magpie_key_secret_sealed,
   k.group_key, g.name AS group_name, g.concurrency, g.default_balance_cents,
-  k.balance_cents, k.created_at, k.updated_at
+  k.balance_cents, k.quotas_enabled, k.used_cents, k.remaining_cents, k.usage_synced_at,
+  k.created_at, k.updated_at
 FROM magpie_user_keys k
 JOIN accounts a ON a.id = k.account_id
 JOIN magpie_services s ON s.id = k.service_id
@@ -492,6 +504,10 @@ type GetMagpieUserKeyDetailByAccountRow struct {
 	Concurrency           int32              `json:"concurrency"`
 	DefaultBalanceCents   int32              `json:"default_balance_cents"`
 	BalanceCents          int32              `json:"balance_cents"`
+	QuotasEnabled         bool               `json:"quotas_enabled"`
+	UsedCents             int32              `json:"used_cents"`
+	RemainingCents        *int32             `json:"remaining_cents"`
+	UsageSyncedAt         pgtype.Timestamptz `json:"usage_synced_at"`
 	CreatedAt             pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
 }
@@ -517,6 +533,10 @@ func (q *Queries) GetMagpieUserKeyDetailByAccount(ctx context.Context, accountID
 		&i.Concurrency,
 		&i.DefaultBalanceCents,
 		&i.BalanceCents,
+		&i.QuotasEnabled,
+		&i.UsedCents,
+		&i.RemainingCents,
+		&i.UsageSyncedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -618,7 +638,7 @@ func (q *Queries) InsertMagpieService(ctx context.Context, arg InsertMagpieServi
 const insertMagpieUserKey = `-- name: InsertMagpieUserKey :execrows
 INSERT INTO magpie_user_keys (
   account_id, service_id, magpie_key_id, magpie_key_name, magpie_key_masked,
-  magpie_key_secret_sealed, group_key, balance_cents
+  magpie_key_secret_sealed, group_key, balance_cents, quotas_enabled, used_cents, remaining_cents
 )
 VALUES (
   $1::text::uuid,
@@ -628,7 +648,10 @@ VALUES (
   $5::text,
   $6::bytea,
   $7::text,
-  $8::int
+  $8::int,
+  $9::bool,
+  $10::int,
+  $11::int
 )
 ON CONFLICT (account_id) DO NOTHING
 `
@@ -642,6 +665,9 @@ type InsertMagpieUserKeyParams struct {
 	MagpieKeySecretSealed []byte `json:"magpie_key_secret_sealed"`
 	GroupKey              string `json:"group_key"`
 	BalanceCents          int32  `json:"balance_cents"`
+	QuotasEnabled         bool   `json:"quotas_enabled"`
+	UsedCents             int32  `json:"used_cents"`
+	RemainingCents        int32  `json:"remaining_cents"`
 }
 
 func (q *Queries) InsertMagpieUserKey(ctx context.Context, arg InsertMagpieUserKeyParams) (int64, error) {
@@ -654,6 +680,9 @@ func (q *Queries) InsertMagpieUserKey(ctx context.Context, arg InsertMagpieUserK
 		arg.MagpieKeySecretSealed,
 		arg.GroupKey,
 		arg.BalanceCents,
+		arg.QuotasEnabled,
+		arg.UsedCents,
+		arg.RemainingCents,
 	)
 	if err != nil {
 		return 0, err
@@ -706,6 +735,7 @@ SELECT k.account_id::text AS account_id, a.username, a.display_name,
   k.service_id::text AS service_id, s.name AS service_name, s.slug AS service_slug, s.base_url,
   k.magpie_key_id, k.magpie_key_name, k.magpie_key_masked,
   k.group_key, g.name AS group_name, g.concurrency, k.balance_cents,
+  k.quotas_enabled, k.used_cents, k.remaining_cents, k.usage_synced_at,
   k.created_at, k.updated_at
 FROM magpie_user_keys k
 JOIN accounts a ON a.id = k.account_id
@@ -729,6 +759,10 @@ type ListMagpieBindingsRow struct {
 	GroupName       string             `json:"group_name"`
 	Concurrency     int32              `json:"concurrency"`
 	BalanceCents    int32              `json:"balance_cents"`
+	QuotasEnabled   bool               `json:"quotas_enabled"`
+	UsedCents       int32              `json:"used_cents"`
+	RemainingCents  *int32             `json:"remaining_cents"`
+	UsageSyncedAt   pgtype.Timestamptz `json:"usage_synced_at"`
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
@@ -757,6 +791,10 @@ func (q *Queries) ListMagpieBindings(ctx context.Context) ([]ListMagpieBindingsR
 			&i.GroupName,
 			&i.Concurrency,
 			&i.BalanceCents,
+			&i.QuotasEnabled,
+			&i.UsedCents,
+			&i.RemainingCents,
+			&i.UsageSyncedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -774,7 +812,8 @@ const listMagpieBindingsByAccounts = `-- name: ListMagpieBindingsByAccounts :man
 SELECT k.account_id::text AS account_id, a.username, a.display_name,
   k.service_id::text AS service_id, s.name AS service_name, s.base_url,
   k.magpie_key_id, k.magpie_key_name, k.magpie_key_masked,
-  k.group_key, k.balance_cents, k.created_at, k.updated_at
+  k.group_key, k.balance_cents, k.quotas_enabled, k.used_cents, k.remaining_cents, k.usage_synced_at,
+  k.created_at, k.updated_at
 FROM magpie_user_keys k
 JOIN accounts a ON a.id = k.account_id
 JOIN magpie_services s ON s.id = k.service_id
@@ -794,6 +833,10 @@ type ListMagpieBindingsByAccountsRow struct {
 	MagpieKeyMasked string             `json:"magpie_key_masked"`
 	GroupKey        string             `json:"group_key"`
 	BalanceCents    int32              `json:"balance_cents"`
+	QuotasEnabled   bool               `json:"quotas_enabled"`
+	UsedCents       int32              `json:"used_cents"`
+	RemainingCents  *int32             `json:"remaining_cents"`
+	UsageSyncedAt   pgtype.Timestamptz `json:"usage_synced_at"`
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
@@ -819,6 +862,10 @@ func (q *Queries) ListMagpieBindingsByAccounts(ctx context.Context, accountIds [
 			&i.MagpieKeyMasked,
 			&i.GroupKey,
 			&i.BalanceCents,
+			&i.QuotasEnabled,
+			&i.UsedCents,
+			&i.RemainingCents,
+			&i.UsageSyncedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -836,7 +883,7 @@ const listMagpieBindingsForGroup = `-- name: ListMagpieBindingsForGroup :many
 SELECT k.account_id::text AS account_id, a.username, a.display_name,
   k.service_id::text AS service_id, s.name AS service_name, s.base_url,
   k.magpie_key_id, k.magpie_key_name, k.magpie_key_masked,
-  k.group_key, k.balance_cents, k.created_at, k.updated_at
+  k.group_key, k.balance_cents, k.used_cents, k.created_at, k.updated_at
 FROM magpie_user_keys k
 JOIN accounts a ON a.id = k.account_id
 JOIN magpie_services s ON s.id = k.service_id
@@ -856,6 +903,7 @@ type ListMagpieBindingsForGroupRow struct {
 	MagpieKeyMasked string             `json:"magpie_key_masked"`
 	GroupKey        string             `json:"group_key"`
 	BalanceCents    int32              `json:"balance_cents"`
+	UsedCents       int32              `json:"used_cents"`
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
@@ -881,8 +929,51 @@ func (q *Queries) ListMagpieBindingsForGroup(ctx context.Context, groupKey strin
 			&i.MagpieKeyMasked,
 			&i.GroupKey,
 			&i.BalanceCents,
+			&i.UsedCents,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMagpieBindingsForSync = `-- name: ListMagpieBindingsForSync :many
+SELECT k.account_id::text AS account_id, k.service_id::text AS service_id,
+  k.magpie_key_id, k.magpie_key_name, k.quotas_enabled
+FROM magpie_user_keys k
+WHERE k.service_id = $1::text::uuid
+ORDER BY k.account_id
+`
+
+type ListMagpieBindingsForSyncRow struct {
+	AccountID     string `json:"account_id"`
+	ServiceID     string `json:"service_id"`
+	MagpieKeyID   string `json:"magpie_key_id"`
+	MagpieKeyName string `json:"magpie_key_name"`
+	QuotasEnabled bool   `json:"quotas_enabled"`
+}
+
+func (q *Queries) ListMagpieBindingsForSync(ctx context.Context, serviceID string) ([]ListMagpieBindingsForSyncRow, error) {
+	rows, err := q.db.Query(ctx, listMagpieBindingsForSync, serviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMagpieBindingsForSyncRow
+	for rows.Next() {
+		var i ListMagpieBindingsForSyncRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.ServiceID,
+			&i.MagpieKeyID,
+			&i.MagpieKeyName,
+			&i.QuotasEnabled,
 		); err != nil {
 			return nil, err
 		}
@@ -1114,7 +1205,7 @@ func (q *Queries) UpdateMagpieService(ctx context.Context, arg UpdateMagpieServi
 
 const updateMagpieUserBalance = `-- name: UpdateMagpieUserBalance :execrows
 UPDATE magpie_user_keys
-SET balance_cents = $1::int, updated_at = now()
+SET balance_cents = $1::int, updated_at = clock_timestamp()
 WHERE account_id = $2::text::uuid
 `
 
@@ -1154,7 +1245,7 @@ const updateMagpieUserGroupAndBalance = `-- name: UpdateMagpieUserGroupAndBalanc
 UPDATE magpie_user_keys
 SET group_key = $1::text,
     balance_cents = $2::int,
-    updated_at = now()
+    updated_at = clock_timestamp()
 WHERE account_id = $3::text::uuid
 `
 
@@ -1164,6 +1255,9 @@ type UpdateMagpieUserGroupAndBalanceParams struct {
 	AccountID    string `json:"account_id"`
 }
 
+// clock_timestamp() (not the transaction's now()) records the actual write
+// time so a concurrent usage-sync snapshot taken before this write is guarded
+// out by the updated_at < snapshot_at checks on the cache updates below.
 func (q *Queries) UpdateMagpieUserGroupAndBalance(ctx context.Context, arg UpdateMagpieUserGroupAndBalanceParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateMagpieUserGroupAndBalance, arg.GroupKey, arg.BalanceCents, arg.AccountID)
 	if err != nil {
@@ -1179,7 +1273,11 @@ SET service_id = $1::text::uuid,
     magpie_key_name = $3::text,
     magpie_key_masked = $4::text,
     magpie_key_secret_sealed = $5::bytea,
-    updated_at = now()
+    quotas_enabled = true,
+    used_cents = 0,
+    remaining_cents = balance_cents,
+    usage_synced_at = NULL,
+    updated_at = clock_timestamp()
 WHERE account_id = $6::text::uuid
 `
 
@@ -1200,6 +1298,99 @@ func (q *Queries) UpdateMagpieUserKeyService(ctx context.Context, arg UpdateMagp
 		arg.MagpieKeyMasked,
 		arg.MagpieKeySecretSealed,
 		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateMagpieUserQuotasEnabled = `-- name: UpdateMagpieUserQuotasEnabled :execrows
+UPDATE magpie_user_keys
+SET quotas_enabled = $1::bool
+WHERE account_id = $2::text::uuid
+  AND magpie_key_id = $3::text
+  AND updated_at < $4::timestamptz
+`
+
+type UpdateMagpieUserQuotasEnabledParams struct {
+	QuotasEnabled bool               `json:"quotas_enabled"`
+	AccountID     string             `json:"account_id"`
+	MagpieKeyID   string             `json:"magpie_key_id"`
+	SnapshotAt    pgtype.Timestamptz `json:"snapshot_at"`
+}
+
+func (q *Queries) UpdateMagpieUserQuotasEnabled(ctx context.Context, arg UpdateMagpieUserQuotasEnabledParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateMagpieUserQuotasEnabled,
+		arg.QuotasEnabled,
+		arg.AccountID,
+		arg.MagpieKeyID,
+		arg.SnapshotAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateMagpieUserUsage = `-- name: UpdateMagpieUserUsage :execrows
+UPDATE magpie_user_keys
+SET used_cents = $1::int,
+    remaining_cents = $2::int,
+    usage_synced_at = now()
+WHERE account_id = $3::text::uuid
+  AND magpie_key_id = $4::text
+  AND updated_at < $5::timestamptz
+`
+
+type UpdateMagpieUserUsageParams struct {
+	UsedCents      int32              `json:"used_cents"`
+	RemainingCents *int32             `json:"remaining_cents"`
+	AccountID      string             `json:"account_id"`
+	MagpieKeyID    string             `json:"magpie_key_id"`
+	SnapshotAt     pgtype.Timestamptz `json:"snapshot_at"`
+}
+
+// updated_at guard: a write-path update (balance/group change) bumps updated_at;
+// a sync snapshot taken before that write must not clobber the fresher cache.
+func (q *Queries) UpdateMagpieUserUsage(ctx context.Context, arg UpdateMagpieUserUsageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateMagpieUserUsage,
+		arg.UsedCents,
+		arg.RemainingCents,
+		arg.AccountID,
+		arg.MagpieKeyID,
+		arg.SnapshotAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateMagpieUserUsageCached = `-- name: UpdateMagpieUserUsageCached :execrows
+UPDATE magpie_user_keys
+SET used_cents = $1::int,
+    remaining_cents = $2::int
+WHERE account_id = $3::text::uuid
+  AND magpie_key_id = $4::text
+  AND updated_at < $5::timestamptz
+`
+
+type UpdateMagpieUserUsageCachedParams struct {
+	UsedCents      int32              `json:"used_cents"`
+	RemainingCents *int32             `json:"remaining_cents"`
+	AccountID      string             `json:"account_id"`
+	MagpieKeyID    string             `json:"magpie_key_id"`
+	SnapshotAt     pgtype.Timestamptz `json:"snapshot_at"`
+}
+
+func (q *Queries) UpdateMagpieUserUsageCached(ctx context.Context, arg UpdateMagpieUserUsageCachedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateMagpieUserUsageCached,
+		arg.UsedCents,
+		arg.RemainingCents,
+		arg.AccountID,
+		arg.MagpieKeyID,
+		arg.SnapshotAt,
 	)
 	if err != nil {
 		return 0, err

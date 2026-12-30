@@ -92,6 +92,33 @@ func TestLoadDefaults(t *testing.T) {
 	if len(cfg.Contact.SeedSubscribers) != 0 {
 		t.Errorf("Contact.SeedSubscribers default = %v, want empty", cfg.Contact.SeedSubscribers)
 	}
+	if cfg.Magpie.SyncInterval != 300*time.Second {
+		t.Errorf("Magpie.SyncInterval default = %s, want 300s", cfg.Magpie.SyncInterval)
+	}
+}
+
+func TestLoadMagpieSyncInterval(t *testing.T) {
+	env := minimalEnv()
+	env["MAGPIE_SYNC_INTERVAL_SECONDS"] = "45"
+	cfg := mustLoad(t, env)
+	if cfg.Magpie.SyncInterval != 45*time.Second {
+		t.Errorf("Magpie.SyncInterval = %s, want 45s", cfg.Magpie.SyncInterval)
+	}
+	for _, raw := range []string{"29", "86401", "abc", "0", "-10"} {
+		bad := minimalEnv()
+		bad["MAGPIE_SYNC_INTERVAL_SECONDS"] = raw
+		if _, err := load(t, bad); err == nil || !strings.Contains(err.Error(), "MAGPIE_SYNC_INTERVAL_SECONDS") {
+			t.Errorf("MAGPIE_SYNC_INTERVAL_SECONDS=%s error = %v, want range/parse error", raw, err)
+		}
+	}
+	// Boundaries are inclusive.
+	for _, raw := range []string{"30", "86400"} {
+		ok := minimalEnv()
+		ok["MAGPIE_SYNC_INTERVAL_SECONDS"] = raw
+		if _, err := load(t, ok); err != nil {
+			t.Errorf("MAGPIE_SYNC_INTERVAL_SECONDS=%s rejected: %v", raw, err)
+		}
+	}
 }
 
 func TestLoadContactConfig(t *testing.T) {

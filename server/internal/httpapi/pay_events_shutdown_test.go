@@ -38,7 +38,7 @@ func TestPayEventsStreamStopsOnShutdown(t *testing.T) {
 	_ = pgtype.Timestamptz{}
 
 	cfg := Config{AuthSecret: "pay-events-shutdown-test-secret-0123456789", SessionTTL: time.Hour}
-	handler, hub := newHandler(cfg, pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handler, hub, _ := newHandler(cfg, pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 

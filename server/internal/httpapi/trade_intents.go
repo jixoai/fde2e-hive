@@ -489,19 +489,23 @@ type tradeGatewayApplied struct {
 }
 
 // tradeGatewaySync applies SetTotalCostLimit + SetKeyOff for an account's
-// binding through the matching Magpie service client. Returns the previous
-// state so a failure can restore it. Caller must hold the per-account binding
-// advisory lock.
-func (a *api) tradeGatewaySync(ctx context.Context, q *sqlcgen.Queries, detail sqlcgen.GetMagpieUserKeyDetailByAccountRow, newCents int, gateway *tradeSettlementGateway) error {
+// binding through the matching Magpie service client, records the previous
+// state so a failure can restore it, and refreshes the usage cache inside the
+// same transaction. The returned error is already a classified *apierr.Error:
+// Magpie upstream failures map to 502 via magpieAdminError, while DB/cache
+// failures map to an internal error so callers roll back the transaction and
+// gateway for this account. Caller must hold the per-account binding advisory
+// lock.
+func (a *api) tradeGatewaySync(ctx context.Context, q *sqlcgen.Queries, detail sqlcgen.GetMagpieUserKeyDetailByAccountRow, newCents int, gateway *tradeSettlementGateway) *apierr.Error {
 	client, ok := gateway.clients[detail.ServiceID]
 	if !ok {
 		svc, err := q.GetMagpieServiceByID(ctx, detail.ServiceID)
 		if err != nil {
-			return err
+			return internalError(a.logger, "trade confirm load sender service", err)
 		}
 		webKey, err := a.magpieOpen(svc.WebKeySealed, magpieServiceWebKeyAAD(svc.ID))
 		if err != nil {
-			return err
+			return internalError(a.logger, "trade confirm open magpie web key", err)
 		}
 		client = a.magpieClientFor(svc.BaseUrl, webKey)
 		gateway.clients[detail.ServiceID] = client
@@ -514,16 +518,19 @@ func (a *api) tradeGatewaySync(ctx context.Context, q *sqlcgen.Queries, detail s
 	if probeOK {
 		prevOff = actualOff
 	}
-	if err := client.SetTotalCostLimit(ctx, detail.MagpieKeyID, magpieCostDollarsFromCents(int32(newCents))); err != nil {
-		return err
-	}
-	if err := client.SetKeyOff(ctx, detail.MagpieKeyID, newCents <= 0); err != nil {
-		// Undo the cost limit already applied on a best-effort basis.
+	updatedKey, hasUpdatedKey, err := a.applyMagpieCapChange(ctx, client, detail.MagpieKeyID, newCents)
+	if err != nil {
+		// Undo any cap already applied on a best-effort basis.
 		undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		_ = client.SetTotalCostLimit(undo, detail.MagpieKeyID, magpieCostDollarsFromCents(int32(prevCents)))
+		_, _ = client.SetTotalCostLimit(undo, detail.MagpieKeyID, magpieCostDollarsFromCents(int32(prevCents)))
+		_, _ = client.SetKeyOff(undo, detail.MagpieKeyID, prevOff)
 		cancel()
-		return err
+		return magpieAdminError(err)
 	}
+	// Register the applied gateway change BEFORE persisting the cache: if the
+	// cache write fails the caller rolls back the tx and tradeGatewayRollback
+	// restores this account's cap/off too (previously an unrecorded applied
+	// change was left on the gateway while the DB stayed unchanged).
 	gateway.applied = append(gateway.applied, tradeGatewayApplied{
 		serviceID:   detail.ServiceID,
 		magpieKeyID: detail.MagpieKeyID,
@@ -531,6 +538,19 @@ func (a *api) tradeGatewaySync(ctx context.Context, q *sqlcgen.Queries, detail s
 		prevOff:     prevOff,
 		newCents:    newCents,
 	})
+	usedCents, remainingCents, fresh, cacheOK := magpieUsageCacheFromKey(updatedKey, hasUpdatedKey, newCents, int(detail.UsedCents))
+	if !cacheOK {
+		return nil
+	}
+	snapshotAt, clockErr := q.GetMagpieClockTime(ctx)
+	if clockErr != nil {
+		// Cache/DB error (not a Magpie upstream failure): map to internal
+		// error so the caller rolls back tx + gateway for this account.
+		return internalError(a.logger, "trade confirm read db clock", clockErr)
+	}
+	if cacheErr := a.persistMagpieUsageCache(ctx, q, detail.AccountID, detail.MagpieKeyID, usedCents, remainingCents, fresh, snapshotAt.Time); cacheErr != nil {
+		return internalError(a.logger, "trade confirm refresh usage cache", cacheErr)
+	}
 	return nil
 }
 
@@ -544,10 +564,10 @@ func (a *api) tradeGatewayRollback(ctx context.Context, gateway *tradeSettlement
 			continue
 		}
 		itemCtx, cancel := context.WithTimeout(base, 10*time.Second)
-		if err := client.SetTotalCostLimit(itemCtx, item.magpieKeyID, magpieCostDollarsFromCents(int32(item.prevCents))); err != nil {
+		if _, err := client.SetTotalCostLimit(itemCtx, item.magpieKeyID, magpieCostDollarsFromCents(int32(item.prevCents))); err != nil {
 			a.logger.Warn("trade settlement rollback cost limit failed", "error", err)
 		}
-		if err := client.SetKeyOff(itemCtx, item.magpieKeyID, item.prevOff); err != nil {
+		if _, err := client.SetKeyOff(itemCtx, item.magpieKeyID, item.prevOff); err != nil {
 			a.logger.Warn("trade settlement rollback key state failed", "error", err)
 		}
 		cancel()
@@ -708,12 +728,12 @@ func (a *api) chatTradeIntentConfirm(ctx context.Context, in *chatTradeIntentCon
 	if syncErr := a.tradeGatewaySync(ctx, qtx, fromDetail, int(newFrom), gateway); syncErr != nil {
 		_ = tx.Rollback(ctx)
 		a.tradeGatewayRollback(ctx, gateway)
-		return nil, magpieAdminError(syncErr)
+		return nil, syncErr
 	}
 	if syncErr := a.tradeGatewaySync(ctx, qtx, toDetail, int(newTo), gateway); syncErr != nil {
 		_ = tx.Rollback(ctx)
 		a.tradeGatewayRollback(ctx, gateway)
-		return nil, magpieAdminError(syncErr)
+		return nil, syncErr
 	}
 
 	failAfterGateway := func(msg string, failure error) (*chatTradeConfirmOutput, error) {

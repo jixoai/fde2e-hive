@@ -1332,3 +1332,68 @@ func tradeNewScanner(resp *http.Response) *bufio.Scanner {
 	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	return scanner
 }
+
+// TestTradeConfirmRefreshesMagpieUsageCache pins H1b for trade settlement:
+// confirm updates used_cents/remaining_cents/usage_synced_at immediately from
+// the Magpie write response while holding the same binding lock.
+func TestTradeConfirmRefreshesMagpieUsageCache(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	env, _, fake := tradeTestEnv(t, pool, suffix)
+	keyA := newTradeTestKey(t)
+	keyB := newTradeTestKey(t)
+
+	userA := "trcacha" + suffix
+	userB := "trcachb" + suffix
+	idA, tokenA := tradeSeedBoundUser(t, env, pool, fake, userA, 500)
+	idB, tokenB := tradeSeedBoundUser(t, env, pool, fake, userB, 0)
+	// Make the fake gateway report usage for A's key.
+	fake.mu.Lock()
+	for i := range fake.keys {
+		if fake.keys[i].ID == "mk-"+userA {
+			fake.keys[i].Used = &fakeMagpieUsed{Period: "total", Cost: 1.23, CostLimit: 5, CostLeft: 3.77}
+		}
+		if fake.keys[i].ID == "mk-"+userB {
+			fake.keys[i].Used = &fakeMagpieUsed{Period: "total", Cost: 0.4, CostLimit: 0.0001, CostLeft: 0}
+		}
+	}
+	fake.mu.Unlock()
+	tradeRegisterKey(t, env, tokenA, keyA)
+	tradeRegisterKey(t, env, tokenB, keyB)
+
+	created := tradeCreateTransfer(t, env, tokenA, idB, 100, "", "cache-"+suffix)
+	if created.status != http.StatusCreated {
+		t.Fatalf("cache transfer create status = %d (body %s)", created.status, created.body)
+	}
+	intent := decode(t, created.body)["intent"].(map[string]any)
+	sig := keyA.sign(t, intent["canonicalString"].(string))
+	confirm := env.doAnon(t, http.MethodPost, "/api/chat/trade/intents/"+intent["id"].(string)+"/confirm", mustJSON(t, map[string]any{
+		"signature": sig,
+	}), tradeAuthHeaders(tokenA))
+	if confirm.status != http.StatusOK {
+		t.Fatalf("cache transfer confirm status = %d (body %s)", confirm.status, confirm.body)
+	}
+
+	// Sender: new cap 400 cents; Magpie used stays 1.23 so remaining is 4.00-1.23=2.77.
+	var usedA, remainingA int
+	var syncedA *time.Time
+	if err := pool.QueryRow(context.Background(),
+		`SELECT used_cents, remaining_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, idA,
+	).Scan(&usedA, &remainingA, &syncedA); err != nil {
+		t.Fatalf("read sender cache: %v", err)
+	}
+	if usedA != 123 || remainingA != 277 || syncedA == nil {
+		t.Errorf("sender cache = used:%d remaining:%d synced:%v, want 123/277/non-null", usedA, remainingA, syncedA)
+	}
+	// Recipient: new cap 100 cents; Magpie used stays 0.40 so remaining is 0.60.
+	var usedB, remainingB int
+	var syncedB *time.Time
+	if err := pool.QueryRow(context.Background(),
+		`SELECT used_cents, remaining_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, idB,
+	).Scan(&usedB, &remainingB, &syncedB); err != nil {
+		t.Fatalf("read recipient cache: %v", err)
+	}
+	if usedB != 40 || remainingB != 60 || syncedB == nil {
+		t.Errorf("recipient cache = used:%d remaining:%d synced:%v, want 40/60/non-null", usedB, remainingB, syncedB)
+	}
+}

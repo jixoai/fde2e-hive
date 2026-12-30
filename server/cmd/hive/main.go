@@ -223,6 +223,32 @@ func newServeCmd() *cobra.Command {
 				WebAuthNDisplayName: cfg.WebAuthN.DisplayName,
 			}, pool, logger)
 
+			// Magpie usage cache sync: run one round immediately at startup, then
+			// tick per MAGPIE_SYNC_INTERVAL_SECONDS. This is the fallback for the
+			// write-path refresh; a failing service only logs a warning and never
+			// affects the API. Stops with the process context.
+			go func() {
+				runSync := func() {
+					syncCtx, cancel := context.WithTimeout(ctx, httpapi.MagpieSyncRunTimeout)
+					defer cancel()
+					synced, healed := srv.SyncMagpieUsage(syncCtx)
+					if synced > 0 || healed > 0 {
+						logger.Info("magpie usage sync completed", "synced", synced, "healed", healed)
+					}
+				}
+				runSync()
+				ticker := time.NewTicker(httpapi.MagpieSyncInterval(cfg.Magpie.SyncInterval))
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+						runSync()
+					}
+				}
+			}()
+
 			// Event log retention: event_log keeps at least 7 days (contract §3).
 			// Prune expired rows hourly in the background on the serve path; stop
 			// with the process context. A failed prune never affects the API.

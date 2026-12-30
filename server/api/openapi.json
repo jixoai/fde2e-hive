@@ -8609,7 +8609,7 @@
         "additionalProperties": false,
         "properties": {
           "balanceCents": {
-            "description": "已绑定余额额度（分）",
+            "description": "已绑定上限（分；即 Magpie total cost 上限，不等于余额）",
             "format": "int64",
             "type": "integer"
           },
@@ -8629,6 +8629,18 @@
             "description": "账号 id",
             "type": "string"
           },
+          "quotasEnabled": {
+            "description": "Magpie Key 是否已开启可看额度（quotas-key）",
+            "type": "boolean"
+          },
+          "remainingCents": {
+            "description": "剩余额度（分；同步自 Magpie costLeft；null＝未知/无限）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "role": {
             "description": "角色",
             "type": "string"
@@ -8636,6 +8648,16 @@
           "status": {
             "description": "状态",
             "type": "string"
+          },
+          "usageSyncedAt": {
+            "description": "用量缓存最近同步时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "usedCents": {
+            "description": "已用（分；同步自 Magpie cost）",
+            "format": "int64",
+            "type": "integer"
           },
           "username": {
             "description": "用户名",
@@ -8648,7 +8670,10 @@
           "displayName",
           "role",
           "status",
-          "bound"
+          "bound",
+          "quotasEnabled",
+          "usedCents",
+          "remainingCents"
         ],
         "type": "object"
       },
@@ -8679,7 +8704,7 @@
             "type": "string"
           },
           "balanceCents": {
-            "description": "当前余额额度（分；即 Magpie cost 上限）",
+            "description": "下发的上限（分；即 Magpie total cost 上限，不等于余额）",
             "format": "int64",
             "type": "integer"
           },
@@ -8721,6 +8746,18 @@
             "description": "Magpie 网关 Key 名称",
             "type": "string"
           },
+          "quotasEnabled": {
+            "description": "Magpie Key 是否已开启可看额度（quotas-key）",
+            "type": "boolean"
+          },
+          "remainingCents": {
+            "description": "剩余额度（分；同步自 Magpie used.costLeft；null＝未知/无限）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "serviceId": {
             "description": "Magpie 服务 id",
             "type": "string"
@@ -8737,6 +8774,16 @@
             "description": "更新时间",
             "format": "date-time",
             "type": "string"
+          },
+          "usageSyncedAt": {
+            "description": "用量缓存最近同步时间（尚未同步为空）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "usedCents": {
+            "description": "已用（分；同步自 Magpie used.cost，缺失用 spend.total.cost）",
+            "format": "int64",
+            "type": "integer"
           },
           "username": {
             "description": "用户名",
@@ -8758,6 +8805,9 @@
           "groupName",
           "concurrency",
           "balanceCents",
+          "quotasEnabled",
+          "usedCents",
+          "remainingCents",
           "createdAt",
           "updatedAt"
         ],
@@ -8780,7 +8830,7 @@
         "additionalProperties": false,
         "properties": {
           "balanceCents": {
-            "description": "新余额额度（分）",
+            "description": "新余额上限（分）",
             "format": "int64",
             "type": "integer"
           },

@@ -90,6 +90,15 @@ describe("hive 管理端导航分组", () => {
     expect(apps).toContain("阿里云 RAM");
     expect(apps).toContain("积分管理");
   });
+
+  it("Magpie 搜索关键词用「余额/额度」口径，积分关键词只归 /apps/points", () => {
+    const appsGroup = HIVE_NAV_GROUPS.find((group) => group.label === "应用");
+    const magpie = appsGroup?.items.find((item) => item.url === "/apps/magpie");
+    const points = appsGroup?.items.find((item) => item.url === "/apps/points");
+    expect(magpie?.keywords).toContain("余额");
+    expect(magpie?.keywords).not.toContain("积分");
+    expect(points?.keywords).toContain("积分");
+  });
 });
 
 describe("域名管理入口（主分支 domains 功能 × 双入口）", () => {

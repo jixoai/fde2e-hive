@@ -114,6 +114,8 @@ services:
       CHAT_CLIENT_ORIGINS: ${CHAT_CLIENT_ORIGINS:-}
       MAGPIE_WEB_URL: ${MAGPIE_WEB_URL:-https://magpie.aiweb.xin}
       MAGPIE_WEB_KEY: ${MAGPIE_WEB_KEY:-}
+      # Magpie 用户 Key 用量/余额缓存定时同步间隔（秒；默认 300，范围 30–86400）。
+      MAGPIE_SYNC_INTERVAL_SECONDS: "${MAGPIE_SYNC_INTERVAL_SECONDS:-300}"
       # 内存硬门（design §7）：软限触发 GC，超限不 OOM
       GOMEMLIMIT: 24MiB
       GOGC: "50"

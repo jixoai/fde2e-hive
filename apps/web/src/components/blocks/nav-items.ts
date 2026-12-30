@@ -206,7 +206,7 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         url: "/apps/magpie",
         icon: DatabaseIcon,
         admin: true,
-        keywords: "Magpie 网关 magpie.aiweb.xin fde2e.aiweb.xin 积分 并发 VIP SVIP key",
+        keywords: "Magpie 网关 magpie.aiweb.xin fde2e.aiweb.xin 余额 并发 VIP SVIP key",
       },
       {
         title: "积分管理",
