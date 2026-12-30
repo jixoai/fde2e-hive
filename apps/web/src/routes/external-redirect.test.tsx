@@ -22,10 +22,10 @@ function renderAt(path: string) {
 afterEach(() => externalNav.replace.mockReset());
 
 describe("HiveLegacyRedirect", () => {
-  it("/login 折叠到 accounts 登录页并带 hive redirectTo", () => {
+  it("/login 不再折叠到 accounts（hive 本地独立登录页承接）", () => {
     renderAt("/login");
-    expect(externalNav.replace).toHaveBeenCalledWith(
-      "https://account.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F",
+    expect(externalNav.replace).not.toHaveBeenCalledWith(
+      expect.stringContaining("account.fde2e.com/login"),
     );
   });
 
@@ -34,8 +34,10 @@ describe("HiveLegacyRedirect", () => {
     expect(externalNav.replace).toHaveBeenCalledWith(
       "https://account.fde2e.com/cli/authorize?port=51234&state=st",
     );
+    externalNav.replace.mockReset();
     renderAt("/register?invite=abc");
     expect(externalNav.replace).toHaveBeenCalledWith("https://account.fde2e.com/register?invite=abc");
+    externalNav.replace.mockReset();
     renderAt("/oauth/authorize/consent?request=r1");
     expect(externalNav.replace).toHaveBeenCalledWith(
       "https://account.fde2e.com/oauth/authorize/consent?request=r1",
@@ -43,7 +45,7 @@ describe("HiveLegacyRedirect", () => {
   });
 
   it("渲染过渡态而不渲染旧页面", () => {
-    renderAt("/login");
+    renderAt("/register");
     expect(screen.getByRole("status", { name: "加载中" })).toBeInTheDocument();
   });
 });

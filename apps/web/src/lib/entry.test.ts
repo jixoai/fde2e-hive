@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   ACCOUNTS_DEFAULT_ORIGIN,
   HIVE_DEFAULT_ORIGIN,
+  absoluteHiveRedirect,
   accountsLoginUrl,
   accountsTargetForLegacyPath,
   appendSsoCode,
@@ -122,10 +123,7 @@ describe("sso_code 读取/追加/清除", () => {
 
 describe("hive 域旧认证路径折叠到 accounts", () => {
   const base = "https://account.fde2e.com";
-  it("login / register / forgot / oauth consent / cli authorize 折叠", () => {
-    expect(accountsTargetForLegacyPath("/login", "", base)).toBe(
-      "https://account.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F",
-    );
+  it("register / forgot / oauth consent / cli authorize 折叠", () => {
     expect(accountsTargetForLegacyPath("/register", "?invite=x", base)).toBe(
       `${base}/register?invite=x`,
     );
@@ -138,8 +136,24 @@ describe("hive 域旧认证路径折叠到 accounts", () => {
     );
   });
 
+  it("hive /login 是本地独立登录页，不再折叠到 accounts", () => {
+    expect(accountsTargetForLegacyPath("/login", "", base)).toBeNull();
+    expect(accountsTargetForLegacyPath("/login", "?redirectTo=/users", base)).toBeNull();
+  });
+
   it("非折叠路径返回 null（留在本地路由）", () => {
     expect(accountsTargetForLegacyPath("/users", "", base)).toBeNull();
     expect(accountsTargetForLegacyPath("/", "", base)).toBeNull();
+  });
+});
+
+describe("absoluteHiveRedirect", () => {
+  it("相对 hive 路径补齐 hive origin；绝对地址原样保留", () => {
+    expect(absoluteHiveRedirect("/users?x=1", "https://hive.fde2e.com/")).toBe(
+      "https://hive.fde2e.com/users?x=1",
+    );
+    expect(absoluteHiveRedirect("https://hive.fde2e.com/users", "https://hive.fde2e.com/")).toBe(
+      "https://hive.fde2e.com/users",
+    );
   });
 });

@@ -56,10 +56,10 @@ describe("hive 管理端路由", () => {
     expect(shellChildPaths("hive")).not.toContain("subaccounts");
   });
 
-  it("登录/注册/找回/consent/cli-authorize 折叠到 accounts（不走本地密码登录页）", () => {
+  it("hive /login 为本地 Hive 管理端登录页；注册/找回/consent/cli-authorize 折叠到 accounts", () => {
     const paths = childPaths("hive");
+    expect(paths).toContain("/login");
     for (const folded of [
-      "/login",
       "/register",
       "/forgot-password",
       "/oauth/authorize/consent",
@@ -93,6 +93,13 @@ describe("accounts 用户端路由", () => {
       "mail",
       "tokens",
     ]) {
+      expect(shell).toContain(path);
+    }
+  });
+
+  it("控制台路由仍在 accounts 域可达（我的应用/登录与安全卡片与 /pay 双入口）", () => {
+    const shell = shellChildPaths("accounts");
+    for (const path of ["domains", "mail/settings", "pay/*"]) {
       expect(shell).toContain(path);
     }
   });

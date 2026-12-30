@@ -1,8 +1,8 @@
-// FDE2E Hive web —— 路由守卫测（hive 未登录跳 accounts / accounts 未登录落 /login / 强改密门 / 非 admin 权限态）
+// FDE2E Hive web —— 路由守卫测（hive 未登录落本地 /login 带 redirectTo / accounts 未登录保留 redirectTo / 已登录 auto-sso / 强改密门 / 非 admin 权限态）
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 
 const externalNav = vi.hoisted(() => ({ replace: vi.fn(), assign: vi.fn() }));
 vi.mock("@/lib/external-nav", () => ({
@@ -35,6 +35,12 @@ const ME: MeResponse = {
   emails: [],
 };
 
+function LoginStub() {
+  const location = useLocation();
+  const from = (location.state as { from?: string } | null)?.from ?? "";
+  return <div>{`login-stub:${location.search}|from=${from}`}</div>;
+}
+
 function meResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -45,12 +51,19 @@ function meResponse(body: unknown, status = 200): Response {
 function renderGuarded(
   meBody: MeResponse | { code: string; message: string },
   status = 200,
-  options: { admin?: boolean; entry?: "hive" | "accounts"; path?: string } = {},
+  options: {
+    admin?: boolean;
+    entry?: "hive" | "accounts";
+    path?: string;
+    fetchMock?: ReturnType<typeof vi.fn<typeof fetch>>;
+  } = {},
 ) {
-  const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(meResponse(meBody, status));
+  const fetchMock =
+    options.fetchMock ??
+    vi.fn<typeof fetch>().mockResolvedValue(meResponse(meBody, status));
   vi.stubGlobal("fetch", fetchMock);
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const entry = options.entry ?? "hive";
   return render(
@@ -70,7 +83,7 @@ function renderGuarded(
                 </RequireAuth>
               }
             />
-            <Route path="/login" element={<div>login-stub</div>} />
+            <Route path="/login" element={<LoginStub />} />
             <Route path="/change-password" element={<div>change-password-stub</div>} />
           </Routes>
         </MemoryRouter>
@@ -82,21 +95,67 @@ function renderGuarded(
 afterEach(() => {
   vi.unstubAllGlobals();
   externalNav.replace.mockReset();
+  externalNav.assign.mockReset();
 });
 
 describe("RequireAuth", () => {
-  it("hive 入口未登录（401）→ 整页跳 accounts 登录并带当前 hive URL", async () => {
+  it("hive 入口未登录（401）→ 本地 /login 并带当前 hive 绝对 URL 的 redirectTo", async () => {
     renderGuarded({ code: "E_UNAUTHENTICATED", message: "请先登录" }, 401, { entry: "hive" });
-    expect(await screen.findByText("正在前往 FDE2E 登录")).toBeInTheDocument();
-    expect(externalNav.replace).toHaveBeenCalledWith(
-      `https://account.fde2e.com/login?redirectTo=${encodeURIComponent(`${window.location.origin}/secret`)}`,
+    const stub = await screen.findByText(/^login-stub:/);
+    const search = (stub.textContent ?? "").split("|from=")[0];
+    expect(externalNav.replace).not.toHaveBeenCalled();
+    const raw = decodeURIComponent(search.replace(/^login-stub:\?redirectTo=/, ""));
+    expect(raw).toBe(`${window.location.origin}/secret`);
+  });
+
+  it("hive 入口未登录（401）也保留 path+query+hash 于 redirectTo", async () => {
+    renderGuarded({ code: "E_UNAUTHENTICATED", message: "请先登录" }, 401, {
+      entry: "hive",
+      path: "/secret?tab=1#top",
+    });
+    const stub = await screen.findByText(/^login-stub:/);
+    const search = (stub.textContent ?? "").split("|from=")[0];
+    const raw = decodeURIComponent(search.replace(/^login-stub:\?redirectTo=/, ""));
+    expect(raw).toBe(`${window.location.origin}/secret?tab=1#top`);
+  });
+
+  it("accounts 入口未登录 → 跳 /login（不跨域），无 redirectTo 时保留 state.from", async () => {
+    renderGuarded({ code: "E_UNAUTHENTICATED", message: "请先登录" }, 401, { entry: "accounts" });
+    expect(await screen.findByText("login-stub:|from=/secret")).toBeInTheDocument();
+    expect(externalNav.replace).not.toHaveBeenCalled();
+  });
+
+  it("accounts 入口未登录且带 redirectTo → /login 保留 redirectTo", async () => {
+    const target = "https://hive.fde2e.com/users?x=1";
+    renderGuarded({ code: "E_UNAUTHENTICATED", message: "请先登录" }, 401, {
+      entry: "accounts",
+      path: `/secret?redirectTo=${encodeURIComponent(target)}`,
+    });
+    const stub = await screen.findByText(/^login-stub:/);
+    expect(stub.textContent).toBe(
+      `login-stub:?redirectTo=${encodeURIComponent(target)}|from=`,
     );
   });
 
-  it("accounts 入口未登录 → 跳 /login（不跨域）", async () => {
-    renderGuarded({ code: "E_UNAUTHENTICATED", message: "请先登录" }, 401, { entry: "accounts" });
-    expect(await screen.findByText("login-stub")).toBeInTheDocument();
-    expect(externalNav.replace).not.toHaveBeenCalled();
+  it("accounts 入口已登录且带合法 redirectTo → 调 /api/auth/sso/issue 并整页回跳（附 sso_code）", async () => {
+    const target = "https://hive.fde2e.com/users?x=1";
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === "/api/auth/sso/issue") return meResponse({ ssoCode: "sso-1" });
+      if (url.startsWith("/api/auth/me")) return meResponse(ME);
+      return meResponse({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderGuarded(ME, 200, {
+      entry: "accounts",
+      path: `/secret?redirectTo=${encodeURIComponent(target)}`,
+      fetchMock,
+    });
+    expect(await screen.findByText("正在前往 Hive 管理端")).toBeInTheDocument();
+    expect(externalNav.assign).toHaveBeenCalledWith(
+      "https://hive.fde2e.com/users?x=1&sso_code=sso-1",
+    );
+    const call = fetchMock.mock.calls.find(([input]) => String(input) === "/api/auth/sso/issue");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ redirectTo: target });
   });
 
   it("mustChangePassword=true → 重定向 /change-password", async () => {

@@ -143,13 +143,17 @@ export function resolveRedirectTo(
   return safeRedirectTo(new URLSearchParams(search).get("redirectTo"), allowedHiveOrigin);
 }
 
+/** 将校验过的 hive redirectTo 归一为绝对 hive URL（accounts 域签发/回跳前必须绝对）。 */
+export function absoluteHiveRedirect(target: string, hiveBase: string = hiveOrigin()): string {
+  return target.startsWith("/") ? `${trimTrailingSlash(hiveBase)}${target}` : target;
+}
+
 /** hive 域旧认证/授权路径折叠到 accounts：返回外部目标；非折叠路径返回 null。 */
 export function accountsTargetForLegacyPath(
   pathname: string,
   search: string,
   accountsBase: string = accountsOrigin(),
 ): string | null {
-  if (pathname === "/login") return accountsLoginUrl(`${hiveOrigin()}/`, accountsBase);
   if (pathname === "/register") return `${trimTrailingSlash(accountsBase)}/register${search}`;
   if (pathname === "/forgot-password") {
     return `${trimTrailingSlash(accountsBase)}/forgot-password${search}`;

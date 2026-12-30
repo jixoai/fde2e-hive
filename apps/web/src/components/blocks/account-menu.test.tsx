@@ -47,21 +47,35 @@ function openMenu() {
 }
 
 describe("AccountMenu", () => {
-  it("accounts 入口：菜单含账号信息与关联的应用，不含管理入口", async () => {
-    renderMenu("accounts");
+  it("accounts 入口（非 admin）：菜单含账号信息与关联的应用，不含管理入口与「Hive 管理端」", async () => {
+    renderMenu("accounts", false);
     openMenu();
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByText("账号信息")).toBeInTheDocument();
     expect(within(menu).getByText("关联的应用")).toBeInTheDocument();
-    expect(within(menu).queryByText(/员工|账户管理|审计日志/)).toBeNull();
+    expect(within(menu).queryByText(/员工|账户管理|审计日志|Hive 管理端/)).toBeNull();
   });
 
-  it("hive 入口 admin：菜单含员工列表与审计日志", async () => {
+  it("accounts 入口 admin：菜单含「Hive 管理端」同源一跳链接（/?redirectTo=<hive>）", async () => {
+    renderMenu("accounts", true);
+    openMenu();
+    const menu = await screen.findByRole("menu");
+    const link = within(menu).getByRole("menuitem", { name: /Hive 管理端/ });
+    expect(link.getAttribute("href")).toBe(
+      `/?redirectTo=${encodeURIComponent("https://hive.fde2e.com/")}`,
+    );
+    // 管理端动作项仍不在 accounts 菜单里。
+    expect(within(menu).queryByText(/员工|审计日志/)).toBeNull();
+  });
+
+  it("hive 入口 admin：菜单含员工列表与审计日志、我的 WebRTC，不含「Hive 管理端」", async () => {
     renderMenu("hive", true);
     openMenu();
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByText("员工列表")).toBeInTheDocument();
     expect(within(menu).getByText("审计日志")).toBeInTheDocument();
+    expect(within(menu).getByText("我的 WebRTC")).toBeInTheDocument();
+    expect(within(menu).queryByText("Hive 管理端")).toBeNull();
   });
 
   it("退出登录先确认：取消不调用 logout；确认后调用并跳 accounts 登录", async () => {
