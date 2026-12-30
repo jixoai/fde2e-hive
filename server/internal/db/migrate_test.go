@@ -325,8 +325,12 @@ RETURNING id::text`, username).Scan(&accountID); err != nil {
 		t.Fatalf("seed account: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(ctx, `DELETE FROM trade_products WHERE seller_account_id = $1::uuid`, accountID)
-		_, _ = pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1::uuid`, accountID)
+		if _, err := pool.Exec(ctx, `DELETE FROM trade_products WHERE seller_account_id = $1::uuid`, accountID); err != nil {
+			t.Errorf("cleanup trade_products for %s: %v", accountID, err)
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1::uuid`, accountID); err != nil {
+			t.Errorf("cleanup account %s: %v", accountID, err)
+		}
 	})
 	// Run the Down inside a transaction and roll it back; because trade_orders
 	// has no product FK cascade, the Down deletes ANY pre-existing test orders

@@ -29,6 +29,9 @@ const messageKeyAlgorithm = "MLKEM768-MLDSA65-SHA3-AES256GCM"
 // (same body schema as the default 200 response).
 var messageKeyCreatedResponse = &huma.Response{
 	Description: "Created（首次注册/首次 PUT 创建）",
+	Headers: map[string]*huma.Param{
+		"Cache-Control": {Schema: &huma.Schema{Type: huma.TypeString}},
+	},
 	Content: map[string]*huma.MediaType{
 		"application/json": {Schema: &huma.Schema{Ref: "#/components/schemas/MessageKeyMutationBody"}},
 	},

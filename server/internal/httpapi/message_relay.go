@@ -18,6 +18,16 @@
 // lastEventId，进程内 relaySeq 会污染 event_log 补发游标）；seq 只在 data 内。
 // 客户端必须把 `event: dm-relay` 帧与 `event: trade-event` 分开处理，且不得把
 // data.seq 写回 lastEventId/lastSeq（否则会污染 event_log 补发游标）。
+//
+// 内存预算（API 容器 GOMEMLIMIT=24MiB / mem_limit 48m）：
+//   - 鉴权/限流/单请求并发门都在 huma 读取 body 之前执行；同一时刻最多 1 个
+//     relay 请求读取 body（其余 429 + Retry-After），避免 8MB 缓冲叠加。
+//   - 读 body 上限 8MB（huma readBody）；SkipValidateBody=true 避免 huma 把整
+//     body 解码成 map[string]any（6MB 密集 key frame 会吃 ~58MB 堆）。body 只被
+//     json.Unmarshal 成固定 struct，frame 保持原始字节切片（RawBody 延长 huma
+//     缓冲生命周期，零拷贝；不做 map 全量解码）。
+//   - 封装后的 relay 帧（客户端 frame 原样字节 + ~150B 固定 ASCII 外壳）按实际
+//     字节数计入在途/每连接排队/全局排队预算；超出即 DROPPED。
 package httpapi
 
 import (
@@ -43,6 +53,9 @@ const (
 	// -> ~5.5MB base64 envelope); request body cap is 8MB.
 	dmRelayMaxFrameBytes = 6 * 1024 * 1024
 	dmRelayMaxBodyBytes  = 8 << 20
+	// dmRelayBusyWait bounds how long a concurrent relay request waits for the
+	// single-request relay gate before answering 429.
+	dmRelayBusyWait = 150 * time.Millisecond
 	// dmRelayTopic is the frame topic for all transient DM relay frames.
 	dmRelayTopic = "dm"
 	// dmRelayFromPrefix marks relay frames so clients can route them to DM
@@ -58,11 +71,16 @@ func registerDMRelayOperations(humaAPI huma.API, a *api) {
 		Method:       http.MethodPost,
 		Path:         "/api/chat/dm/relay",
 		Summary:      "临时 DM 中继（不落库、仅在线直投）",
-		Description:  "chat Bearer（鉴权先于 body 读取：匿名请求即使携带 8MB body 也先返回 401）。请求 {toAccountId, frame}：toAccountId 为目标账号 UUID（存在、active、不得为本人），frame 为必填 JSON 对象（OpenAPI type=object；紧凑后 ≤6MB；请求体上限 8MB 超限 413；服务端不解密不解释内层）。每账号限流 600 帧/分（burst 60）超限 429 E_RATE_LIMITED + Retry-After，配额在请求校验前扣除（无效请求同样计数）。服务端不写 event_log/任何表，只向目标账号当前活跃 SSE 连接（/api/chat/events/stream）投递 `event: dm-relay` 帧：**不输出 SSE `id:` 行**，data={seq(进程内临时值，不持久、不跨重连),topic:\"dm\",subid:\"\",from:\"dm:<senderAccountId>\",data:{type:\"dm.relay\",fromAccountId:<sender>,toAccountId:<target>,frame:<客户端帧>},createdAt}；客户端必须按 SSE event 名 `dm-relay` 分发且不得把 data.seq 写入 lastEventId/lastSeq。返回 {delivered:true,online:true,relaySeq}；对方无活跃 SSE 连接时返回 200 {delivered:false,online:false,reason:\"OFFLINE\"}，连接队列满/字节预算耗尽/瞬间断开时 {delivered:false,online:true,reason:\"DROPPED\"}（均不排队、不存储）。frame 缺失/非对象 422 E_VALIDATION；toAccountId 不存在/非 active/非法/写给本人 400 E_VALIDATION。",
+		Description:  "chat Bearer（鉴权/限流/并发门均先于 body 读取：匿名请求即使携带 8MB body 也先返回 401；同一时刻仅 1 个 relay 请求读取 body，其余 429 + Retry-After）。请求 {toAccountId, frame}：toAccountId 为目标账号 UUID（存在、active、不得为本人），frame 为必填 JSON 对象（OpenAPI type=object；compact 后 ≤6MB 超限 400 E_VALIDATION；请求体上限 8MB 超限 413；服务端不解密不解释内层，frame 原样字节透传）。每账号限流 600 帧/分（burst 60）超限 429 E_RATE_LIMITED + Retry-After，配额在 body 读取/schema 校验前扣除（无效/超限请求同样计数）。服务端不写 event_log/任何表，只向目标账号当前活跃 SSE 连接（/api/chat/events/stream）投递 `event: dm-relay` 帧：**不输出 SSE `id:` 行**，data={seq(进程内临时值，不持久、不跨重连),topic:\"dm\",subid:\"\",from:\"dm:<senderAccountId>\",data:{type:\"dm.relay\",fromAccountId:<sender>,toAccountId:<target>,frame:<客户端帧>},createdAt}；客户端必须按 SSE event 名 `dm-relay` 分发且不得把 data.seq 写入 lastEventId/lastSeq。内存预算：每连接排队/写阻塞 relay 字节 2×最大帧、进程全局排队 relay 字节 2×最大帧、每目标/全局在途字节各 2×最大帧（最大帧=6MB frame+512B 外壳）；超出/队列满/瞬间断开均 {delivered:false,online:true,reason:\"DROPPED\"}；对方无活跃 SSE 连接时 200 {delivered:false,online:false,reason:\"OFFLINE\"}。返回成功 {delivered:true,online:true,relaySeq}。frame 缺失/非对象/非法 JSON 422 E_VALIDATION；toAccountId 不存在/非 active/非法/发给本人 400 E_VALIDATION。",
 		Tags:         []string{"chat", "dm"},
 		Middlewares:  huma.Middlewares{a.chatDMRelayAuthMiddleware, noStoreMiddleware},
 		MaxBodyBytes: dmRelayMaxBodyBytes,
-		Errors:       []int{400, 401, 403, 413, 422, 429, 500, 503},
+		// Disable huma's schema validation pass: it decodes the whole body
+		// into map[string]any (~58MB heap for a 6MB dense-key frame) before the
+		// handler/budgets run. The handler performs its own bounded shape
+		// validation (top-level struct parse + frame raw-slice checks).
+		SkipValidateBody: true,
+		Errors:           []int{400, 401, 403, 413, 422, 429, 500, 503},
 	}, a.chatDMRelay)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -88,8 +106,12 @@ type dmRelayFrame struct {
 	raw json.RawMessage
 }
 
+// UnmarshalJSON keeps data as a slice without copying: huma's request buffer
+// stays alive until the handler returns because chatDMRelayInput also exposes
+// RawBody (huma defers buffer cleanup in that case). This avoids both the
+// map[string]any decode and a second 6MB copy.
 func (f *dmRelayFrame) UnmarshalJSON(data []byte) error {
-	f.raw = append(f.raw[:0], data...)
+	f.raw = data
 	return nil
 }
 
@@ -108,8 +130,13 @@ func (f dmRelayFrame) Schema(_ huma.Registry) *huma.Schema {
 type chatDMRelayInput struct {
 	Body struct {
 		ToAccountID string       `json:"toAccountId" doc:"目标账号 id（UUID，存在且 active，不得为本人）"`
-		Frame       dmRelayFrame `json:"frame" doc:"客户端 DM 帧对象（必填 JSON 对象，紧凑后 ≤6MB；服务端不解密不解释内层）"`
+		Frame       dmRelayFrame `json:"frame" doc:"客户端 DM 帧对象（必填 JSON 对象，compact 后 ≤6MB；服务端不解密不解释内层）"`
 	}
+	// RawBody is not part of the documented contract; it exists so huma keeps
+	// the request buffer owned by Body.Frame.raw alive until the handler
+	// returns (no copy of the frame). No contentType tag: the OpenAPI request
+	// body remains the Body schema.
+	RawBody []byte `hidden:"true"`
 }
 
 type chatDMRelayOutput struct {
@@ -138,14 +165,30 @@ type chatDMOnlineOutput struct {
 // handlers
 // ---------------------------------------------------------------------------
 
-// chatDMRelayAuthMiddleware enforces the chat Bearer session BEFORE huma reads
-// or decodes the request body (the relay body limit is 8MB; an anonymous
-// caller must get 401 without any body parsing / allocation).
+// chatDMRelayAuthMiddleware runs BEFORE huma reads/parses the request body:
+//  1. chat Bearer auth -> 401 (anonymous never consumes quota/body)
+//  2. per-account rate limit -> 429 + Retry-After (invalid/oversized requests
+//     still consume tokens; quota is charged before schema validation/body read)
+//  3. single-request relay gate -> 429 + Retry-After when another relay request
+//     is currently reading/processing its body (bounds concurrent 8MB buffers)
 func (a *api) chatDMRelayAuthMiddleware(ctx huma.Context, next func(huma.Context)) {
-	if _, apiErr := a.chatRequireSession(ctx.Context()); apiErr != nil {
+	snap, apiErr := a.chatRequireSession(ctx.Context())
+	if apiErr != nil {
 		writeHumaError(ctx, apiErr)
 		return
 	}
+	if limitErr := a.enforceDMRelayRateLimit(ctx.Context(), snap); limitErr != nil {
+		writeHumaWrappedError(ctx, limitErr)
+		return
+	}
+	if !a.acquireDMRelayGate(ctx.Context()) {
+		ctx.AppendHeader("Retry-After", "1")
+		writeHumaError(ctx, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "消息发送通道繁忙，请稍后重试").
+			WithHint("同一时刻仅处理一个临时中继请求，请稍后重试").
+			WithAction("请稍后重试"))
+		return
+	}
+	defer a.releaseDMRelayGate()
 	next(ctx)
 }
 
@@ -156,6 +199,59 @@ func writeHumaError(ctx huma.Context, apiErr *apierr.Error) {
 	ctx.SetHeader("Cache-Control", "no-store")
 	ctx.SetStatus(apiErr.Status())
 	_ = json.NewEncoder(ctx.BodyWriter()).Encode(apiErr)
+}
+
+// writeHumaWrappedError extracts optional headers (e.g. Retry-After) from a
+// huma.HeadersError and writes the wrapped Hive error through ctx.
+func writeHumaWrappedError(ctx huma.Context, err error) {
+	var he huma.HeadersError
+	if errors.As(err, &he) {
+		for k, values := range he.GetHeaders() {
+			for _, v := range values {
+				ctx.AppendHeader(k, v)
+			}
+		}
+	}
+	var ae *apierr.Error
+	if errors.As(err, &ae) {
+		writeHumaError(ctx, ae)
+		return
+	}
+	writeHumaError(ctx, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "服务暂时不可用，请稍后重试"))
+}
+
+// acquireDMRelayGate takes one slot of the single-request relay concurrency
+// gate, waiting at most dmRelayBusyWait. nil gate (directly constructed api in
+// unit tests) allows all requests.
+func (a *api) acquireDMRelayGate(ctx context.Context) bool {
+	if a.dmRelayGate == nil {
+		return true
+	}
+	select {
+	case a.dmRelayGate <- struct{}{}:
+		return true
+	default:
+	}
+	timer := time.NewTimer(dmRelayBusyWait)
+	defer timer.Stop()
+	select {
+	case a.dmRelayGate <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return false
+	}
+}
+
+func (a *api) releaseDMRelayGate() {
+	if a.dmRelayGate == nil {
+		return
+	}
+	select {
+	case <-a.dmRelayGate:
+	default:
+	}
 }
 
 // dmRelayRateLimit bounds relay publishes per sender account (per-minute,
@@ -187,11 +283,8 @@ func (a *api) chatDMRelay(ctx context.Context, in *chatDMRelayInput) (*chatDMRel
 		return nil, apiErr
 	}
 	fromID := snap.AccountID
-	// Rate limit is consumed before any validation/DB work so malformed
-	// requests cannot bypass the per-account budget.
-	if limitErr := a.enforceDMRelayRateLimit(ctx, snap); limitErr != nil {
-		return nil, limitErr
-	}
+	// Auth, rate limit and the single-request gate already ran in the
+	// operation middleware (before huma read the body).
 	toID := strings.ToLower(strings.TrimSpace(in.Body.ToAccountID))
 	if !tradeIDPattern.MatchString(toID) {
 		return nil, tradeValidationError("toAccountId 必须是账号 id（UUID）", "body.toAccountId")
@@ -199,20 +292,33 @@ func (a *api) chatDMRelay(ctx context.Context, in *chatDMRelayInput) (*chatDMRel
 	if toID == fromID {
 		return nil, tradeValidationError("不能向自己发送消息", "body.toAccountId")
 	}
-	// Normalize/compact the frame without interpreting it: it must be a JSON
-	// object and within the relay frame budget. Inner fields are opaque.
+	// Validate the frame shape without decoding it into a map: it must be a
+	// well-formed JSON object, ≤6MiB (raw bytes; whitespace-heavy input is
+	// compacted once), and is then passed through byte-for-byte.
 	trimmed := bytes.TrimSpace(in.Body.Frame.raw)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return nil, tradeValidationError("frame 必须是 JSON 对象", "body.frame")
+	if len(trimmed) == 0 {
+		return nil, apierr.New(http.StatusUnprocessableEntity, apierr.CodeValidation, "请求参数校验失败：frame 必填").
+			WithDetails(apierr.Detail{Message: "expected required property frame to be present", Location: "body"})
 	}
-	var compactBuf bytes.Buffer
-	if err := json.Compact(&compactBuf, trimmed); err != nil {
-		return nil, tradeValidationError("frame 必须是合法 JSON 对象", "body.frame")
+	if trimmed[0] != '{' {
+		return nil, dmRelayShapeError("frame 必须是 JSON 对象")
 	}
-	if compactBuf.Len() > dmRelayMaxFrameBytes {
-		return nil, tradeValidationError("frame 超过 6MB 上限", "body.frame")
+	if !json.Valid(trimmed) {
+		return nil, dmRelayShapeError("frame 必须是合法 JSON 对象")
 	}
-	frameRaw := compactBuf.Bytes()
+	frameRaw := trimmed
+	if len(trimmed) > dmRelayMaxFrameBytes {
+		// Only whitespace-heavy frames reach this branch: try compacting once
+		// to see whether the compacted size fits; otherwise 413.
+		var compactBuf bytes.Buffer
+		if err := json.Compact(&compactBuf, trimmed); err != nil {
+			return nil, dmRelayShapeError("frame 必须是合法 JSON 对象")
+		}
+		if compactBuf.Len() > dmRelayMaxFrameBytes {
+			return nil, dmRelayTooLargeError("frame 超过 6MB 上限", "body.frame")
+		}
+		frameRaw = compactBuf.Bytes()
+	}
 
 	// Target must exist and be active; a missing target is a validation error
 	// (never a silent offline delivery).
@@ -235,10 +341,22 @@ func (a *api) chatDMRelay(ctx context.Context, in *chatDMRelayInput) (*chatDMRel
 		return out, nil
 	}
 
-	// Reserve in-flight relay bytes for this target before allocating the
-	// wrapped envelope; reject (DROPPED) when per-account or global budgets are
-	// exhausted. 512B headroom covers the dm.relay wrapper fields.
-	payloadSize := int64(len(frameRaw)) + 512
+	// Build the wrapped envelope from the raw frame bytes (exactly one copy of
+	// the frame; no HTML/JSON re-encoding so `<`/`>`/`&`/U+2028/U+2029 stay
+	// byte-for-byte) and account against the actual wrapped length.
+	relaySeq := a.tradeEvents.nextRelaySeq()
+	relayData, err := buildDMRelayData(fromID, toID, frameRaw)
+	if err != nil {
+		return nil, internalError(a.logger, "dm relay build data", err)
+	}
+	payloadSize := int64(len(relayData))
+	if payloadSize > dmRelayMaxRelayEnvelopeBytes {
+		out.Body.Delivered = false
+		out.Body.Reason = "DROPPED"
+		return out, nil
+	}
+	// Reserve in-flight relay bytes for this target (actual wrapped size);
+	// reject (DROPPED) when per-account or global budgets are exhausted.
 	if !a.tradeEvents.reserveRelay(toID, payloadSize) {
 		out.Body.Delivered = false
 		out.Body.Reason = "DROPPED"
@@ -246,24 +364,6 @@ func (a *api) chatDMRelay(ctx context.Context, in *chatDMRelayInput) (*chatDMRel
 	}
 	defer a.tradeEvents.releaseRelay(toID, payloadSize)
 
-	// Wrap the client frame in the relay envelope without HTML escaping
-	// (`<`/`>`/`&` must not inflate a large miniapp HTML payload ~6x).
-	// fromAccountId is stamped by the server.
-	relaySeq := a.tradeEvents.nextRelaySeq()
-	relayData, err := marshalRelayData(struct {
-		Type          string       `json:"type"`
-		FromAccountID string       `json:"fromAccountId"`
-		ToAccountID   string       `json:"toAccountId"`
-		Frame         dmRelayFrame `json:"frame"`
-	}{
-		Type:          "dm.relay",
-		FromAccountID: fromID,
-		ToAccountID:   toID,
-		Frame:         dmRelayFrame{raw: frameRaw},
-	})
-	if err != nil {
-		return nil, internalError(a.logger, "dm relay marshal data", err)
-	}
 	frame := tradeEventFrame{
 		EventName: dmRelayEventName,
 		Seq:       relaySeq,
@@ -278,22 +378,52 @@ func (a *api) chatDMRelay(ctx context.Context, in *chatDMRelayInput) (*chatDMRel
 		return out, nil
 	}
 	// All target connections disconnected between online() and deliverRelay(),
-	// their buffers are full, or the per-connection relay byte budget is
-	// exhausted: report failure rather than claiming delivery.
+	// their queues are full, or the relay byte budgets are exhausted.
 	out.Body.Delivered = false
 	out.Body.Reason = "DROPPED"
 	return out, nil
 }
 
-// marshalRelayData encodes v as compact JSON without HTML escaping.
-func marshalRelayData(v any) (json.RawMessage, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
+// dmRelayShapeError returns the contract's 422 E_VALIDATION for schema-shaped
+// frame errors (missing frame / frame not an object / malformed JSON object).
+func dmRelayShapeError(message string) *apierr.Error {
+	return apierr.New(http.StatusUnprocessableEntity, apierr.CodeValidation, "请求参数校验失败："+message).
+		WithDetails(apierr.Detail{Message: message, Location: "body.frame"})
+}
+
+// dmRelayTooLargeError returns 400 E_VALIDATION for an oversized frame
+// (the 8MB request body cap is enforced by huma and returns 413).
+func dmRelayTooLargeError(message, location string) *apierr.Error {
+	return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "请求参数校验失败："+message).
+		WithDetails(apierr.Detail{Message: message, Location: location})
+}
+
+// buildDMRelayData builds the wrapped relay data JSON:
+//
+//	{"type":"dm.relay","fromAccountId":...,"toAccountId":...,"frame":<compact frame>}
+//
+// It copies the frame bytes verbatim between fixed server-built ASCII wrapper
+// fields: no HTML escaping, no JSON re-encoding of the client frame (so
+// `<`/`>`/`&` and U+2028/U+2029 inside the frame are preserved byte-for-byte),
+// and no intermediate map.
+func buildDMRelayData(fromAccountID, toAccountID string, frameRaw []byte) (json.RawMessage, error) {
+	if len(frameRaw) == 0 || frameRaw[0] != '{' {
+		return nil, errors.New("frame must be a JSON object")
+	}
+	head, err := json.Marshal(struct {
+		Type          string `json:"type"`
+		FromAccountID string `json:"fromAccountId"`
+		ToAccountID   string `json:"toAccountId"`
+	}{Type: "dm.relay", FromAccountID: fromAccountID, ToAccountID: toAccountID})
+	if err != nil {
 		return nil, err
 	}
-	return json.RawMessage(bytes.TrimRight(buf.Bytes(), "\n")), nil
+	out := make([]byte, 0, len(head)+len(frameRaw)+10)
+	out = append(out, head[:len(head)-1]...) // drop closing '}'
+	out = append(out, `,"frame":`...)
+	out = append(out, frameRaw...)
+	out = append(out, '}')
+	return json.RawMessage(out), nil
 }
 
 func (a *api) chatDMOnline(ctx context.Context, in *chatDMOnlineInput) (*chatDMOnlineOutput, error) {

@@ -217,6 +217,37 @@ WHERE table_name = 'message_keys' AND column_name IN ('private_key','secret_key'
 	}
 }
 
+// tradeOpenSSERetry opens an SSE stream, retrying while a previous connection
+// of the same account is still unregistering (per-account SSE connection cap
+// returns 429 until the closed stream is cleaned up by the server).
+func tradeOpenSSERetry(t *testing.T, env *testEnv, token string, headers map[string]string, query url.Values) *http.Response {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		req, err := http.NewRequest(http.MethodGet, sseURL(env.server.URL+"/api/chat/events/stream", query), nil)
+		if err != nil {
+			t.Fatalf("build sse request: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatalf("open trade sse: %v", err)
+		}
+		if resp.StatusCode == http.StatusOK {
+			return resp
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusTooManyRequests || time.Now().After(deadline) {
+			t.Fatalf("trade sse retry status = %d, body %s", resp.StatusCode, body)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 // TestDMRelayTransient proves the transient DM relay: no persistence in
 // event_log or any table, offline returns delivered=false, online delivers an
 // `event: dm-relay` frame on the target's existing SSE stream with the
@@ -269,6 +300,11 @@ func TestDMRelayTransient(t *testing.T) {
 		}
 		assertErrorCode(t, decode(t, res.body), "E_VALIDATION")
 	}
+	// Malformed JSON body -> 422 E_VALIDATION (handler/huma bounded parse).
+	if res := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", `{"toAccountId":"`+idB+`","frame":{bad}}`, headersA); res.status != http.StatusUnprocessableEntity {
+		t.Errorf("malformed JSON body status = %d, want 422 (body %.200s)", res.status, string(res.body))
+	}
+
 	// Anonymous request with an 8MB body must be rejected 401 BEFORE body
 	// parsing (auth middleware runs ahead of huma's body read).
 	bigRaw := []byte(`{"toAccountId":"` + idB + `","frame":{"type":"dm.message","data":{"x":"` + strings.Repeat("x", 8<<20) + `"}}}`)
@@ -446,7 +482,7 @@ SELECT count(*) FROM (
 	if res := tradeSubscribe(t, env, tokenB, "dm-cursor-sub", "session:dmb", "session:dmb-cursor"); res.status != http.StatusCreated {
 		t.Fatalf("B subscribe cursor topic status = %d (body %s)", res.status, res.body)
 	}
-	pollutedResp := tradeOpenSSE(t, env, tokenB, map[string]string{"Last-Event-Id": strconv.FormatInt(relaySeq, 10)}, nil)
+	pollutedResp := tradeOpenSSERetry(t, env, tokenB, map[string]string{"Last-Event-Id": strconv.FormatInt(relaySeq, 10)}, nil)
 	pollutedScanner := tradeNewScanner(pollutedResp)
 	defer pollutedResp.Body.Close()
 	// Send one relay frame on this connection: it arrives without id, does not
@@ -461,7 +497,7 @@ SELECT count(*) FROM (
 	pollutedResp.Body.Close()
 	// Reopen with the relaySeq as Last-Event-Id and publish a real session
 	// event: the clamped cursor must let the trade-event through.
-	cursorResp := tradeOpenSSE(t, env, tokenB, map[string]string{"Last-Event-Id": strconv.FormatInt(relaySeq, 10)}, nil)
+	cursorResp := tradeOpenSSERetry(t, env, tokenB, map[string]string{"Last-Event-Id": strconv.FormatInt(relaySeq, 10)}, nil)
 	cursorScanner := tradeNewScanner(cursorResp)
 	defer cursorResp.Body.Close()
 	pub := tradePublish(t, env, tokenB, "session:dmb-cursor", map[string]any{"cursor": "ok"})
@@ -484,7 +520,7 @@ SELECT count(*) FROM (
 	// Re-receive live trade-event on the polluted connection opened before the
 	// publish? It was closed; use pollutedConn2 opened with relaySeq and
 	// publish after connect.
-	polluted2 := tradeOpenSSE(t, env, tokenB, map[string]string{"Last-Event-Id": strconv.FormatInt(relaySeq, 10)}, nil)
+	polluted2 := tradeOpenSSERetry(t, env, tokenB, map[string]string{"Last-Event-Id": strconv.FormatInt(relaySeq, 10)}, nil)
 	polluted2Scanner := tradeNewScanner(polluted2)
 	defer polluted2.Body.Close()
 	pubLive := tradePublish(t, env, tokenB, "session:dmb-cursor", map[string]any{"live": "ok"})
@@ -497,6 +533,73 @@ SELECT count(*) FROM (
 		t.Errorf("live trade-event after polluted cursor = %+v, want seq %d", liveFrame.Data, liveSeq)
 	}
 	polluted2.Body.Close()
+	// Same clamping for the ?since= query parameter (contract promises both).
+	sinceResp := tradeOpenSSERetry(t, env, tokenB, nil, url.Values{"since": {strconv.FormatInt(relaySeq, 10)}})
+	sinceScanner := tradeNewScanner(sinceResp)
+	defer sinceResp.Body.Close()
+	pubSince := tradePublish(t, env, tokenB, "session:dmb-cursor", map[string]any{"since": "ok"})
+	if pubSince.status != http.StatusOK {
+		t.Fatalf("publish since cursor topic status = %d (body %s)", pubSince.status, pubSince.body)
+	}
+	sinceSeq := int64(decode(t, pubSince.body)["event"].(map[string]any)["seq"].(float64))
+	sinceFrame := tradeReadSSEEvent(t, sinceScanner, "trade-event")
+	if sinceFrame.Data["seq"] != float64(sinceSeq) || sinceFrame.Data["topic"] != "session:dmb-cursor" {
+		t.Errorf("trade-event after polluted ?since= = %+v, want seq %d", sinceFrame.Data, sinceSeq)
+	}
+	sinceResp.Body.Close()
+
+	// Persisted trade-event frames keep the baseline json.Marshal HTML escaping
+	// (`<` -> \u003c) while dm-relay frames stay raw byte-for-byte.
+	escPub := tradePublish(t, env, tokenB, "session:dmb-cursor", map[string]any{"html": "<b>&</b>"})
+	if escPub.status != http.StatusOK {
+		t.Fatalf("publish html topic status = %d (body %s)", escPub.status, escPub.body)
+	}
+	// Read the raw SSE data line on a fresh connection: the data JSON must
+	// contain the escaped form, not a literal "<b>".
+	escResp := tradeOpenSSERetry(t, env, tokenB, nil, url.Values{"since": {strconv.FormatInt(sinceSeq, 10)}})
+	escScanner := tradeNewScanner(escResp)
+	defer escResp.Body.Close()
+	escFrame := tradeReadSSEEvent(t, escScanner, "trade-event")
+	rawEsc, _ := json.Marshal(escFrame.Data)
+	if !strings.Contains(string(rawEsc), `\u003cb\u003e`) {
+		t.Errorf("persisted trade-event not HTML-escaped: %s", rawEsc)
+	}
+	escResp.Body.Close()
+
+	// U+2028/U+2029 inside the client frame must pass through byte-exact (3-byte
+	// UTF-8), never ballooning to 6-byte \u2028 escapes.
+	uSep := "\u2028\u2029"
+	uCount := 100000 // 100k * 6 bytes = 600KB raw (under the 1MB test scanner line limit)
+	uPad := strings.Repeat(uSep, uCount)
+	uFrame := `{"type":"dm.message","messageId":"u-1","data":{"sep":"` + uPad + `"}}`
+	uBody := `{"toAccountId":"` + idB + `","frame":` + uFrame + `}`
+	uRes := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", uBody, headersA)
+	if uRes.status != http.StatusOK || decode(t, uRes.body)["delivered"] != true {
+		t.Fatalf("U+2028 frame relay = %d %.300s", uRes.status, uRes.body)
+	}
+	// B's respB stream received copies of every earlier relay frame too (it
+	// was open the whole time): drain until the u-1 frame arrives.
+	var uInner string
+	foundU := false
+	for i := 0; i < 12 && !foundU; i++ {
+		uOut := tradeReadSSEEvent(t, scannerB, "dm-relay")
+		innerFrame, _ := uOut.Data["data"].(map[string]any)["frame"].(map[string]any)
+		if innerFrame["messageId"] != "u-1" {
+			continue
+		}
+		uInner, _ = innerFrame["data"].(map[string]any)["sep"].(string)
+		foundU = true
+	}
+	if !foundU {
+		t.Fatal("u-1 dm-relay frame not received on B stream")
+	}
+	if uInner != uPad {
+		t.Errorf("U+2028/U+2029 payload changed: len=%d want=%d (must pass through verbatim)", len(uInner), len(uPad))
+	}
+	// Frame with U+2028 escaping-enabled would have been 2x; confirm the wire
+	// relay envelope stayed near input size by checking relay data length.
+	// (covered by accounting/hub tests; here we pin verbatim roundtrip.)
+
 	// Wait for B's own connection cleanup before the OFFLINE probe.
 	// (The probe below loops until relay returns OFFLINE, so no extra wait.)
 
@@ -540,6 +643,11 @@ func TestDMRelayRateLimitDroppedAndIsolation(t *testing.T) {
 	idC, tokenC := tradeSeedBoundUser(t, env, pool, fake, userC, 0)
 	headersA := tradeAuthHeaders(tokenA)
 
+	// B subscribes to a session topic so a trade-event can be published to it
+	// (used below to prove relay queue saturation never drops trade-event).
+	if res := tradeSubscribe(t, env, tokenB, "iso-sub", "session:iso", "session:iso-topic"); res.status != http.StatusCreated {
+		t.Fatalf("B subscribe iso topic status = %d (body %s)", res.status, res.body)
+	}
 	// --- Broadcast isolation: B and C both online; relay to B reaches only B.
 	respB := tradeOpenSSE(t, env, tokenB, nil, nil)
 	defer respB.Body.Close()
@@ -657,9 +765,9 @@ func TestDMRelayRateLimitDroppedAndIsolation(t *testing.T) {
 	}
 
 	// --- DROPPED path: B's SSE consumer stops reading (this test writes
-	// nothing to respB), so relay frames queue; 6MB payloads exhaust the
-	// per-connection 16MB relay byte budget -> delivered=false, online=true,
-	// reason=DROPPED.
+	// nothing to respB), so relay frames queue/block; 5MB payloads exhaust the
+	// per-connection/global relay byte budget (2x max wrapped frame) ->
+	// delivered=false, online=true, reason=DROPPED.
 	fill := strings.Repeat("z", 5*1024*1024)
 	fillFrame := map[string]any{"type": "dm.message", "messageId": "fill", "data": map[string]any{"blob": fill}}
 	var droppedSeen bool
@@ -685,6 +793,23 @@ func TestDMRelayRateLimitDroppedAndIsolation(t *testing.T) {
 	// B still online (delivered=false + online=true implies connection exists).
 	if online := decode(t, env.doAnon(t, http.MethodGet, "/api/chat/dm/online?accountId="+idB, "", headersA).body)["online"]; online != true {
 		t.Errorf("B online after DROPPED = %v, want true", online)
+	}
+	// E2E: a persisted trade-event published while B's relay queue is saturated
+	// must NOT be dropped (separate queue); it arrives after B resumes reading.
+	pubIso := tradePublish(t, env, tokenB, "session:iso-topic", map[string]any{"after": "dropped"})
+	if pubIso.status != http.StatusOK {
+		t.Fatalf("publish during relay saturation status = %d (body %s)", pubIso.status, pubIso.body)
+	}
+	isoSeq := int64(decode(t, pubIso.body)["event"].(map[string]any)["seq"].(float64))
+	foundTrade := false
+	for i := 0; i < 12 && !foundTrade; i++ {
+		f := tradeReadSSEEvent(t, bigScannerB, "")
+		if f.Event == "trade-event" && f.Data["topic"] == "session:iso-topic" && f.Data["seq"] == float64(isoSeq) {
+			foundTrade = true
+		}
+	}
+	if !foundTrade {
+		t.Fatal("trade-event was lost while relay queue was saturated (queues must be independent)")
 	}
 	respB.Body.Close()
 	respC.Body.Close()
@@ -712,10 +837,81 @@ func TestDMRelayRateLimitDroppedAndIsolation(t *testing.T) {
 	if retryAfter == "" || retryAfter == "0" {
 		t.Errorf("429 Retry-After = %q, want positive seconds", retryAfter)
 	}
-	// Invalid requests also consume the budget: after exhaustion even a
-	// malformed body gets 429 (rate limit runs before validation).
-	invalid := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", `{"toAccountId":"not-a-uuid","frame":{"type":"dm.ping"}}`, rateHeaders)
-	if invalid.status != http.StatusTooManyRequests {
-		t.Errorf("invalid request after budget exhaustion status = %d, want 429 (body %s)", invalid.status, invalid.body)
+	// Invalid requests also consume the budget, and the limiter runs in the
+	// auth middleware BEFORE body read/schema validation: after exhaustion even
+	// schema-invalid JSON / missing frame / >8MB body get 429 + Retry-After.
+	overBody := strings.Repeat("x", 8<<20)
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"invalid toAccountId", `{"toAccountId":"not-a-uuid","frame":{"type":"dm.ping"}}`},
+		{"missing frame", `{"toAccountId":"` + idB + `"}`},
+		{"frame string", `{"toAccountId":"` + idB + `","frame":"` + strings.Repeat("a", 6<<20) + `"}`},
+		{"frame array", `{"toAccountId":"` + idB + `","frame":[1,2]}`},
+		{"malformed json", `{"toAccountId":"` + idB + `","frame":{bad}}`},
+		{"over 8MB body", `{"toAccountId":"` + idB + `","frame":{"pad":"` + overBody + `"}}`},
+	} {
+		res := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", tc.body, rateHeaders)
+		if res.status != http.StatusTooManyRequests {
+			t.Errorf("%s after budget exhaustion status = %d, want 429 (body %.200s)", tc.name, res.status, string(res.body))
+			continue
+		}
+		assertErrorCode(t, decode(t, res.body), "E_RATE_LIMITED")
+		if ra := res.header.Get("Retry-After"); ra == "" || ra == "0" {
+			t.Errorf("%s 429 Retry-After = %q, want positive seconds", tc.name, ra)
+		}
+	}
+	// Anonymous requests never consume/consult the account quota and still get
+	// 401 (auth runs before rate limiting).
+	if res := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", `{"toAccountId":"`+idB+`","frame":{"type":"dm.ping"}}`, nil); res.status != http.StatusUnauthorized {
+		t.Errorf("anonymous after sender quota exhaustion status = %d, want 401 (body %s)", res.status, res.body)
+	}
+
+	// A fresh sender: schema-invalid requests consume the quota BEFORE
+	// exhaustion too. Fire invalid "missing frame" requests (burst 60); the 61st
+	// must be 429 even though every one is 422.
+	userD := "rld" + suffix
+	_, tokenD := tradeSeedBoundUser(t, env, pool, fake, userD, 0)
+	headersD := tradeAuthHeaders(tokenD)
+	var invalid429 bool
+	for i := 0; i < 75; i++ {
+		res := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", `{"toAccountId":"`+idB+`"}`, headersD)
+		if res.status == http.StatusTooManyRequests {
+			invalid429 = true
+			if res.header.Get("Retry-After") == "" {
+				t.Errorf("invalid-request 429 missing Retry-After")
+			}
+			break
+		}
+		if res.status != http.StatusUnprocessableEntity {
+			t.Fatalf("invalid request %d status = %d, want 422 or 429 (body %s)", i, res.status, res.body)
+		}
+	}
+	if !invalid429 {
+		t.Fatal("schema-invalid requests did not consume/trigger the 600/min quota (never got 429)")
+	}
+
+	// --- SSE connection cap: per account 4, process 128. Open 4 streams for B
+	// and assert the 5th gets 429 E_RATE_LIMITED.
+	var held []*http.Response
+	for i := 0; i < 4; i++ {
+		held = append(held, tradeOpenSSE(t, env, tokenB, nil, nil))
+	}
+	req5, _ := http.NewRequest(http.MethodGet, env.server.URL+"/api/chat/events/stream", nil)
+	req5.Header.Set("Authorization", "Bearer "+tokenB)
+	resp5, err := (&http.Client{Timeout: 5 * time.Second}).Do(req5)
+	if err != nil {
+		t.Fatalf("5th sse: %v", err)
+	}
+	body5, _ := io.ReadAll(resp5.Body)
+	resp5.Body.Close()
+	if resp5.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("5th SSE connection status = %d, want 429 (body %s)", resp5.StatusCode, body5)
+	} else {
+		assertErrorCode(t, decode(t, body5), "E_RATE_LIMITED")
+	}
+	for _, r := range held {
+		r.Body.Close()
 	}
 }

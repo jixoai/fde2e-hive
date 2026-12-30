@@ -4906,7 +4906,7 @@
         "properties": {
           "frame": {
             "additionalProperties": true,
-            "description": "客户端 DM 帧对象（必填 JSON 对象，紧凑后 ≤6MB；服务端不解密不解释内层）",
+            "description": "客户端 DM 帧对象（必填 JSON 对象，compact 后 ≤6MB；服务端不解密不解释内层）",
             "type": "object"
           },
           "toAccountId": {
@@ -34063,7 +34063,7 @@
     },
     "/api/chat/dm/relay": {
       "post": {
-        "description": "chat Bearer（鉴权先于 body 读取：匿名请求即使携带 8MB body 也先返回 401）。请求 {toAccountId, frame}：toAccountId 为目标账号 UUID（存在、active、不得为本人），frame 为必填 JSON 对象（OpenAPI type=object；紧凑后 ≤6MB；请求体上限 8MB 超限 413；服务端不解密不解释内层）。每账号限流 600 帧/分（burst 60）超限 429 E_RATE_LIMITED + Retry-After，配额在请求校验前扣除（无效请求同样计数）。服务端不写 event_log/任何表，只向目标账号当前活跃 SSE 连接（/api/chat/events/stream）投递 `event: dm-relay` 帧：**不输出 SSE `id:` 行**，data={seq(进程内临时值，不持久、不跨重连),topic:\"dm\",subid:\"\",from:\"dm:\u003csenderAccountId\u003e\",data:{type:\"dm.relay\",fromAccountId:\u003csender\u003e,toAccountId:\u003ctarget\u003e,frame:\u003c客户端帧\u003e},createdAt}；客户端必须按 SSE event 名 `dm-relay` 分发且不得把 data.seq 写入 lastEventId/lastSeq。返回 {delivered:true,online:true,relaySeq}；对方无活跃 SSE 连接时返回 200 {delivered:false,online:false,reason:\"OFFLINE\"}，连接队列满/字节预算耗尽/瞬间断开时 {delivered:false,online:true,reason:\"DROPPED\"}（均不排队、不存储）。frame 缺失/非对象 422 E_VALIDATION；toAccountId 不存在/非 active/非法/写给本人 400 E_VALIDATION。",
+        "description": "chat Bearer（鉴权/限流/并发门均先于 body 读取：匿名请求即使携带 8MB body 也先返回 401；同一时刻仅 1 个 relay 请求读取 body，其余 429 + Retry-After）。请求 {toAccountId, frame}：toAccountId 为目标账号 UUID（存在、active、不得为本人），frame 为必填 JSON 对象（OpenAPI type=object；compact 后 ≤6MB 超限 400 E_VALIDATION；请求体上限 8MB 超限 413；服务端不解密不解释内层，frame 原样字节透传）。每账号限流 600 帧/分（burst 60）超限 429 E_RATE_LIMITED + Retry-After，配额在 body 读取/schema 校验前扣除（无效/超限请求同样计数）。服务端不写 event_log/任何表，只向目标账号当前活跃 SSE 连接（/api/chat/events/stream）投递 `event: dm-relay` 帧：**不输出 SSE `id:` 行**，data={seq(进程内临时值，不持久、不跨重连),topic:\"dm\",subid:\"\",from:\"dm:\u003csenderAccountId\u003e\",data:{type:\"dm.relay\",fromAccountId:\u003csender\u003e,toAccountId:\u003ctarget\u003e,frame:\u003c客户端帧\u003e},createdAt}；客户端必须按 SSE event 名 `dm-relay` 分发且不得把 data.seq 写入 lastEventId/lastSeq。内存预算：每连接排队/写阻塞 relay 字节 2×最大帧、进程全局排队 relay 字节 2×最大帧、每目标/全局在途字节各 2×最大帧（最大帧=6MB frame+512B 外壳）；超出/队列满/瞬间断开均 {delivered:false,online:true,reason:\"DROPPED\"}；对方无活跃 SSE 连接时 200 {delivered:false,online:false,reason:\"OFFLINE\"}。返回成功 {delivered:true,online:true,relaySeq}。frame 缺失/非对象/非法 JSON 422 E_VALIDATION；toAccountId 不存在/非 active/非法/发给本人 400 E_VALIDATION。",
         "operationId": "chat-dm-relay",
         "requestBody": {
           "content": {
@@ -34289,7 +34289,7 @@
     },
     "/api/chat/events/stream": {
       "get": {
-        "description": "chat Bearer SSE：连接建立时自动订阅 account:\u003cselfId\u003e 与当前账号全部订阅主题；支持 Last-Event-Id 请求头或 ?since=\u003cseq\u003e 补发（seq 升序；越界游标自动钳制到当前 event_log 最大 seq），随后实时推送 `event: trade-event`（id 为 event_log seq）。临时 DM 中继帧以独立 `event: dm-relay` 推送（不带 `id:`，不参与补发/游标/去重；data 含进程内 seq 与 from=dm:\u003csenderAccountId\u003e）。每 15s `: keep-alive`；鉴权失败 401。",
+        "description": "chat Bearer SSE：连接建立时自动订阅 account:\u003cselfId\u003e 与当前账号全部订阅主题；支持 Last-Event-Id 请求头或 ?since=\u003cseq\u003e 补发（seq 升序；越界游标自动钳制到当前 event_log 最大 seq），随后实时推送 `event: trade-event`（id 为 event_log seq）。临时 DM 中继帧以独立 `event: dm-relay` 推送（不带 `id:`，不参与补发/游标/去重；data 含进程内 seq 与 from=dm:\u003csenderAccountId\u003e）。每 15s `: keep-alive`；鉴权失败 401；同账号最多 4 条/进程最多 128 条 SSE 连接，超限 429 E_RATE_LIMITED。",
         "operationId": "chat-events-stream",
         "parameters": [
           {
@@ -34352,6 +34352,16 @@
               }
             },
             "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
           },
           "500": {
             "content": {
@@ -34857,7 +34867,14 @@
                 }
               }
             },
-            "description": "Created（首次注册/首次 PUT 创建）"
+            "description": "Created（首次注册/首次 PUT 创建）",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -34978,7 +34995,14 @@
                 }
               }
             },
-            "description": "Created（首次注册/首次 PUT 创建）"
+            "description": "Created（首次注册/首次 PUT 创建）",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {

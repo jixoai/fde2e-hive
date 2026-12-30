@@ -254,6 +254,10 @@ type api struct {
 	// dmRelayLimiter bounds transient DM relay publishes per sender account
 	// (per-minute, burst). nil in directly constructed test api values.
 	dmRelayLimiter *oidcRateLimiter
+	// dmRelayGate is a capacity-1 semaphore serializing relay request body
+	// reads/processing so concurrent 8MB buffers cannot stack in the 48m API
+	// container. nil in directly constructed test api values.
+	dmRelayGate chan struct{}
 }
 
 // New builds the HTTP server. A nil pool is only acceptable for OpenAPI
@@ -338,6 +342,7 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	a.tradeEvents = newTradeEventHub()
 	a.payEvents = newPayEventHub()
 	a.dmRelayLimiter = newOIDCRateLimiter(600, 60)
+	a.dmRelayGate = make(chan struct{}, dmRelayMaxConcurrentRequests)
 	a.tokenAPIUsageLimiter = newOIDCRateLimiter(120, 20)
 	a.tokenAPIMagpieClients = map[string]*magpie.Client{}
 	a.tokenAPIWSLimiter = newOIDCRateLimiter(600, 60)
