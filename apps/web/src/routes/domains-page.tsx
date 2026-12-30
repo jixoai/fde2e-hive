@@ -6,7 +6,7 @@
 // 通道状态 / 测试 / 编辑 / 删除 / 新建通道）→ 双栏工作台（左域名列表，右解析记录：
 // 搜索 / 类型筛选 chips / 表格或移动卡片 / 新建 / 编辑 / 删除）。
 // 五态：加载骨架 / 引导式空态 / 错误可重试 / 权限不足 / 成功 toast。
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
@@ -44,7 +44,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Item, ItemActions, ItemContent, ItemTitle } from "@/components/ui/item";
@@ -68,6 +68,8 @@ import {
 } from "@/components/ui/table";
 import { ApiError } from "@/lib/api";
 import { CapabilityDenied, useCapabilities } from "@/lib/capability-gate";
+import { hiveOrigin } from "@/lib/entry";
+import { useEntry } from "@/lib/entry-context";
 import {
   useCreateDnsRecord,
   useCreateDomainChannel,
@@ -134,6 +136,24 @@ function channelOptionLabel(channel: DomainChannel): string {
   return `${channel.name} · 优先级 ${channel.priority}`;
 }
 
+/** 入口感知的 RAM 账户管理链接：hive 入口走内部路由 /aliyun-ram；accounts 入口
+ * 路由表没有 /aliyun-ram，改指向 hive 域的 RAM 页面，避免死链。 */
+function RamAdminLink({ className, children }: { className: string; children: ReactNode }) {
+  const entry = useEntry();
+  if (entry === "hive") {
+    return (
+      <Link to="/aliyun-ram" className={className}>
+        {children}
+      </Link>
+    );
+  }
+  return (
+    <a href={`${hiveOrigin()}/aliyun-ram`} className={className}>
+      {children}
+    </a>
+  );
+}
+
 /** 显式 TTL 必须是 600–86400 的整数；空/NaN/小数/越界统一拒绝。 */
 function ttlErrorFor(raw: string): string | null {
   const trimmed = raw.trim();
@@ -189,6 +209,7 @@ function DomainChannelDialog({
   const isAdmin = isAdminAccount(useMe().data?.account.role);
   const [form, setForm] = useState<ChannelForm>(EMPTY_CHANNEL_FORM);
   const [formError, setFormError] = useState<string | null>(null);
+  const [ramTouched, setRamTouched] = useState(false);
 
   const [seedKey, setSeedKey] = useState("");
   const nextSeed = `${open ? "open" : "closed"}:${channel?.id ?? "new"}`;
@@ -206,9 +227,11 @@ function DomainChannelDialog({
         : EMPTY_CHANNEL_FORM,
     );
     setFormError(null);
+    setRamTouched(false);
   }
 
   const accounts = ramAccounts.data?.items ?? [];
+  const activeCount = accounts.filter((account) => account.status === "active").length;
   const nameError = form.name.trim() ? null : "名称不能为空";
   const ramError = form.ramAccountId ? null : "请选择 RAM 账户";
   const invalid = Boolean(nameError || ramError);
@@ -216,6 +239,7 @@ function DomainChannelDialog({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    setRamTouched(true);
     if (invalid || pending) return;
     setFormError(null);
     const payload = {
@@ -282,11 +306,18 @@ function DomainChannelDialog({
             />
             {nameError ? <FieldError>{nameError}</FieldError> : null}
           </Field>
-          <Field data-invalid={ramError ? true : undefined}>
+          <Field data-invalid={ramTouched && ramError ? true : undefined}>
             <FieldLabel htmlFor="domain-channel-ram-account">RAM 账户</FieldLabel>
             <Select
-              value={form.ramAccountId}
-              onValueChange={(value) => value && setForm((f) => ({ ...f, ramAccountId: value }))}
+              value={form.ramAccountId || null}
+              onValueChange={(value) => {
+                if (!value) return;
+                setRamTouched(true);
+                setForm((f) => ({ ...f, ramAccountId: value }));
+              }}
+              onOpenChange={(next) => {
+                if (!next) setRamTouched(true);
+              }}
               items={accounts.map((account) => ({
                 label: ramAccountLabel(account),
                 value: account.id,
@@ -295,7 +326,8 @@ function DomainChannelDialog({
               <SelectTrigger
                 id="domain-channel-ram-account"
                 className="w-full"
-                aria-invalid={ramError ? true : undefined}
+                aria-invalid={ramTouched && ramError ? true : undefined}
+                onBlur={() => setRamTouched(true)}
               >
                 <SelectValue
                   placeholder={ramAccounts.isPending ? "加载 RAM 账户…" : "选择 RAM 账户"}
@@ -316,14 +348,25 @@ function DomainChannelDialog({
                 </SelectGroup>
               </SelectContent>
             </Select>
-            {isAdmin ? (
-              <Link
-                to="/aliyun-ram"
-                className="inline-flex w-fit items-center gap-1 text-xs font-medium underline underline-offset-4"
-              >
+            {ramTouched && ramError ? <FieldError>{ramError}</FieldError> : null}
+            {!ramAccounts.isPending && activeCount === 0 ? (
+              <FieldDescription>
+                请先在阿里云 RAM 管理登记账户
+                {isAdmin ? (
+                  <>
+                    {" "}
+                    <RamAdminLink className="inline-flex items-center gap-1 font-medium underline underline-offset-4">
+                      管理 RAM 账户
+                      <ExternalLinkIcon className="size-3" aria-hidden="true" />
+                    </RamAdminLink>
+                  </>
+                ) : null}
+              </FieldDescription>
+            ) : isAdmin ? (
+              <RamAdminLink className="inline-flex w-fit items-center gap-1 text-xs font-medium underline underline-offset-4">
                 管理 RAM 账户
                 <ExternalLinkIcon className="size-3" aria-hidden="true" />
-              </Link>
+              </RamAdminLink>
             ) : null}
           </Field>
           <Field>
@@ -453,7 +496,11 @@ function RecordDialog({
 
   const rrError = form.rr.trim() ? null : "主机记录不能为空";
   const valueError = form.value.trim() ? null : "记录值不能为空";
-  const ttlError = ttlErrorFor(form.ttl);
+  // 编辑历史记录（可能 TTL < 600）时，未改动的 TTL 保持原值：不校验、提交时省略，
+  // 服务端省略 ttl 即保持原值；仅当用户显式改动 TTL 才按 600–86400 校验。
+  const initialTtl = record ? String(record.ttl) : null;
+  const ttlDirty = initialTtl === null || form.ttl !== initialTtl;
+  const ttlError = ttlDirty ? ttlErrorFor(form.ttl) : null;
   const invalid = Boolean(rrError || valueError || ttlError);
   const pending = create.isPending || update.isPending;
 
@@ -466,9 +513,10 @@ function RecordDialog({
       rr: form.rr.trim(),
       type: form.type,
       value: form.value.trim(),
-      ttl: Number(form.ttl),
       priority: Number(form.priority) || 0,
       line: form.line.trim() || "default",
+      // 新建：显式提供校验过的 TTL；编辑：仅当 TTL 改动时提供，未改省略（服务端保持原值）。
+      ...(initialTtl === null || form.ttl !== initialTtl ? { ttl: Number(form.ttl) } : {}),
     };
     if (editing && record) {
       update.mutate(
@@ -687,13 +735,10 @@ function ChannelContextBar({
             label={ramStatusActive ? "启用" : "账户已停用"}
           />
           {isAdmin ? (
-            <Link
-              to="/aliyun-ram"
-              className="inline-flex items-center gap-1 font-medium underline underline-offset-4"
-            >
+            <RamAdminLink className="inline-flex items-center gap-1 font-medium underline underline-offset-4">
               管理 RAM 账户
               <ExternalLinkIcon className="size-3" aria-hidden="true" />
-            </Link>
+            </RamAdminLink>
           ) : null}
         </div>
 
@@ -879,6 +924,12 @@ function RecordsPanel({
               </TableBody>
             </Table>
           )
+        ) : isForbidden(recordsQuery.error) ? (
+          <CapabilityDenied
+            need="domains:read"
+            title="无法查看解析记录"
+            description="查看解析记录需要「读取域名」能力；请联系管理员授权。"
+          />
         ) : recordsQuery.isError ? (
           <ErrorState
             title="解析记录暂时无法加载"
@@ -932,7 +983,13 @@ function RecordsPanel({
                   {canWrite ? (
                     <ItemActions>
                       <div className="flex flex-wrap justify-end gap-1.5">
-                        <Button size="sm" variant="outline" className={TOUCH_BUTTON} onClick={() => openEdit(record)}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className={TOUCH_BUTTON}
+                          aria-label={`编辑记录 ${record.rr} ${record.type}`}
+                          onClick={() => openEdit(record)}
+                        >
                           <PencilIcon data-icon="inline-start" />
                           编辑
                         </Button>
@@ -940,6 +997,7 @@ function RecordsPanel({
                           size="sm"
                           variant="outline"
                           className={TOUCH_BUTTON}
+                          aria-label={`删除记录 ${record.rr} ${record.type}`}
                           onClick={() => setDeleteTarget(record)}
                         >
                           <Trash2Icon data-icon="inline-start" />
@@ -1185,6 +1243,14 @@ export function DomainsPage() {
   );
   const domains = domainsQuery.data?.items ?? [];
   const domainsTotal = domainsQuery.data?.total ?? 0;
+  // 仅当选中域名属于当前通道已加载的列表时才渲染记录面板：切换通道的当帧
+  // selectedDomain 尚未被 effect 重置，派生守卫避免以「旧域名 + 新 channelId」发请求。
+  const activeSelectedDomain =
+    selectedDomain && domains.some((domain) => domain.domainName === selectedDomain)
+      ? selectedDomain
+      : domainsQuery.data
+        ? (domains[0]?.domainName ?? null)
+        : null;
 
   // 默认选中列表里的第一个域名（设计稿：进入即展示解析记录）；刷新后若选中项
   // 已不在当前页则回落到首个域名，空列表清空选中。
@@ -1247,9 +1313,9 @@ export function DomainsPage() {
           description="查看域名管理需要「读取域名」能力；请联系管理员授权。"
           action={
             isAdmin ? (
-              <Link to="/aliyun-ram" className={buttonVariants({ variant: "outline" })}>
+              <RamAdminLink className={buttonVariants({ variant: "outline" })}>
                 管理 RAM 账户
-              </Link>
+              </RamAdminLink>
             ) : undefined
           }
         />
@@ -1276,9 +1342,9 @@ export function DomainsPage() {
           description="查看域名管理需要「读取域名」能力；请联系管理员授权。"
           action={
             isAdmin ? (
-              <Link to="/aliyun-ram" className={buttonVariants({ variant: "outline" })}>
+              <RamAdminLink className={buttonVariants({ variant: "outline" })}>
                 管理 RAM 账户
-              </Link>
+              </RamAdminLink>
             ) : undefined
           }
         />
@@ -1317,9 +1383,9 @@ export function DomainsPage() {
           }
           secondaryAction={
             isAdmin ? (
-              <Link to="/aliyun-ram" className={buttonVariants({ variant: "outline" })}>
+              <RamAdminLink className={buttonVariants({ variant: "outline" })}>
                 管理 RAM 账户
-              </Link>
+              </RamAdminLink>
             ) : undefined
           }
         />
@@ -1342,14 +1408,18 @@ export function DomainsPage() {
     <div className="@container flex flex-col gap-4" data-app="domains">
       <PageHeader
         title={PAGE_TITLE}
-        description={`${channels.length} 个通道 · ${domainsTotal} 个域名`}
+        description={
+          activeChannelUsable && domainsQuery.data
+            ? `${channels.length} 个通道 · ${domainsTotal} 个域名`
+            : `${channels.length} 个通道`
+        }
         actions={
           <Button
             variant="outline"
             className={TOUCH_BUTTON}
             onClick={() => {
               void channelsQuery.refetch();
-              if (activeChannelId) void domainsQuery.refetch();
+              if (activeChannelUsable && activeChannelId) void domainsQuery.refetch();
               void ramAccountsQuery.refetch();
             }}
           >
@@ -1429,6 +1499,12 @@ export function DomainsPage() {
                   </TableBody>
                 </Table>
               )
+            ) : isForbidden(domainsQuery.error) ? (
+              <CapabilityDenied
+                need="domains:read"
+                title="无法查看域名列表"
+                description="查看域名列表需要「读取域名」能力；请联系管理员授权。"
+              />
             ) : domainsQuery.isError ? (
               <ErrorState
                 title="域名列表暂时无法加载"
@@ -1473,6 +1549,9 @@ export function DomainsPage() {
                         <Button
                           size="sm"
                           variant={active ? "default" : "outline"}
+                          className={TOUCH_BUTTON}
+                          aria-label={`查看记录 ${domain.domainName}`}
+                          aria-current={active ? "true" : undefined}
                           onClick={() => setSelectedDomain(domain.domainName)}
                         >
                           查看记录
@@ -1520,10 +1599,11 @@ export function DomainsPage() {
         </Card>
 
         {activeChannelUsable && activeChannelId ? (
-          selectedDomain ? (
+          activeSelectedDomain ? (
             <RecordsPanel
+              key={`${activeChannelId}:${activeSelectedDomain}`}
               channelId={activeChannelId}
-              domainName={selectedDomain}
+              domainName={activeSelectedDomain}
               canWrite={canWrite}
               isMobile={isMobile}
             />

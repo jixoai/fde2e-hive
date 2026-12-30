@@ -325,7 +325,8 @@ try {
     await page.screenshot({ path: path.join(outDir, fileName), fullPage: true });
     manifest.push({
       state: "records",
-      path: "/domains?domain=example.com",
+      path: "/domains",
+      note: "默认选中首个域名（example.com）并自动加载解析记录",
       viewport: "1440",
       theme: "dark",
       file: fileName,
@@ -346,7 +347,8 @@ try {
     await page.screenshot({ path: path.join(outDir, fileName), fullPage: true });
     manifest.push({
       state: "create-record-dialog",
-      path: "/domains?new-record=1",
+      path: "/domains",
+      note: "进入页面后点击「新建记录」打开对话框",
       viewport: "1440",
       theme: "dark",
       file: fileName,
@@ -367,7 +369,8 @@ try {
     await page.screenshot({ path: path.join(outDir, fileName), fullPage: true });
     manifest.push({
       state: "create-channel-dialog",
-      path: "/domains?new=1",
+      path: "/domains",
+      note: "进入页面后点击「新建通道」打开对话框",
       viewport: "1440",
       theme: "dark",
       file: fileName,
