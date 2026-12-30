@@ -24,6 +24,14 @@ func dbMigrate(ctx context.Context, url string) (db.MigrateResult, error) {
 }
 
 func runGoose(ctx context.Context, url string, up bool) error {
+	return runGooseTarget(ctx, url, up, 0)
+}
+
+// runGooseTarget applies up (all) or rolls back through a target version.
+// version=0 with up=false keeps goose's "one migration" behavior for callers
+// that do not pin a version; tests spanning later migrations pin exact targets
+// so appending a migration from another change never shifts their rollback.
+func runGooseTarget(ctx context.Context, url string, up bool, version int64) error {
 	sqlDB, err := sql.Open("pgx", url)
 	if err != nil {
 		return fmt.Errorf("open: %w", err)
@@ -36,6 +44,8 @@ func runGoose(ctx context.Context, url string, up bool) error {
 	}
 	if up {
 		_, err = provider.Up(ctx)
+	} else if version > 0 {
+		_, err = provider.DownTo(ctx, version)
 	} else {
 		_, err = provider.Down(ctx)
 	}
