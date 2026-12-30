@@ -37,7 +37,7 @@
 
 ### Requirement: 邮箱/用户名登录
 
-`POST /api/auth/login` SHALL 在 accounts.fde2e.com 统一登录中心接受 `identifier` 为 username 或
+`POST /api/auth/login` SHALL 在 account.fde2e.com 统一登录中心接受 `identifier` 为 username 或
 邮箱地址，大小写不敏感；邮箱解析到 active `account_emails` 对应的账号。登录 MUST NOT 要求
 `loginType` 或按账号分类分流（Phase 2 的 `loginType=user|enterprise` 与 `kind='user'` 分支移除）：
 internal 员工与 external 客户共用同一登录端点，external 客户无邮箱身份时以 username+密码登录；
@@ -60,7 +60,7 @@ host-only 会话，不接受密码直输。
 ### Requirement: 邮箱验证码登录与找回
 
 系统 SHALL 提供 `POST /api/auth/email/start` 与 `/verify`，以及
-`POST /api/auth/password/email/start|verify`（均位于 accounts.fde2e.com）。验证码 MUST 为 6 位、
+`POST /api/auth/password/email/start|verify`（均位于 account.fde2e.com）。验证码 MUST 为 6 位、
 10 分钟有效、单次消费、最多 5 次尝试、每邮箱+IP 每小时最多 5 次；存储 MUST 为不可逆 HMAC；
 start MUST 始终 202 以防枚举。本 change 中 external 客户 SHALL 无 `@fde2e.com` 邮箱身份：邮箱
 验证码登录、邮箱找回密码与管理员为其添加 `@fde2e.com` 邮箱 MUST 对其拒绝（start 保持防枚举

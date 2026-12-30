@@ -303,7 +303,7 @@ all=1）、创建（目标账号必须存在且 active；非管理员只能为�
 publicAPIPaths），复用统一账号登录安全语义（用户名或邮箱 identifier、argon2 校验与假哈希、
 限流 429；未知账号/错密码统一 401「账号或密码错误」；banned 与凭据错误同响应；初始密码过期
 403 `E_INITIAL_PASSWORD_EXPIRED`；`mustChangePassword` 403 `E_PASSWORD_CHANGE_REQUIRED`
-并提示到 accounts.fde2e.com 统一改密，MUST NOT 硬编码 hive 域）；未启用或已注销 403 可读
+并提示到 account.fde2e.com 统一改密，MUST NOT 硬编码 hive 域）；未启用或已注销 403 可读
 「该成员账号尚未启用 Token API 或已注销，请联系管理员」；事务内绑定/校验设备席位（席位满
 409 可读、deviceSecret 恒定时间比对），签发 30 天有效 `hm_` 成员设备令牌（库内只存 sha256，
 同 (access_id, device_id) 重新登录替换旧令牌），返回 `{token, expiresAt, access}` 且

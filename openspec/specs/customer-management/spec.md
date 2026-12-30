@@ -67,5 +67,5 @@
 
 #### Scenario: 外部开放注册
 
-- **WHEN** 外部注册策略为 open 且访客在 accounts.fde2e.com 完成注册
+- **WHEN** 外部注册策略为 open 且访客在 account.fde2e.com 完成注册
 - **THEN** 建号 realm=external、actor_kind=human、createdVia 可审计，默认获得客户模板能力；不自动开通工作邮箱

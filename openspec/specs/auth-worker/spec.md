@@ -15,7 +15,7 @@ Hive 四个服务面之一（认证核心）：以服务级身份核验 API（`a
 `auth.worker.fde2e.com` SHALL 只是 hive API 之上的**服务级身份核验面**：认证引擎
 （better-auth）MUST 继续内嵌 `apps/api` 进程与同一数据库，本 change MUST NOT 抽取容器、
 MUST NOT 提供登录/注册/改密/登出/会话签发等用户面端点；人类账号的登录域 MUST 变更为统一
-登录中心 `accounts.fde2e.com`（Alpha 零兼容一次性切换，原「用户登录域必须仍只有
+登录中心 `account.fde2e.com`（Alpha 零兼容一次性切换，原「用户登录域必须仍只有
 hive.fde2e.com」不再成立），`hive.fde2e.com` 仅作为内部管理端通过 accounts 登录换取
 host-only 管理会话。
 

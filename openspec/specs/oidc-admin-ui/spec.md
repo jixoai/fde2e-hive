@@ -22,7 +22,7 @@
 
 ### Requirement: 注册向导的 realm_scope 与 issuer 说明
 
-`realm_scope` 缺省 MUST 拒绝或按创建者选择写入（不隐式给 both）；页面文案 MUST 说明 issuer 为 `https://accounts.fde2e.com`，internal 业务 client（如 Echo）选 internal、外部产品 client（Chat/Dive/TokenAPI）选 external 或 both。
+`realm_scope` 缺省 MUST 拒绝或按创建者选择写入（不隐式给 both）；页面文案 MUST 说明 issuer 为 `https://account.fde2e.com`，internal 业务 client（如 Echo）选 internal、外部产品 client（Chat/Dive/TokenAPI）选 external 或 both。
 
 #### Scenario: realm_scope 编辑与非法值拒绝
 
@@ -42,7 +42,7 @@
 
 ### Requirement: 当前账号的已授权应用
 
-accounts.fde2e.com 的「关联的应用」SHALL 展示当前账号的 active OIDC 授权列表（普通用户说法：
+account.fde2e.com 的「关联的应用」SHALL 展示当前账号的 active OIDC 授权列表（普通用户说法：
 使用 FDE2E 账号登录过的应用），数据来自 `GET /api/oauth/consents`；每项包含应用名称、
 `client_id`、scopes 与授权时间，按消费级账号门户呈现（可搜索；筛选项用白话）。用户 SHALL 能
 移除单个应用的关联，移除 MUST 复用 `DELETE /api/oauth/consents/{clientId}` 并立即吊销该

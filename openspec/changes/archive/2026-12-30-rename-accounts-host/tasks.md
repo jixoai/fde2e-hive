@@ -39,6 +39,14 @@
 ## V. 验证、复核与收尾
 
 - [x] V1 全仓 grep：非历史归档与脚本测试外不再有活跃 `accounts.fde2e.com` 主域名引用（旧域仅 302 vhost/测试/说明）
-- [ ] V2 独立子代理复核（core/deploy/web/docs diff + 漏改扫描），P0/P1 清零
+- [x] V2 独立子代理复核（round1 NO-MERGE：P1 deploy-go vhost 回滚改成按改动集 + P2 legacy RP 拒绝/alpha RP 用例/nginx 双块断言/issuer 字面锁 → 修复 25d1e4b；round2 delta 复核 MERGE，P0/P1=0）
 - [ ] V3 PR 合并 main，归档 change，fde2e 主仓指针更新
 - [ ] V4 部署前本地 env 主机值切换（ACCOUNTS_ORIGIN/HIVE_ORIGIN/BETTER_AUTH_URL/OIDC_ISSUER/BETTER_AUTH_ALLOWED_HOSTS/WEB_ORIGINS/WEBAUTHN_RP_*；不入库、不打印密钥）；部署后公网断言见 deploy/hive/README.md
+
+## 归档记录（2026-12-30）
+
+- 最终 HEAD `25d1e4b`（rename 修复）+ 归档提交；基线 `0de98f2`。
+- 复核：round1 `hive-account-host-review`（`d097586`）**NO-MERGE**：P1 `deploy-go.sh` vhost 回滚不区分改动集（nginx -t 失败可能删未改 live vhost 或用陈旧 `.pre-deploy` 复活旧 accounts 主 vhost）；P2 legacy `accounts.fde2e.com` 仍可作显式 WebAuthN RP；P2 alpha RP 覆盖用例 origin 不合法且未过 ValidateForServe；P2 nginx 主 conf 断言不拦半改；P2 OIDC issuer 默认与 0043 `newIssuer` 缺字面锁。修复 `25d1e4b`：CHANGED_VHOSTS 只记录本轮改动、回滚只遍历改动集；validateWebAuthNOrigins 拒绝 legacy accounts RP（RPID 与 origin，边界安全）；alpha 用例改 `alpha-account.fde2e.com` 并断言 ValidateForServe；nginx 主 conf 断言 80/443 双块恰 2 次且无 active 旧 host；TestLoadDefaults 与迁移测试直断 issuer/newIssuer 字面量。round2 delta 复核（`25d1e4b`）**MERGE**：P1 与 4 P2 均 FIXED 且非恒真（含 mutation 验证），无新 P0/P1；仅留非阻塞注记（origin legacy-host 检查大小写不敏感，与既有 hive 检查同源）。
+- 归档校验：`openspec validate --specs` 48/48 passed、22 warnings（与归档前基线逐 spec 同数：added 1、modified 25）；`openspec validate rename-accounts-host --strict` 通过（0 issues）。旧 `accounts.fde2e.com` 字面量在基线 spec 中仅存于新增的「旧登录域 302 重定向」Requirement 与场景（合法 legacy 语义）。
+- 门禁：nginx-config 9/9、hive-login 4/4、bash -n 全脚本 OK；server internal/config + internal/httpapi（隔离库 hive_acct_rename）ok；spec check OK；cli tests + gen --check OK；web 89 文件/886 tests、typecheck、build 全绿。
+- 未验证：真实服务器 nginx -t/reload 与公网 smoke（部署时验证）；本地 env 主机值切换（V4，部署前执行）。
