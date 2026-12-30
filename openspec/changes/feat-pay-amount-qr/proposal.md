@@ -23,8 +23,8 @@ Owner 2026-12-30 调研结论：支付宝 App「收款码 → 设置金额」生
    同样指向该 URL；不新增公开端点，不暴露金额码库内容。
 4. 控制面/配置：`payChannelConfigBody` 增加 `amountQrCodes`（write-only，密封存储）；
    `config_meta` 额外输出 `amountQrCount`（条数，不含链接）；OpenAPI 重生成；CLI `--config` 文档
-   示例补充；前端渠道创建/编辑表单新增「按金额收款码（可选）」输入（每行 `金额元=二维码链接` 或
-   JSON 对象），保存时转成 `amountQrCodes`；详情页显示已配置金额码数量。
+   示例补充；前端渠道创建/编辑表单新增「按金额收款码（可选）」输入（每行 `金额元=二维码链接`），
+   保存时转成 `amountQrCodes`；详情页显示已配置金额码数量，编辑时可勾选「清空现有按金额收款码」显式清空。
 5. 审计/日志仍不打印收款码内容；`config_meta` 不含完整链接。
 6. 测试：pay 包 `validateChannelConfig` 金额码校验/键范围/非法 payload/超上限；`ChannelCodePayloadForAmount`
    命中与回退；gateway `qr.svg` 按订单 payable 选到对应码（SVG 内容与 payload 对应：用两个不同

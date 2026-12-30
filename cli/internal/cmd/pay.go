@@ -679,7 +679,7 @@ func newPayChannelsUpdateCommand(a *App) *cobra.Command {
 	}
 	command.Flags().StringVar(&label, "label", "", "新名称")
 	command.Flags().StringVar(&status, "status", "", "新状态：active|paused|disabled")
-	command.Flags().StringVar(&configJSON, "config", "", "新渠道配置 JSON")
+	command.Flags().StringVar(&configJSON, "config", "", "新渠道配置 JSON（整体替换；省略 amountQrCodes 保持既有按金额码库，显式 \"amountQrCodes\":{} 清空）")
 	addYesFlag(command, &yes)
 	return command
 }

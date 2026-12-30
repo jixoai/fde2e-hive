@@ -133,19 +133,6 @@ export function parseAmountQrCodesText(text: string): {
   return { ok: true, value: out };
 }
 
-/** 将金额分映射序列化为编辑文本（每行「元=链接」）。 */
-export function formatAmountQrCodesText(codes: Record<string, string> | undefined): string {
-  if (!codes) return "";
-  return Object.entries(codes)
-    .map(([cents, payload]) => {
-      const n = Number(cents);
-      const yuan = Number.isFinite(n) && n > 0 ? (n / 100).toFixed(2).replace(/\.?0+$/, "") || "0" : cents;
-      return `${yuan}=${payload}`;
-    })
-    .sort((a, b) => Number(a.split("=")[0]) - Number(b.split("=")[0]))
-    .join("\n");
-}
-
 /** 表单校验：返回字段错误或可提交的 PayChannelCreateInput。 */
 export function buildChannelCreateInput(values: ChannelCreateFormValues): {
   ok: true;

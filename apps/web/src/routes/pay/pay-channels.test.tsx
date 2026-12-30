@@ -306,4 +306,43 @@ describe("按金额收款码（amountQrCodes）", () => {
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.errors.amountQrCodesText).toBeTruthy();
   });
+
+  it("详情页编辑配置：留空省略 amountQrCodes，勾选清空发送 {}", async () => {
+    const api = mountPayApi({
+      capabilities: ["pay:read", "pay:operate"],
+      fixtures: {
+        channels: [{ ...PAY_CHANNEL, configMeta: { ...PAY_CHANNEL.configMeta, amountQrCount: 2 } }],
+      },
+    });
+    renderPay(`/pay/channels/${PAY_CHANNEL.id}`);
+
+    expect(await screen.findByText("小满的支付宝收款码")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "更新渠道配置" }));
+    const fill = () => {
+      fireEvent.change(document.getElementById("pay-ch-edit-appid")!, { target: { value: "2021000000000000" } });
+      fireEvent.change(document.getElementById("pay-ch-edit-priv")!, { target: { value: "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----" } });
+      fireEvent.change(document.getElementById("pay-ch-edit-pub")!, { target: { value: "-----BEGIN PUBLIC KEY-----\ny\n-----END PUBLIC KEY-----" } });
+      fireEvent.change(document.getElementById("pay-ch-edit-qr")!, { target: { value: "https://qr.alipay.com/default" } });
+    };
+
+    // Empty amount text: amountQrCodes omitted (keeps existing library).
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() => {
+      expect(api.requests.some((r) => r.method === "PUT" && r.path === `/api/pay/channels/${PAY_CHANNEL.id}`)).toBe(true);
+    });
+    const firstPut = api.requests.find((r) => r.method === "PUT")!;
+    expect((firstPut.body as { config: Record<string, unknown> }).config.amountQrCodes).toBeUndefined();
+
+    // Explicit clear checkbox: sends an empty object.
+    fireEvent.click(screen.getByRole("button", { name: "更新渠道配置" }));
+    fill();
+    fireEvent.click(screen.getByRole("checkbox", { name: /清空现有按金额收款码/ }));
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() => {
+      expect(api.requests.filter((r) => r.method === "PUT").length).toBe(2);
+    });
+    const secondPut = api.requests.filter((r) => r.method === "PUT")[1]!;
+    expect((secondPut.body as { config: Record<string, unknown> }).config.amountQrCodes).toEqual({});
+  });
 });

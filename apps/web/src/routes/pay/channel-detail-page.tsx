@@ -22,6 +22,7 @@ import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -104,6 +105,7 @@ function ChannelDetailView({ id }: { id: string }) {
   const [alipayPublicKeyPem, setAlipayPublicKeyPem] = useState("");
   const [qrCodePayload, setQrCodePayload] = useState("");
   const [amountQrCodesText, setAmountQrCodesText] = useState("");
+  const [clearAmountQrCodes, setClearAmountQrCodes] = useState(false);
   const [endpoint, setEndpoint] = useState("");
   const [configError, setConfigError] = useState<string | null>(null);
 
@@ -191,17 +193,23 @@ function ChannelDetailView({ id }: { id: string }) {
   };
 
   const saveConfig = () => {
-    const parsedAmount = parseAmountQrCodesText(amountQrCodesText);
-    if (!parsedAmount.ok) {
-      setConfigError(parsedAmount.error);
-      return;
+    let amountQrCodes: Record<string, string> | undefined;
+    if (clearAmountQrCodes) {
+      amountQrCodes = {};
+    } else {
+      const parsedAmount = parseAmountQrCodesText(amountQrCodesText);
+      if (!parsedAmount.ok) {
+        setConfigError(parsedAmount.error);
+        return;
+      }
+      amountQrCodes = parsedAmount.value;
     }
     const config: PayChannelConfigInput = {
       alipayAppId: alipayAppId.trim(),
       privateKeyPem: privateKeyPem.trim(),
       alipayPublicKeyPem: alipayPublicKeyPem.trim(),
       qrCodePayload: qrCodePayload.trim(),
-      ...(parsedAmount.value ? { amountQrCodes: parsedAmount.value } : {}),
+      ...(amountQrCodes ? { amountQrCodes } : {}),
       ...(endpoint.trim() ? { endpoint: endpoint.trim() } : {}),
     };
     if (!config.alipayAppId || !config.privateKeyPem || !config.alipayPublicKeyPem || !config.qrCodePayload) {
@@ -219,6 +227,7 @@ function ChannelDetailView({ id }: { id: string }) {
           setAlipayPublicKeyPem("");
           setQrCodePayload("");
           setAmountQrCodesText("");
+          setClearAmountQrCodes(false);
           setEndpoint("");
           setConfigOpen(false);
         },
@@ -489,14 +498,25 @@ function ChannelDetailView({ id }: { id: string }) {
                     className="font-mono"
                     rows={3}
                     value={amountQrCodesText}
+                    disabled={clearAmountQrCodes}
                     placeholder={"10.03=https://qr.alipay.com/…"}
                     onChange={(event) => setAmountQrCodesText(event.target.value)}
                   />
                   <FieldDescription>
                     {typeof meta.amountQrCount === "number" && meta.amountQrCount > 0
-                      ? `已配 ${meta.amountQrCount} 条；留空保持不变，填写则整体替换`
+                      ? `已配 ${meta.amountQrCount} 条；留空保持不变，填写则整体替换，勾选下方可清空`
                       : "每行「金额=二维码链接」；保存后不回显"}
                   </FieldDescription>
+                  {typeof meta.amountQrCount === "number" && meta.amountQrCount > 0 ? (
+                    <label htmlFor="pay-ch-edit-clear-amount-qr" className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+                      <Checkbox
+                        id="pay-ch-edit-clear-amount-qr"
+                        checked={clearAmountQrCodes}
+                        onCheckedChange={(checked) => setClearAmountQrCodes(checked === true)}
+                      />
+                      清空现有按金额收款码
+                    </label>
+                  ) : null}
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="pay-ch-edit-endpoint">支付宝网关地址（可选）</FieldLabel>
