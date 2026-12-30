@@ -33,8 +33,8 @@
 
 ## X. 文档与设计
 
-- [ ] X1 `docs/identity/hive-oidc.md`、`docs/identity/hive-oidc-conformance.md` 主机名更新（issuer、端点表、示例、env 表）
-- [ ] X2 `design/accounts-domains/accounts-portal/{README.md,portal.html}`、`design/accounts-domains/admin-console/{README.md,console.html,src/actions.js,src/dialogs.js,src/pages-system.js}` 主机名更新（保持 console.html 与 src 一致）
+- [x] X1 `docs/identity/hive-oidc.md`、`docs/identity/hive-oidc-conformance.md` 主机名更新（issuer、端点表、示例、env 表）
+- [x] X2 `design/accounts-domains/accounts-portal/{README.md,portal.html}`、`design/accounts-domains/admin-console/{README.md,console.html,src/actions.js,src/dialogs.js,src/pages-system.js}` 主机名更新（保持 console.html 与 src 一致）
 
 ## V. 验证、复核与收尾
 

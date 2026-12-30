@@ -4073,7 +4073,7 @@ const ICON_PATHS = {
     const left = '<section class="card card-tabbed"><div class="card-head"><div class="card-head-text"><h2 class="card-title">外部客户注册策略</h2></div></div>' +
       '<div class="card-body">' +
         '<div class="choice-stack" role="radiogroup" aria-label="外部客户注册策略">' +
-          [['open', '开放注册', '访客可在 accounts.fde2e.com 自行注册，默认套用客户默认模板。'],
+          [['open', '开放注册', '访客可在 account.fde2e.com 自行注册，默认套用客户默认模板。'],
            ['invite', '仅邀请', '只有持有效外部邀请的访客可注册。'],
            ['closed', '关闭', '不开放外部注册，只能由管理员代开或线索转客户。']].map(function (it) {
             return '<label class="choice"><input type="radio" name="regPolicy" value="' + it[0] + '" data-action="settings-policy"' + (d.registerPolicy === it[0] ? ' checked' : '') + '><span class="choice-text"><span class="choice-title">' + it[1] + '</span><span class="choice-desc">' + it[2] + '</span></span></label>';
@@ -4243,7 +4243,7 @@ const ICON_PATHS = {
     const body = formOpen('customer-toggle') +
       '<div class="dialog-subject-row"><div class="dialog-subject-main">' + HC.avatar(c.name, { icon: 'user-round' }) + '<span class="cell-strong">' + esc(c.name) + '</span><span class="cell-muted mono">' + esc(c.username) + '</span></div>' + HC.badge('外部客户', '') + '</div>' +
       (banning
-        ? '<div class="alert alert-danger">' + icon('triangle-alert') + '<div class="alert-body"><div>禁用后该客户立即无法登录 accounts.fde2e.com 与所有已授权应用；其组织成员身份保留但无法使用；跨入口传播（Chat、TokenAPI、Dive 拒绝登录）。</div></div></div>'
+        ? '<div class="alert alert-danger">' + icon('triangle-alert') + '<div class="alert-body"><div>禁用后该客户立即无法登录 account.fde2e.com 与所有已授权应用；其组织成员身份保留但无法使用；跨入口传播（Chat、TokenAPI、Dive 拒绝登录）。</div></div></div>'
         : '<div class="alert alert-success">' + icon('circle-check') + '<div class="alert-body"><div>解禁后该客户可以重新登录并恢复已授权应用访问（需重新建立会话）。</div></div></div>') +
       foot('取消', banning ? '禁用客户' : '解禁客户', banning ? 'ban' : 'user-check', banning) + '</form>';
     return { title: (banning ? '禁用' : '解禁') + '客户 ' + c.name, desc: '', body: body, size: 'narrow' };
@@ -4694,7 +4694,7 @@ const ICON_PATHS = {
       case 'cmd-run': { const i = parseInt(el.getAttribute('data-index'), 10); HC.cmdRun(HC.cmdItems(st.cmd.q)[i]); return; }
 
       case 'go': HC.go(el.getAttribute('data-page') || 'users'); return;
-      case 'goto-portal': HC.toast('success', '已打开 accounts.fde2e.com 用户端（设计原型不离开本页）'); return;
+      case 'goto-portal': HC.toast('success', '已打开 account.fde2e.com 用户端（设计原型不离开本页）'); return;
       case 'forbidden-demo-default': st.uiState = 'default'; HC.render(); return;
       case 'undo-forbidden': st.uiState = 'default'; HC.render(); return;
       case 'reload': HC.toast('success', '已刷新当前页面（演示数据）'); return;
