@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { Link, MemoryRouter, Route, Routes } from "react-router";
 
 import { AppShell } from "@/routes/app-shell";
 import { EntryProvider } from "@/lib/entry-context";
@@ -260,6 +260,167 @@ describe("AppShell 键盘与可访问性", () => {
     fireEvent.click(sidebarTrigger);
     const footerMenu = await screen.findByRole("menu");
     expect(within(footerMenu).queryByText("Hive 管理端")).toBeNull();
+  });
+
+  it("非 webmail 内容区置于居中受限容器（max-w-page-wide）且包含面包屑与 Outlet", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      if (url.startsWith("/api/oauth/consents")) return json({ items: [] });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderShell("/account/authorized-apps");
+    const main = await screen.findByRole("main");
+    const container = main.querySelector(".max-w-page-wide");
+    expect(container).not.toBeNull();
+    expect(container?.className).toContain("mx-auto");
+    expect(container?.className).toContain("w-full");
+    /* 容器内同时承载面包屑与 Outlet 页面内容 */
+    expect(container?.querySelector('[data-slot="breadcrumb"]')).not.toBeNull();
+    expect(container?.textContent).toContain("已授权应用");
+  });
+
+  it("hash 锚点（/account/security#password）挂载与 hash 变化时滚动到目标元素", async () => {
+    const scrollIntoView = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      mountApi((url) => {
+        if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "user" }));
+        throw new Error(`unexpected request: ${url}`);
+      });
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={["/account/security#password"]}>
+            <EntryProvider entry="accounts">
+              <Routes>
+                <Route path="/account/security" element={<AppShell />}>
+                  <Route index element={<div id="password">密码卡</div>} />
+                </Route>
+              </Routes>
+            </EntryProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await screen.findByRole("main");
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+      expect(scrollIntoView.mock.instances[0]).toBe(document.getElementById("password"));
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "start" });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("hash 锚点：路由内 hash 变化再次滚动；无目标时静默忽略", async () => {
+    const scrollIntoView = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      mountApi((url) => {
+        if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "user" }));
+        throw new Error(`unexpected request: ${url}`);
+      });
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={["/account/security#missing"]}>
+            <EntryProvider entry="accounts">
+              <Routes>
+                <Route path="/account/security" element={<AppShell />}>
+                  <Route
+                    index
+                    element={
+                      <div>
+                        <div id="password">密码卡</div>
+                        <Link to="/account/security#password">去密码</Link>
+                      </div>
+                    }
+                  />
+                </Route>
+              </Routes>
+            </EntryProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await screen.findByRole("main");
+      /* 目标不存在：不抛错、不滚动 */
+      expect(scrollIntoView).not.toHaveBeenCalled();
+
+      /* 路由内 hash 变化（首页常用入口同形）：滚动到目标 */
+      fireEvent.click(screen.getByRole("link", { name: "去密码" }));
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+      expect(scrollIntoView.mock.instances[0]).toBe(document.getElementById("password"));
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("hash 锚点：异步布局增长（ResizeObserver）时重滚，布局稳定约 300ms 后断开观察器", async () => {
+    const scrollIntoView = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    const originalObserver = globalThis.ResizeObserver;
+    const observers: Array<{
+      callback: ResizeObserverCallback;
+      observe: ReturnType<typeof vi.fn>;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+    class FakeResizeObserver {
+      callback: ResizeObserverCallback;
+      observe = vi.fn();
+      disconnect = vi.fn();
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+        observers.push(this);
+      }
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    try {
+      mountApi((url) => {
+        if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "user" }));
+        throw new Error(`unexpected request: ${url}`);
+      });
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={["/account/security#password"]}>
+            <EntryProvider entry="accounts">
+              <Routes>
+                <Route path="/account/security" element={<AppShell />}>
+                  <Route index element={<div id="password">密码卡</div>} />
+                </Route>
+              </Routes>
+            </EntryProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await screen.findByRole("main");
+      const passwordEl = document.getElementById("password");
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+      expect(scrollIntoView.mock.instances[0]).toBe(passwordEl);
+      expect(observers).toHaveLength(1);
+      expect(observers[0].observe).toHaveBeenCalledWith(document.body);
+
+      /* 异步列表到达：body 变高，观察器回调触发再次滚动到同一目标 */
+      const callback = observers[0].callback;
+      callback([], observers[0] as unknown as ResizeObserver);
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(2));
+      expect(scrollIntoView.mock.instances[1]).toBe(passwordEl);
+
+      /* 稳定 300ms 后断开观察器：之后的无关 resize 不再回滚 */
+      await waitFor(() => expect(observers[0].disconnect).toHaveBeenCalled(), { timeout: 1200 });
+      callback([], observers[0] as unknown as ResizeObserver);
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+      vi.stubGlobal("ResizeObserver", originalObserver);
+    }
   });
 
   it("Toast 区域以 aria-live=polite 播报（role=status 语义）且中文标注", () => {

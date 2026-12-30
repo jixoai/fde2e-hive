@@ -414,6 +414,13 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		return nil, internalError(a.logger, "count account orgs", orgCountErr)
 	}
 	account.OrgCount = int(orgCount)
+	cred, credErr := a.queries.GetPasswordCredential(ctx, snap.AccountID)
+	if credErr != nil && !errors.Is(credErr, pgx.ErrNoRows) {
+		return nil, internalError(a.logger, "load password credential", credErr)
+	}
+	if credErr == nil {
+		account.PasswordUpdatedAt = timePtr(cred.UpdatedAt)
+	}
 	account.WorkMailbox = nil
 	if snap.Account.Realm == "internal" && snap.Account.Status == "active" {
 		address, mailErr := a.queries.GetActiveWorkMailboxAddressForAccount(ctx, snap.AccountID)

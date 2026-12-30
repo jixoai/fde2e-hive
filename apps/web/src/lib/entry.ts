@@ -7,6 +7,7 @@ export type Entry = "hive" | "accounts";
 export const ACCOUNTS_DEFAULT_ORIGIN = "https://account.fde2e.com";
 export const HIVE_DEFAULT_ORIGIN = "https://hive.fde2e.com";
 export const CHAT_DEFAULT_ORIGIN = "https://chat.fde2e.com";
+export const CENTER_DEFAULT_ORIGIN = "https://center.fde2e.com";
 
 /** 归一化 hostname：小写、去末尾点。 */
 export function normalizeHost(hostname: string): string {
@@ -50,6 +51,11 @@ export function hiveOrigin(): string {
 /** 产品 Chat 站点 origin（accounts 入口「打开 Chat」跳转目标）。 */
 export function chatOrigin(): string {
   return envOrigin("VITE_CHAT_ORIGIN", CHAT_DEFAULT_ORIGIN);
+}
+
+/** 官方图标库中心 origin（应用图标名称路由 `{center}/icons/{key}/{size}.png`）。 */
+export function centerOrigin(): string {
+  return envOrigin("VITE_CENTER_ORIGIN", CENTER_DEFAULT_ORIGIN);
 }
 
 function trimTrailingSlash(value: string): string {

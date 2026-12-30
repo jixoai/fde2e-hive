@@ -32,7 +32,10 @@ type AccountDTO struct {
 	ContactPhone             *string    `json:"contactPhone,omitempty" doc:"联系电话（可选）"`
 	MustChangePassword       bool       `json:"mustChangePassword" doc:"是否需要先修改初始密码"`
 	InitialPasswordExpiresAt *time.Time `json:"initialPasswordExpiresAt,omitempty" doc:"初始密码到期时间（无则为空）"`
-	CreatedAt                time.Time  `json:"createdAt" doc:"账号创建时间"`
+	// PasswordUpdatedAt is the password credential's updated_at (null when the
+	// account has no password credential); filled only by GET /api/auth/me.
+	PasswordUpdatedAt *time.Time `json:"passwordUpdatedAt" nullable:"true" doc:"密码凭证最近更新时间（无密码凭证则 null）"`
+	CreatedAt         time.Time  `json:"createdAt" doc:"账号创建时间"`
 	// OrgCount is the caller's active membership count in non-dissolved orgs
 	// (accounts sidebar 我的组织 visibility).
 	OrgCount int `json:"orgCount" doc:"本人所属非 dissolved 组织数量（无则 0，仅 /api/auth/me 填充）"`

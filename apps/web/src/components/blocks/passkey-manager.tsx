@@ -2,9 +2,10 @@
 //
 // 五态：加载（骨架）/ 不支持（禁用并说明原因）/ 出错（可重试）/ 空（引导添加）/
 // 成功（列表：名称、创建时间、最近使用「从未使用」、备份徽标、凭据前缀）。
-// 动作：添加（begin → create → finish）、内联重命名、AlertDialog 确认删除。
+// 动作：添加（点击「添加通行密钥」展开名称输入 → 开始添加 → begin/authenticator/finish）、
+// 内联重命名、AlertDialog 确认删除。名称输入不常驻，添加时才展开。
 // 仅本人凭据；组件不自带鉴权，由 AccountPage 的已登录会话保证。
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { KeyRoundIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
@@ -30,12 +31,20 @@ import {
 } from "@/components/ui/card";
 import {
   Empty,
+  EmptyContent,
+  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
+import {
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemTitle,
+} from "@/components/ui/item";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { errorMessage } from "@/lib/errors";
@@ -81,10 +90,34 @@ export function PasskeyManager() {
   const remove = useWebAuthnCredentialRemove();
 
   const [notice, setNotice] = useState<InlineNotice>(null);
+  const [adding, setAdding] = useState(false);
   const [addingName, setAddingName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<WebAuthnCredential | null>(null);
+
+  const registerPending = registerBegin.isPending || registerFinish.isPending;
+  const items = credentials.data?.items ?? [];
+
+  /* 支持状态翻转或列表清空时收起添加表单，避免遗留不可见的展开态。 */
+  useEffect(() => {
+    if (!support.supported) {
+      setAdding(false);
+      setAddingName("");
+    }
+  }, [support.supported]);
+
+  const closeAddForm = () => {
+    setAdding(false);
+    setAddingName("");
+    setNotice(null);
+  };
+
+  const openAddForm = () => {
+    setAdding(true);
+    setAddingName("");
+    setNotice(null);
+  };
 
   const addPasskey = async () => {
     setNotice(null);
@@ -103,6 +136,7 @@ export function PasskeyManager() {
         credential,
         ...(trimmed ? { name: trimmed } : {}),
       });
+      setAdding(false);
       setAddingName("");
       setNotice(null);
       toast.success("已添加通行密钥");
@@ -159,25 +193,25 @@ export function PasskeyManager() {
     }
   };
 
+  /* 头部动作只在已有凭据且未展开表单时出现；空态的「添加通行密钥」在卡片内。 */
+  const showHeaderAdd = support.supported && !adding && items.length > 0;
+  const showEmptyAdd = support.supported && !adding && items.length === 0;
+
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-base">通行密钥</CardTitle>
-        {support.supported && (
+        {showHeaderAdd && (
           <CardAction>
             <Button
               type="button"
               variant="outline"
               size="sm"
               className={TOUCH_BUTTON}
-              onClick={() => void addPasskey()}
-              disabled={registerBegin.isPending || registerFinish.isPending}
+              onClick={openAddForm}
+              disabled={registerPending}
             >
-              {registerBegin.isPending || registerFinish.isPending ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <PlusIcon data-icon="inline-start" />
-              )}
+              <PlusIcon data-icon="inline-start" />
               添加通行密钥
             </Button>
           </CardAction>
@@ -191,7 +225,7 @@ export function PasskeyManager() {
           </Alert>
         )}
 
-        {support.supported && (
+        {support.supported && adding && (
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <Input
               aria-label="新通行密钥名称（可选）"
@@ -199,7 +233,33 @@ export function PasskeyManager() {
               maxLength={MAX_NAME_LENGTH}
               value={addingName}
               onChange={(event) => setAddingName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  if (!registerPending) void addPasskey();
+                }
+                if (event.key === "Escape" && !registerPending) closeAddForm();
+              }}
             />
+            <Button
+              type="button"
+              variant="outline"
+              className={TOUCH_BUTTON}
+              onClick={() => void addPasskey()}
+              disabled={registerPending}
+            >
+              {registerPending && <Spinner data-icon="inline-start" />}
+              开始添加
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              className={TOUCH_BUTTON}
+              onClick={closeAddForm}
+              disabled={registerPending}
+            >
+              取消
+            </Button>
           </div>
         )}
 
@@ -230,18 +290,32 @@ export function PasskeyManager() {
               </Button>
             </AlertDescription>
           </Alert>
-        ) : credentials.data.items.length === 0 ? (
+        ) : items.length === 0 ? (
           <Empty className="border border-dashed">
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <KeyRoundIcon />
               </EmptyMedia>
               <EmptyTitle>还没有通行密钥</EmptyTitle>
+              <EmptyDescription>用指纹、面部或安全密钥登录 FDE2E。</EmptyDescription>
             </EmptyHeader>
+            {showEmptyAdd ? (
+              <EmptyContent>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className={TOUCH_BUTTON}
+                  onClick={openAddForm}
+                >
+                  <PlusIcon data-icon="inline-start" />
+                  添加通行密钥
+                </Button>
+              </EmptyContent>
+            ) : null}
           </Empty>
         ) : (
           <ItemGroup>
-            {credentials.data.items.map((credential) => {
+            {items.map((credential) => {
               const editing = editingId === credential.id;
               return (
                 <Item
@@ -250,8 +324,14 @@ export function PasskeyManager() {
                   size="sm"
                   role="listitem"
                   title={credential.name || "未命名通行密钥"}
-                  className="flex-col items-stretch gap-2 sm:flex-row sm:items-center"
+                  className="flex-col items-stretch sm:flex-row sm:items-center"
                 >
+                  <span
+                    aria-hidden="true"
+                    className="glass-control flex size-9 shrink-0 items-center justify-center self-start rounded-xl bg-(--glass-control) text-foreground sm:self-center"
+                  >
+                    <KeyRoundIcon className="size-4" aria-hidden="true" />
+                  </span>
                   <ItemContent className="min-w-0">
                     {editing ? (
                       <div className="flex flex-wrap items-center gap-2">
