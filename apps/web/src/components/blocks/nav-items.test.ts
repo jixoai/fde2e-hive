@@ -68,6 +68,16 @@ describe("hive 管理端导航分组", () => {
     ).not.toContain("交易");
   });
 
+  it("应用组里 短信服务 → 阿里云 RAM → 域名管理 相邻成组（管理端）", () => {
+    const apps = HIVE_NAV_GROUPS.find((group) => group.label === "应用")?.items.map((item) => item.url) ?? [];
+    const sms = apps.indexOf("/sms");
+    const ram = apps.indexOf("/aliyun-ram");
+    const domains = apps.indexOf("/domains");
+    expect(sms).toBeGreaterThanOrEqual(0);
+    expect(ram).toBe(sms + 1);
+    expect(domains).toBe(ram + 1);
+  });
+
   it("非 admin 在 hive 入口看不到任何管理导航", () => {
     const groups = visibleNavGroups({ isAdmin: false, can: () => true });
     expect(groups).toEqual([]);
