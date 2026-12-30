@@ -40,3 +40,22 @@
   - 证据：`<路径>`
 - [ ] **P0/P1 清零**；P2 已进 backlog 并标注去向
 - [ ] 缺陷分级表已回填（P0/P1/P2 数量、修复提交、豁免理由）
+
+## 归档记录（2026-12-31）
+
+- 集成 HEAD：实现 `a1c7f404` + 复核修复 `625bb456` + 续修 `22549a0e` + 归档提交（基线 `63868ecc`）。
+- 独立复核 round1（HEAD `a1c7f404`，agent_fd2e0fdb）：**NO-MERGE**（P0=0，P1×4，P2×10）——
+  - P1-1 `/contact` 工作区 `-mx-4/-mx-6` 越出 1144px 容器；
+  - P1-2 首页 `/account/security#password` 锚点不滚动（无 ScrollRestoration）；
+  - P1-3 delta/proposal 两栏左右列文案写反（实现左列＝通行密钥/令牌）；
+  - P1-4 delta 保留旧状态映射「公开/尝鲜名单」与实现短标签「可用/尝鲜」冲突；
+  - P2：hero 头像 40px 非 72px、改密后「上次更新于 —」闪空、通行密钥行图标 16px 非 36px tile、日期刷新测试缺口、T1 lint 勾选不实、`passwordUpdatedAt` 进所有 AccountDTO null、390 长名横溢、Escape 在 pending 时收起表单、图标库未部署、AppIcon 未用 size prop。
+  - 修复 `625bb456`：contact 收回容器、AppShell hash 滚动、spec/proposal 两栏与状态映射对齐（新增 MODIFIED「启用中应用与停止服务状态页」含 3 场景）、Avatar 官方件 xl 变体、PasswordStatusCard shownUpdatedAt 防闪空+`password-status-card.test.tsx`、通行密钥行 36px glass tile、hero 断行、Escape pending 守卫、AppIcon 去 size、tasks T1 如实。
+- 独立复核 round2（HEAD `625bb456`）：**NO-MERGE** —— 仅余 P1-2 半修：scrollIntoView 在异步通行密钥列表撑高前执行一次，390 下 scrollY 仍 0（n=2/3 修改密码按钮不可见）；另 P2 首页 public_on 文案与 spec 不一致、P3 shownUpdatedAt 不清空 / contact 测试选择器脆。
+  - 修复 `22549a0e`：AppShell 锚点 effect 挂 ResizeObserver 观察 body，布局高度变化时重滚、稳定 300ms 后 disconnect（忽略 observe 首回同高回调防早断）；spec 首页快捷卡文案对齐（仅 beta/public_off 徽标）；shownUpdatedAt 新 me null 清空；contact 测试选择器 nav.closest(".border-t")。
+- 独立复核 round3（HEAD `22549a0e`）：**VERDICT: MERGE**（P0=0/P1=0；P2 仅 1 条非阻塞：挂载时 body 高度==视口（docH==innerH）时观察器不断开，之后无关布局增长会触发一次锚点滚动——已记 backlog；其余 P2 全 Fixed）。
+  - round3 Chrome 实测：390×844/667 × n=2/3 × click/direct × 凭据延迟 0/1200ms 全部 `y == max` 且「修改密码」按钮可见；`#passkey` 锚点可用；无 tokens:read 变体通过。
+- 归档校验：`openspec archive fix-accounts-layout-apps -y` → accounts ~1 modified、app-catalog +1 added、console-ux +1 added ~2 modified；归档后把 console-ux 超 500 字 requirement 拆为「主体枚举映射与用户端文案边界」「用户端应用卡片与首页版式」（带场景，防新 warning）；`openspec validate --specs` 50/50、22 warnings（基线持平）；`console-ux` strict 仅基线 Purpose 占位 warning，`app-catalog`/`accounts` 0 issue。
+- 门禁（`22549a0e`）：web 101 files / 1092 tests、typecheck、build 全绿；`vp lint` 7 errors/22 warnings 全在未触碰文件（改动/新增 0 诊断）；`pnpm audit:contrast` 40 PASS；Go：`TestMePasswordUpdatedAt`/`TestLoginMeLogoutLifecycle`/`TestMe|TestPassword|TestWebAuthn` 通过（临时库已 drop），`go vet`/`gofmt` 干净，`spec emit` 无漂移、`spec check`/`spec lint-cli` OK；`git diff --check` clean；`openspec validate fix-accounts-layout-apps --strict` valid。
+- 未验证（V2 部署后执行）：生产 `deploy-go.sh` 部署、线上浏览器截图验收（1440/768/390 dark：/account/security 两栏与锚点滚动、/apps 图标卡、首页 hero 快捷卡、contact 对齐容器）。
+- P2 backlog：ResizeObserver 在 docH==innerH 时不自动断开（后续无关 layout 变化会重滚一次）——非阻塞，可后续在 settle timer 初设或 headless 扫描后跟进。
