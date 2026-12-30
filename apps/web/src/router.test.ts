@@ -69,6 +69,10 @@ describe("hive 管理端路由", () => {
       expect(paths).toContain(folded);
     }
     expect(shellChildPaths("hive")).not.toContain("login");
+    /* hive /login 元素为 HiveLoginPage（本地页面，不是整页替换到 accounts）。 */
+    const root = buildRoutes("hive")[0];
+    const loginRoute = root.children?.find((route) => route.path === "/login");
+    expect(loginRoute?.element).toBeTruthy();
   });
 });
 
@@ -99,7 +103,7 @@ describe("accounts 用户端路由", () => {
 
   it("控制台路由仍在 accounts 域可达（我的应用/登录与安全卡片与 /pay 双入口）", () => {
     const shell = shellChildPaths("accounts");
-    for (const path of ["domains", "mail/settings", "pay/*"]) {
+    for (const path of ["tunnels", "webrtc", "domains", "mail", "mail/settings", "tokens", "pay/*"]) {
       expect(shell).toContain(path);
     }
   });

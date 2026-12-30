@@ -62,7 +62,9 @@ export function AppShell() {
           } as React.CSSProperties
         }
       >
-        <AppSidebar account={account} isAdmin={entry === "hive" && isAdmin} />
+        {/* 角色语义的 isAdmin 传到底：AppSidebar 内部 visibleNavGroups 仍按 entry==="hive" 自门控，
+            NavUser 侧栏页脚菜单在 accounts 域据此显示「Hive 管理端」入口。 */}
+        <AppSidebar account={account} isAdmin={isAdmin} />
         {/* 跳到主要内容的落点＝`<main>` 本体（tabIndex=-1 使其可被聚焦，读屏从内容区起读）。 */}
         <SidebarInset id="main" tabIndex={-1} className="min-w-0">
           <header className="glass-panel sticky top-0 z-10 flex h-(--header-height) shrink-0 items-center gap-2">

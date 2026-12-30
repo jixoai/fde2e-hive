@@ -3,14 +3,16 @@
 // 组合层（官方底座件拼装）：Card（signup-03 同款卡片骨架）+ Field/FieldGroup/FieldLabel/
 //   FieldError/FieldDescription + Alert + Button + Spinner；无手写仿制组件。
 // 契约：POST /api/auth/password { oldPassword, newPassword }；成功后 mustChangePassword 清除、
-//   他端会话全吊销（design §3.4），本页展示成功态并跳转账户中心。
+//   他端会话全吊销（design §3.4），本页展示成功态并跳转账户中心；带合法 hive redirectTo 时
+//   自动签发 sso_code 回跳 Hive 管理端（SsoRedirectGate）。
 import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { CircleCheckIcon } from "lucide-react";
 import { z } from "zod";
 
+import { SsoRedirectGate } from "@/routes/sso-redirect-gate";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,6 +24,7 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { absoluteHiveRedirect, resolveRedirectTo } from "@/lib/entry";
 import { errorMessage } from "@/lib/errors";
 import { useChangePassword } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
@@ -58,9 +61,12 @@ export function ChangePasswordForm({
   forced: boolean;
 } & React.ComponentProps<"div">) {
   const navigate = useNavigate();
+  const location = useLocation();
   const changePassword = useChangePassword();
   const [serverError, setServerError] = useState<string | null>(null);
   const [succeeded, setSucceeded] = useState(false);
+  const redirectToRaw = resolveRedirectTo(location.search);
+  const redirectTarget = redirectToRaw === null ? null : absoluteHiveRedirect(redirectToRaw);
   const form = useForm<ChangePasswordValues>({
     resolver: zodResolver(schema),
     defaultValues: { oldPassword: "", newPassword: "", confirmPassword: "" },
@@ -79,6 +85,10 @@ export function ChangePasswordForm({
       setServerError(errorMessage(error));
     }
   });
+
+  if (succeeded && redirectTarget !== null) {
+    return <SsoRedirectGate target={redirectTarget} />;
+  }
 
   if (succeeded) {
     return (

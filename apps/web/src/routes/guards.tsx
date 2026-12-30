@@ -22,6 +22,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { SsoRedirectGate } from "@/routes/sso-redirect-gate";
 import {
+  absoluteHiveRedirect,
   accountsOrigin,
   currentAbsoluteUrl,
   hiveOrigin,
@@ -121,15 +122,25 @@ function ErrorScreen({ message }: { message: string }) {
   );
 }
 
+/** 强改密门目标：带合法 hive redirectTo 时保留到改密页查询，改密成功后自动签发 sso_code 回跳。 */
+function changePasswordHref(location: { search: string }): string {
+  const redirectTo = resolveRedirectTo(location.search);
+  return redirectTo !== null
+    ? `/change-password?redirectTo=${encodeURIComponent(absoluteHiveRedirect(redirectTo))}`
+    : "/change-password";
+}
+
 /** 已登录访问 /login、/register → 带合法 redirectTo 时自动签发 sso_code 回跳 hive；
- *  否则按 mustChangePassword 归位 */
+ *  否则按 mustChangePassword 归位（强改密保留 redirectTo） */
 export function RedirectIfAuthenticated({ children }: { children: React.ReactNode }) {
   const me = useMe();
   const location = useLocation();
   if (me.isPending) return <FullPageLoading />;
   if (me.isError) return <ErrorScreen message={me.error instanceof Error ? me.error.message : "网络异常"} />;
   if (me.data) {
-    if (me.data.mustChangePassword) return <Navigate to="/change-password" replace />;
+    if (me.data.mustChangePassword) {
+      return <Navigate to={changePasswordHref(location)} replace />;
+    }
     const redirectTo = resolveRedirectTo(location.search);
     if (redirectTo !== null) return <SsoRedirectGate target={redirectTo} />;
     return <Navigate to="/" replace />;
@@ -157,9 +168,9 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
     return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
   if (me.data.mustChangePassword && location.pathname !== "/change-password") {
-    return <Navigate to="/change-password" replace />;
+    return <Navigate to={changePasswordHref(location)} replace />;
   }
-  if (entry === "accounts") {
+  if (entry === "accounts" && location.pathname !== "/change-password") {
     const redirectTo = resolveRedirectTo(location.search);
     if (redirectTo !== null) return <SsoRedirectGate target={redirectTo} />;
   }

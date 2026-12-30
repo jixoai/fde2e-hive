@@ -5,7 +5,7 @@
 // ④ 表格页的 caption/scope 与 390 卡片的 role=list 由 mobile-lists 用例覆盖。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 
 import { AppShell } from "@/routes/app-shell";
@@ -177,6 +177,89 @@ describe("AppShell 键盘与可访问性", () => {
     );
     await screen.findByRole("main");
     expect(document.title).toBe("FDE2E 账号");
+  });
+
+  it("accounts 入口 admin：顶栏账户菜单与侧栏页脚菜单都含「Hive 管理端」", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/"]}>
+          <EntryProvider entry="accounts">
+            <AppShell />
+          </EntryProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("main");
+
+    const href = `/?redirectTo=${encodeURIComponent("https://hive.fde2e.com/")}`;
+
+    /* 顶栏账户菜单（AccountMenu）。 */
+    fireEvent.pointerDown(screen.getByRole("button", { name: "账户菜单" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "账户菜单" }));
+    const topMenu = await screen.findByRole("menu");
+    expect(within(topMenu).getByRole("menuitem", { name: /Hive 管理端/ })).toHaveAttribute("href", href);
+    fireEvent.keyDown(topMenu, { key: "Escape" });
+
+    /* 侧栏页脚菜单（NavUser）：侧栏内带显示名的触发按钮。 */
+    const sidebarTrigger = within(screen.getByRole("complementary", { name: "侧栏" })).getByRole(
+      "button",
+      { name: /Alice/ },
+    );
+    fireEvent.pointerDown(sidebarTrigger, { button: 0, ctrlKey: false });
+    fireEvent.click(sidebarTrigger);
+    const footerMenu = await screen.findByRole("menu");
+    expect(within(footerMenu).getByRole("menuitem", { name: /Hive 管理端/ })).toHaveAttribute(
+      "href",
+      href,
+    );
+  });
+
+  it("accounts 入口非 admin：顶栏与侧栏页脚菜单都没有「Hive 管理端」", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "user" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/"]}>
+          <EntryProvider entry="accounts">
+            <AppShell />
+          </EntryProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("main");
+
+    fireEvent.pointerDown(screen.getByRole("button", { name: "账户菜单" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "账户菜单" }));
+    const topMenu = await screen.findByRole("menu");
+    expect(within(topMenu).queryByText("Hive 管理端")).toBeNull();
+    fireEvent.keyDown(topMenu, { key: "Escape" });
+
+    const sidebarTrigger = within(screen.getByRole("complementary", { name: "侧栏" })).getByRole(
+      "button",
+      { name: /Alice/ },
+    );
+    fireEvent.pointerDown(sidebarTrigger, { button: 0, ctrlKey: false });
+    fireEvent.click(sidebarTrigger);
+    const footerMenu = await screen.findByRole("menu");
+    expect(within(footerMenu).queryByText("Hive 管理端")).toBeNull();
   });
 
   it("Toast 区域以 aria-live=polite 播报（role=status 语义）且中文标注", () => {

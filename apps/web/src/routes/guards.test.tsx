@@ -10,7 +10,7 @@ vi.mock("@/lib/external-nav", () => ({
   assignExternal: externalNav.assign,
 }));
 
-import { RequireAdmin, RequireAuth } from "@/routes/guards";
+import { RedirectIfAuthenticated, RequireAdmin, RequireAuth } from "@/routes/guards";
 import { EntryProvider } from "@/lib/entry-context";
 import type { MeResponse } from "@/lib/api";
 
@@ -46,6 +46,11 @@ function meResponse(body: unknown, status = 200): Response {
     status,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+function ChangePasswordStub() {
+  const location = useLocation();
+  return <div>{`change-password-stub:${location.search}`}</div>;
 }
 
 function renderGuarded(
@@ -84,7 +89,7 @@ function renderGuarded(
               }
             />
             <Route path="/login" element={<LoginStub />} />
-            <Route path="/change-password" element={<div>change-password-stub</div>} />
+            <Route path="/change-password" element={<ChangePasswordStub />} />
           </Routes>
         </MemoryRouter>
       </EntryProvider>
@@ -158,14 +163,111 @@ describe("RequireAuth", () => {
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ redirectTo: target });
   });
 
-  it("mustChangePassword=true → 重定向 /change-password", async () => {
+  it("mustChangePassword=true → 重定向 /change-password（无 redirectTo 时不带 query）", async () => {
     renderGuarded({ ...ME, mustChangePassword: true, account: { ...ME.account, mustChangePassword: true } });
-    expect(await screen.findByText("change-password-stub")).toBeInTheDocument();
+    expect(await screen.findByText("change-password-stub:")).toBeInTheDocument();
+  });
+
+  it("mustChangePassword=true 且带合法 redirectTo → /change-password 保留编码后的绝对 hive target", async () => {
+    const target = "https://hive.fde2e.com/users?x=1";
+    renderGuarded({ ...ME, mustChangePassword: true, account: { ...ME.account, mustChangePassword: true } }, 200, {
+      entry: "accounts",
+      path: `/secret?redirectTo=${encodeURIComponent(target)}`,
+    });
+    expect(
+      await screen.findByText(
+        `change-password-stub:?redirectTo=${encodeURIComponent(target)}`,
+      ),
+    ).toBeInTheDocument();
+    expect(externalNav.assign).not.toHaveBeenCalled();
+  });
+
+  it("mustChangePassword=true 时 /change-password 自身仍放行（不循环重定向）", async () => {
+    renderGuarded({ ...ME, mustChangePassword: true, account: { ...ME.account, mustChangePassword: true } }, 200, {
+      entry: "accounts",
+      path: `/change-password?redirectTo=${encodeURIComponent("https://hive.fde2e.com/users")}`,
+    });
+    expect(
+      await screen.findByText(
+        `change-password-stub:?redirectTo=${encodeURIComponent("https://hive.fde2e.com/users")}`,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("已登录且无强改密 → 渲染受保护内容", async () => {
     renderGuarded(ME);
     expect(await screen.findByText("secret-content")).toBeInTheDocument();
+  });
+});
+
+describe("RedirectIfAuthenticated", () => {
+  function renderPublic(
+    options: { entry?: "hive" | "accounts"; path?: string; me?: MeResponse; fetchMock?: ReturnType<typeof vi.fn<typeof fetch>> } = {},
+  ) {
+    const fetchMock =
+      options.fetchMock ??
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          meResponse(options.me ?? { ...ME, mustChangePassword: true, account: { ...ME.account, mustChangePassword: true } }),
+        );
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <EntryProvider entry={options.entry ?? "accounts"}>
+          <MemoryRouter initialEntries={[options.path ?? "/login"]}>
+            <Routes>
+              <Route
+                path="/login"
+                element={
+                  <RedirectIfAuthenticated>
+                    <div>login-form</div>
+                  </RedirectIfAuthenticated>
+                }
+              />
+              <Route path="/change-password" element={<ChangePasswordStub />} />
+              <Route path="/" element={<div>home-page</div>} />
+            </Routes>
+          </MemoryRouter>
+        </EntryProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it("已登录且 mustChangePassword 带 redirectTo → /change-password 保留编码后的绝对 hive target", async () => {
+    const target = "https://hive.fde2e.com/users?x=1";
+    renderPublic({ path: `/login?redirectTo=${encodeURIComponent(target)}` });
+    expect(
+      await screen.findByText(`change-password-stub:?redirectTo=${encodeURIComponent(target)}`),
+    ).toBeInTheDocument();
+    expect(externalNav.assign).not.toHaveBeenCalled();
+  });
+
+  it("已登录且 mustChangePassword 无 redirectTo → /change-password", async () => {
+    renderPublic();
+    expect(await screen.findByText("change-password-stub:")).toBeInTheDocument();
+  });
+
+  it("已登录且非强改密、带 redirectTo → 自动签发 sso_code 回跳", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === "/api/auth/sso/issue") return meResponse({ ssoCode: "sso-redir" });
+      if (url.startsWith("/api/auth/me")) return meResponse(ME);
+      return meResponse({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPublic({
+      path: `/login?redirectTo=${encodeURIComponent("https://hive.fde2e.com/users")}`,
+      fetchMock,
+    });
+    expect(await screen.findByText("正在前往 Hive 管理端")).toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(externalNav.assign).toHaveBeenCalledWith(
+        "https://hive.fde2e.com/users?sso_code=sso-redir",
+      ),
+    );
   });
 });
 

@@ -87,6 +87,19 @@ describe("redirectTo 白名单校验", () => {
     expect(safeRedirectTo("   ", hive)).toBeNull();
   });
 
+  it("拒绝归一化后以 // 开头或含反斜杠的路径（/..//evil.com、/%2e%2e//evil.com、反斜杠变体）", () => {
+    expect(safeRedirectTo("/..//evil.com", hive)).toBeNull();
+    expect(safeRedirectTo("/%2e%2e//evil.com", hive)).toBeNull();
+    expect(safeRedirectTo("/%2E%2E//evil.com", hive)).toBeNull();
+    expect(safeRedirectTo("https://hive.fde2e.com/..//evil.com", hive)).toBeNull();
+    expect(safeRedirectTo("https://hive.fde2e.com/%2e%2e//evil.com", hive)).toBeNull();
+    expect(safeRedirectTo("/%5c%5cevil.com", hive)).toBeNull();
+    expect(safeRedirectTo("/ok/%5cevil.com", hive)).toBeNull();
+    // 反斜杠被浏览器当作 / 解析成外部 origin → 直接拒绝
+    expect(safeRedirectTo("/\\evil.com", hive)).toBeNull();
+    expect(safeRedirectTo("https://hive.fde2e.com/\\evil.com", hive)).toBeNull();
+  });
+
   it("resolveRedirectTo 从 query 读取并校验", () => {
     const search = `?redirectTo=${encodeURIComponent("https://hive.fde2e.com/customers?tab=leads")}`;
     expect(resolveRedirectTo(search, hive)).toBe("https://hive.fde2e.com/customers?tab=leads");

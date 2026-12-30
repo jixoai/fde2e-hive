@@ -11,7 +11,13 @@ import { BrandMark } from "@/components/blocks/brand-mark";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { FullPageLoading } from "@/routes/guards";
-import { absoluteHiveRedirect, hiveLoginUrlFor, hiveOrigin, resolveRedirectTo } from "@/lib/entry";
+import {
+  absoluteHiveRedirect,
+  hiveLoginUrlFor,
+  hiveOrigin,
+  resolveRedirectTo,
+  safeRedirectTo,
+} from "@/lib/entry";
 import { assignExternal } from "@/lib/external-nav";
 import { useMe } from "@/lib/hooks";
 
@@ -25,25 +31,30 @@ export function HiveLoginPage() {
   useEffect(() => {
     if (!me.data) return;
     if (me.data.mustChangePassword) {
-      navigate("/change-password", { replace: true });
+      /* 强改密保留回跳目标（仅当显式带合法 redirectTo）：改密成功后 accounts 域自动签发 sso_code 回到 hive。 */
+      const query =
+        resolved !== null ? `?redirectTo=${encodeURIComponent(absoluteHiveRedirect(resolved))}` : "";
+      navigate(`/change-password${query}`, { replace: true });
       return;
     }
-    if (resolved === null) {
+    /* 已登录分支在导航前再校验一次（归一化后 // 或反斜杠一律拒绝）。 */
+    const safe = resolved !== null ? safeRedirectTo(resolved) : null;
+    if (safe === null) {
       navigate("/", { replace: true });
       return;
     }
-    if (resolved.startsWith("/")) {
-      navigate(resolved, { replace: true });
+    if (safe.startsWith("/")) {
+      navigate(safe, { replace: true });
       return;
     }
     try {
-      const url = new URL(resolved);
+      const url = new URL(safe);
       if (typeof window !== "undefined" && url.origin === window.location.origin) {
         assignExternal(url.toString());
         return;
       }
     } catch {
-      /* 已在 resolveRedirectTo 校验过；这里保守回首页 */
+      /* 已在 safeRedirectTo 校验过；这里保守回首页 */
     }
     navigate("/", { replace: true });
   }, [me.data, resolved, navigate]);

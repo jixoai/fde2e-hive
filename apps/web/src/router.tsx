@@ -18,7 +18,7 @@ import { AppShell } from "@/routes/app-shell";
 import { ChangePasswordPage } from "@/routes/change-password-page";
 import { CliAuthorizePage } from "@/routes/cli-authorize-page";
 import { DashboardPage } from "@/routes/dashboard-page";
-import { ExternalRedirect, HiveLegacyRedirect } from "@/routes/external-redirect";
+import { ExternalRedirect, HiveChangePasswordRedirect, HiveLegacyRedirect } from "@/routes/external-redirect";
 import { HiveLoginPage } from "@/routes/hive-login-page";
 import {
   FullPageLoading,
@@ -387,7 +387,7 @@ function hiveRoutes() {
     ...hiveAuthRoutes(),
     {
       path: "/change-password",
-      element: <ExternalRedirect target={`${accountsOrigin()}/change-password`} />,
+      element: <HiveChangePasswordRedirect />,
     },
     { path: "*", element: <NotFoundPage /> },
   ];
