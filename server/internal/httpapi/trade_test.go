@@ -1469,6 +1469,10 @@ type tradeSSEFrame struct {
 	Event string
 	ID    string
 	Data  map[string]any
+	// RawData is the exact data text as received on the wire (all `data:`
+	// lines joined with LF per the SSE spec, before JSON decoding). Tests use
+	// it to assert wire-level escaping / byte-exact pass-through.
+	RawData string
 }
 
 // tradeReadSSEEvent reads frames until one with the wanted event name arrives
@@ -1481,9 +1485,10 @@ func tradeReadSSEEvent(t *testing.T, scanner *bufio.Scanner, want string) tradeS
 		line := scanner.Text()
 		if line == "" {
 			if len(data) > 0 {
-				frame := tradeSSEFrame{Event: event, ID: id}
-				if err := json.Unmarshal([]byte(strings.Join(data, "\n")), &frame.Data); err != nil {
-					t.Fatalf("decode trade sse frame: %v (raw=%q)", err, strings.Join(data, "\n"))
+				rawData := strings.Join(data, "\n")
+				frame := tradeSSEFrame{Event: event, ID: id, RawData: rawData}
+				if err := json.Unmarshal([]byte(rawData), &frame.Data); err != nil {
+					t.Fatalf("decode trade sse frame: %v (raw=%q)", err, rawData)
 				}
 				event, id, data = "", "", nil
 				if want == "" || frame.Event == want {
@@ -1526,9 +1531,10 @@ func tradeReadUntil(t *testing.T, scanner *bufio.Scanner, pred func(tradeSSEFram
 		line := scanner.Text()
 		if line == "" {
 			if len(data) > 0 {
-				frame := tradeSSEFrame{Event: event, ID: id}
-				if err := json.Unmarshal([]byte(strings.Join(data, "\n")), &frame.Data); err != nil {
-					t.Fatalf("decode trade sse frame: %v", err)
+				rawData := strings.Join(data, "\n")
+				frame := tradeSSEFrame{Event: event, ID: id, RawData: rawData}
+				if err := json.Unmarshal([]byte(rawData), &frame.Data); err != nil {
+					t.Fatalf("decode trade sse frame: %v (raw=%q)", err, rawData)
 				}
 				event, id, data = "", "", nil
 				seen++

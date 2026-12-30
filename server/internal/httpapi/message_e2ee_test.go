@@ -16,6 +16,10 @@ import (
 	"time"
 )
 
+// relayTestMaxBody mirrors the production relay body cap (raw frame 6MiB +
+// 64KiB wrapper slack) for tests in this external package.
+const relayTestMaxBody = 6*1024*1024 + 64*1024
+
 // messageKeyBody builds a valid register/rotate body for key + its fingerprint.
 func messageKeyBody(t *testing.T, key tradeTestKey) map[string]any {
 	t.Helper()
@@ -304,10 +308,52 @@ func TestDMRelayTransient(t *testing.T) {
 	if res := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", `{"toAccountId":"`+idB+`","frame":{bad}}`, headersA); res.status != http.StatusUnprocessableEntity {
 		t.Errorf("malformed JSON body status = %d, want 422 (body %.200s)", res.status, string(res.body))
 	}
+	// SkipValidateBody runtime-boundary cases must match the OpenAPI schema
+	// (additionalProperties:false + required object, application/json) and the
+	// contract: extra/duplicate top-level fields 422, null body 422, missing
+	// toAccountId 422, non-JSON Content-Type 415.
+	for _, tc := range []struct {
+		name   string
+		body   string
+		status int
+		header map[string]string
+	}{
+		{"extra top-level field", `{"toAccountId":"` + idB + `","frame":{"type":"dm.message"},"extra":true}`, http.StatusUnprocessableEntity, nil},
+		{"duplicate top-level field", `{"toAccountId":"` + idB + `","toAccountId":"` + idB + `","frame":{"type":"dm.message"}}`, http.StatusUnprocessableEntity, nil},
+		{"missing toAccountId", `{"frame":{"type":"dm.message"}}`, http.StatusUnprocessableEntity, nil},
+		{"null body", `null`, http.StatusUnprocessableEntity, nil},
+		{"array body", `[{"toAccountId":"` + idB + `","frame":{}}]`, http.StatusUnprocessableEntity, nil},
+		{"text/plain content type", `{"toAccountId":"` + idB + `","frame":{"type":"dm.message"}}`, http.StatusUnsupportedMediaType, map[string]string{"Content-Type": "text/plain"}},
+	} {
+		res := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", tc.body, headersA)
+		if tc.header != nil {
+			// doAnon sets application/json first; re-send with the override header.
+			req, reqErr := http.NewRequest(http.MethodPost, env.server.URL+"/api/chat/dm/relay", strings.NewReader(tc.body))
+			if reqErr != nil {
+				t.Fatalf("%s: build request: %v", tc.name, reqErr)
+			}
+			req.Header.Set("Authorization", headersA["Authorization"])
+			for k, v := range tc.header {
+				req.Header.Set(k, v)
+			}
+			resp, doErr := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+			if doErr != nil {
+				t.Fatalf("%s: request: %v", tc.name, doErr)
+			}
+			raw, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			res = httpResult{status: resp.StatusCode, header: resp.Header, body: raw}
+		}
+		if res.status != tc.status {
+			t.Errorf("%s status = %d, want %d (body %.200s)", tc.name, res.status, tc.status, string(res.body))
+			continue
+		}
+		assertErrorCode(t, decode(t, res.body), "E_VALIDATION")
+	}
 
-	// Anonymous request with an 8MB body must be rejected 401 BEFORE body
+	// Anonymous request with an over-cap body must be rejected 401 BEFORE body
 	// parsing (auth middleware runs ahead of huma's body read).
-	bigRaw := []byte(`{"toAccountId":"` + idB + `","frame":{"type":"dm.message","data":{"x":"` + strings.Repeat("x", 8<<20) + `"}}}`)
+	bigRaw := []byte(`{"toAccountId":"` + idB + `","frame":{"type":"dm.message","data":{"x":"` + strings.Repeat("x", relayTestMaxBody+1024) + `"}}}`)
 	anonReq, _ := http.NewRequest(http.MethodPost, env.server.URL+"/api/chat/dm/relay", bytes.NewReader(bigRaw))
 	anonReq.Header.Set("Content-Type", "application/json")
 	start401 := time.Now()
@@ -318,14 +364,14 @@ func TestDMRelayTransient(t *testing.T) {
 	anonBody, _ := io.ReadAll(anonResp.Body)
 	anonResp.Body.Close()
 	if anonResp.StatusCode != http.StatusUnauthorized {
-		t.Errorf("anonymous 8MB body status = %d, want 401 (body prefix %.200s)", anonResp.StatusCode, string(anonBody))
+		t.Errorf("anonymous over-cap body status = %d, want 401 (body prefix %.200s)", anonResp.StatusCode, string(anonBody))
 	}
 	assertErrorCode(t, decode(t, anonBody), "E_UNAUTHENTICATED")
 	if elapsed := time.Since(start401); elapsed > 3*time.Second {
-		t.Errorf("anonymous 8MB body took %v; body must not be parsed before 401", elapsed)
+		t.Errorf("anonymous over-cap body took %v; body must not be parsed before 401", elapsed)
 	}
-	// Authenticated body > 8MB -> 413.
-	overBody := make([]byte, 8<<20)
+	// Authenticated body > 6MiB+64KiB read cap -> 413.
+	overBody := make([]byte, relayTestMaxBody+1024)
 	for i := range overBody {
 		overBody[i] = 'x'
 	}
@@ -451,6 +497,38 @@ func TestDMRelayTransient(t *testing.T) {
 		}
 	}
 
+	// A pretty-printed (raw JSON newline whitespace) frame must survive SSE
+	// framing: the server emits one `data: ` line per payload line and the SSE
+	// client reassembles with LF, so the target decodes intact JSON and the
+	// sender reports delivered=true. Also verify raw wire bytes.
+	prettyFrame := "{\n  \"type\": \"dm.message\",\n  \"messageId\": \"multi-1\",\n  \"data\": {\n    \"text\": \"line-a\\nline-b\",\n    \"n\": 2\n  }\n}"
+	prettyBody := `{"toAccountId":"` + idB + `","frame":` + prettyFrame + `}`
+	prettyRes := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", prettyBody, headersA)
+	if prettyRes.status != http.StatusOK || decode(t, prettyRes.body)["delivered"] != true {
+		t.Fatalf("multiline frame relay = %d %.300s", prettyRes.status, prettyRes.body)
+	} else {
+		prettySeq := int64(decode(t, prettyRes.body)["relaySeq"].(float64))
+		pretty := tradeReadSSEEvent(t, scannerB, "dm-relay")
+		if pretty.Data["seq"] != float64(prettySeq) {
+			t.Fatalf("multiline frame seq = %v, want %d", pretty.Data["seq"], prettySeq)
+		}
+		if !strings.Contains(pretty.RawData, prettyFrame) {
+			t.Errorf("multiline frame wire text did not preserve raw frame bytes; wire=%q", pretty.RawData)
+		}
+		if strings.Contains(pretty.RawData, "\n\n  \"messageId\"") || !strings.Contains(pretty.RawData, "\n  \"messageId\"") {
+			t.Errorf("multiline frame wire line boundaries lost: %q", pretty.RawData)
+		}
+		pRelay, _ := pretty.Data["data"].(map[string]any)
+		pInner, _ := pRelay["frame"].(map[string]any)
+		if pInner["type"] != "dm.message" || pInner["messageId"] != "multi-1" {
+			t.Errorf("multiline frame inner JSON truncated/corrupt: %v", pInner)
+		}
+		pData, _ := pInner["data"].(map[string]any)
+		if pData["text"] != "line-a\nline-b" || pData["n"] != float64(2) {
+			t.Errorf("multiline frame inner data = %v", pData)
+		}
+	}
+
 	// Still zero dm rows in event_log; total event_log unchanged by relays.
 	if got := countRows(t, pool, `SELECT count(*) FROM event_log`); got != eventLogBefore {
 		t.Errorf("online relay wrote event_log rows: %d -> %d", eventLogBefore, got)
@@ -560,9 +638,14 @@ SELECT count(*) FROM (
 	escScanner := tradeNewScanner(escResp)
 	defer escResp.Body.Close()
 	escFrame := tradeReadSSEEvent(t, escScanner, "trade-event")
-	rawEsc, _ := json.Marshal(escFrame.Data)
-	if !strings.Contains(string(rawEsc), `\u003cb\u003e`) {
-		t.Errorf("persisted trade-event not HTML-escaped: %s", rawEsc)
+	// Assert the REAL SSE wire bytes (RawData is the exact data field text read
+	// from the response body), not a re-marshaled map: Go's json.Marshal escape
+	// call would be tautological.
+	if !strings.Contains(escFrame.RawData, `\u003cb\u003e\u0026\u003c/b\u003e`) {
+		t.Errorf("persisted trade-event wire data not HTML-escaped: %q", escFrame.RawData)
+	}
+	if strings.Contains(escFrame.RawData, `<b>&</b>`) {
+		t.Errorf("persisted trade-event wire data contains raw HTML: %q", escFrame.RawData)
 	}
 	escResp.Body.Close()
 
@@ -580,6 +663,7 @@ SELECT count(*) FROM (
 	// B's respB stream received copies of every earlier relay frame too (it
 	// was open the whole time): drain until the u-1 frame arrives.
 	var uInner string
+	var uRawWire string
 	foundU := false
 	for i := 0; i < 12 && !foundU; i++ {
 		uOut := tradeReadSSEEvent(t, scannerB, "dm-relay")
@@ -588,6 +672,7 @@ SELECT count(*) FROM (
 			continue
 		}
 		uInner, _ = innerFrame["data"].(map[string]any)["sep"].(string)
+		uRawWire = uOut.RawData
 		foundU = true
 	}
 	if !foundU {
@@ -596,9 +681,25 @@ SELECT count(*) FROM (
 	if uInner != uPad {
 		t.Errorf("U+2028/U+2029 payload changed: len=%d want=%d (must pass through verbatim)", len(uInner), len(uPad))
 	}
-	// Frame with U+2028 escaping-enabled would have been 2x; confirm the wire
-	// relay envelope stayed near input size by checking relay data length.
-	// (covered by accounting/hub tests; here we pin verbatim roundtrip.)
+	// Wire-level assertion: the raw SSE data text must carry the 3-byte UTF-8
+	// U+2028/U+2029 sequences verbatim (never 6-byte \u2028 / \u2029 ASCII
+	// escapes, which would double the payload).
+	if got := strings.Count(uRawWire, `\u2028`); got != 0 {
+		t.Errorf("dm-relay wire contains %d ASCII-escaped \\u2028 sequences, want 0 (must stay raw UTF-8)", got)
+	}
+	if got := strings.Count(uRawWire, `\u2029`); got != 0 {
+		t.Errorf("dm-relay wire contains %d ASCII-escaped \\u2029 sequences, want 0 (must stay raw UTF-8)", got)
+	}
+	rawCount := strings.Count(uRawWire, uSep)
+	if rawCount != uCount {
+		t.Errorf("dm-relay wire raw U+2028/U+2029 pair count = %d, want %d (wire len=%d)", rawCount, uCount, len(uRawWire))
+	}
+	// The frame's wire contribution is 6 bytes per pair (3-byte each); an
+	// escaped wire would be 24 bytes per pair. The envelope around the frame
+	// is < 512 bytes.
+	if wantMax := uCount*len(uSep) + 1024; len(uRawWire) > wantMax {
+		t.Errorf("dm-relay wire length = %d, want <= %d (payload inflated/escaped)", len(uRawWire), wantMax)
+	}
 
 	// Wait for B's own connection cleanup before the OFFLINE probe.
 	// (The probe below loops until relay returns OFFLINE, so no extra wait.)
@@ -839,8 +940,8 @@ func TestDMRelayRateLimitDroppedAndIsolation(t *testing.T) {
 	}
 	// Invalid requests also consume the budget, and the limiter runs in the
 	// auth middleware BEFORE body read/schema validation: after exhaustion even
-	// schema-invalid JSON / missing frame / >8MB body get 429 + Retry-After.
-	overBody := strings.Repeat("x", 8<<20)
+	// schema-invalid JSON / missing frame / over-cap body get 429 + Retry-After.
+	overBody := strings.Repeat("x", relayTestMaxBody+1024)
 	for _, tc := range []struct {
 		name string
 		body string
@@ -850,7 +951,7 @@ func TestDMRelayRateLimitDroppedAndIsolation(t *testing.T) {
 		{"frame string", `{"toAccountId":"` + idB + `","frame":"` + strings.Repeat("a", 6<<20) + `"}`},
 		{"frame array", `{"toAccountId":"` + idB + `","frame":[1,2]}`},
 		{"malformed json", `{"toAccountId":"` + idB + `","frame":{bad}}`},
-		{"over 8MB body", `{"toAccountId":"` + idB + `","frame":{"pad":"` + overBody + `"}}`},
+		{"over cap body", `{"toAccountId":"` + idB + `","frame":{"pad":"` + overBody + `"}}`},
 	} {
 		res := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", tc.body, rateHeaders)
 		if res.status != http.StatusTooManyRequests {
@@ -910,8 +1011,108 @@ func TestDMRelayRateLimitDroppedAndIsolation(t *testing.T) {
 		t.Errorf("5th SSE connection status = %d, want 429 (body %s)", resp5.StatusCode, body5)
 	} else {
 		assertErrorCode(t, decode(t, body5), "E_RATE_LIMITED")
+		if ra := resp5.Header.Get("Retry-After"); ra != "1" {
+			t.Errorf("5th SSE connection 429 Retry-After = %q, want \"1\"", ra)
+		}
 	}
 	for _, r := range held {
 		r.Body.Close()
+	}
+}
+
+// TestDMRelayGateBusy verifies the single-request relay gate: while one
+// authenticated request holds the gate reading a slow body, a concurrent
+// authenticated relay request waits ~150ms and gets 429 E_RATE_LIMITED with
+// Retry-After: 1; once the slow request finishes, the gate is released.
+func TestDMRelayGateBusy(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	env, _, fake := tradeTestEnv(t, pool, suffix)
+	userA := "gba" + suffix
+	userB := "gbb" + suffix
+	_, tokenA := tradeSeedBoundUser(t, env, pool, fake, userA, 0)
+	idB, _ := tradeSeedBoundUser(t, env, pool, fake, userB, 0)
+	headersA := tradeAuthHeaders(tokenA)
+
+	pr, pw := io.Pipe()
+	slowReq, err := http.NewRequest(http.MethodPost, env.server.URL+"/api/chat/dm/relay", pr)
+	if err != nil {
+		t.Fatalf("build slow relay request: %v", err)
+	}
+	slowReq.Header.Set("Content-Type", "application/json")
+	slowReq.Header.Set("Authorization", headersA["Authorization"])
+	slowClient := &http.Client{Timeout: 15 * time.Second}
+	type slowResult struct {
+		res httpResult
+		err error
+	}
+	slowDone := make(chan slowResult, 1)
+	go func() {
+		resp, doErr := slowClient.Do(slowReq)
+		if doErr != nil {
+			slowDone <- slowResult{err: doErr}
+			return
+		}
+		defer resp.Body.Close()
+		raw, readErr := io.ReadAll(resp.Body)
+		if readErr != nil {
+			slowDone <- slowResult{err: readErr}
+			return
+		}
+		slowDone <- slowResult{res: httpResult{status: resp.StatusCode, header: resp.Header, body: raw}}
+	}()
+	// Send the first chunk (headers + partial JSON) so the request reaches the
+	// middleware and acquires the gate before huma reads the body.
+	if _, err := pw.Write([]byte(`{"toAccountId":"` + idB + `","frame":{"type":"dm.message",`)); err != nil {
+		t.Fatalf("write slow body chunk: %v", err)
+	}
+	// Wait until the slow request holds the gate: a fast request must get 429
+	// busy after the 150ms wait. Retry briefly in case the slow request has not
+	// reached the middleware yet.
+	var busyRes httpResult
+	var busyElapsed time.Duration
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		start := time.Now()
+		res := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", `{"toAccountId":"`+idB+`","frame":{"type":"dm.message"}}`, headersA)
+		busyElapsed = time.Since(start)
+		if res.status == http.StatusTooManyRequests {
+			busyRes = res
+			break
+		}
+		// The slow request may not have reached the gate yet: loop until it does.
+		time.Sleep(10 * time.Millisecond)
+	}
+	if busyRes.status != http.StatusTooManyRequests {
+		t.Fatal("concurrent relay request never observed gate-busy 429")
+	}
+	assertErrorCode(t, decode(t, busyRes.body), "E_RATE_LIMITED")
+	if got := busyRes.header.Get("Retry-After"); got != "1" {
+		t.Errorf("gate-busy Retry-After = %q, want \"1\"", got)
+	}
+	if busyElapsed < 100*time.Millisecond || busyElapsed > 2*time.Second {
+		t.Errorf("gate-busy elapsed = %v, want ~150ms wait", busyElapsed)
+	}
+	// Finish the slow body: the request completes (OFFLINE 200) and releases
+	// the gate.
+	if _, err := pw.Write([]byte(`"messageId":"slow-1"}}`)); err != nil {
+		t.Fatalf("finish slow body: %v", err)
+	}
+	pw.Close()
+	select {
+	case got := <-slowDone:
+		if got.err != nil {
+			t.Fatalf("slow relay request: %v", got.err)
+		}
+		if got.res.status != http.StatusOK || decode(t, got.res.body)["reason"] != "OFFLINE" {
+			t.Errorf("slow relay result = %d %s, want 200 OFFLINE", got.res.status, got.res.body)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("slow relay request did not complete after body closed")
+	}
+	// Gate is free again: a normal relay succeeds (200 OFFLINE).
+	after := env.doAnon(t, http.MethodPost, "/api/chat/dm/relay", `{"toAccountId":"`+idB+`","frame":{"type":"dm.message","messageId":"after"}}`, headersA)
+	if after.status != http.StatusOK || decode(t, after.body)["reason"] != "OFFLINE" {
+		t.Errorf("relay after gate release = %d %s, want 200 OFFLINE", after.status, after.body)
 	}
 }

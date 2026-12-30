@@ -4906,7 +4906,7 @@
         "properties": {
           "frame": {
             "additionalProperties": true,
-            "description": "客户端 DM 帧对象（必填 JSON 对象，compact 后 ≤6MB；服务端不解密不解释内层）",
+            "description": "客户端 DM 帧对象（必填 JSON 对象，原始字节 ≤6MiB，不做空白压缩；服务端不解密不解释内层）",
             "type": "object"
           },
           "toAccountId": {
@@ -34063,7 +34063,7 @@
     },
     "/api/chat/dm/relay": {
       "post": {
-        "description": "chat Bearer（鉴权/限流/并发门均先于 body 读取：匿名请求即使携带 8MB body 也先返回 401；同一时刻仅 1 个 relay 请求读取 body，其余 429 + Retry-After）。请求 {toAccountId, frame}：toAccountId 为目标账号 UUID（存在、active、不得为本人），frame 为必填 JSON 对象（OpenAPI type=object；compact 后 ≤6MB 超限 400 E_VALIDATION；请求体上限 8MB 超限 413；服务端不解密不解释内层，frame 原样字节透传）。每账号限流 600 帧/分（burst 60）超限 429 E_RATE_LIMITED + Retry-After，配额在 body 读取/schema 校验前扣除（无效/超限请求同样计数）。服务端不写 event_log/任何表，只向目标账号当前活跃 SSE 连接（/api/chat/events/stream）投递 `event: dm-relay` 帧：**不输出 SSE `id:` 行**，data={seq(进程内临时值，不持久、不跨重连),topic:\"dm\",subid:\"\",from:\"dm:\u003csenderAccountId\u003e\",data:{type:\"dm.relay\",fromAccountId:\u003csender\u003e,toAccountId:\u003ctarget\u003e,frame:\u003c客户端帧\u003e},createdAt}；客户端必须按 SSE event 名 `dm-relay` 分发且不得把 data.seq 写入 lastEventId/lastSeq。内存预算：每连接排队/写阻塞 relay 字节 2×最大帧、进程全局排队 relay 字节 2×最大帧、每目标/全局在途字节各 2×最大帧（最大帧=6MB frame+512B 外壳）；超出/队列满/瞬间断开均 {delivered:false,online:true,reason:\"DROPPED\"}；对方无活跃 SSE 连接时 200 {delivered:false,online:false,reason:\"OFFLINE\"}。返回成功 {delivered:true,online:true,relaySeq}。frame 缺失/非对象/非法 JSON 422 E_VALIDATION；toAccountId 不存在/非 active/非法/发给本人 400 E_VALIDATION。",
+        "description": "chat Bearer（鉴权/限流/并发门均先于 body 读取：匿名请求即使携带超限 body 也先返回 401；同一时刻仅 1 个 relay 请求读取 body，其余 429 + Retry-After）。请求 {toAccountId, frame}：toAccountId 为目标账号 UUID（存在、active、不得为本人），frame 为必填 JSON 对象（OpenAPI type=object；原始字节 ≤6MiB，不做空白压缩，超限 400 E_VALIDATION；请求体上限 6MiB+64KiB 超限 413；顶层仅允许 toAccountId/frame 两键且不得重复，额外字段 422 E_VALIDATION；Content-Type 非 application/json 415 E_VALIDATION；null/非对象 body 422 E_VALIDATION；服务端不解密不解释内层，frame 原始字节透传，含换行空白的 frame 由 SSE 多行 data 承载，客户端按 SSE 规范以 LF 重拼后 JSON 语义不变；U+2028/U+2029 原字节保留）。每账号限流 600 帧/分（burst 60）超限 429 E_RATE_LIMITED + Retry-After，配额在 body 读取/schema 校验前扣除（无效/超限请求同样计数）。服务端不写 event_log/任何表，只向目标账号当前活跃 SSE 连接（/api/chat/events/stream）投递 `event: dm-relay` 帧：**不输出 SSE `id:` 行**，data={seq(进程内临时值，不持久、不跨重连),topic:\"dm\",subid:\"\",from:\"dm:\u003csenderAccountId\u003e\",data:{type:\"dm.relay\",fromAccountId:\u003csender\u003e,toAccountId:\u003ctarget\u003e,frame:\u003c客户端帧\u003e},createdAt}；客户端必须按 SSE event 名 `dm-relay` 分发且不得把 data.seq 写入 lastEventId/lastSeq。内存预算：每连接排队/写阻塞 relay 字节 2×最大帧、每目标账号排队 2×最大帧（共享 payload 只计一份）、进程全局排队 2×最大帧（共享 payload 只计一份）、每目标/全局在途字节各 2×最大帧（最大帧=6MiB frame 实测 136B 外壳，预算按 6MiB+512B 计）；多连接 fan-out 为逐连接尽力投递，delivered=true 表示至少 1 条连接已入队（个别慢/满连接可被该连接丢弃）；全部连接均超出/队列满/瞬间断开返回 {delivered:false,online:true,reason:\"DROPPED\"}；对方无活跃 SSE 连接时 200 {delivered:false,online:false,reason:\"OFFLINE\"}。返回成功 {delivered:true,online:true,relaySeq}。frame 缺失/非对象/非法 JSON 422 E_VALIDATION；toAccountId 不存在/非 active/非法/发给本人 400 E_VALIDATION。",
         "operationId": "chat-dm-relay",
         "requestBody": {
           "content": {
@@ -34133,6 +34133,16 @@
             },
             "description": "Request Entity Too Large"
           },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -34151,7 +34161,14 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -34361,7 +34378,14 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "500": {
             "content": {

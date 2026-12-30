@@ -94,6 +94,17 @@ func registerTradeEventOperations(humaAPI huma.API, a *api) {
 			},
 		},
 	}, a.chatEventStream)
+	// Stamp the Retry-After header schema on the 429 response: the connection
+	// cap 429 carries Retry-After: 1 (same header contract as the relay tells
+	// clients to honor). defineErrors overwrites custom Responses entries for
+	// codes listed in Errors, so the header is added after registration.
+	if op := humaAPI.OpenAPI().Paths["/api/chat/events/stream"]; op != nil && op.Get != nil {
+		if resp := op.Get.Responses["429"]; resp != nil {
+			resp.Headers = map[string]*huma.Param{
+				"Retry-After": {Schema: &huma.Schema{Type: huma.TypeString}},
+			}
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -420,10 +431,11 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 	// seq-based de-duplication) instead of being lost in the gap.
 	conn, ok := a.tradeEvents.register(accountID)
 	if !ok {
-		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited,
+		limitErr := apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited,
 			"事件流连接数已达上限，请关闭其它页面或稍后重试").
 			WithHint("同一账号最多 4 条 SSE 连接，进程最多 128 条").
 			WithAction("请关闭多余的事件流连接后重试")
+		return nil, huma.ErrorWithHeaders(limitErr, http.Header{"Retry-After": {"1"}})
 	}
 	fail := func(err *apierr.Error) (*huma.StreamResponse, error) {
 		a.tradeEvents.unregister(conn)
@@ -533,7 +545,14 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 				// browser EventSource records any `id:` as lastEventId and would
 				// resend a process-local relay seq as Last-Event-Id, poisoning
 				// the event_log replay cursor. Their seq lives in data.seq only.
-				if _, err := fmt.Fprintf(writer, "event: %s\ndata: %s\n\n", eventName, buf.Bytes()); err != nil {
+				//
+				// The client frame may contain raw JSON whitespace newlines
+				// (pretty-printed frames). Per the SSE spec every line of a
+				// multi-line data field MUST be prefixed with `data: `, and
+				// clients join the lines with LF; emit one data: line per
+				// payload line so the reassembled JSON stays byte-exact at LF /
+				// CRLF boundaries (a line ends at CR, LF or CRLF).
+				if err := writeSSEEventData(writer, eventName, buf.Bytes()); err != nil {
 					return err
 				}
 			} else {
@@ -677,4 +696,45 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 			}
 		}
 	}}, nil
+}
+
+// writeSSEEventData writes an SSE event whose data payload may span multiple
+// lines (SSE spec §9.2.6: each line of a multi-line data field is a separate
+// `data:` field; clients concatenate them with LF after stripping one optional
+// leading space). It does not emit an `id:` line.
+//
+// Payload bytes (including raw U+2028/U+2029 and any JSON whitespace) are
+// copied verbatim; only CR / LF / CRLF are used as SSE line boundaries, so a
+// line ending inside the payload is preserved as LF on the reassembled data.
+func writeSSEEventData(w io.Writer, eventName string, data []byte) error {
+	if _, err := fmt.Fprintf(w, "event: %s\n", eventName); err != nil {
+		return err
+	}
+	start := 0
+	for i := 0; i < len(data); i++ {
+		switch data[i] {
+		case '\r', '\n':
+			if _, err := io.WriteString(w, "data: "); err != nil {
+				return err
+			}
+			if _, err := w.Write(data[start:i]); err != nil {
+				return err
+			}
+			if _, err := io.WriteString(w, "\n"); err != nil {
+				return err
+			}
+			if data[i] == '\r' && i+1 < len(data) && data[i+1] == '\n' {
+				i++
+			}
+			start = i + 1
+		}
+	}
+	if _, err := io.WriteString(w, "data: "); err != nil {
+		return err
+	}
+	if _, err := w.Write(data[start:]); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, "\n\n")
+	return err
 }

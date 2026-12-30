@@ -205,26 +205,36 @@ argon2id 常量时间校验 → loginType 与账号类型匹配（user=kind=user
 
 ### 临时 DM 中继（服务端不存储）
 
-- `POST /api/chat/dm/relay`（chat Bearer，body 上限 8MB）：`{toAccountId, frame}`，`frame` 为客户端 JSON 对象
-  （紧凑后 ≤6MB，内层字段完全不解释）；`fromAccountId` 由服务端从会话取，不可伪造；不得发给本人。
+- `POST /api/chat/dm/relay`（chat Bearer，body 上限 6MiB+64KiB）：`{toAccountId, frame}`，`frame` 为客户端 JSON 对象
+  （原始字节 ≤6MiB，不做空白压缩；内层字段完全不解释）；`fromAccountId` 由服务端从会话取，不可伪造；不得发给本人。
+  顶层只允许 `toAccountId` / `frame` 两个键（不得重复、无额外字段）；`Content-Type` 非 `application/json`（或 `+json`）415；
+  `null` / 非对象 body 422；缺失/非对象/非法 JSON `frame` 422 `E_VALIDATION`；`frame` 原始字节 >6MiB 400 `E_VALIDATION`；
+  body >6MiB+64KiB 413（huma `readBody` 读上限，解析前拒绝）。
   仅当目标账号有活跃 SSE 连接（`GET /api/chat/events/stream`）时通过内存 hub 直投，**不写 event_log、不落任何表**；
-  返回 200 `{delivered, online, relaySeq?, reason?}`：投递成功 `{delivered:true,online:true,relaySeq}`，
+  返回 200 `{delivered, online, relaySeq?, reason?}`：至少一条连接接受 `{delivered:true,online:true,relaySeq}`，
   目标离线 `{delivered:false,online:false,reason:"OFFLINE"}`，连接队列/字节预算满/瞬间断开
-  `{delivered:false,online:true,reason:"DROPPED"}`（均不排队、不存储）。匿名请求即使带 8MB body 也先 401
-  （鉴权/限流/并发门都在 body 读取之前）；body > 8MB 返回 413；`frame` 为 OpenAPI required object，缺失/非对象/非法 JSON 422；
-  frame compact 后 >6MB 返回 400 `E_VALIDATION`。
+  `{delivered:false,online:true,reason:"DROPPED"}`（均不排队、不存储）。
+  多连接 fan-out 为逐连接尽力投递：`delivered:true` 表示 ≥1 条连接已入队（个别慢/满连接可被该连接丢弃，属部分投递）；
+  共享同一 payload 的 fan-out 字节按“每账号/每进程只计一份”核算（见下）。
+  匿名请求即使带超限 body 也先 401（鉴权/限流/并发门都在 body 读取之前）。
   每账号 600 帧/分（burst 60）超限 429 `E_RATE_LIMITED` + `Retry-After`，配额在 body 读取/schema 校验前扣除（无效/超限请求同样计数）；
   同一时刻仅处理 1 个 relay 请求（其余 429 + `Retry-After: 1`）。
   内存预算（API 容器 GOMEMLIMIT=24MiB / mem_limit 48m）：入站 body 不做 map[string]any 全量解码（`SkipValidateBody` +
-  `RawBody` 零拷贝，frame 原始字节透传）；封装后（=6MB frame + 512B 外壳上限）的 relay 字节计入：每连接排队/写阻塞 ≤2×最大帧、
-  进程全局排队 ≤2×最大帧、每目标在途 ≤2×最大帧、全局在途 ≤2×最大帧；排队字节在 SSE writer 写完该帧后才释放；
-  每账号最多 4 条、进程最多 128 条 SSE 连接（超限 429）。
-  dm-relay 使用独立队列，不会挤占/丢弃 `trade-event` 帧；持久 `trade-event` 帧保持基线 HTML 转义。
+  `RawBody` 零拷贝，frame 原始字节透传，不执行 `json.Compact` 整份复制）；封装后实际字节（6MiB frame 实测外壳 136B，
+  上限按 6MiB+512B 计）计入：每连接排队/写阻塞 ≤2×最大帧、每目标账号排队 ≤2×最大帧、进程全局排队 ≤2×最大帧、
+  每目标在途 ≤2×最大帧、全局在途 ≤2×最大帧；同一共享 payload 在每目标/全局只计一份（每连接仍按完整帧大小计）；
+  排队字节在 SSE writer 写完该帧后才释放；每账号最多 4 条、进程最多 128 条 SSE 连接（超限 429 `E_RATE_LIMITED` + `Retry-After: 1`）。
+  持久 `trade-event` 队列与 relay 队列独立，relay 饱和不会挤占/丢弃 `trade-event` 帧：trade-event 字节预算为
+  每连接 ≤8MiB、每账号 ≤8MiB（慢账号只占自己的份额）、进程全局 ≤16MiB，同一共享事件 payload 按每账号/每进程只计一份；
+  超出额度时该连接/账号帧被实时丢弃（事件仍在 event_log，重连可按 seq 补发）。
+  持久 `trade-event` 帧保持基线 HTML 转义（SSE wire 为 `\u003c` 等）。
 - SSE 帧（独立事件名 `event: dm-relay`，与 `trade-event` 分离）：
   **不输出 SSE `id:` 行**（浏览器 EventSource 会把任意 id 记为 lastEventId；客户端也不得把 `data.seq` 写入
   `lastEventId/lastSeq`，`seq` 为进程内临时值 `1_000_000_000+n`，不持久、不跨重连），
   `data: {"seq":<relaySeq>,"topic":"dm","subid":"","from":"dm:<senderAccountId>","data":{"type":"dm.relay","fromAccountId","toAccountId","frame":<客户端帧>},"createdAt"}`。
   客户端 frame 原始字节按原样透传（`<`/`>`/`&`/U+2028/U+2029 均不重编码、不膨胀；byte-exact）。
+  frame 若含 JSON 空白换行（pretty-print），SSE 输出把 payload 按换行拆成多条 `data: ` 行（每行前缀 `data: `，
+  符合 SSE §9.2.6；客户端按规范以 LF 拼回 `data`，JSON 语义不变、字节边界为 LF）。
 - `/api/chat/events/stream` 的 `Last-Event-Id`/`?since=` 若超过当前 `event_log` 最大 seq，会被钳制到当前最大 seq，
   因此即使旧客户端带着被污染的 relaySeq 重连，也仍能收到真实 `trade-event`。
 - `GET /api/chat/dm/online?accountId=<uuid>`：返回 `{accountId, online}`（基于活跃 SSE 连接；非法 400，账号不存在 404）。

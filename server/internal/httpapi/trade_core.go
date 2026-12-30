@@ -567,20 +567,31 @@ const (
 	// connection (128 slots; event_log frames are <= ~64KB each, so the 8MB
 	// cap equals the old slot-only worst case).
 	tradeConnMaxQueuedBytes = 8 << 20
-	// tradeMaxQueuedBytesTotal bounds buffered trade-event bytes across all
-	// SSE connections in the process so many slow consumers cannot add up.
-	// Small on purpose: the overall live budget (trade queue 8MB + relay
-	// queue 2xmax frame + in-flight + one 8MB body buffer) must fit the API
-	// container's 48m mem_limit / GOMEMLIMIT=24MiB.
-	tradeMaxQueuedBytesTotal = 8 << 20
+	// tradeMaxQueuedBytesPerAccount / tradeMaxQueuedBytesTotal bound buffered
+	// trade-event bytes per account and process-wide. They are separate from
+	// the dm-relay budgets: relay saturation never evicts trade-event frames,
+	// and one account's slow consumers cannot consume the whole process budget
+	// (the fair-share admit below keeps room for every other connecting
+	// account). Data frames are shared slices across fan-out, so bytes are
+	// charged once per queued frame reference (identical Data pointers are not
+	// double-counted).
+	// tradeMaxQueuedBytesPerAccount=8MiB = the old per-connection cap:
+	// per-account delivery still admits two 4MiB frames, while two accounts'
+	// slow consumers can each hold 8MiB (total 16MiB).
+	tradeMaxQueuedBytesPerAccount = 8 << 20
+	// tradeMaxQueuedBytesTotal covers all accounts: 16MiB. Small on purpose:
+	// the overall live budget (trade queue 16MB + relay queue 12MB + in-flight
+	// 12MB + one 8MB body buffer) roughly fits the API container's 48m
+	// mem_limit / GOMEMLIMIT=24MiB, and old per-connection 4MB behavior holds.
+	tradeMaxQueuedBytesTotal = 16 << 20
 	// dmRelayEnvelopeOverhead is the fixed allowance for the server-built
-	// dm-relay envelope fields around the compacted client frame. The actual
-	// wrapper is ~230 bytes; 512 gives safe slack.
+	// dm-relay envelope fields around the raw client frame. The actual wrapper
+	// is ~160-230 bytes; 512 gives safe slack.
 	dmRelayEnvelopeOverhead = 512
 	// dmRelayMaxRelayEnvelopeBytes is the largest wrapped frame accepted: the
-	// compacted client frame (<=6MiB) plus the envelope overhead. All relay
-	// byte budgets below are expressed in wrapped-frame bytes, so two maximum
-	// 6MiB frames fit exactly.
+	// raw client frame (<=6MiB) plus the envelope overhead. All relay byte
+	// budgets below are expressed in wrapped-frame bytes, so two maximum 6MiB
+	// frames fit exactly.
 	dmRelayMaxRelayEnvelopeBytes = dmRelayMaxFrameBytes + dmRelayEnvelopeOverhead
 	// dmRelayMaxQueuedBytesPerConn bounds queued (or currently blocked-in-write)
 	// relay payload bytes per SSE connection: two maximum frames fit, further
@@ -590,6 +601,11 @@ const (
 	// relay payload bytes across all SSE connections in the process: at most two
 	// maximum frames fit process-wide; further frames are DROPPED.
 	dmRelayMaxRelayQueuedBytesTotal = 2 * dmRelayMaxRelayEnvelopeBytes
+	// dmRelayMaxQueuedBytesPerAccount bounds queued relay payload bytes across
+	// one target account's connections (a shared Data slice counts once per
+	// account). Two maximum frames fit per account, derived from the process
+	// budget rather than allowing one account to exhaust the whole process.
+	dmRelayMaxQueuedBytesPerAccount = 2 * dmRelayMaxRelayEnvelopeBytes
 	// dmRelayMaxInFlightBytesPerAccount / dmRelayMaxInFlightBytesTotal bound
 	// relay payload bytes being wrapped/queued concurrently per target account
 	// and process-wide (separate from queued budgets; both count toward the
@@ -626,6 +642,19 @@ type tradeEventHub struct {
 	// counters (producer adds under mu; consumer subtracts after write).
 	tradeQueuedTotal atomic.Int64
 	relayQueuedTotal atomic.Int64
+	// tradeQueuedByAccount / relayQueuedByAccount keep per-account totals so a
+	// single account's slow consumers cannot exhaust the process budget or
+	// borrow more than its share.
+	tradeQueuedByAccount map[string]int64
+	relayQueuedByAccount map[string]int64
+	// tradeShared / relayShared reference-count in-memory JSON payload buffers
+	// that fan out to several connections (or subscriptions) as the SAME slice.
+	// The backing bytes exist once, so per-account and process totals charge a
+	// payload once per account/process while at least one queued reference
+	// exists (rather than once per connection). Per-connection counters still
+	// charge the full frame size, which bounds what each connection may hold.
+	tradeShared map[payloadKey]*sharedPayload
+	relayShared map[payloadKey]*sharedPayload
 	// inFlightByAccount / inFlightTotal track relay payload bytes currently
 	// being wrapped/queued by handlers (reserved under mu; separate from the
 	// queued budgets above).
@@ -633,10 +662,37 @@ type tradeEventHub struct {
 	inFlightTotal     int64
 }
 
+// payloadKey identifies a shared JSON buffer by its first byte address and
+// length. Fan-out copies the same slice header, so the key matches; entries
+// are removed when the last reference is released (so GC address reuse cannot
+// collide with a live entry).
+type payloadKey struct {
+	ptr *byte
+	n   int
+}
+
+func payloadKeyOf(data json.RawMessage) (payloadKey, bool) {
+	if len(data) == 0 {
+		return payloadKey{}, false
+	}
+	return payloadKey{ptr: &data[0], n: len(data)}, true
+}
+
+// sharedPayload tracks queued references to one in-memory payload buffer.
+type sharedPayload struct {
+	size     int64
+	refs     int
+	accounts map[string]int // queued references per account (conn copies)
+}
+
 func newTradeEventHub() *tradeEventHub {
 	return &tradeEventHub{
-		conns:             map[string]map[*tradeEventConn]struct{}{},
-		inFlightByAccount: map[string]int64{},
+		conns:                map[string]map[*tradeEventConn]struct{}{},
+		tradeQueuedByAccount: map[string]int64{},
+		relayQueuedByAccount: map[string]int64{},
+		tradeShared:          map[payloadKey]*sharedPayload{},
+		relayShared:          map[payloadKey]*sharedPayload{},
+		inFlightByAccount:    map[string]int64{},
 	}
 }
 
@@ -686,7 +742,7 @@ func (h *tradeEventHub) unregister(conn *tradeEventConn) {
 	for {
 		select {
 		case frame := <-conn.frames:
-			h.unchargeTradeBytes(conn, int64(len(frame.Data)))
+			h.unchargeTradeFrameLocked(conn, frame)
 			continue
 		default:
 		}
@@ -695,7 +751,7 @@ func (h *tradeEventHub) unregister(conn *tradeEventConn) {
 	for {
 		select {
 		case frame := <-conn.relayFrames:
-			h.unchargeRelayBytes(conn, int64(len(frame.Data)))
+			h.unchargeRelayFrameLocked(conn, frame)
 			continue
 		default:
 		}
@@ -715,69 +771,253 @@ func (h *tradeEventHub) online(accountID string) bool {
 	return len(h.conns[accountID]) > 0
 }
 
-func (h *tradeEventHub) deliver(accountID string, frame tradeEventFrame) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+// canChargeTradeLocked reports whether conn can accept frame under the
+// per-connection, per-account and process-wide trade-event budgets. Shared
+// payloads already referenced by the same account/process do not add bytes
+// again (their backing buffer exists once).
+func (h *tradeEventHub) canChargeTradeLocked(conn *tradeEventConn, frame tradeEventFrame) bool {
 	size := int64(len(frame.Data))
-	for conn := range h.conns[accountID] {
-		if conn.queuedBytes.Load()+size > tradeConnMaxQueuedBytes ||
-			h.tradeQueuedTotal.Load()+size > tradeMaxQueuedBytesTotal {
-			// Per-connection or process-wide byte budget exhausted: drop rather
-			// than pinning memory.
-			continue
-		}
-		if !h.chargeTradeBytes(conn, size) {
-			continue
-		}
-		select {
-		case conn.frames <- frame:
-		default:
-			// Slow consumer: drop rather than blocking settlement/dispatch.
-			h.unchargeTradeBytes(conn, size)
+	if size <= 0 {
+		return true
+	}
+	if conn.queuedBytes.Load()+size > tradeConnMaxQueuedBytes {
+		return false
+	}
+	key, shared := payloadKeyOf(frame.Data)
+	accountHas := false
+	exists := false
+	if shared {
+		if p := h.tradeShared[key]; p != nil {
+			exists = true
+			accountHas = p.accounts[conn.accountID] > 0
 		}
 	}
-}
-
-func (h *tradeEventHub) chargeTradeBytes(conn *tradeEventConn, size int64) bool {
-	conn.queuedBytes.Add(size)
-	h.tradeQueuedTotal.Add(size)
+	if !accountHas && h.tradeQueuedByAccount[conn.accountID]+size > tradeMaxQueuedBytesPerAccount {
+		return false
+	}
+	if !exists && h.tradeQueuedTotal.Load()+size > tradeMaxQueuedBytesTotal {
+		return false
+	}
 	return true
 }
 
-func (h *tradeEventHub) unchargeTradeBytes(conn *tradeEventConn, size int64) {
+// chargeTradeFrameLocked adds frame's bytes to the connection, account and
+// process budgets (shared buffer charged once per account/process).
+func (h *tradeEventHub) chargeTradeFrameLocked(conn *tradeEventConn, frame tradeEventFrame) {
+	size := int64(len(frame.Data))
+	if size <= 0 {
+		return
+	}
+	conn.queuedBytes.Add(size)
+	key, shared := payloadKeyOf(frame.Data)
+	if !shared {
+		h.tradeQueuedTotal.Add(size)
+		h.tradeQueuedByAccount[conn.accountID] += size
+		return
+	}
+	p := h.tradeShared[key]
+	if p == nil {
+		p = &sharedPayload{size: size, accounts: map[string]int{}}
+		h.tradeShared[key] = p
+		h.tradeQueuedTotal.Add(size)
+	}
+	if p.accounts[conn.accountID] == 0 {
+		h.tradeQueuedByAccount[conn.accountID] += size
+	}
+	p.accounts[conn.accountID]++
+	p.refs++
+}
+
+// unchargeTradeFrameLocked returns frame's bytes to the counters after a write
+// or a failed enqueue.
+func (h *tradeEventHub) unchargeTradeFrameLocked(conn *tradeEventConn, frame tradeEventFrame) {
+	size := int64(len(frame.Data))
 	if size <= 0 {
 		return
 	}
 	if remaining := conn.queuedBytes.Add(-size); remaining < 0 {
 		conn.queuedBytes.Store(0)
 	}
-	if remaining := h.tradeQueuedTotal.Add(-size); remaining < 0 {
-		h.tradeQueuedTotal.Store(0)
+	key, shared := payloadKeyOf(frame.Data)
+	if !shared {
+		if remaining := h.tradeQueuedTotal.Add(-size); remaining < 0 {
+			h.tradeQueuedTotal.Store(0)
+		}
+		if rem := h.tradeQueuedByAccount[conn.accountID] - size; rem > 0 {
+			h.tradeQueuedByAccount[conn.accountID] = rem
+		} else {
+			delete(h.tradeQueuedByAccount, conn.accountID)
+		}
+		return
+	}
+	p := h.tradeShared[key]
+	if p == nil {
+		// Defensive: should never happen for a charged frame.
+		if remaining := h.tradeQueuedTotal.Add(-size); remaining < 0 {
+			h.tradeQueuedTotal.Store(0)
+		}
+		if rem := h.tradeQueuedByAccount[conn.accountID] - size; rem > 0 {
+			h.tradeQueuedByAccount[conn.accountID] = rem
+		} else {
+			delete(h.tradeQueuedByAccount, conn.accountID)
+		}
+		return
+	}
+	if p.accounts[conn.accountID] <= 1 {
+		delete(p.accounts, conn.accountID)
+		if rem := h.tradeQueuedByAccount[conn.accountID] - size; rem > 0 {
+			h.tradeQueuedByAccount[conn.accountID] = rem
+		} else {
+			delete(h.tradeQueuedByAccount, conn.accountID)
+		}
+	} else {
+		p.accounts[conn.accountID]--
+	}
+	p.refs--
+	if p.refs <= 0 {
+		delete(h.tradeShared, key)
+		if remaining := h.tradeQueuedTotal.Add(-size); remaining < 0 {
+			h.tradeQueuedTotal.Store(0)
+		}
 	}
 }
 
-// releaseQueuedBytes subtracts a trade-event frame's payload bytes AFTER the
-// SSE writer has finished writing it (or dropped it as duplicate/failed).
-func (h *tradeEventHub) releaseQueuedBytes(conn *tradeEventConn, frame tradeEventFrame) {
-	h.unchargeTradeBytes(conn, int64(len(frame.Data)))
+func (h *tradeEventHub) deliver(accountID string, frame tradeEventFrame) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for conn := range h.conns[accountID] {
+		if !h.canChargeTradeLocked(conn, frame) {
+			// Per-connection, per-account or process-wide byte budget exhausted:
+			// drop rather than pinning memory. The event remains in event_log
+			// for replay on reconnect.
+			continue
+		}
+		h.chargeTradeFrameLocked(conn, frame)
+		select {
+		case conn.frames <- frame:
+		default:
+			// Slow consumer: drop rather than blocking settlement/dispatch.
+			h.unchargeTradeFrameLocked(conn, frame)
+		}
+	}
 }
 
-// releaseRelayQueuedBytes subtracts a relay frame's payload bytes AFTER the
-// SSE writer has finished writing it (slow writes stay charged).
-func (h *tradeEventHub) releaseRelayQueuedBytes(conn *tradeEventConn, frame tradeEventFrame) {
-	h.unchargeRelayBytes(conn, int64(len(frame.Data)))
+func (h *tradeEventHub) canChargeRelayLocked(conn *tradeEventConn, frame tradeEventFrame) bool {
+	size := int64(len(frame.Data))
+	if size <= 0 {
+		return true
+	}
+	if conn.relayQueuedBytes.Load()+size > dmRelayMaxQueuedBytesPerConn {
+		return false
+	}
+	key, shared := payloadKeyOf(frame.Data)
+	accountHas := false
+	exists := false
+	if shared {
+		if p := h.relayShared[key]; p != nil {
+			exists = true
+			accountHas = p.accounts[conn.accountID] > 0
+		}
+	}
+	if !accountHas && h.relayQueuedByAccount[conn.accountID]+size > dmRelayMaxQueuedBytesPerAccount {
+		return false
+	}
+	if !exists && h.relayQueuedTotal.Load()+size > dmRelayMaxRelayQueuedBytesTotal {
+		return false
+	}
+	return true
 }
 
-func (h *tradeEventHub) unchargeRelayBytes(conn *tradeEventConn, size int64) {
+func (h *tradeEventHub) chargeRelayFrameLocked(conn *tradeEventConn, frame tradeEventFrame) {
+	size := int64(len(frame.Data))
+	if size <= 0 {
+		return
+	}
+	conn.relayQueuedBytes.Add(size)
+	key, shared := payloadKeyOf(frame.Data)
+	if !shared {
+		h.relayQueuedTotal.Add(size)
+		h.relayQueuedByAccount[conn.accountID] += size
+		return
+	}
+	p := h.relayShared[key]
+	if p == nil {
+		p = &sharedPayload{size: size, accounts: map[string]int{}}
+		h.relayShared[key] = p
+		h.relayQueuedTotal.Add(size)
+	}
+	if p.accounts[conn.accountID] == 0 {
+		h.relayQueuedByAccount[conn.accountID] += size
+	}
+	p.accounts[conn.accountID]++
+	p.refs++
+}
+
+func (h *tradeEventHub) unchargeRelayFrameLocked(conn *tradeEventConn, frame tradeEventFrame) {
+	size := int64(len(frame.Data))
 	if size <= 0 {
 		return
 	}
 	if remaining := conn.relayQueuedBytes.Add(-size); remaining < 0 {
 		conn.relayQueuedBytes.Store(0)
 	}
-	if remaining := h.relayQueuedTotal.Add(-size); remaining < 0 {
-		h.relayQueuedTotal.Store(0)
+	key, shared := payloadKeyOf(frame.Data)
+	if !shared {
+		if remaining := h.relayQueuedTotal.Add(-size); remaining < 0 {
+			h.relayQueuedTotal.Store(0)
+		}
+		if rem := h.relayQueuedByAccount[conn.accountID] - size; rem > 0 {
+			h.relayQueuedByAccount[conn.accountID] = rem
+		} else {
+			delete(h.relayQueuedByAccount, conn.accountID)
+		}
+		return
 	}
+	p := h.relayShared[key]
+	if p == nil {
+		if remaining := h.relayQueuedTotal.Add(-size); remaining < 0 {
+			h.relayQueuedTotal.Store(0)
+		}
+		if rem := h.relayQueuedByAccount[conn.accountID] - size; rem > 0 {
+			h.relayQueuedByAccount[conn.accountID] = rem
+		} else {
+			delete(h.relayQueuedByAccount, conn.accountID)
+		}
+		return
+	}
+	if p.accounts[conn.accountID] <= 1 {
+		delete(p.accounts, conn.accountID)
+		if rem := h.relayQueuedByAccount[conn.accountID] - size; rem > 0 {
+			h.relayQueuedByAccount[conn.accountID] = rem
+		} else {
+			delete(h.relayQueuedByAccount, conn.accountID)
+		}
+	} else {
+		p.accounts[conn.accountID]--
+	}
+	p.refs--
+	if p.refs <= 0 {
+		delete(h.relayShared, key)
+		if remaining := h.relayQueuedTotal.Add(-size); remaining < 0 {
+			h.relayQueuedTotal.Store(0)
+		}
+	}
+}
+
+// releaseQueuedBytes subtracts a trade-event frame's payload bytes AFTER the
+// SSE writer has finished writing it (or dropped it as duplicate/failed).
+func (h *tradeEventHub) releaseQueuedBytes(conn *tradeEventConn, frame tradeEventFrame) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.unchargeTradeFrameLocked(conn, frame)
+}
+
+// releaseRelayQueuedBytes subtracts a relay frame's payload bytes AFTER the
+// SSE writer has finished writing it (slow writes stay charged).
+func (h *tradeEventHub) releaseRelayQueuedBytes(conn *tradeEventConn, frame tradeEventFrame) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.unchargeRelayFrameLocked(conn, frame)
 }
 
 // nextRelaySeq returns the next process-local transient frame seq. It starts at
@@ -788,27 +1028,27 @@ func (h *tradeEventHub) nextRelaySeq() int64 {
 
 // deliverRelay delivers a transient frame to every live connection of the
 // target account without persisting anything. It reports whether at least one
-// connection accepted the frame; full queues or exhausted per-connection /
-// process-wide relay byte budgets drop the frame on that connection
-// (non-blocking, and never affects the separate trade-event queue).
+// connection accepted the frame. Full queues or exhausted per-connection /
+// per-account / process-wide relay byte budgets drop the frame on that
+// connection only (fan-out is partial: delivered=true means >=1 connection
+// accepted); shared payload bytes count once per account/process so one
+// maximum frame reaches all target connections. Never affects the separate
+// trade-event queue.
 func (h *tradeEventHub) deliverRelay(accountID string, frame tradeEventFrame) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	size := int64(len(frame.Data))
 	delivered := false
 	for conn := range h.conns[accountID] {
-		if conn.relayQueuedBytes.Load()+size > dmRelayMaxQueuedBytesPerConn ||
-			h.relayQueuedTotal.Load()+size > dmRelayMaxRelayQueuedBytesTotal {
+		if !h.canChargeRelayLocked(conn, frame) {
 			continue
 		}
-		conn.relayQueuedBytes.Add(size)
-		h.relayQueuedTotal.Add(size)
+		h.chargeRelayFrameLocked(conn, frame)
 		select {
 		case conn.relayFrames <- frame:
 			delivered = true
 		default:
 			// Slow consumer / full relay queue: drop rather than block.
-			h.unchargeRelayBytes(conn, size)
+			h.unchargeRelayFrameLocked(conn, frame)
 		}
 	}
 	return delivered
