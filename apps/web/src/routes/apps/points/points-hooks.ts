@@ -1,11 +1,7 @@
-// FDE2E Hive web —— 积分管理查询 hooks（/apps/points，管理员；契约 trade-points-p2p §4）
+// FDE2E Hive web —— 积分管理查询 hooks（/apps/points，管理员；零存储通讯契约 §2）
 import { useQuery } from "@tanstack/react-query";
 
-import {
-  api,
-  type PointsTransactionKind,
-  type PointsTransactionStatus,
-} from "@/lib/api";
+import { api, type PointsTransactionReason } from "@/lib/api";
 
 export const pointsQueryKeys = {
   all: ["points"] as const,
@@ -13,17 +9,17 @@ export const pointsQueryKeys = {
   accounts: (query: { q?: string; page?: number; pageSize?: number }) =>
     ["points", "accounts", query.q ?? "", query.page ?? 1, query.pageSize ?? 20] as const,
   transactions: (query: {
-    type?: PointsTransactionKind;
-    status?: PointsTransactionStatus;
     q?: string;
+    accountId?: string;
+    reason?: PointsTransactionReason;
     page?: number;
     pageSize?: number;
   }) =>
     [
       "points",
       "transactions",
-      query.type ?? "",
-      query.status ?? "",
+      query.accountId ?? "",
+      query.reason ?? "",
       query.q ?? "",
       query.page ?? 1,
       query.pageSize ?? 20,
@@ -45,9 +41,9 @@ export function usePointsAccounts(query: { q?: string; page?: number; pageSize?:
 }
 
 export function usePointsTransactions(query: {
-  type?: PointsTransactionKind;
-  status?: PointsTransactionStatus;
   q?: string;
+  accountId?: string;
+  reason?: PointsTransactionReason;
   page?: number;
   pageSize?: number;
 }) {

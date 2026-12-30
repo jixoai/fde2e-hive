@@ -11,13 +11,13 @@ import (
 	"github.com/jixoai/fde2e-hive/cli/internal/output"
 )
 
-// Hive 积分管理（管理员）：账户积分、交易记录与统计。
+// Hive 积分管理（管理员）：账户积分、积分流水与统计。
 // 对应操作：apps-points-accounts-list / apps-points-transactions-list / apps-points-stats。
 
 func newPointsCommand(a *App) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "points",
-		Short: "积分管理（账户积分 / 交易记录 / 统计，管理员）",
+		Short: "积分管理（账户积分 / 积分流水 / 统计，管理员）",
 	}
 	command.AddCommand(
 		newPointsAccountsCommand(a),
@@ -69,15 +69,13 @@ func newPointsAccountsCommand(a *App) *cobra.Command {
 						tokenAPIField(item, "displayName"),
 						tokenAPIField(item, "groupKey"),
 						tokenAPIField(item, "balanceCents"),
-						tokenAPIField(item, "keyRegistered"),
-						tokenAPIField(item, "keyFingerprint"),
 						tokenAPIField(item, "transferredInCents"),
 						tokenAPIField(item, "transferredOutCents"),
 						tokenAPIField(item, "transactionCount"),
 					})
 				}
 				return output.Table(a.Out,
-					[]string{"ACCOUNT-ID", "USERNAME", "DISPLAY", "GROUP", "BALANCE-CENTS", "KEY", "FINGERPRINT", "IN-CENTS", "OUT-CENTS", "TXNS"},
+					[]string{"ACCOUNT-ID", "USERNAME", "DISPLAY", "GROUP", "BALANCE-CENTS", "IN-CENTS", "OUT-CENTS", "TXNS"},
 					rows)
 			})
 		},
@@ -90,12 +88,12 @@ func newPointsAccountsCommand(a *App) *cobra.Command {
 }
 
 func newPointsTransactionsCommand(a *App) *cobra.Command {
-	command := &cobra.Command{Use: "transactions", Short: "积分交易记录"}
-	var kind, status, q string
+	command := &cobra.Command{Use: "transactions", Short: "积分流水"}
+	var reason, accountID, q string
 	var page, pageSize int
 	list := &cobra.Command{
 		Use:   "list",
-		Short: "列出积分交易记录（GET /api/apps/points/transactions）",
+		Short: "列出积分流水（GET /api/apps/points/transactions）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			auth, err := a.requireAuth()
@@ -103,11 +101,11 @@ func newPointsTransactionsCommand(a *App) *cobra.Command {
 				return err
 			}
 			query := url.Values{}
-			if strings.TrimSpace(kind) != "" {
-				query.Set("type", strings.TrimSpace(kind))
+			if strings.TrimSpace(reason) != "" {
+				query.Set("reason", strings.TrimSpace(reason))
 			}
-			if strings.TrimSpace(status) != "" {
-				query.Set("status", strings.TrimSpace(status))
+			if strings.TrimSpace(accountID) != "" {
+				query.Set("accountId", strings.TrimSpace(accountID))
 			}
 			if strings.TrimSpace(q) != "" {
 				query.Set("q", strings.TrimSpace(q))
@@ -133,24 +131,25 @@ func newPointsTransactionsCommand(a *App) *cobra.Command {
 					item := objectOf(raw)
 					rows = append(rows, []string{
 						tokenAPIField(item, "id"),
-						tokenAPIField(item, "kind"),
-						tokenAPIField(item, "status"),
-						tokenAPIField(item, "fromUsername"),
-						tokenAPIField(item, "toUsername"),
-						tokenAPIField(item, "amountCents"),
+						tokenAPIField(item, "accountUsername"),
+						tokenAPIField(item, "counterpartyUsername"),
+						tokenAPIField(item, "deltaCents"),
+						tokenAPIField(item, "balanceAfterCents"),
+						tokenAPIField(item, "reason"),
+						tokenAPIField(item, "refId"),
 						tokenAPIField(item, "memo"),
 						tokenAPIField(item, "createdAt"),
 					})
 				}
 				return output.Table(a.Out,
-					[]string{"ID", "KIND", "STATUS", "FROM", "TO", "AMOUNT-CENTS", "MEMO", "CREATED-AT"},
+					[]string{"ID", "ACCOUNT", "COUNTERPARTY", "DELTA-CENTS", "BALANCE-AFTER", "REASON", "REF-ID", "MEMO", "CREATED-AT"},
 					rows)
 			})
 		},
 	}
-	list.Flags().StringVar(&kind, "type", "", "类型过滤：transfer | payment")
-	list.Flags().StringVar(&status, "status", "", "状态过滤：pending | completed | cancelled | expired")
-	list.Flags().StringVar(&q, "q", "", "搜索用户名或备注")
+	list.Flags().StringVar(&reason, "reason", "", "类型过滤：transfer | payment | recharge")
+	list.Flags().StringVar(&accountID, "account-id", "", "账号 id 过滤")
+	list.Flags().StringVar(&q, "q", "", "搜索用户名、对方或备注")
 	list.Flags().IntVar(&page, "page", 0, "页码（默认 1）")
 	list.Flags().IntVar(&pageSize, "page-size", 0, "每页数量（默认 20）")
 	command.AddCommand(list)
@@ -180,9 +179,6 @@ func newPointsStatsCommand(a *App) *cobra.Command {
 					{"TRANSFERRED-IN-CENTS", tokenAPIField(item, "transferredInCents")},
 					{"TRANSFERRED-OUT-CENTS", tokenAPIField(item, "transferredOutCents")},
 					{"TRANSACTIONS-TOTAL", tokenAPIField(item, "transactionsTotal")},
-					{"PENDING-INTENTS", tokenAPIField(item, "pendingIntents")},
-					{"ORDERS-PAID", tokenAPIField(item, "ordersPaid")},
-					{"ORDERS-DELIVERED", tokenAPIField(item, "ordersDelivered")},
 				}
 				return output.Table(a.Out, []string{"METRIC", "VALUE"}, rows)
 			})

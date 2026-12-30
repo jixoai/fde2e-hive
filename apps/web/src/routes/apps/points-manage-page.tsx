@@ -1,9 +1,8 @@
-// FDE2E Hive web —— 积分管理 /apps/points（管理员；契约 trade-points-p2p §4）
+// FDE2E Hive web —— 积分管理 /apps/points（管理员；零存储通讯契约 §2）
 //
-// 三块：统计卡（账户数/已绑定/积分总量/累计转入/累计转出/交易数）、账户积分表（搜索/分页）、
-// 交易记录表（类型/状态筛选/搜索/分页）。金额字段均为整数分，按整数积分展示（千分位 +「积分」）。
-// 五态：加载骨架 / 空态 / 错误（可重试）/ 无权限（403）/ 成功；只展示契约列出的公开摘要字段，
-// 不显示私钥、交易密码或密文内容。
+// 三块：统计卡（账户数/已绑定/积分总量/累计转入/累计转出/流水数）、账户积分表（搜索/分页）、
+// 积分流水表（类型/搜索/账号筛选/分页）。金额字段均为整数分，按整数积分展示（千分位 +「积分」）。
+// 五态：加载骨架 / 空态 / 错误（可重试）/ 无权限（403）/ 成功；只展示契约列出的公开摘要字段。
 import type * as React from "react";
 import { useState } from "react";
 import {
@@ -54,8 +53,7 @@ import {
   type PointsAccount,
   type PointsStats,
   type PointsTransaction,
-  type PointsTransactionKind,
-  type PointsTransactionStatus,
+  type PointsTransactionReason,
 } from "@/lib/api";
 import { errorInfo } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
@@ -70,31 +68,25 @@ import {
 
 const PAGE_TITLE = "积分管理";
 const PAGE_DESC =
-  "查看全站账户积分、公钥绑定状态与交易记录（转账 / 支付），核对累计转入转出与统计；金额以整数积分展示。";
+  "查看全站账户积分与积分流水（转账 / 支付 / 充值），核对累计转入转出与统计；金额以整数积分展示。";
 
-type TypeFilter = "all" | PointsTransactionKind;
-type StatusFilter = "all" | PointsTransactionStatus;
+type ReasonFilter = "all" | PointsTransactionReason;
 
-const TYPE_OPTIONS: Array<{ value: TypeFilter; label: string }> = [
+const REASON_OPTIONS: Array<{ value: ReasonFilter; label: string }> = [
   { value: "all", label: "全部类型" },
   { value: "transfer", label: "转账" },
   { value: "payment", label: "支付" },
-];
-
-const STATUS_OPTIONS: Array<{ value: StatusFilter; label: string }> = [
-  { value: "all", label: "全部状态" },
-  { value: "pending", label: "待确认" },
-  { value: "completed", label: "已完成" },
-  { value: "cancelled", label: "已取消" },
-  { value: "expired", label: "已过期" },
+  { value: "recharge", label: "充值" },
 ];
 
 function formatPoints(cents: number): string {
   return `${Math.trunc(cents).toLocaleString("zh-CN")} 积分`;
 }
 
-function transactionKindLabel(kind: PointsTransactionKind): string {
-  return kind === "payment" ? "支付" : "转账";
+function formatSignedPoints(cents: number): string {
+  const value = Math.trunc(cents);
+  if (value > 0) return `+${value.toLocaleString("zh-CN")} 积分`;
+  return `${value.toLocaleString("zh-CN")} 积分`;
 }
 
 function isForbiddenError(error: unknown): boolean {
@@ -106,7 +98,7 @@ function PointsPermissionDenied() {
     <EmptyState
       icon={<ShieldAlertIcon />}
       title="权限不足"
-      description="积分管理仅管理员可访问；当前账号没有查看积分账户与交易记录的权限，请联系管理员确认角色。"
+      description="积分管理仅管理员可访问；当前账号没有查看积分账户与流水的权限，请联系管理员确认角色。"
     />
   );
 }
@@ -164,11 +156,7 @@ function StatsCards({ stats }: { stats: PointsStats }) {
         <StatCard label="积分总量" value={formatPoints(stats.totalPointsCents)} />
         <StatCard label="累计转入" value={formatPoints(stats.transferredInCents)} />
         <StatCard label="累计转出" value={formatPoints(stats.transferredOutCents)} />
-        <StatCard
-          label="交易数"
-          value={stats.transactionsTotal}
-          detail={`待确认 ${stats.pendingIntents} · 已支付订单 ${stats.ordersPaid} · 已交付 ${stats.ordersDelivered}`}
-        />
+        <StatCard label="流水数" value={stats.transactionsTotal} />
       </div>
     </section>
   );
@@ -178,17 +166,7 @@ function StatsCards({ stats }: { stats: PointsStats }) {
 // Accounts panel
 // ---------------------------------------------------------------------------
 
-const ACCOUNT_COLUMNS = 9;
-
-function AccountFingerprint({ account }: { account: PointsAccount }) {
-  if (!account.keyRegistered) {
-    return <span className="text-muted-foreground">未设置</span>;
-  }
-  if (!account.keyFingerprint) {
-    return <span className="text-muted-foreground">—</span>;
-  }
-  return <span className="font-mono text-xs">{account.keyFingerprint}</span>;
-}
+const ACCOUNT_COLUMNS = 8;
 
 function AccountsPanel() {
   const [searchInput, setSearchInput] = useState("");
@@ -269,7 +247,6 @@ function AccountsPanel() {
                 <TableHead scope="col" className="text-right">
                   积分
                 </TableHead>
-                <TableHead scope="col">公钥指纹</TableHead>
                 <TableHead scope="col" className="text-right">
                   累计转入
                 </TableHead>
@@ -277,7 +254,7 @@ function AccountsPanel() {
                   累计转出
                 </TableHead>
                 <TableHead scope="col" className="text-right">
-                  交易数
+                  流水数
                 </TableHead>
                 <TableHead scope="col">更新时间</TableHead>
               </TableRow>
@@ -293,7 +270,7 @@ function AccountsPanel() {
                     description={
                       filtersActive
                         ? "当前搜索没有命中；清除搜索可看到全部账户。"
-                        : "用户绑定 Magpie Key 并产生交易后，会在此展示积分与累计流水。"
+                        : "用户绑定 Magpie Key 并产生流水后，会在此展示积分与累计流水。"
                     }
                     action={
                       filtersActive ? (
@@ -311,7 +288,7 @@ function AccountsPanel() {
                   />
                 </TableStateRow>
               ) : (
-                items.map((account) => {
+                items.map((account: PointsAccount) => {
                   const statusMeta = toneFor("account", account.status);
                   return (
                     <TableRow key={account.accountId}>
@@ -337,9 +314,6 @@ function AccountsPanel() {
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {formatPoints(account.balanceCents)}
-                      </TableCell>
-                      <TableCell>
-                        <AccountFingerprint account={account} />
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {formatPoints(account.transferredInCents)}
@@ -381,18 +355,16 @@ function AccountsPanel() {
 // Transactions panel
 // ---------------------------------------------------------------------------
 
-const TRANSACTION_COLUMNS = 7;
+const TRANSACTION_COLUMNS = 8;
 
 function TransactionsPanel() {
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [reasonFilter, setReasonFilter] = useState<ReasonFilter>("all");
   const [searchInput, setSearchInput] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const search = useDebouncedValue(searchInput.trim(), 400);
   const query = usePointsTransactions({
-    type: typeFilter === "all" ? undefined : typeFilter,
-    status: statusFilter === "all" ? undefined : statusFilter,
+    reason: reasonFilter === "all" ? undefined : reasonFilter,
     q: search || undefined,
     page,
     pageSize,
@@ -405,7 +377,7 @@ function TransactionsPanel() {
     const info = errorInfo(query.error);
     return (
       <ErrorState
-        title="交易记录暂时无法加载"
+        title="积分流水暂时无法加载"
         message={info.message}
         hint={info.hint}
         code={info.code}
@@ -414,18 +386,15 @@ function TransactionsPanel() {
     );
   }
 
-  const filtersActive =
-    typeFilter !== "all" || statusFilter !== "all" || Boolean(search);
+  const filtersActive = reasonFilter !== "all" || Boolean(search);
   const clearFilters = () => {
-    setTypeFilter("all");
-    setStatusFilter("all");
+    setReasonFilter("all");
     setSearchInput("");
     setPage(1);
   };
   const hrefFor = (nextPage: number, nextPageSize: number) => {
     const params = new URLSearchParams();
-    if (typeFilter !== "all") params.set("type", typeFilter);
-    if (statusFilter !== "all") params.set("status", statusFilter);
+    if (reasonFilter !== "all") params.set("reason", reasonFilter);
     if (search) params.set("q", search);
     params.set("page", String(nextPage));
     params.set("pageSize", String(nextPageSize));
@@ -440,8 +409,8 @@ function TransactionsPanel() {
             <SearchIcon />
           </InputGroupAddon>
           <InputGroupInput
-            placeholder="搜索用户名、显示名或备注"
-            aria-label="搜索交易记录"
+            placeholder="搜索用户名、对方或备注"
+            aria-label="搜索积分流水"
             value={searchInput}
             onChange={(event) => {
               setSearchInput(event.target.value);
@@ -450,40 +419,19 @@ function TransactionsPanel() {
           />
         </InputGroup>
         <Select
-          value={typeFilter}
+          value={reasonFilter}
           onValueChange={(value) => {
-            setTypeFilter((value ?? "all") as TypeFilter);
+            setReasonFilter((value ?? "all") as ReasonFilter);
             setPage(1);
           }}
-          items={TYPE_OPTIONS}
+          items={REASON_OPTIONS}
         >
-          <SelectTrigger size="sm" className="w-32" aria-label="按交易类型筛选">
+          <SelectTrigger size="sm" className="w-32" aria-label="按流水类型筛选">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>
-              {TYPE_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <Select
-          value={statusFilter}
-          onValueChange={(value) => {
-            setStatusFilter((value ?? "all") as StatusFilter);
-            setPage(1);
-          }}
-          items={STATUS_OPTIONS}
-        >
-          <SelectTrigger size="sm" className="w-32" aria-label="按交易状态筛选">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              {STATUS_OPTIONS.map((option) => (
+              {REASON_OPTIONS.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
                   {option.label}
                 </SelectItem>
@@ -508,22 +456,25 @@ function TransactionsPanel() {
 
       <Card>
         <CardHeader>
-          <CardTitle>交易记录</CardTitle>
+          <CardTitle>积分流水</CardTitle>
         </CardHeader>
         <CardContent>
           <Table className="min-w-3xl">
-            <TableCaption className="sr-only">交易记录列表</TableCaption>
+            <TableCaption className="sr-only">积分流水列表</TableCaption>
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">时间</TableHead>
-                <TableHead scope="col">类型</TableHead>
-                <TableHead scope="col">发起人 → 对方</TableHead>
+                <TableHead scope="col">账号</TableHead>
+                <TableHead scope="col">对方</TableHead>
                 <TableHead scope="col" className="text-right">
-                  金额
+                  变动
                 </TableHead>
-                <TableHead scope="col">状态</TableHead>
+                <TableHead scope="col" className="text-right">
+                  变动后余额
+                </TableHead>
+                <TableHead scope="col">类型</TableHead>
+                <TableHead scope="col">引用 ref</TableHead>
                 <TableHead scope="col">备注</TableHead>
-                <TableHead scope="col">订单 ref</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -533,11 +484,11 @@ function TransactionsPanel() {
                 <TableStateRow columns={TRANSACTION_COLUMNS}>
                   <EmptyState
                     icon={<ArrowLeftRightIcon />}
-                    title={filtersActive ? "没有匹配的交易记录" : "还没有交易记录"}
+                    title={filtersActive ? "没有匹配的积分流水" : "还没有积分流水"}
                     description={
                       filtersActive
-                        ? "当前筛选没有命中；清除筛选可看到全部交易记录。"
-                        : "用户在 chat 发起转账或支付后，会在此展示类型、双方、金额与状态。"
+                        ? "当前筛选没有命中；清除筛选可看到全部流水。"
+                        : "用户在 chat 发起转账、支付或充值后，会在此展示积分变动。"
                     }
                     action={
                       filtersActive ? (
@@ -550,52 +501,50 @@ function TransactionsPanel() {
                 </TableStateRow>
               ) : (
                 items.map((transaction: PointsTransaction) => {
-                  const statusMeta = toneFor("points-transaction", transaction.status);
+                  const reasonMeta = toneFor("points-transaction", transaction.reason);
                   return (
                     <TableRow key={transaction.id}>
                       <TableCell className="text-xs text-muted-foreground">
                         {formatDateTime(transaction.createdAt)}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline">
-                          {transactionKindLabel(transaction.kind)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
                         <div className="flex flex-col gap-0.5">
-                          <span className="font-medium">
-                            {transaction.fromUsername} → {transaction.toUsername}
+                          <span className="font-medium">{transaction.accountUsername}</span>
+                          <span className="text-xs text-muted-foreground">
+                            {transaction.accountDisplayName}
                           </span>
-                          {(transaction.fromDisplayName || transaction.toDisplayName) &&
-                          (transaction.fromDisplayName !== transaction.fromUsername ||
-                            transaction.toDisplayName !== transaction.toUsername) ? (
-                            <span className="text-xs text-muted-foreground">
-                              {transaction.fromDisplayName} → {transaction.toDisplayName}
-                            </span>
-                          ) : null}
                         </div>
                       </TableCell>
+                      <TableCell className="text-xs">
+                        {transaction.counterpartyUsername || (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {formatPoints(transaction.amountCents)}
+                        {formatSignedPoints(transaction.deltaCents)}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {formatPoints(transaction.balanceAfterCents)}
                       </TableCell>
                       <TableCell>
                         <StatusBadge
-                          tone={statusMeta.tone}
-                          label={statusMeta.label}
-                          description={statusMeta.description}
+                          tone={reasonMeta.tone}
+                          label={reasonMeta.label}
+                          description={reasonMeta.description}
                         />
                       </TableCell>
-                      <TableCell className="max-w-56 truncate" title={transaction.memo || undefined}>
-                        {/^order:[0-9a-f-]{36}$/i.test(transaction.memo || "")
-                          ? "—"
-                          : transaction.memo || "—"}
-                      </TableCell>
                       <TableCell>
-                        {transaction.refOrderId ? (
-                          <span className="font-mono text-xs">{transaction.refOrderId}</span>
+                        {transaction.refId ? (
+                          <span className="font-mono text-xs">{transaction.refId}</span>
                         ) : (
                           <span className="text-muted-foreground">—</span>
                         )}
+                      </TableCell>
+                      <TableCell
+                        className="max-w-56 truncate"
+                        title={transaction.memo || undefined}
+                      >
+                        {transaction.memo || "—"}
                       </TableCell>
                     </TableRow>
                   );
@@ -656,7 +605,7 @@ export function PointsManagePage() {
         >
           <TabsList variant="line" aria-label="积分管理视图" className="max-w-full">
             <TabsTrigger value="accounts">账户积分</TabsTrigger>
-            <TabsTrigger value="transactions">交易记录</TabsTrigger>
+            <TabsTrigger value="transactions">积分流水</TabsTrigger>
           </TabsList>
           <TabsContent value="accounts" className="mt-1">
             <AccountsPanel />

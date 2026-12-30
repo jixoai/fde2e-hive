@@ -92,12 +92,11 @@ const STATUS: Record<StatusKind, Record<string, StatusMeta>> = {
       description: "已停止用于登录与找回；地址保留在身份历史中，可再次启用。",
     },
   },
-  // 积分交易意图状态（trade_intents；/apps/points 交易记录表）。
+  // 积分流水类型（points_ledger.reason；/apps/points 流水表）。
   "points-transaction": {
-    pending: { tone: "warning", label: "待确认", description: "意图已创建，等待发起人签名确认。" },
-    completed: { tone: "success", label: "已完成", description: "交易已确认并完成结算。" },
-    cancelled: { tone: "neutral", label: "已取消", description: "发起人已取消，未发生扣款。" },
-    expired: { tone: "warning", label: "已过期", description: "超过确认有效期，未发生扣款。" },
+    transfer: { tone: "info", label: "转账", description: "账号间积分转账流水。" },
+    payment: { tone: "info", label: "支付", description: "订单支付积分流水。" },
+    recharge: { tone: "success", label: "充值", description: "积分充值入账流水。" },
   },
 };
 

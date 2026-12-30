@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 积分管理页单测（加载/统计渲染/账户搜索/交易筛选/空态/错误重试/403 权限）
+// FDE2E Hive web —— 积分管理页单测（加载/统计渲染/账户搜索/流水筛选/空态/错误重试/403 权限）
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -27,9 +27,6 @@ const STATS: PointsStats = {
   transferredInCents: 20000,
   transferredOutCents: 7655,
   transactionsTotal: 4,
-  pendingIntents: 1,
-  ordersPaid: 2,
-  ordersDelivered: 1,
 };
 
 const ACCOUNTS: PointsAccount[] = [
@@ -42,8 +39,6 @@ const ACCOUNTS: PointsAccount[] = [
     groupKey: "normal",
     groupName: "普通组",
     balanceCents: 10050,
-    keyRegistered: true,
-    keyFingerprint: "fp-alice-1234567890",
     transferredInCents: 20000,
     transferredOutCents: 9950,
     transactionCount: 3,
@@ -58,8 +53,6 @@ const ACCOUNTS: PointsAccount[] = [
     groupKey: "vip",
     groupName: "VIP 组",
     balanceCents: 0,
-    keyRegistered: false,
-    keyFingerprint: null,
     transferredInCents: 0,
     transferredOutCents: 0,
     transactionCount: 0,
@@ -69,33 +62,31 @@ const ACCOUNTS: PointsAccount[] = [
 
 const TRANSACTIONS: PointsTransaction[] = [
   {
-    id: "intent-1",
-    kind: "transfer",
-    status: "completed",
-    fromAccountId: "acct-1",
-    fromUsername: "alice",
-    fromDisplayName: "Alice",
-    toAccountId: "acct-2",
-    toUsername: "bob",
-    toDisplayName: "Bob",
-    amountCents: 500,
+    id: "ledger-1",
+    accountId: "acct-1",
+    accountUsername: "alice",
+    accountDisplayName: "Alice",
+    deltaCents: -500,
+    balanceAfterCents: 10050,
+    counterpartyAccountId: "acct-2",
+    counterpartyUsername: "bob",
+    reason: "transfer",
+    refId: "intent-1",
     memo: "测试转入",
     createdAt: "2026-12-28T00:00:00.000Z",
-    completedAt: "2026-12-28T00:01:00.000Z",
   },
   {
-    id: "intent-2",
-    kind: "payment",
-    status: "pending",
-    fromAccountId: "acct-2",
-    fromUsername: "bob",
-    fromDisplayName: "Bob",
-    toAccountId: "acct-1",
-    toUsername: "alice",
-    toDisplayName: "Alice",
-    amountCents: 1200,
+    id: "ledger-2",
+    accountId: "acct-2",
+    accountUsername: "bob",
+    accountDisplayName: "Bob",
+    deltaCents: 500,
+    balanceAfterCents: 500,
+    counterpartyAccountId: "acct-1",
+    counterpartyUsername: "alice",
+    reason: "payment",
+    refId: "order-9",
     memo: "订单支付",
-    refOrderId: "order-9",
     createdAt: "2026-12-28T00:02:00.000Z",
   },
 ];
@@ -157,7 +148,7 @@ function mountApi(
     if (url.startsWith("/api/apps/points/transactions")) {
       if (overrides?.transactionsStatus && overrides.transactionsStatus >= 400) {
         return Promise.resolve(
-          json({ code: "E_INTERNAL", message: "交易记录暂时不可用" }, overrides.transactionsStatus),
+          json({ code: "E_INTERNAL", message: "积分流水暂时不可用" }, overrides.transactionsStatus),
         );
       }
       return Promise.resolve(json(transactions));
@@ -182,7 +173,7 @@ describe("PointsManagePage", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
   });
 
-  it("统计与账户表渲染：金额以整数积分展示，未注册公钥显示未设置", async () => {
+  it("统计与账户表渲染：金额以整数积分展示，不含 key 字段", async () => {
     mountApi();
     renderPage();
 
@@ -192,14 +183,13 @@ describe("PointsManagePage", () => {
     expect(screen.getByText("12,345 积分")).toBeInTheDocument();
     expect(screen.getAllByText("20,000 积分").length).toBeGreaterThan(0);
     expect(screen.getByText("7,655 积分")).toBeInTheDocument();
-    expect(screen.getAllByText("交易数").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("流水数").length).toBeGreaterThan(0);
 
     expect(await screen.findByText("alice")).toBeInTheDocument();
     expect(screen.getByText("普通组")).toBeInTheDocument();
-    expect(screen.getByText("fp-alice-1234567890")).toBeInTheDocument();
-    expect(screen.getByText("未设置")).toBeInTheDocument();
     expect(screen.getByText("10,050 积分")).toBeInTheDocument();
     expect(screen.getByText("9,950 积分")).toBeInTheDocument();
+    expect(screen.queryByText("公钥指纹")).toBeNull();
 
     const bodyText = document.body.textContent ?? "";
     expect(bodyText).not.toContain("$");
@@ -223,22 +213,23 @@ describe("PointsManagePage", () => {
     );
   });
 
-  it("交易记录：类型与状态筛选进入 transactions 请求", async () => {
+  it("积分流水：类型筛选进入 transactions 请求，展示 delta/余额/对方/备注", async () => {
     mountApi();
     renderPage();
     await screen.findByText("alice");
 
-    fireEvent.click(screen.getByRole("tab", { name: "交易记录" }));
-    expect(await screen.findByText("alice → bob")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "积分流水" }));
+    expect(await screen.findByText("测试转入")).toBeInTheDocument();
     expect(screen.getByText("order-9")).toBeInTheDocument();
+    expect(screen.getByText("-500 积分")).toBeInTheDocument();
     expect(screen.getByText("500 积分")).toBeInTheDocument();
-    expect(screen.getByText("1,200 积分")).toBeInTheDocument();
+    expect(screen.getAllByText("bob").length).toBeGreaterThan(0);
     expect(document.body.textContent ?? "").not.toContain("$");
     expect(document.body.textContent ?? "").not.toContain("USD");
 
-    const typeTrigger = screen.getByLabelText("按交易类型筛选");
-    fireEvent.pointerDown(typeTrigger, { button: 0, ctrlKey: false });
-    fireEvent.click(typeTrigger);
+    const reasonTrigger = screen.getByLabelText("按流水类型筛选");
+    fireEvent.pointerDown(reasonTrigger, { button: 0, ctrlKey: false });
+    fireEvent.click(reasonTrigger);
     const payment = await screen.findByRole("option", { name: "支付" });
     fireEvent.pointerDown(payment, { button: 0, ctrlKey: false });
     fireEvent.pointerUp(payment, { button: 0, ctrlKey: false });
@@ -247,26 +238,7 @@ describe("PointsManagePage", () => {
     await waitFor(() => {
       expect(
         calls().some(
-          (url) => url.includes("/api/apps/points/transactions?") && url.includes("type=payment"),
-        ),
-      ).toBe(true);
-    });
-
-    const statusTrigger = screen.getByLabelText("按交易状态筛选");
-    fireEvent.pointerDown(statusTrigger, { button: 0, ctrlKey: false });
-    fireEvent.click(statusTrigger);
-    const completed = await screen.findByRole("option", { name: "已完成" });
-    fireEvent.pointerDown(completed, { button: 0, ctrlKey: false });
-    fireEvent.pointerUp(completed, { button: 0, ctrlKey: false });
-    fireEvent.click(completed);
-
-    await waitFor(() => {
-      expect(
-        calls().some(
-          (url) =>
-            url.includes("/api/apps/points/transactions?") &&
-            url.includes("status=completed") &&
-            url.includes("type=payment"),
+          (url) => url.includes("/api/apps/points/transactions?") && url.includes("reason=payment"),
         ),
       ).toBe(true);
     });
@@ -279,7 +251,7 @@ describe("PointsManagePage", () => {
     renderPage();
 
     expect(await screen.findByText("还没有积分账户")).toBeInTheDocument();
-    expect(screen.getByText(/用户绑定 Magpie Key 并产生交易后/)).toBeInTheDocument();
+    expect(screen.getByText(/用户绑定 Magpie Key 并产生流水后/)).toBeInTheDocument();
   });
 
   it("错误态：统计失败展示重试，点击重试重新请求", async () => {

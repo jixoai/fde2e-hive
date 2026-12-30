@@ -171,76 +171,68 @@ argon2id 常量时间校验 → loginType 与账号类型匹配（user=kind=user
 
 命名/返回形态沿用本切片约定：人话字段 + `technical` 子对象 + 统一错误体 + 审计同事务。
 
-## 5.1 抗量子 E2EE 与临时 DM 中继（change `chat-contacts-e2ee-messaging`）
+## 5.1 零存储通讯（Owner 2026-12-31 裁决）
 
-算法族：**ML-KEM-768**（FIPS 203，encapsulation key 1184B / ciphertext 1088B）+
-**ML-DSA-65**（FIPS 204，public key 1952B / signature 3309B）+ **SHA3-256** +
-**HKDF-SHA3-256** + **AES-256-GCM**。所有公钥/签名/密文跨 HTTP 边界一律 **base64url 无 padding**。
-算法标识：`MLKEM768-MLDSA65-SHA3-AES256GCM`；指纹
-`keyFingerprint = base64url(sha3-256(kemRaw || signRaw))[:16]`（22 字符）。
-旧 P-256 实现已移除（Alpha 零兼容）；迁移 `0052` 重建 `trade_account_keys` 并放宽
-`trade_products.public_key_enc` CHECK，清除旧商品/订单/pending 意图，保留积分余额与既有账本。
+原则：服务端只做「内存通讯中继 + 积分账本（唯一写库）」。不存商品/订单/联系人/消息/公钥目录/事件日志。
+旧架构表（trade_orders / trade_products / trade_intents / trade_account_keys / message_keys /
+event_subscriptions / event_log）与旧路由（`/api/chat/trade/*`、`/api/chat/events/*`、
+`/api/chat/message-keys*`、`/api/chat/dm/relay`、`/api/chat/dm/online`）已在 `0055_zero_storage_comm.sql`
+与后端代码中全部删除（Alpha 零兼容）。
 
-### 交易协议 v2（破坏性升级）
+### WebSocket 通道 `GET /api/chat/ws`（内存 hub）
 
-- 信封（`buyerInputCipher` / `deliveryCipher` / 任意 trade 密文，≤64KB）：
-  `{v:2, alg:"MLKEM768-HKDF-SHA3-AES256GCM", kemCt:<1088B b64u>, iv:<12B b64u>, ct:<AES-GCM ct+tag b64u>}`；
-  AAD 与 KDF info 均为 `fde2e-trade-envelope-v2`；
-  `HKDF-SHA3-256(secret=sharedSecret, salt=kemCt||recipientKemPub, info, 32)` → KEK（AES-256-GCM）。
-- 确认规范串：`fde2e-trade-confirm-v2\n<intentId>\n<kind>\n<fromAccountId>\n<toAccountId>\n<amountCents>\n<confirmNonce>`；
-  签名 = ML-DSA-65 对规范串 UTF-8 字节的 3309 字节签名（noble `extraEntropy:false` 确定性；Go 验证同时接受随机化签名）。
-- 轮换规范串：`fde2e-trade-rotate-v2\n<accountId>\n<newPublicKeyEnc>\n<newPublicKeySign>`，用旧 ML-DSA-65 sign 公钥验证。
-- 服务端只校验形状：公钥长度 + `mlkem.NewEncapsulationKey768` / `mldsa.NewPublicKey(MLDSA65)` 可解析；
-  不解密、不验签正文（确认/轮换签名除外）。
+- 连接后首帧 10s 内 `{"type":"hello","token":"<chat bearer>"}`；成功 `{"type":"hello.ok","account":{id,username,displayName}}`；
+  失败 close 4001（握手超时/非 hello）/4401（认证失败）。
+- `relay`：定向中继（无离线队列），frame 原始字节 ≤6MiB，每账号 600 帧/分（burst 60）超限
+  `{type:"error",code:"E_RATE_LIMITED"}`；目标不存在/非 active/发给本人 → `relay.result`
+  `{delivered:false,online:false,reason:"E_VALIDATION"}`；对方无连接 → `reason:"OFFLINE"`；
+  慢消费者/队列满 → `{delivered:false,online:true,reason:"DROPPED"}`。
+- `channel.publish`：帧 `{"v":1,"channel":"<b64url(sha3_256(signPubRaw))>","seq","ts","payload",
+  "signPubKey","sig"}`；签名串 `fde2e-channel-v1\n<channel>\n<seq>\n<ts>\n<base64url(sha3_256(utf8(payloadJSON)))>`；
+  服务端以 payload 原始字节重算哈希并 ML-DSA-65 验签，校验 channel 派生与 `ts±5min`；
+  验签失败 `E_CHANNEL_SIGNATURE_INVALID`，hash/ts 失败 `E_VALIDATION`；成功回 `channel.publish.result`，
+  并投递 WS 订阅连接（`{type:"channel.frame",frame}`）与 SSE 订阅连接。
+- `channel.subscribe` / `channel.unsubscribe`：订阅/退订（内存，断线即失）。
+- `host.register`：把连接登记为该账号 host 连接；`host.request` / `host.response` 10s 超时 504。
+- 频道白名单 settings 由频道主签名在 payload 内发布，服务端不存不强制。
 
-### 消息公钥目录
+### 频道 REST / SSE（与 WS 共用 hub 与验签）
 
-- `POST /api/chat/message-keys`（chat Bearer）：`{kemPublicKey, signPublicKey, keyFingerprint}`；
-  校验 1184B/1952B 公钥与指纹一致；首次 201 `created=true`，相同公钥幂等 200 `created=false`，
-  不同 409 `E_MESSAGE_KEY_EXISTS`，非法 400 `E_VALIDATION`。
-- `PUT /api/chat/message-keys`：同 body 直接覆盖/轮换本人公钥（首次也创建 201；已存在 200 `created=false`；
-  身份由 chat Bearer 会话保证，无旧钥签名要求）。
-- `GET /api/chat/message-keys/{accountId}`：返回 `{accountId, username, displayName, kemPublicKey,
-  signPublicKey, keyFingerprint, algorithm, updatedAt}`；未注册/不存在 404 `E_KEY_NOT_REGISTERED`。
+- `POST /api/chat/channel/{publicKey}`（chat Bearer，body = 完整签名帧）→ 200 `{delivered,online}`；
+  路径 publicKey 必须等于 frame.channel 且等于 channel 派生；验签失败 401 `E_CHANNEL_SIGNATURE_INVALID`；
+  hash/ts 失败 400 `E_VALIDATION`。
+- `GET /api/chat/channel/{publicKey}/subscribe`（chat Bearer，SSE）：`event: channel-frame`，
+  `data: {"frame":<原帧>}`，无 `id:`、无补发；15s `: keep-alive`。
 
-### 临时 DM 中继（服务端不存储）
+### 用户子域 HTTP 网关
 
-- `POST /api/chat/dm/relay`（chat Bearer，body 上限 6MiB+64KiB）：`{toAccountId, frame}`，`frame` 为客户端 JSON 对象
-  （原始字节 ≤6MiB，不做空白压缩；内层字段完全不解释）；`fromAccountId` 由服务端从会话取，不可伪造；不得发给本人。
-  顶层只允许 `toAccountId` / `frame` 两个键（不得重复、无额外字段；额外字段 422 `E_VALIDATION` 且错误消息固定、不回显未知字段名）；
-  `Content-Type` 缺失按 `application/json` 处理，非 `application/json`（或 `+json`）415；
-  `null` / 非对象 body 422；缺失/非对象/非法 JSON `frame` 422 `E_VALIDATION`；`frame` 原始字节 >6MiB 400 `E_VALIDATION`；
-  `frame` 行数（CR/LF/CRLF 计一行）>1024 行 400 `E_VALIDATION`（限制 SSE 多行 `data:` 的 wire 放大）；
-  body >6MiB+64KiB 413（huma `readBody` 读上限，解析前拒绝）。
-  仅当目标账号有活跃 SSE 连接（`GET /api/chat/events/stream`）时通过内存 hub 直投，**不写 event_log、不落任何表**；
-  返回 200 `{delivered, online, relaySeq?, reason?}`：至少一条连接接受 `{delivered:true,online:true,relaySeq}`，
-  目标离线 `{delivered:false,online:false,reason:"OFFLINE"}`，连接队列/字节预算满/瞬间断开
-  `{delivered:false,online:true,reason:"DROPPED"}`（均不排队、不存储）。
-  多连接 fan-out 为逐连接尽力投递：`delivered:true` 表示 ≥1 条连接已入队（个别慢/满/字节预算不足连接可被该连接丢弃，属部分投递）；
-  relay 排队字节按每条成功入队连接各计一份（每连接写阻塞期间各自持有写入缓冲，见下）。
-  匿名请求即使带超限 body 也先 401（鉴权/限流/并发门都在 body 读取之前）。
-  每账号 600 帧/分（burst 60）超限 429 `E_RATE_LIMITED` + `Retry-After`，配额在 body 读取/schema 校验前扣除（无效/超限请求同样计数）；
-  同一时刻仅处理 1 个 relay 请求（其余 429 + `Retry-After: 1`）。
-  内存预算（API 容器 GOMEMLIMIT=24MiB / mem_limit 48m）：入站 body 不做 map[string]any 全量解码（`SkipValidateBody` +
-  `RawBody` 零拷贝，frame 原始字节透传，不执行 `json.Compact` 整份复制）；封装后实际字节（6MiB frame 实测外壳 136B，
-  上限按 6MiB+512B 计）按**每条成功入队连接各计一份**（每条 SSE 连接在写阻塞期间持有自己的已序列化写入缓冲）计入：
-  每连接排队/写阻塞 ≤2×最大帧、每目标账号排队 ≤2×最大帧、进程全局排队 ≤2×最大帧、
-  每目标在途 ≤2×最大帧、全局在途 ≤2×最大帧；因此一帧最大 frame 同时最多投递给 2 条阻塞连接，其余连接被该连接丢弃；
-  排队字节在 SSE writer 写完该帧后才释放；每账号最多 4 条、进程最多 128 条 SSE 连接（超限 429 `E_RATE_LIMITED` + `Retry-After: 1`）。
-  持久 `trade-event` 队列与 relay 队列独立，relay 饱和不会挤占/丢弃 `trade-event` 帧：trade-event 字节预算为
-  每连接 ≤8MiB、每账号 ≤4MiB（慢账号只占全局 16MiB 的四分之一份额，两个慢账号也无法耗尽全局）、进程全局 ≤16MiB，
-  同一共享事件 payload 按每账号/每进程只计一份；超出额度时该连接/账号帧被实时丢弃（事件仍在 event_log，重连可按 seq 补发）。
-  持久 `trade-event` 帧保持基线 HTML 转义（SSE wire 为 `\u003c` 等）。
-- SSE 帧（独立事件名 `event: dm-relay`，与 `trade-event` 分离）：
-  **不输出 SSE `id:` 行**（浏览器 EventSource 会把任意 id 记为 lastEventId；客户端也不得把 `data.seq` 写入
-  `lastEventId/lastSeq`，`seq` 为进程内临时值 `1_000_000_000+n`，不持久、不跨重连），
-  `data: {"seq":<relaySeq>,"topic":"dm","subid":"","from":"dm:<senderAccountId>","data":{"type":"dm.relay","fromAccountId","toAccountId","frame":<客户端帧>},"createdAt"}`。
-  客户端 frame 原始字节按原样透传（`<`/`>`/`&`/U+2028/U+2029 均不重编码、不膨胀；byte-exact）。
-  frame 若含 JSON 空白换行（pretty-print），SSE 输出把 payload 按换行拆成多条 `data: ` 行（每行前缀 `data: `，
-  符合 SSE §9.2.6；客户端按规范以 LF 拼回 `data`，JSON 语义不变、字节边界为 LF）。
-- `/api/chat/events/stream` 的 `Last-Event-Id`/`?since=` 若超过当前 `event_log` 最大 seq，会被钳制到当前最大 seq，
-  因此即使旧客户端带着被污染的 relaySeq 重连，也仍能收到真实 `trade-event`。
-- `GET /api/chat/dm/online?accountId=<uuid>`：返回 `{accountId, online}`（基于活跃 SSE 连接；非法 400，账号不存在 404）。
+- Host 后缀匹配 `HOST_GATEWAY_SUFFIX`（默认 `.user.chat.fde2e.com`；本地 E2E `.user.chat.fde2e.localhost`，
+  匹配前去掉 `:port`）→ 查 accounts 按 username（只读）：无此账号 404，账号无活跃 host 连接 503 `{"error":"HOST_OFFLINE"}`，
+  10s 超时 504 `{"error":"HOST_TIMEOUT"}`；请求体 ≤1MiB（超限 413），响应体 ≤4MiB。
+- 转发 headers 去掉 cookie/authorization 与 hop-by-hop 头，保留 content-type/accept/origin；响应原样回写客户端
+  headers，但丢弃 Set-Cookie 与 hop-by-hop 头；服务端不下发任何 cookie。
+- 网关自身响应与 OPTIONS 预检带 CORS 头（chat 允许来源回显 Origin，否则 `*`）；OPTIONS 直接 204 不转发。
+- 网关路径匿名公开数据面，跳过 originGuard 与会话门。
+
+### 积分账本 API（唯一写库）
+
+- `GET /api/chat/points/me` → `{account:{id,username,displayName}, points:{balanceCents,groupKey,groupName,concurrency}}`。
+- `GET /api/chat/users?q=`（只读 accounts，最多 20 条，q 1..64）→ `{items:[{accountId,username,displayName}],total}`。
+- `POST /api/chat/points/transfers` `{toAccountId, amountCents, memo?, kind?:"transfer"|"payment", refId?, idempotencyKey}`
+  → 201 `{intent:{...status:"pending",expiresAt}}`；每账号唯一 pending（进程内存，TTL 10 分钟）；同 idempotencyKey 200 返回同一 intent；
+  已有 pending 409 `E_TRADE_ACTIVE_PENDING`（details.existingIntentId）。
+- `POST /api/chat/points/transfers/{id}/confirm` `{}`（无签名校验）→ 200 `{intent(status:"completed"), points:{balanceCents}, ledger:[...]}`；
+  仅 from 本人；过期 409 `E_TRADE_INTENT_EXPIRED`；非 pending 409 `E_TRADE_INVALID_STATE`；余额不足 400 `E_INSUFFICIENT_POINTS`；
+  原子更新双方 `magpie_user_keys.balance_cents` + 写两条 `points_ledger`（含 memo/refId）+ Magpie limit/off-key 同步（失败回滚）；重复确认 409 不重复扣款。
+- `POST /api/chat/points/transfers/{id}/cancel` → 200 `{intent(status:"cancelled")}`。
+- `GET /api/chat/points/intents` → `{items:[pending intent...]}`（内存，仅本人，createdAt desc）。
+- `GET /api/chat/points/ledger?limit=&cursor=` → `{items:[{id,deltaCents,balanceAfterCents,counterpartyAccountId,counterpartyUsername,reason,refId,memo,createdAt}],total,nextCursor?}`。
+
+### 管理员积分 API
+
+- `/api/apps/points/accounts`：去 key 字段；`/api/apps/points/transactions`：数据源 `points_ledger` join accounts
+  （`accountId/accountUsername/accountDisplayName/deltaCents/balanceAfterCents/counterpartyAccountId/counterpartyUsername/reason/refId/memo/createdAt`，
+  筛选 q/accountId/reason）；`/api/apps/points/stats`：去 pendingIntents/ordersPaid/ordersDelivered。
 
 ## 6. 契约单源与漂移门
 

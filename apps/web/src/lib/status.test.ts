@@ -58,10 +58,9 @@ const EXPECTED: Record<StatusKind, ExpectedEntry[]> = {
     { value: "disabled", tone: "neutral", label: "已停用" },
   ],
   "points-transaction": [
-    { value: "pending", tone: "warning", label: "待确认" },
-    { value: "completed", tone: "success", label: "已完成" },
-    { value: "cancelled", tone: "neutral", label: "已取消" },
-    { value: "expired", tone: "warning", label: "已过期" },
+    { value: "transfer", tone: "info", label: "转账" },
+    { value: "payment", tone: "info", label: "支付" },
+    { value: "recharge", tone: "success", label: "充值" },
   ],
 };
 
