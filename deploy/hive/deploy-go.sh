@@ -132,7 +132,7 @@ scp -q "$REPO_ROOT/deploy/hive/docker-compose.go.yml" "$SSH_ALIAS:/tmp/hive-comp
 scp -q "$REPO_ROOT/deploy/tunnel/frps.toml" "$SSH_ALIAS:/tmp/hive-frps.toml"
 scp -q "$REPO_ROOT/deploy/hive/tcp-dnat.sh" "$SSH_ALIAS:/tmp/hive-tcp-dnat.sh"
 scp -q "$REPO_ROOT/deploy/hive/fde2e-hive-tcp-dnat.service" "$SSH_ALIAS:/tmp/hive-tcp-dnat.service"
-tar -czf "/tmp/hive-mail-src.tgz" -C "$REPO_ROOT/deploy/hive" mail nginx/mail.fde2e.com.conf nginx/hive.fde2e.com.conf nginx/account.fde2e.com.conf nginx/accounts.fde2e.com.conf nginx/pay.fde2e.com.conf
+tar -czf "/tmp/hive-mail-src.tgz" -C "$REPO_ROOT/deploy/hive" mail nginx/mail.fde2e.com.conf nginx/hive.fde2e.com.conf nginx/account.fde2e.com.conf nginx/accounts.fde2e.com.conf nginx/pay.fde2e.com.conf nginx/api.chat.fde2e.com.conf nginx/user.chat.fde2e.com.conf
 scp -q "/tmp/hive-mail-src.tgz" "$SSH_ALIAS:/tmp/hive-mail-src.tgz"
 KEY_FILE="${ENV_FILE%/*}/oidc-signing-key.pem"
 [[ -f "$KEY_FILE" ]] && scp -q "$KEY_FILE" "$SSH_ALIAS:/tmp/hive-oidc-key-$TAG"
@@ -279,6 +279,18 @@ rollback_vhost() {
 install_vhost \$ROOT/src/deploy/hive/nginx/hive.fde2e.com.conf "\$HIVE_VHOST"
 install_vhost \$ROOT/src/deploy/hive/nginx/account.fde2e.com.conf "\$ACCOUNT_VHOST"
 install_vhost \$ROOT/src/deploy/hive/nginx/accounts.fde2e.com.conf "\$ACCOUNTS_LEGACY_VHOST"
+# 零存储通讯面（Owner 2026-12-31）：api.chat.fde2e.com（/api/chat/ 与 /channel/ 反代 8804）
+# 与 *.user.chat.fde2e.com 用户子域泛 vhost（Host 后缀网关；专用 DNS-01 证书
+# /www/user-chat/_ssl 由 acme.sh 安装，续期钩子已注册）。证书缺失时跳过 user.chat vhost
+# 并在部署输出告警（避免 nginx -t 因证书文件不存在失败）。
+API_CHAT_VHOST=\$CONF_DIR/api.chat.fde2e.com.conf
+USER_CHAT_VHOST=\$CONF_DIR/user.chat.fde2e.com.conf
+install_vhost \$ROOT/src/deploy/hive/nginx/api.chat.fde2e.com.conf "\$API_CHAT_VHOST"
+if sudo -n test -f /opt/1panel/apps/openresty/openresty/www/user-chat/_ssl/fullchain.pem && sudo -n test -f /opt/1panel/apps/openresty/openresty/www/user-chat/_ssl/privkey.pem; then
+  install_vhost \$ROOT/src/deploy/hive/nginx/user.chat.fde2e.com.conf "\$USER_CHAT_VHOST"
+else
+  echo "WARN: user.chat wildcard cert missing (/www/user-chat/_ssl); skipping user.chat vhost install"
+fi
 # 交易网关 vhost（feat-hive-pay P7）：pay.fde2e.com 只在服务器已存在时更新
 # （首次创建是人工动作，避免脚本提前把未验收的网关挂到正式域）；alpha-pay 预交付
 # vhost 已在正式切换后清理，不再随部署安装。备份与回滚沿用 install_vhost/CHANGED_VHOSTS。

@@ -304,3 +304,64 @@ test("pay conf: 白名单协议面反代 8810，控制面与 /admin 兜底 404�
   assert.match(fallback, /return 404;/);
   assert.doesNotMatch(fallback, /proxy_pass/);
 });
+
+test("api.chat conf: 零存储通讯面 /api/chat/ 与 /channel/ 反代 8804（WS 升级/SSE 关缓冲）", () => {
+  const conf = read(path.join(HERE, "api.chat.fde2e.com.conf"));
+  const apiChat = locationBlock(conf, "location ^~ /api/chat/");
+  assert.ok(apiChat, "缺少 location ^~ /api/chat/");
+  assert.match(apiChat, /proxy_pass http:\/\/127\.0\.0\.1:8804;/);
+  assert.match(apiChat, /proxy_set_header Upgrade\s+\$http_upgrade;/);
+  assert.match(apiChat, /proxy_set_header Connection\s+\$api_chat_connection_upgrade;/);
+  assert.match(apiChat, /proxy_buffering off;/);
+  assert.match(apiChat, /proxy_read_timeout\s+3600s;/);
+
+  const channel = locationBlock(conf, "location ^~ /channel/");
+  assert.ok(channel, "缺少 location ^~ /channel/");
+  assert.match(channel, /rewrite \^\/channel\/\(\.\*\)\$ \/api\/chat\/channel\/\$1 break;/);
+  assert.match(channel, /proxy_pass http:\/\/127\.0\.0\.1:8804;/);
+  assert.match(channel, /proxy_buffering off;/);
+
+  // 原有 /ledger/ /v1/ /healthz 保留；边缘仍只服务 API
+  for (const header of ["location /ledger/", "location /v1/", "location = /healthz"]) {
+    const block = locationBlock(conf, header);
+    assert.ok(block, `api.chat 缺少 ${header}`);
+    assert.match(block, /proxy_pass http:\/\/127\.0\.0\.1:(13661|13663)/, `${header} 应反代 13661/13663`);
+  }
+  const fallback = locationBlock(conf, "location / {");
+  assert.ok(fallback, "缺少 api.chat 兜底 location /");
+  assert.match(fallback, /return 404/);
+  assert.doesNotMatch(fallback, /proxy_pass/);
+});
+
+test("user.chat conf: 用户子域泛 vhost 反代 8804 保 Host / 专用证书 / 不写 cookie", () => {
+  const conf = read(path.join(HERE, "user.chat.fde2e.com.conf"));
+  const uc = active(conf);
+  // 80/443 两个 server 块都用单标签 username 正则 server_name
+  const names = [...uc.matchAll(/server_name "~\^\[a-z0-9\]\{3,30\}\\\.user\\\.chat\\\.fde2e\\\.com\$";/g)];
+  assert.equal(names.length, 2, "user.chat conf 应在 80/443 两个 server 块声明 username 正则 server_name");
+  assert.match(uc, /listen 80;[\s\S]*?return 301 https:\/\/\$host\$request_uri;/);
+  // 证书必须是专用的 *.user.chat.fde2e.com（/www/user-chat/_ssl）
+  assert.match(uc, /ssl_certificate\s+\/www\/user-chat\/_ssl\/fullchain\.pem;/);
+  assert.match(uc, /ssl_certificate_key\s+\/www\/user-chat\/_ssl\/privkey\.pem;/);
+  // 反代 8804 且保留 Host（Hive 按 Host 后缀识别子域）；不读不发 cookie
+  assert.match(uc, /proxy_pass http:\/\/127\.0\.0\.1:8804;/);
+  assert.match(uc, /proxy_set_header Host\s+\$host;/);
+  assert.doesNotMatch(uc, /proxy_cookie_domain/);
+  assert.doesNotMatch(uc, /add_header\s+Set-Cookie/i);
+  // CORS 交给 Hive 网关（按 chat 允许源回显/`*`），边缘不改写 Origin
+  assert.doesNotMatch(uc, /proxy_set_header\s+Origin\b/i);
+  assert.doesNotMatch(uc, /add_header\s+Access-Control-/i);
+});
+
+test("hive conf: 零存储通讯 /api/chat/ws 与 /api/chat/channel/ 长连接 location", () => {
+  const conf = read(HIVE_CONF);
+  const ws = locationBlock(conf, "location = /api/chat/ws");
+  assert.ok(ws, "缺少 /api/chat/ws location");
+  assert.match(ws, /proxy_pass http:\/\/127\.0\.0\.1:8804;/);
+  assert.match(ws, /proxy_set_header Upgrade \$http_upgrade;/);
+  assert.match(ws, /proxy_set_header Connection \$hive_connection_upgrade;/);
+  const channel = locationBlock(conf, "location ^~ /api/chat/channel/");
+  assert.ok(channel, "缺少 /api/chat/channel/ location");
+  assert.match(channel, /proxy_buffering off;/);
+  assert.match(channel, /proxy_read_timeout 3600s;/);
+});
