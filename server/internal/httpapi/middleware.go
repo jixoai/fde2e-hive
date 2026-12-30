@@ -337,7 +337,7 @@ func enforceSessionAudience(path string, snap session.Snapshot) *apierr.Error {
 		if snap.Audience != session.AudienceAccounts {
 			return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该接口只接受 accounts 用户端会话").
 				WithHint("当前会话属于 hive 管理端").
-				WithAction("请使用 accounts.fde2e.com 登录")
+				WithAction("请使用 account.fde2e.com 登录")
 		}
 		// External accounts must never reach internal-only resource surfaces;
 		// individual handlers also gate per capability/app state.

@@ -121,7 +121,7 @@ func (a *api) chatRequireSession(ctx context.Context) (session.Snapshot, *apierr
 	snap, ok := SessionFromContext(ctx)
 	if !ok {
 		return session.Snapshot{}, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated,
-			"请先登录 FDE2E 账号").WithAction("请通过 accounts.fde2e.com 登录授权 Chat")
+			"请先登录 FDE2E 账号").WithAction("请通过 account.fde2e.com 登录授权 Chat")
 	}
 	if snap.Account.Status == "banned" {
 		return session.Snapshot{}, apierr.New(http.StatusUnauthorized, apierr.CodeAccountBanned,
@@ -130,7 +130,7 @@ func (a *api) chatRequireSession(ctx context.Context) (session.Snapshot, *apierr
 	if snap.Account.MustChangePassword {
 		return session.Snapshot{}, apierr.New(http.StatusForbidden, apierr.CodePasswordChangeRequired,
 			"首次登录须先在 FDE2E 账号中心修改初始密码，之后才能在 chat 使用").
-			WithAction("请先登录 accounts.fde2e.com 修改初始密码")
+			WithAction("请先登录 account.fde2e.com 修改初始密码")
 	}
 	if snap.Account.Realm != "internal" {
 		if gateErr := a.chatExternalAppGate(ctx, snap.AccountID, snap.Account.Username, snap.Account.Realm); gateErr != nil {

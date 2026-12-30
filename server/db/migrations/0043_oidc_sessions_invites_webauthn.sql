@@ -59,7 +59,7 @@ SELECT 'migration:0043', 'oidc.issuer.migrate', 'system', 'OIDC issuer 切换到
        jsonb_build_object('revokedAccessTokens', (SELECT count(*) FROM oidc_access_tokens WHERE revocation_reason = 'issuer_migration_accounts'),
                           'revokedRefreshTokens', (SELECT count(*) FROM oidc_refresh_tokens WHERE revoked_reason = 'issuer_migration_accounts'),
                           'consumedAuthorizationCodes', (SELECT count(*) FROM oidc_authorization_codes WHERE consumed_at IS NOT NULL),
-                          'newIssuer', 'https://accounts.fde2e.com');
+                          'newIssuer', 'https://account.fde2e.com');
 
 -- ── 3) sessions.audience ────────────────────────────────────────────────────
 ALTER TABLE sessions

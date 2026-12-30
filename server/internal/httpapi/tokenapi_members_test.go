@@ -492,8 +492,8 @@ SELECT token_hash FROM token_api_member_tokens WHERE access_id = $1::uuid AND de
 	if must.status != http.StatusForbidden || decode(t, must.body)["code"] != "E_PASSWORD_CHANGE_REQUIRED" {
 		t.Fatalf("mustChangePassword status = %d body %s, want 403 E_PASSWORD_CHANGE_REQUIRED", must.status, must.body)
 	}
-	if !strings.Contains(string(must.body), "accounts.fde2e.com") || strings.Contains(string(must.body), "Hive 网页") {
-		t.Fatalf("mustChangePassword message = %s, want accounts.fde2e.com without hardcoded Hive wording", must.body)
+	if !strings.Contains(string(must.body), "account.fde2e.com") || strings.Contains(string(must.body), "Hive 网页") {
+		t.Fatalf("mustChangePassword message = %s, want account.fde2e.com without hardcoded Hive wording", must.body)
 	}
 
 	// Expired initial password is rejected with E_INITIAL_PASSWORD_EXPIRED.

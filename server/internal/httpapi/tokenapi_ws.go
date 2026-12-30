@@ -908,7 +908,7 @@ WHERE t.token_hash = $1::text FOR UPDATE OF t`, tokenAPIMemberTokenHash(memberTo
 		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "初始密码已过期：请重新使用账号密码登录"}
 	}
 	if mustChangePassword {
-		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "首次登录须先在 accounts.fde2e.com 修改初始密码"}
+		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "首次登录须先在 account.fde2e.com 修改初始密码"}
 	}
 	if credentialUpdatedAt.Valid && tokenCreatedAt.Before(credentialUpdatedAt.Time) {
 		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "成员登录已失效（密码已变更）：请重新登录"}

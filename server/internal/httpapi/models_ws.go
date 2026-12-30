@@ -190,7 +190,7 @@ func (a *api) modelsWSAuthenticate(r *http.Request) (session.Snapshot, *apierr.E
 		a.auditFailedGate(r.Context(), snap, "admin.access.denied", "wrong_session_audience", map[string]any{"path": r.URL.Path, "method": r.Method})
 		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该接口只接受 accounts 用户端会话").
 			WithHint("当前会话属于 hive 管理端").
-			WithAction("请使用 accounts.fde2e.com 登录")
+			WithAction("请使用 account.fde2e.com 登录")
 	}
 	if snap.Machine() && !snap.HasScope(modelsScopeRead) {
 		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此令牌没有该操作的权限").

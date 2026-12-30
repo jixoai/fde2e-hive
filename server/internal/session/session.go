@@ -122,7 +122,7 @@ func InsertParamsWithAudience(p PreparedSession, accountID string, ip, userAgent
 	}
 }
 
-// Session audiences. A session minted on accounts.fde2e.com (audience=accounts)
+// Session audiences. A session minted on account.fde2e.com (audience=accounts)
 // is rejected by hive management APIs and vice versa.
 const (
 	AudienceAccounts = "accounts"

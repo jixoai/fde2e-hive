@@ -8,12 +8,12 @@
 
 ## C. 核心（server / cli / scripts / 迁移）
 
-- [ ] C1 server 默认值：`config.go` `OIDC_ISSUER` 默认 `https://account.fde2e.com`（RP 派生随之改）；`config_test.go` 默认 RPID/RPOrigins 与 alpha 覆盖改 `account.fde2e.com`/`alpha-account.fde2e.com`
-- [ ] C2 server HTTP 文案：`middleware.go`/`models_ws.go`/`tokenapi_members.go`/`tokenapi_ws.go`/`auth_webauthn.go`/`chat_auth.go` 登录域改 `account.fde2e.com`；`tokenapi_members_test.go` 断言同步；`session.go` 注释
-- [ ] C3 迁移 0043：`newIssuer` 字面量与文案改 `https://account.fde2e.com`（不新增迁移文件，不改 reason 常量）
-- [ ] C4 CLI：`DefaultAccountsOrigin` 改 `https://account.fde2e.com`；`config.go`/`auth.go` 帮助文案与 `cli/README.md`；`config_cmd_test.go` 断言
-- [ ] C5 脚本：`scripts/hive-login.sh` 默认值与注释、`scripts/hive-login.test.mjs`（默认 + `alpha-account.fde2e.com`）、`scripts/hive-env-check` 默认值与校验文案
-- [ ] C6 测试：`cd server && go test ./internal/config ./internal/httpapi`（隔离库）与 `cd cli && go test ./...` 相关包通过
+- [x] C1 server 默认值：`config.go` `OIDC_ISSUER` 默认 `https://account.fde2e.com`（RP 派生随之改）；`config_test.go` 默认 RPID/RPOrigins 与 alpha 覆盖改 `account.fde2e.com`/`alpha-account.fde2e.com`
+- [x] C2 server HTTP 文案：`middleware.go`/`models_ws.go`/`tokenapi_members.go`/`tokenapi_ws.go`/`auth_webauthn.go`/`chat_auth.go` 登录域改 `account.fde2e.com`；`tokenapi_members_test.go` 断言同步；`session.go` 注释
+- [x] C3 迁移 0043：`newIssuer` 字面量与文案改 `https://account.fde2e.com`（不新增迁移文件，不改 reason 常量）
+- [x] C4 CLI：`DefaultAccountsOrigin` 改 `https://account.fde2e.com`；`config.go`/`auth.go` 帮助文案与 `cli/README.md`；`config_cmd_test.go` 断言
+- [x] C5 脚本：`scripts/hive-login.sh` 默认值与注释、`scripts/hive-login.test.mjs`（默认 + `alpha-account.fde2e.com`）、`scripts/hive-env-check` 默认值与校验文案
+- [x] C6 测试：`cd server && go test ./internal/config ./internal/httpapi`（隔离库）与 `cd cli && go test ./...` 相关包通过
 
 ## D. 部署（nginx / compose / env / 运维脚本）
 

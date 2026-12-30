@@ -412,11 +412,11 @@ func TestLoadWebAuthNConfig(t *testing.T) {
 	if !cfg.WebAuthN.Enabled || !cfg.WebAuthN.RPConfigured() {
 		t.Fatalf("default WebAuthN = %+v, want enabled with derived RP", cfg.WebAuthN)
 	}
-	if cfg.WebAuthN.RPID != "accounts.fde2e.com" {
-		t.Errorf("default RPID = %q, want accounts.fde2e.com", cfg.WebAuthN.RPID)
+	if cfg.WebAuthN.RPID != "account.fde2e.com" {
+		t.Errorf("default RPID = %q, want account.fde2e.com", cfg.WebAuthN.RPID)
 	}
-	if len(cfg.WebAuthN.RPOrigins) != 1 || cfg.WebAuthN.RPOrigins[0] != "https://accounts.fde2e.com" {
-		t.Errorf("default RPOrigins = %v, want [https://accounts.fde2e.com]", cfg.WebAuthN.RPOrigins)
+	if len(cfg.WebAuthN.RPOrigins) != 1 || cfg.WebAuthN.RPOrigins[0] != "https://account.fde2e.com" {
+		t.Errorf("default RPOrigins = %v, want [https://account.fde2e.com]", cfg.WebAuthN.RPOrigins)
 	}
 	if cfg.WebAuthN.DisplayName != "FDE2E" {
 		t.Errorf("default DisplayName = %q", cfg.WebAuthN.DisplayName)
@@ -424,11 +424,11 @@ func TestLoadWebAuthNConfig(t *testing.T) {
 
 	// Explicit override with a second origin scoped to the RPID host.
 	env := minimalEnv()
-	env["WEBAUTHN_RP_ID"] = "accounts.fde2e.com"
-	env["WEBAUTHN_RP_ORIGINS"] = "https://accounts.fde2e.com, https://alpha-accounts.fde2e.com"
+	env["WEBAUTHN_RP_ID"] = "account.fde2e.com"
+	env["WEBAUTHN_RP_ORIGINS"] = "https://account.fde2e.com, https://alpha-account.fde2e.com"
 	env["WEBAUTHN_DISPLAY_NAME"] = "FDE2E Alpha"
 	override := mustLoad(t, env)
-	if override.WebAuthN.RPID != "accounts.fde2e.com" || len(override.WebAuthN.RPOrigins) != 2 || override.WebAuthN.DisplayName != "FDE2E Alpha" {
+	if override.WebAuthN.RPID != "account.fde2e.com" || len(override.WebAuthN.RPOrigins) != 2 || override.WebAuthN.DisplayName != "FDE2E Alpha" {
 		t.Errorf("override WebAuthN = %+v", override.WebAuthN)
 	}
 
@@ -480,6 +480,13 @@ func TestValidateForServeWebAuthNOrigins(t *testing.T) {
 	cfg.WebAuthN.RPOrigins = []string{"http://hive.fde2e.com"}
 	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "https") {
 		t.Fatalf("plain-http origins error = %v, want https error", err)
+	}
+	// A hive host cannot be the Passkey relying party even when scoped to itself.
+	cfg = base()
+	cfg.WebAuthN.RPID = "hive.fde2e.com"
+	cfg.WebAuthN.RPOrigins = []string{"https://hive.fde2e.com"}
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "not hive") {
+		t.Fatalf("hive RP error = %v, want not hive error", err)
 	}
 	// Development accepts localhost plain http.
 	dev := mustLoad(t, minimalEnv())
