@@ -38,7 +38,7 @@
 
 ## V. 验证、复核与收尾
 
-- [ ] V1 全仓 grep：非历史归档与脚本测试外不再有活跃 `accounts.fde2e.com` 主域名引用（旧域仅 302 vhost/测试/说明）
+- [x] V1 全仓 grep：非历史归档与脚本测试外不再有活跃 `accounts.fde2e.com` 主域名引用（旧域仅 302 vhost/测试/说明）
 - [ ] V2 独立子代理复核（core/deploy/web/docs diff + 漏改扫描），P0/P1 清零
 - [ ] V3 PR 合并 main，归档 change，fde2e 主仓指针更新
 - [ ] V4 部署前本地 env 主机值切换（ACCOUNTS_ORIGIN/HIVE_ORIGIN/BETTER_AUTH_URL/OIDC_ISSUER/BETTER_AUTH_ALLOWED_HOSTS/WEB_ORIGINS/WEBAUTHN_RP_*；不入库、不打印密钥）；部署后公网断言见 deploy/hive/README.md
