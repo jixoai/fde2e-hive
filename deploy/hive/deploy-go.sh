@@ -132,7 +132,7 @@ scp -q "$REPO_ROOT/deploy/hive/docker-compose.go.yml" "$SSH_ALIAS:/tmp/hive-comp
 scp -q "$REPO_ROOT/deploy/tunnel/frps.toml" "$SSH_ALIAS:/tmp/hive-frps.toml"
 scp -q "$REPO_ROOT/deploy/hive/tcp-dnat.sh" "$SSH_ALIAS:/tmp/hive-tcp-dnat.sh"
 scp -q "$REPO_ROOT/deploy/hive/fde2e-hive-tcp-dnat.service" "$SSH_ALIAS:/tmp/hive-tcp-dnat.service"
-tar -czf "/tmp/hive-mail-src.tgz" -C "$REPO_ROOT/deploy/hive" mail nginx/mail.fde2e.com.conf nginx/hive.fde2e.com.conf nginx/accounts.fde2e.com.conf
+tar -czf "/tmp/hive-mail-src.tgz" -C "$REPO_ROOT/deploy/hive" mail nginx/mail.fde2e.com.conf nginx/hive.fde2e.com.conf nginx/account.fde2e.com.conf nginx/accounts.fde2e.com.conf
 scp -q "/tmp/hive-mail-src.tgz" "$SSH_ALIAS:/tmp/hive-mail-src.tgz"
 KEY_FILE="${ENV_FILE%/*}/oidc-signing-key.pem"
 [[ -f "$KEY_FILE" ]] && scp -q "$KEY_FILE" "$SSH_ALIAS:/tmp/hive-oidc-key-$TAG"
@@ -242,32 +242,46 @@ else
   sudo -n rm -f /tmp/hive-mail-vhost-bootstrap.conf
   echo "mail vhost: dedicated cert missing, installed wildcard bootstrap"
 fi
-# hive / accounts 双入口 vhost（同一 API 进程；accounts 承载统一登录/OIDC issuer/CLI 授权）；
+# hive / account 主入口 vhost（同一 API 进程；account 承载统一登录/OIDC issuer/CLI 授权）+
+# 旧域 accounts.fde2e.com 纯 302 重定向 vhost（change rename-accounts-host：不代理 API、不写
+# cookie；若服务器上仍有旧主 vhost，会先备份为 .pre-deploy 再覆盖为重定向）。
 # 先备份再替换；证书沿用 *.fde2e.com 泛证书（/www/alpha/_ssl/），无新增 cert 文件需求。
 CONF_DIR=/opt/1panel/apps/openresty/openresty/conf/conf.d
 HIVE_VHOST=\$CONF_DIR/hive.fde2e.com.conf
-ACCOUNTS_VHOST=\$CONF_DIR/accounts.fde2e.com.conf
+ACCOUNT_VHOST=\$CONF_DIR/account.fde2e.com.conf
+ACCOUNTS_LEGACY_VHOST=\$CONF_DIR/accounts.fde2e.com.conf
 VHOST_CHANGED=0
-if ! sudo -n cmp -s \$ROOT/src/deploy/hive/nginx/hive.fde2e.com.conf "\$HIVE_VHOST"; then
-  sudo -n test -f "\$HIVE_VHOST" && sudo -n cp "\$HIVE_VHOST" "\$HIVE_VHOST.pre-deploy"
-  sudo -n install -m 644 \$ROOT/src/deploy/hive/nginx/hive.fde2e.com.conf "\$HIVE_VHOST"
-  VHOST_CHANGED=1
-fi
-if ! sudo -n cmp -s \$ROOT/src/deploy/hive/nginx/accounts.fde2e.com.conf "\$ACCOUNTS_VHOST"; then
-  sudo -n test -f "\$ACCOUNTS_VHOST" && sudo -n cp "\$ACCOUNTS_VHOST" "\$ACCOUNTS_VHOST.pre-deploy"
-  sudo -n install -m 644 \$ROOT/src/deploy/hive/nginx/accounts.fde2e.com.conf "\$ACCOUNTS_VHOST"
-  VHOST_CHANGED=1
-fi
+install_vhost() {
+  src=\$1; dst=\$2
+  if ! sudo -n cmp -s "\$src" "\$dst"; then
+    if sudo -n test -f "\$dst"; then
+      sudo -n cp "\$dst" "\$dst.pre-deploy"
+    else
+      # 目标原本不存在：清掉可能残留的旧 .pre-deploy，回滚时据此删除新装文件
+      sudo -n rm -f "\$dst.pre-deploy"
+    fi
+    sudo -n install -m 644 "\$src" "\$dst"
+    VHOST_CHANGED=1
+  fi
+}
+rollback_vhost() {
+  dst=\$1
+  if sudo -n test -f "\$dst.pre-deploy"; then
+    sudo -n install -m 644 "\$dst.pre-deploy" "\$dst"
+  else
+    sudo -n rm -f "\$dst"
+  fi
+}
+install_vhost \$ROOT/src/deploy/hive/nginx/hive.fde2e.com.conf "\$HIVE_VHOST"
+install_vhost \$ROOT/src/deploy/hive/nginx/account.fde2e.com.conf "\$ACCOUNT_VHOST"
+install_vhost \$ROOT/src/deploy/hive/nginx/accounts.fde2e.com.conf "\$ACCOUNTS_LEGACY_VHOST"
 NGINX_CONTAINER=\$(sudo -n docker ps --format '{{.Names}}' | grep '^1Panel-openresty-' | head -1 || true)
 if [ -n "\$NGINX_CONTAINER" ] && [ "\$VHOST_CHANGED" = 1 ]; then
-  # 先 nginx -t：配置语法/模块（auth_request/lua）不通过时回滚本轮替换的 vhost 再失败。
+  # 先 nginx -t：配置语法/模块（auth_request/lua）不通过时回滚本轮替换的三份 vhost 再失败。
   if ! sudo -n docker exec "\$NGINX_CONTAINER" nginx -t; then
-    sudo -n test -f "\$HIVE_VHOST.pre-deploy" && sudo -n install -m 644 "\$HIVE_VHOST.pre-deploy" "\$HIVE_VHOST" || true
-    if sudo -n test -f "\$ACCOUNTS_VHOST.pre-deploy"; then
-      sudo -n install -m 644 "\$ACCOUNTS_VHOST.pre-deploy" "\$ACCOUNTS_VHOST"
-    else
-      sudo -n rm -f "\$ACCOUNTS_VHOST"
-    fi
+    rollback_vhost "\$HIVE_VHOST"
+    rollback_vhost "\$ACCOUNT_VHOST"
+    rollback_vhost "\$ACCOUNTS_LEGACY_VHOST"
     exit 1
   fi
   sudo -n docker exec "\$NGINX_CONTAINER" nginx -s reload
@@ -304,32 +318,50 @@ REMOTE
 echo "== public smoke =="
 # 本机 curl 在部分代理/TLS 栈下会对 hive.fde2e.com 返回 000；用 Python 的
 # OpenSSL 栈做公网探测，避免把本地 curl 假阴性当成部署失败。
-# hive 页面未登录按 hive-account-domains 规则 302 到 accounts 登录中心（不跟随重定向，
-# 断言 302 而非 200）；accounts 登录中心与两域 healthz 必须 200。
-code() {
+# hive 页面未登录按 hive-account-domains 规则 302 到 account 登录中心（不跟随重定向，
+# 断言 302 而非 200）；account 登录中心与两域 healthz 必须 200；旧域 accounts.fde2e.com
+# 所有路径 302 到同 path+query 的 account.fde2e.com（change rename-accounts-host）。
+# fetch() 输出 "code|location"（location 可能为空）。
+fetch() {
   python3 - "$1" <<'PYCODE'
 import sys, urllib.request, urllib.error
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 opener = urllib.request.build_opener(NoRedirect)
+def emit(response):
+    code = getattr(response, "code", None) or getattr(response, "status", None) or "000"
+    location = ""
+    try:
+        location = (response.headers.get("Location") or "").strip()
+    except Exception:
+        location = ""
+    print(f"{code}|{location}".replace("\n", " "))
 try:
     with opener.open(sys.argv[1], timeout=10) as response:
-        print(response.status)
+        emit(response)
 except urllib.error.HTTPError as response:
-    print(response.code)
+    emit(response)
 except Exception:
-    print("000")
+    print("000|")
 PYCODE
 }
-accounts_home=$(code https://accounts.fde2e.com/)
-accounts_healthz=$(code https://accounts.fde2e.com/healthz)
-hive_home=$(code https://hive.fde2e.com/)
-hive_login=$(code https://hive.fde2e.com/login)
-healthz=$(code https://hive.fde2e.com/healthz)
-echo "accounts_home=$accounts_home accounts_healthz=$accounts_healthz hive_home=$hive_home hive_login=$hive_login healthz=$healthz"
-[ "$accounts_home" = 200 ] && [ "$accounts_healthz" = 200 ] && [ "$hive_home" = 302 ] && [ "$hive_login" = 302 ] && [ "$healthz" = 200 ] || {
-  echo "public smoke failed" >&2
+load_smoke() {
+  local name=$1 url=$2 raw
+  raw=$(fetch "$url")
+  printf -v "${name}_code" '%s' "${raw%%|*}"
+  printf -v "${name}_location" '%s' "${raw#*|}"
+}
+load_smoke account_home https://account.fde2e.com/
+load_smoke account_healthz https://account.fde2e.com/healthz
+load_smoke hive_home https://hive.fde2e.com/
+load_smoke hive_login https://hive.fde2e.com/login
+load_smoke healthz https://hive.fde2e.com/healthz
+load_smoke legacy_root https://accounts.fde2e.com/
+load_smoke legacy_healthz https://accounts.fde2e.com/healthz
+echo "account_home=${account_home_code} account_healthz=${account_healthz_code} hive_home=${hive_home_code} hive_login=${hive_login_code} healthz=${healthz_code} legacy_root=${legacy_root_code}|${legacy_root_location} legacy_healthz=${legacy_healthz_code}|${legacy_healthz_location}"
+[ "$account_home_code" = 200 ] && [ "$account_healthz_code" = 200 ] && [ "$hive_home_code" = 302 ] && [ "$hive_login_code" = 302 ] && [ "$healthz_code" = 200 ] && [ "$legacy_root_code" = 302 ] && [ "$legacy_root_location" = "https://account.fde2e.com/" ] && [ "$legacy_healthz_code" = 302 ] && [ "$legacy_healthz_location" = "https://account.fde2e.com/healthz" ] || {
+  echo "public smoke failed: account/ hive/ legacy/accounts 断言未全部满足" >&2
   exit 1
 }
 echo "DONE tag=$TAG"
