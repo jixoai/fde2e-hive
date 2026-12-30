@@ -72,8 +72,22 @@ export function hiveLoginUrlFor(currentHiveUrl: string, accountsBase: string = a
 }
 
 /**
+ * 路径里是否含反斜杠（含百分号编码 %5c）：不同 URL 解析器对 `\` 视作 `/`，
+ * 必须在归一化后拒绝，避免 `/\evil.com`、`/%5c%5cevil.com` 之类逃逸。
+ */
+function containsBackslashPath(pathname: string): boolean {
+  if (pathname.includes("\\")) return true;
+  try {
+    return decodeURIComponent(pathname).includes("\\");
+  } catch {
+    return true;
+  }
+}
+
+/**
  * redirectTo 白名单（design §1）：只接受 hive origin 下的地址或同源绝对路径；
- * 拒绝外部 host、协议相对 `//`、控制字符与超长值。非法返回 null。
+ * 拒绝外部 host、协议相对 `//`、控制字符、超长值，以及归一化后以 `//` 开头或含 `\` 的路径。
+ * 非法返回 null。
  */
 export function safeRedirectTo(
   raw: string | null | undefined,
@@ -88,6 +102,7 @@ export function safeRedirectTo(
       // 用固定 origin 解析，确保相对路径不会逃逸（如 /../ 或 @host）。
       const parsed = new URL(value, "https://hive.invalid");
       if (parsed.origin !== "https://hive.invalid") return null;
+      if (parsed.pathname.startsWith("//") || containsBackslashPath(parsed.pathname)) return null;
       return `${parsed.pathname}${parsed.search}${parsed.hash}`;
     } catch {
       return null;
@@ -102,6 +117,7 @@ export function safeRedirectTo(
   if (url.username !== "" || url.password !== "") return null;
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
   if (url.origin !== trimTrailingSlash(allowedHiveOrigin)) return null;
+  if (url.pathname.startsWith("//") || containsBackslashPath(url.pathname)) return null;
   return url.toString();
 }
 

@@ -145,10 +145,28 @@ describe("HiveLoginPage", () => {
     expect(externalNav.assign).not.toHaveBeenCalled();
   });
 
-  it("已登录且 mustChangePassword → 优先 /change-password", async () => {
+  it("已登录且 mustChangePassword → 优先 /change-password（带合法 redirectTo 时保留编码后的绝对 hive target）", async () => {
     renderPage({
       me: { ...ME, mustChangePassword: true, account: { ...ME.account, mustChangePassword: true } },
     });
     expect(await screen.findByText("change-password:/change-password")).toBeInTheDocument();
+  });
+
+  it("已登录且 mustChangePassword、带 redirectTo → /change-password 保留 redirectTo", async () => {
+    renderPage({
+      me: { ...ME, mustChangePassword: true, account: { ...ME.account, mustChangePassword: true } },
+      path: `/login?redirectTo=${encodeURIComponent("/users?x=1")}`,
+    });
+    const expected = `/change-password?redirectTo=${encodeURIComponent("https://hive.fde2e.com/users?x=1")}`;
+    expect(await screen.findByText(`change-password:${expected}`)).toBeInTheDocument();
+  });
+
+  it("已登录且 redirectTo 为归一化后 // 逃逸路径 → 拒绝并回首页（不站内跳转）", async () => {
+    renderPage({
+      me: ME,
+      path: `/login?redirectTo=${encodeURIComponent("/..//evil.com")}`,
+    });
+    expect(await screen.findByText("home-page:/")).toBeInTheDocument();
+    expect(externalNav.assign).not.toHaveBeenCalled();
   });
 });

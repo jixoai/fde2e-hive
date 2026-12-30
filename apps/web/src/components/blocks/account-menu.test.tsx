@@ -78,7 +78,7 @@ describe("AccountMenu", () => {
     expect(within(menu).queryByText("Hive 管理端")).toBeNull();
   });
 
-  it("退出登录先确认：取消不调用 logout；确认后调用并跳 accounts 登录", async () => {
+  it("退出登录先确认：取消不调用 logout；hive 确认后整页回本地 /login（保留新 Hive 登录页入口）", async () => {
     hooks.logout.mockResolvedValue(undefined);
     renderMenu("hive", true);
     openMenu();
@@ -95,6 +95,20 @@ describe("AccountMenu", () => {
     const confirm = await screen.findByRole("alertdialog");
     fireEvent.click(within(confirm).getByRole("button", { name: "退出登录" }));
     await waitFor(() => expect(hooks.logout).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(externalNav.replace).toHaveBeenCalled());
+    await waitFor(() => expect(externalNav.replace).toHaveBeenCalledWith("/login"));
+    expect(externalNav.replace).not.toHaveBeenCalledWith(
+      expect.stringContaining("account.fde2e.com"),
+    );
+  });
+
+  it("accounts 入口退出登录：回本地 /login，不跨域", async () => {
+    hooks.logout.mockResolvedValue(undefined);
+    renderMenu("accounts", true);
+    openMenu();
+    fireEvent.click(within(await screen.findByRole("menu")).getByText("退出登录"));
+    const confirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirm).getByRole("button", { name: "退出登录" }));
+    await waitFor(() => expect(hooks.logout).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(externalNav.replace).not.toHaveBeenCalled());
   });
 });

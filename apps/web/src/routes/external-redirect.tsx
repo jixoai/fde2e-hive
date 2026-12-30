@@ -8,7 +8,12 @@ import { useLocation } from "react-router";
 
 import { BrandMark } from "@/components/blocks/brand-mark";
 import { FullPageLoading } from "@/routes/guards";
-import { accountsTargetForLegacyPath } from "@/lib/entry";
+import {
+  absoluteHiveRedirect,
+  accountsOrigin,
+  accountsTargetForLegacyPath,
+  resolveRedirectTo,
+} from "@/lib/entry";
 import { replaceExternal } from "@/lib/external-nav";
 
 export function ExternalRedirect({ target }: { target: string }) {
@@ -33,4 +38,15 @@ export function HiveLegacyRedirect() {
   const location = useLocation();
   const target = accountsTargetForLegacyPath(location.pathname, location.search) ?? "/";
   return <ExternalRedirect target={target} />;
+}
+
+/** hive 域 /change-password：折叠到 accounts 改密页，并保留合法 hive redirectTo（改密成功后回跳）。 */
+export function HiveChangePasswordRedirect() {
+  const location = useLocation();
+  const redirectTo = resolveRedirectTo(location.search);
+  const query =
+    redirectTo !== null
+      ? `?redirectTo=${encodeURIComponent(absoluteHiveRedirect(redirectTo))}`
+      : "";
+  return <ExternalRedirect target={`${accountsOrigin()}/change-password${query}`} />;
 }

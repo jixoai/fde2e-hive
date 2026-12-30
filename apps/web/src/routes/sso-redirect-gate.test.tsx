@@ -89,12 +89,14 @@ describe("SsoRedirectGate", () => {
     expect(externalNav.assign).not.toHaveBeenCalled();
   });
 
-  it("400：同样按不可进入管理端态处理", async () => {
+  it("400：参数/回跳链接无效的人话错误，不显示权限文案、不跳转", async () => {
     fetchMock.mockResolvedValueOnce(json({ code: "E_VALIDATION", message: "redirectTo 不合法" }, 400));
     vi.stubGlobal("fetch", fetchMock);
     renderGate("https://hive.fde2e.com/");
 
-    expect(await screen.findByText("当前账号不能进入 Hive 管理端")).toBeInTheDocument();
+    expect(await screen.findByText("登录链接无效")).toBeInTheDocument();
+    expect(screen.queryByText("当前账号不能进入 Hive 管理端")).toBeNull();
+    expect(screen.getByText("回跳地址不合法")).toBeInTheDocument();
     expect(externalNav.assign).not.toHaveBeenCalled();
   });
 
