@@ -264,3 +264,112 @@ MAY 继续称「邀请码」。
 
 - **WHEN** external 客户查看「我的应用」
 - **THEN** 不展示 internal_only 应用与未授权应用（不出现卡片或开通引导）；直接访问入口显示未开放状态，后端接口返回 403
+
+### Requirement: 阿里云 RAM 与短信服务分层作业台
+
+控制台 `/aliyun-ram` 与 `/sms` SHALL 按 `design/hive-cloud` 设计物重组：RAM 为统一凭据池
+（主表含使用情况聚合 `短信通道 N` / `域名通道 N` 并可跳转对应页面；侧栏展示「服务绑定」与
+「最近凭据测试」聚合），短信为频道运营台（频道切换器 + 快照事实行 + 可溯源统计卡 + Tabs；通道卡片展示绑定 RAM 块并
+可跳转 `/aliyun-ram`）。两页 MUST 使用 shadcn 官方件与 solid-glass 令牌，MUST 删除功能说明长文案，
+MUST 覆盖加载/空/错误/权限不足/成功五态与移动端卡片化，MUST 通过 `can(x)` 能力门。
+
+#### Scenario: RAM 使用情况回链
+- GIVEN RAM 账户被 1 个短信通道与 1 个域名通道绑定
+- WHEN 打开 `/aliyun-ram`
+- THEN 该行的使用情况显示「短信通道 1 · 域名通道 1」，点击可导航到 `/sms` 或 `/domains`。
+
+#### Scenario: 短信通道查看 RAM 账户
+- GIVEN 短信通道绑定某 RAM 账户且当前为 admin
+- WHEN 查看通道卡片并点击「查看 RAM 账户」
+- THEN 导航到 `/aliyun-ram`；非 admin 不显示该链接。
+
+#### Scenario: 统计卡可溯源（SMS 样板）
+- GIVEN `/sms` 频道数据来自 `GET /api/sms/usage?bucket=day` 的 `series`
+- WHEN 渲染短信频道台
+- THEN 只展示 1 张可溯源统计卡「近 7 天发送」（汇总 + 7 天迷你堆叠柱状图；点击展开只读详情对话框：完整 7 天图表 + 按天明细表）；启用通道/待审核作为快照事实行呈现而非统计卡片；后端无 `series` 时不渲染统计卡（详见 `feat-hive-sms-usage-series` 与 `stats-cards.md`）。
+
+#### Scenario: RAM 删除保护
+- GIVEN RAM 账户仍被通道绑定
+- WHEN 打开删除确认对话框
+- THEN 显示绑定原因并禁用删除按钮；未被绑定的账户可确认删除。
+
+### Requirement: 云服务导航归组
+
+管理端（hive）侧栏导航 SHALL 将「短信服务」「阿里云 RAM」「域名管理」统一放在「应用」组，
+顺序为短信服务 → 阿里云 RAM → 域名管理，并保持各自能力门（`sms:read` / admin / `domains:read`）；
+用户端（accounts）扁平导航保持按 `domains:read` 显示「域名管理」。
+
+#### Scenario: 三页同组
+- GIVEN admin 账号
+- WHEN 渲染管理端侧栏导航
+- THEN 「应用」组依次相邻出现短信服务、阿里云 RAM、域名管理（域名管理不再位于应用目录之后）；
+  用户端非 admin 按 `domains:read` 显隐域名管理。
+
+### Requirement: 域名管理 DNS 控制台
+
+控制台 `/domains` SHALL 按 `design/hive-cloud` 设计物重组为 DNS 控制台：顶部通道上下文条选择域名通道
+（绑定 RAM 掩码/状态/测试/编辑/新建），主区为双栏工作台（左域名列表带搜索/分页/选中；右解析记录
+带搜索、类型筛选、新建/编辑/删除与无记录空态）。页面 MUST 使用 shadcn 官方件与 solid-glass 令牌，
+MUST 删除功能说明长文案，MUST 覆盖五态与移动端卡片化，MUST 通过 `can("domains:read")` 能力门。
+
+#### Scenario: 域名记录长值不溢出
+- GIVEN 某域名存在超过 60 字符的 TXT/记录值
+- WHEN 在 1440 宽度查看解析记录表
+- THEN 记录值列在限定宽度内换行/截断，不覆盖线路/TTL/优先级/状态/操作列，页面无横向溢出。
+
+#### Scenario: TTL 输入约束
+- GIVEN 打开新建/编辑解析记录对话框
+- WHEN 输入 TTL 小于 600 或大于 86400
+- THEN 字段级校验阻止提交并提示 600–86400，不发起请求。
+
+#### Scenario: 域名页通道回链
+- GIVEN 域名通道绑定某 RAM 账户且当前为 admin
+- WHEN 在 hive 入口点击上下文条的「管理 RAM 账户」
+- THEN 导航到 `/aliyun-ram`；非 admin 不显示该链接。
+- WHEN 在 accounts 入口（路由表无 `/aliyun-ram`）查看同一链接
+- THEN 链接指向 hive 域的 `/aliyun-ram`，不出现内部死链。
+
+#### Scenario: 编辑历史低 TTL 记录
+- GIVEN 某解析记录历史 TTL 低于 600（如 300）
+- WHEN 在编辑对话框未改动 TTL 保存
+- THEN 提交体不包含 `ttl`（服务端保持原值），不因 600–86400 校验锁死；
+- WHEN 显式把 TTL 改为 599 或 86401
+- THEN 字段级校验阻止提交，不发起请求。
+
+#### Scenario: 停用通道刷新与页头元信息
+- GIVEN 当前仅选中一个已停用通道
+- WHEN 点击页头「刷新」
+- THEN 仅刷新通道，不请求 `/api/domains`；页头只显示「N 个通道」而非「N 个通道 · 0 个域名」。
+
+#### Scenario: 切换通道不串用旧域名
+- GIVEN 工作台已加载通道 A 的域名与记录
+- WHEN 切换到通道 B
+- THEN 不会以旧域名 + 通道 B 的 channelId 发起解析记录请求。
+
+### Requirement: 统计卡片必须可溯源（SMS 样板）
+
+按 `fde2e-frontend-standards/references/stats-cards.md`：统计卡片/KPI 卡 MUST 对应后端历史时序
+（按桶聚合），卡内嵌只读迷你图，点击整卡展开只读详细图表与按天明细；无历史时序不做统计卡；
+当前快照计数（如「启用通道 1 / 2」「待审核 2」）MUST NOT 做成统计卡，改用普通事实行/标签。
+`/sms` 作为首个样板实现，Owner 确认后再推广到全项目统计界面。
+
+#### Scenario: 近 7 天发送统计卡
+- GIVEN 后端 `GET /api/sms/usage?bucket=day` 返回 7 天序列
+- WHEN 打开 `/sms` 频道
+- THEN 显示一张「近 7 天发送」统计卡（汇总数字 + 7 天迷你柱状图，送达/失败按语义色堆叠），
+  点击整卡打开详情对话框（完整 7 天图表 + 按天明细：日期/发送/已送达/失败/分段，只读）；
+  关闭后回到原频道页。
+
+#### Scenario: 无历史时序不渲染统计卡
+- GIVEN 后端未返回 `series` 字段（旧接口），或统计接口失败
+- WHEN 渲染 `/sms` 频道
+- THEN 不渲染统计卡（也不显示 ⊘ 占位图；接口失败时仅一行非卡片提示「近 7 天发送暂时无法加载」），页面其余功能可用。
+
+#### Scenario: 窗口边界与连续日期
+- WHEN 渲染统计卡与用量 tab 的按天图/表
+- THEN 请求 `from` 与 7 日窗口终点（`windowEnd`）取自同一挂载时刻，汇总合计恒等于 7 根柱子之和；
+  用量按天图/表按 series 最小~最大 UTC 日补 0 高度点，坐标轴不跳过无数据日期；迷你图不产生可聚焦/可交互子节点（关闭图表 accessibilityLayer，卡片按钮承担唯一交互语义）。
+
+#### Scenario: 快照计数不当统计卡
+- WHEN 渲染 `/sms` 频道页头
+- THEN 启用通道数与待审核数作为频道切换器旁的普通事实行/标签呈现，不再使用统计卡片形态。

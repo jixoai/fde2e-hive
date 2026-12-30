@@ -1,4 +1,4 @@
--- 0050_sms_provider_application.sql — 短信签名/模板上游申请与审核同步
+-- 0051_sms_provider_application.sql — 短信签名/模板上游申请与审核同步
 -- （change feat-hive-sms-provider-application）
 --
 -- 模板状态从 ('draft','approved','disabled') 扩展为
