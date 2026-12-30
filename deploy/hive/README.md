@@ -62,8 +62,7 @@ Internet
  │                                      引擎内嵌 hive，不抽容器；/api/* 与 SPA 不在该域暴露）
  ├─ https://webrtc.fde2e.com        → /v1/ice、/v1/turn-credentials → 8806（失败回退静态 STUN）
  ├─ https://mail.fde2e.com          → 302 https://hive.fde2e.com/mail（Hive 第一方 Webmail）
- ├─ https://pay.fde2e.com          → 127.0.0.1:8810（Hive pay 网关，白名单协议面；
- │                                    alpha 预交付用 alpha-pay.fde2e.com，验收后切换）
+ ├─ https://pay.fde2e.com          → 127.0.0.1:8810（Hive pay 网关，白名单协议面）
  ├─ MX fde2e.com → mail.fde2e.com:25 → fde2e-hive-stalwart（465/587/993 同容器）
  ├─ tunnel.fde2e.com:13790/tcp      → fde2e-hive-frps 控制口（frpc 登录；TLS 强制）
  └─ TURN 3479/tcp+udp，relay 49310-49510/udp → fde2e-hive-turn（coturn，use-auth-secret）
@@ -290,8 +289,7 @@ vhost 模板在本目录 `nginx/`（目标：服务器 `${OPENRESTY_CONF_DIR}`�
 | `tunnel.worker.fde2e.com.conf` | `conf.d/tunnel.worker.fde2e.com.conf` | `*.worker.fde2e.com` → `/www/worker/_ssl/`（已存在） |
 | `auth.worker.fde2e.com.conf` | `conf.d/auth.worker.fde2e.com.conf` | `*.worker.fde2e.com` → `/www/worker/_ssl/`（已存在） |
 | `webrtc.fde2e.com.conf` | `conf.d/webrtc.fde2e.com.conf`（覆盖既有，先备份） | `*.fde2e.com` |
-| `pay.fde2e.com.conf` | `conf.d/pay.fde2e.com.conf` | `*.fde2e.com` → `/www/alpha/_ssl/` |
-| `alpha-pay.fde2e.com.conf` | `conf.d/alpha-pay.fde2e.com.conf`（预交付；验收后清理） | `*.fde2e.com` → `/www/alpha/_ssl/` |
+| `pay.fde2e.com.conf` | `conf.d/pay.fde2e.com.conf`（首次创建为人工动作） | `*.fde2e.com` → `/www/alpha/_ssl/` |
 
 证书签发（acme.sh DNS-01；服务器 `/root/.acme.sh`，Ali 凭据已存 account.conf）：
 
@@ -508,13 +506,12 @@ TURN 数据面（外网机器）：用 `deploy/webrtc-worker/request-token.mjs` 
   `AUTH_SECRET`/`BETTER_AUTH_SECRET` + `DATABASE_URL`；只挂 default 网络，无额外卷；
   `mem_limit: 64m` + `GOMEMLIMIT=32MiB`；健康检查 `/healthz`（`/readyz` 走 PG ping）。
 - 端口：宿主 `127.0.0.1:${HIVE_PAY_PORT:-8810}`（已登记主仓 `PORT.md`）。
-- vhost：`pay.fde2e.com.conf` / `alpha-pay.fde2e.com.conf` 同构（仅 server_name 不同），
-  复用 `*.fde2e.com` 泛证书；精确白名单 location + `location / { return 404; }`；
-  **不使用 `/api/pay/` 前缀**（逐条精确 `= /api/pay/{submit,create,query,close}`），
-  控制面 `/api/pay/apps*`、`/admin`、`/api/admin/*` 一律 404。
-- 上线顺序：本地 E2E → `alpha-pay.fde2e.com`（`deploy-go.sh` 每次部署同步 alpha vhost；
-  `.env` 临时 `HIVE_PAY_PUBLIC_URL=https://alpha-pay.fde2e.com`）→ 验收 → 切
-  `pay.fde2e.com`（服务器上首次创建 `pay.fde2e.com.conf` 为人工动作；其后 `deploy-go.sh`
-  在文件存在时自动更新并备份 `.bak.<stamp>`）→ 清理 alpha vhost。
+- vhost：`pay.fde2e.com.conf` 复用 `*.fde2e.com` 泛证书；精确白名单 location +
+  `location / { return 404; }`；**不使用 `/api/pay/` 前缀**（逐条精确
+  `= /api/pay/{submit,create,query,close}`），控制面 `/api/pay/apps*`、`/admin`、
+  `/api/admin/*` 一律 404。
+- 上线顺序：本地 E2E → `pay.fde2e.com`（服务器上首次创建 `pay.fde2e.com.conf` 为人工动作；
+  其后 `deploy-go.sh` 在文件存在时自动更新并备份 `.pre-deploy`）。2026-12-30 已按
+  预交付流程走过 `alpha-pay.fde2e.com` 并完成切换，alpha vhost 已清理，不再随部署安装。
 - 渠道/支付宝密钥不入 env：存 Hive PG 密文，密钥由 `AUTH_SECRET` 派生 `DerivePayKey`；
   `AUTH_SECRET` 必须异地备份（丢失则密文不可解）。备份随 Hive PG 轮转。

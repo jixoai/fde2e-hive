@@ -275,3 +275,44 @@ test("legacy accounts conf: 旧域纯 302 到 account，保留 path+query，无 
   assert.match(conf, /ssl_certificate\s+\/www\/alpha\/_ssl\/fullchain\.pem;/);
   assert.match(conf, /ssl_certificate_key\s+\/www\/alpha\/_ssl\/privkey\.pem;/);
 });
+
+test("pay conf: 白名单协议面反代 8810，控制面与 /admin 兜底 404，无 alpha-pay vhost", () => {
+  const PAY_CONF = path.join(HERE, "pay.fde2e.com.conf");
+  assert.ok(fs.existsSync(PAY_CONF), "缺少 pay.fde2e.com.conf");
+  assert.ok(!fs.existsSync(path.join(HERE, "alpha-pay.fde2e.com.conf")), "alpha-pay 预交付 vhost 应已清理");
+  const conf = read(PAY_CONF);
+  const pc = active(conf);
+  // 80/443 双块声明 pay.fde2e.com；复用泛证书
+  const serverNames = [...pc.matchAll(/server_name\s+pay\.fde2e\.com;/g)];
+  assert.equal(serverNames.length, 2, "pay conf 应在 80/443 两个 server 块声明 pay.fde2e.com");
+  assert.match(pc, /listen 80;[\s\S]*?return 301 https:\/\/\$host\$request_uri;/);
+  assert.match(conf, /ssl_certificate\s+\/www\/alpha\/_ssl\/fullchain\.pem;/);
+  assert.match(conf, /ssl_certificate_key\s+\/www\/alpha\/_ssl\/privkey\.pem;/);
+  // 健康探针 + 白名单精确/前缀 location 反代 127.0.0.1:8810
+  for (const header of [
+    "location = /healthz",
+    "location = /readyz",
+    "location /api/v1/",
+    "location = /submit.php",
+    "location = /mapi.php",
+    "location = /api.php",
+    "location = /api/pay/submit",
+    "location = /api/pay/create",
+    "location = /api/pay/query",
+    "location = /api/pay/close",
+    "location /api/merchant/",
+    "location /checkout/",
+    "location /api/public/v1/",
+  ]) {
+    const block = locationBlock(conf, header);
+    assert.ok(block, `缺少 pay location ${header}`);
+    assert.match(block, /proxy_pass http:\/\/127\.0\.0\.1:8810/, `${header} 应反代 8810`);
+  }
+  // 禁止 /api/pay/ 前缀（只有四条精确 V2 location，控制面 /api/pay/apps* 不得被转发）
+  assert.doesNotMatch(pc, /location\s+\/api\/pay\//);
+  // 兜底 404（/admin、/api/admin/*、控制面一律落此）
+  const fallback = locationBlock(conf, "location / {");
+  assert.ok(fallback, "缺少兜底 location /");
+  assert.match(fallback, /return 404;/);
+  assert.doesNotMatch(fallback, /proxy_pass/);
+});
