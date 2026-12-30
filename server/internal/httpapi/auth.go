@@ -383,6 +383,11 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		capabilities = a.appendSMSGroupCapabilities(ctx, snap.AccountID, capabilities)
 		capabilities = appendImpliedPayCapabilities(capabilities)
 		capabilities = a.appendPayAssignmentCapabilities(ctx, snap.AccountID, capabilities)
+		scopeRows, scopeErr := a.queries.ListEffectiveDomainScopeRows(ctx, snap.AccountID)
+		if scopeErr != nil {
+			return nil, internalError(a.logger, "list effective domain scopes", scopeErr)
+		}
+		capabilities = decorateDomainScopes(capabilities, scopeRows)
 	}
 
 	// External customers have no email identity: never expose one for them,

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/dns"
+	"github.com/jixoai/fde2e-hive/server/internal/domainscope"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
@@ -59,6 +60,15 @@ func (a *api) domainsAccess(ctx context.Context, scope string) (session.Snapshot
 	}
 	if apiErr := a.requireModuleCapability(ctx, snap, domainsCapabilityForScope(scope)); apiErr != nil {
 		return snap, apiErr
+	}
+	// Domain management is internal-only (Owner decision 2026-12-30): external
+	// accounts are refused regardless of app state (even if the domains app is
+	// accidentally switched to public_on/beta). The app gate is kept as a
+	// second layer for internal/beta bookkeeping.
+	if snap.Account.Realm != "internal" {
+		a.auditFailedGate(ctx, snap, "capability.denied", "realm_external", map[string]any{"capability": domainsCapabilityForScope(scope)})
+		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该功能仅对内部账号开放").
+			WithHint("外部账号不可访问域名管理")
 	}
 	if apiErr := a.enforceAppGate(ctx, snap, "domains"); apiErr != nil {
 		return snap, apiErr
@@ -508,7 +518,7 @@ func registerDomains(humaAPI huma.API, a *api) {
 // ---------------------------------------------------------------------------
 
 func (a *api) domainsRAMAccountsList(ctx context.Context, _ *struct{}) (*domainsRAMAccountListOutput, error) {
-	if _, apiErr := a.domainsAccess(ctx, domainsScopeRead); apiErr != nil {
+	if _, apiErr := a.domainsManageAccess(ctx, domainsScopeRead); apiErr != nil {
 		return nil, apiErr
 	}
 	accounts, err := a.ramAccounts().List(ctx)
@@ -527,7 +537,7 @@ func (a *api) domainsRAMAccountsList(ctx context.Context, _ *struct{}) (*domains
 }
 
 func (a *api) domainChannelsList(ctx context.Context, _ *struct{}) (*domainChannelListOutput, error) {
-	if _, apiErr := a.domainsAccess(ctx, domainsScopeRead); apiErr != nil {
+	if _, apiErr := a.domainsManageAccess(ctx, domainsScopeRead); apiErr != nil {
 		return nil, apiErr
 	}
 	channels, err := a.dns.ListChannels(ctx)
@@ -543,7 +553,7 @@ func (a *api) domainChannelsList(ctx context.Context, _ *struct{}) (*domainChann
 }
 
 func (a *api) domainChannelGet(ctx context.Context, in *domainChannelIDInput) (*domainChannelOutput, error) {
-	if _, apiErr := a.domainsAccess(ctx, domainsScopeRead); apiErr != nil {
+	if _, apiErr := a.domainsManageAccess(ctx, domainsScopeRead); apiErr != nil {
 		return nil, apiErr
 	}
 	if !magpieUUIDPattern.MatchString(in.ID) {
@@ -559,7 +569,7 @@ func (a *api) domainChannelGet(ctx context.Context, in *domainChannelIDInput) (*
 }
 
 func (a *api) domainChannelCreate(ctx context.Context, in *domainChannelCreateInput) (*domainChannelOutput, error) {
-	snap, apiErr := a.domainsAccess(ctx, domainsScopeWrite)
+	snap, apiErr := a.domainsManageAccess(ctx, domainsScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -624,7 +634,7 @@ func (a *api) domainChannelCreate(ctx context.Context, in *domainChannelCreateIn
 }
 
 func (a *api) domainChannelUpdate(ctx context.Context, in *domainChannelUpdateInput) (*domainChannelOutput, error) {
-	snap, apiErr := a.domainsAccess(ctx, domainsScopeWrite)
+	snap, apiErr := a.domainsManageAccess(ctx, domainsScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -684,7 +694,7 @@ func (a *api) domainChannelUpdate(ctx context.Context, in *domainChannelUpdateIn
 }
 
 func (a *api) domainChannelDelete(ctx context.Context, in *domainChannelIDInput) (*domainsOKOutput, error) {
-	snap, apiErr := a.domainsAccess(ctx, domainsScopeWrite)
+	snap, apiErr := a.domainsManageAccess(ctx, domainsScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -700,7 +710,7 @@ func (a *api) domainChannelDelete(ctx context.Context, in *domainChannelIDInput)
 }
 
 func (a *api) domainChannelTest(ctx context.Context, in *domainChannelIDInput) (*domainChannelTestOutput, error) {
-	snap, apiErr := a.domainsAccess(ctx, domainsScopeWrite)
+	snap, apiErr := a.domainsManageAccess(ctx, domainsScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -749,8 +759,51 @@ func (a *api) domainChannelTest(ctx context.Context, in *domainChannelIDInput) (
 	}{OK: true, Provider: "aliyun-dns", LatencyMs: latency, CheckedAt: checkedAt}}, nil
 }
 
+const (
+	// scopedDomainScanPageSize is AliDNS's maximum DescribeDomains page size.
+	scopedDomainScanPageSize = 100
+	// scopedDomainScanMaxPages bounds a restricted account's full scan to 10
+	// provider pages (1000 domains). When the cap is hit, total reflects the
+	// filtered domains observed so far so items/total/pages stay consistent.
+	scopedDomainScanMaxPages = 10
+)
+
+// listScopedDomains scans up to scopedDomainScanMaxPages provider pages with
+// the max page size, filters by the caller's subtree scopes and paginates the
+// filtered set with the requested page/pageSize. Page/pageSize in the response
+// describe the filtered result (total is the filtered count observed).
+func listScopedDomains(ctx context.Context, provider dns.Provider, cfg dns.Config, keyword string, page, pageSize int, scopes []string) ([]dns.Domain, int, error) {
+	filtered := make([]dns.Domain, 0)
+	for scanPage := 1; scanPage <= scopedDomainScanMaxPages; scanPage++ {
+		batch, upstreamTotal, err := provider.ListDomains(ctx, dns.ListDomainsQuery{
+			Keyword: keyword, Page: scanPage, PageSize: scopedDomainScanPageSize,
+		}, cfg)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, item := range batch {
+			if domainscope.MatchAny(scopes, item.DomainName) {
+				filtered = append(filtered, item)
+			}
+		}
+		if len(batch) < scopedDomainScanPageSize || scanPage*scopedDomainScanPageSize >= upstreamTotal {
+			break
+		}
+	}
+	start := (page - 1) * pageSize
+	if start >= len(filtered) {
+		return []dns.Domain{}, len(filtered), nil
+	}
+	end := start + pageSize
+	if end > len(filtered) {
+		end = len(filtered)
+	}
+	return filtered[start:end], len(filtered), nil
+}
+
 func (a *api) domainsList(ctx context.Context, in *domainsListInput) (*domainsListOutput, error) {
-	if _, apiErr := a.domainsAccess(ctx, domainsScopeRead); apiErr != nil {
+	snap, apiErr := a.domainsAccess(ctx, domainsScopeRead)
+	if apiErr != nil {
 		return nil, apiErr
 	}
 	channel, apiErr := a.resolveDomainChannel(ctx, in.ChannelID)
@@ -770,11 +823,26 @@ func (a *api) domainsList(ctx context.Context, in *domainsListInput) (*domainsLi
 		return nil, validErr
 	}
 	page, pageSize, _ := normalizePage(in.Page, in.PageSize)
-	domains, total, err := provider.ListDomains(ctx, dns.ListDomainsQuery{
-		Keyword: keyword, Page: page, PageSize: pageSize,
-	}, cfg)
-	if err != nil {
-		return nil, domainProviderError(err)
+	scopeAccess, scopeErr := a.domainScopeGrants(ctx, snap, capDomainsRead)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	var domains []dns.Domain
+	var total int
+	if scopeAccess.Unrestricted {
+		var listErr error
+		domains, total, listErr = provider.ListDomains(ctx, dns.ListDomainsQuery{
+			Keyword: keyword, Page: page, PageSize: pageSize,
+		}, cfg)
+		if listErr != nil {
+			return nil, domainProviderError(listErr)
+		}
+	} else {
+		var listErr error
+		domains, total, listErr = listScopedDomains(ctx, provider, cfg, keyword, page, pageSize, scopeAccess.Scopes)
+		if listErr != nil {
+			return nil, domainProviderError(listErr)
+		}
 	}
 	out := &domainsListOutput{CacheControl: "no-store"}
 	out.Body.Items = make([]domainListItemDTO, 0, len(domains))
@@ -791,12 +859,16 @@ func (a *api) domainsList(ctx context.Context, in *domainsListInput) (*domainsLi
 }
 
 func (a *api) domainRecordsList(ctx context.Context, in *domainRecordsListInput) (*domainRecordsListOutput, error) {
-	if _, apiErr := a.domainsAccess(ctx, domainsScopeRead); apiErr != nil {
+	snap, apiErr := a.domainsAccess(ctx, domainsScopeRead)
+	if apiErr != nil {
 		return nil, apiErr
 	}
 	domainName := strings.TrimSpace(in.DomainName)
 	if domainName == "" || utf8.RuneCountInString(domainName) > 253 {
 		return nil, smsValidationError("域名不能为空且不超过 253 字", "path.domainName")
+	}
+	if scopeErr := a.enforceDomainScope(ctx, snap, capDomainsRead, domainName, ""); scopeErr != nil {
+		return nil, scopeErr
 	}
 	channel, apiErr := a.resolveDomainChannel(ctx, in.ChannelID)
 	if apiErr != nil {
@@ -900,6 +972,9 @@ func (a *api) domainRecordCreate(ctx context.Context, in *domainRecordCreateInpu
 	if domainName == "" || utf8.RuneCountInString(domainName) > 253 {
 		return nil, smsValidationError("域名不能为空且不超过 253 字", "path.domainName")
 	}
+	if scopeErr := a.enforceDomainScope(ctx, snap, capDomainsWrite, domainName, ""); scopeErr != nil {
+		return nil, scopeErr
+	}
 	body := in.Body
 	if validErr := domainRecordFieldsValid(body.RR, body.Type, body.Value); validErr != nil {
 		return nil, validErr
@@ -988,6 +1063,9 @@ func (a *api) domainRecordUpdate(ctx context.Context, in *domainRecordUpdateInpu
 	if getErr != nil {
 		return nil, domainProviderError(getErr)
 	}
+	if scopeErr := a.enforceDomainScope(ctx, snap, capDomainsWrite, existing.DomainName, recordID); scopeErr != nil {
+		return nil, scopeErr
+	}
 	ttl := domainRecordDefaultTTL
 	if body.TTL != nil {
 		ttl = *body.TTL
@@ -1060,6 +1138,9 @@ func (a *api) domainRecordDelete(ctx context.Context, in *domainRecordDeleteInpu
 	existing, getErr := provider.GetRecord(ctx, recordID, cfg)
 	if getErr != nil {
 		return nil, domainProviderError(getErr)
+	}
+	if scopeErr := a.enforceDomainScope(ctx, snap, capDomainsWrite, existing.DomainName, recordID); scopeErr != nil {
+		return nil, scopeErr
 	}
 	if err := provider.DeleteRecord(ctx, recordID, cfg); err != nil {
 		return nil, domainProviderError(err)

@@ -160,23 +160,27 @@ type CapabilityDTO struct {
 	Capability       string `json:"capability" doc:"能力标识（与 slug 同值，兼容旧控制台）"`
 	InheritedFromOrg bool   `json:"inheritedFromOrg" doc:"是否继承自所属组织（与 inherited 同值）"`
 
-	Slug        string              `json:"slug" doc:"能力标识（can(x) 使用）"`
-	Name        string              `json:"name" doc:"能力中文名"`
-	Description string              `json:"description" doc:"能力说明"`
-	Group       string              `json:"group" doc:"能力分组"`
-	Source      string              `json:"source" enum:"manual,invite,plan,template,app,admin,group,pay_assignment" doc:"授予来源原始值；admin＝管理员直通；group＝分组成员派生；pay_assignment＝交易应用分配派生"`
-	SourceLabel string              `json:"sourceLabel" doc:"授予来源人话"`
-	ExpiresAt   *time.Time          `json:"expiresAt,omitempty" doc:"授权到期时间（无则表示永久）"`
-	Inherited   bool                `json:"inherited" doc:"true＝继承自所属组织"`
-	Technical   CapabilityTechnical `json:"technical" doc:"原始值（技术详情）"`
+	Slug        string     `json:"slug" doc:"能力标识（can(x) 使用）"`
+	Name        string     `json:"name" doc:"能力中文名"`
+	Description string     `json:"description" doc:"能力说明"`
+	Group       string     `json:"group" doc:"能力分组"`
+	Source      string     `json:"source" enum:"manual,invite,plan,template,app,admin,group,pay_assignment" doc:"授予来源原始值；admin＝管理员直通；group＝分组成员派生；pay_assignment＝交易应用分配派生"`
+	SourceLabel string     `json:"sourceLabel" doc:"授予来源人话"`
+	ExpiresAt   *time.Time `json:"expiresAt,omitempty" doc:"授权到期时间（无则表示永久）"`
+	Inherited   bool       `json:"inherited" doc:"true＝继承自所属组织"`
+	// DomainScopes lists the effective DNS subtree roots for a restricted
+	// domains:* capability; omitted when the capability is unrestricted.
+	DomainScopes []string            `json:"domainScopes,omitempty" doc:"域名范围授权（仅受限 domains:* 能力出现）"`
+	Technical    CapabilityTechnical `json:"technical" doc:"原始值（技术详情）"`
 }
 
 // CapabilityTechnical repeats the raw capability fields.
 type CapabilityTechnical struct {
-	Slug      string `json:"slug"`
-	Group     string `json:"group"`
-	Source    string `json:"source" enum:"manual,invite,plan,template,app,admin,group,pay_assignment"`
-	Inherited bool   `json:"inherited"`
+	Slug         string   `json:"slug"`
+	Group        string   `json:"group"`
+	Source       string   `json:"source" enum:"manual,invite,plan,template,app,admin,group,pay_assignment"`
+	Inherited    bool     `json:"inherited"`
+	DomainScopes []string `json:"domainScopes,omitempty"`
 }
 
 func capabilityDTOs(rows []sqlcgen.ListEffectiveCapabilitiesRow) []CapabilityDTO {

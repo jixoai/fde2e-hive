@@ -100,6 +100,8 @@ export type Capability = {
   /** 子账号继承自父账号（/me 与能力管理返回） */
   inheritedFromParent?: boolean;
   inheritedFromUserId?: string | null;
+  /** 域名范围授权（仅受限 domains:* 能力出现；只读字段，无写入 UI） */
+  domainScopes?: string[];
 };
 
 export type EmailIdentity = {
