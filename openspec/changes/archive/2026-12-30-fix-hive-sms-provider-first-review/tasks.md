@@ -19,7 +19,7 @@
 
 ## 3. 迁移
 
-- [x] 3.1 `server/db/migrations/0052_sms_drop_group_members.sql`：Up `DROP TABLE IF EXISTS sms_group_members;`；Down 重建 0034 原表结构 + 索引 + 约束（无数据）。测试 `migration_sms_*_test.go` 或既有迁移测试里验证 Up/Down（放入 db 包或 pay TestMigrationUpDownUp 的兼容——检查是否有依赖 0051 之后编号的测试）。
+- [x] 3.1 `server/db/migrations/0053_sms_drop_group_members.sql`：Up `DROP TABLE IF EXISTS sms_group_members;`；Down 重建 0034 原表结构 + 索引 + 约束（无数据）。测试 `migration_sms_*_test.go` 或既有迁移测试里验证 Up/Down（放入 db 包或 pay TestMigrationUpDownUp 的兼容——检查是否有依赖 0051 之后编号的测试）。
 
 ## 4. CLI / 契约
 

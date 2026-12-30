@@ -105,7 +105,7 @@ meta 含 method/path/scope/issuedVia），发信另有 `mail.webmail.send`；读
 | `POST /api/sms/signatures/{id}/submit`、`/sync`、`POST /api/sms/templates/{id}/submit`、`/sync` | POST | `sms:write` | 签名/模板上游申请与审核同步（draft 走阿里云 CreateSmsSign/CreateSmsTemplate，rejected 重提走 UpdateSmsSign/UpdateSmsTemplate，状态查询 GetSmsSign/GetSmsTemplate；用分组 active 通道绑定的 RAM 凭据）；权限需 `sms:write`、`sms:admin` 或 admin；写审计 `sms.signature.submit\|sync`、`sms.template.submit\|sync`；状态 `draft\|submitted\|approved\|rejected\|disabled`（映射 0/1/2/10）；sync 以上游为准可覆盖/降级本地 approved，draft 模板 sync 409；内容编辑清旧 templateCode 并重置 draft；上游错误 502 `E_SMS_PROVIDER` 固定文案不回显 RejectInfo/Message（hint 仅已知白名单 Code）；分组停用/无 active 通道 409、绑定账户停用 409、缺凭据 503；上游已接受后的本地落库/审计脱离请求取消并重试一次。CLI：`hive sms signatures submit\|sync`、`hive sms templates submit\|sync`（submit 需 `--yes`，sync 非破坏） |
 | `POST /api/sms/groups/{groupId}/templates/sync-remote`、`/signatures/sync-remote` | POST | `sms:write` | 从阿里云翻页拉取模板/签名全量列表（QuerySmsTemplateList/QuerySmsSignList）并在事务内对账：同 code / 同名更新状态、缺失自动导入、本地草稿保留、本地有而阿里云无的不自动删除、不合格/撞名行 skipped；响应 `{imported,updated,unchanged,skipped,items[{key,name,status,action}]}`；写审计 `sms.template.sync_remote`/`sms.signature.sync_remote`；错误语义同 submit/sync。CLI：`hive sms templates sync-remote <groupId>`、`hive sms signatures sync-remote <groupId>`（需 `--yes`） |
 
-访问范围不再由成员表决定（`sms_group_members` 已在迁移 0052 删除）：持有任一 `sms:*` 能力即可见全部
+访问范围不再由成员表决定（`sms_group_members` 已在迁移 0053 删除）：持有任一 `sms:*` 能力即可见全部
 短信分组；`/api/auth/me` 只为已存储的全局 `sms:send|write|admin` 补齐蕴含条目的发布
 （`sms:admin` ⇒ `sms:write` + `sms:send` + `sms:read`；`sms:write`/`sms:send` ⇒ `sms:read`；
 `sms:write` 不蕴含发送），使控制台 `can()` 与服务端排序一致。

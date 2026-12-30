@@ -1,4 +1,4 @@
--- 0052_sms_drop_group_members.sql — 删除短信分组成员角色系统
+-- 0053_sms_drop_group_members.sql — 删除短信分组成员角色系统
 -- （change fix-hive-sms-provider-first-review）
 --
 -- 短信权限只按独立能力（sms:read/send/write/admin）授予，不再有按组角色阶梯；

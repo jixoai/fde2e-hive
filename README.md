@@ -169,7 +169,7 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
 ### 短信标准服务（change `feat-hive-sms-service`）
 
 - 标准领域层（迁移 `0034_sms_service.sql`，`fix-hive-sms-provider-first-review` 迁移
-  `0052_sms_drop_group_members.sql` 删除分组角色表）：分组（频道）`sms_groups`（权限只按独立能力
+  `0053_sms_drop_group_members.sql` 删除分组角色表）：分组（频道）`sms_groups`（权限只按独立能力
   `sms:read|send|write|admin` 全局授予，无分组成员/角色阶梯）→ 上游通道 `sms_channels`
   （provider 适配器实例，自带 region/endpoint 并绑定 `ram_account_id` 指向通用阿里云 RAM 账户）→ 签名
   `sms_signatures` → 模板 `sms_templates`（`{{var}}` 标准方言 + `provider_refs`）→

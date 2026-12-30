@@ -5,7 +5,7 @@
 ### Requirement: 短信分组（频道）与按组授权
 
 (Reason: Owner 2026-12-30 — 短信权限只走独立能力 `sms:read|send|write|admin`，删除分组角色阶梯与分组成员表；访问不再按分组成员过滤。)
-(Migration: 迁移 0052 删除 `sms_group_members`；新 Requirement「短信分组（频道）与能力授权」取代。)
+(Migration: 迁移 0053 删除 `sms_group_members`；新 Requirement「短信分组（频道）与能力授权」取代。)
 
 ## ADDED Requirements
 

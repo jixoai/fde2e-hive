@@ -10,11 +10,11 @@ import (
 	"github.com/jixoai/fde2e-hive/server/db/migrations"
 )
 
-// TestSMSDropGroupMembersMigration052 pins migration 0052: sms_group_members
-// exists after 0051, is dropped by Up 0052, and Down 0052 recreates the
+// TestSMSDropGroupMembersMigration053 pins migration 0053: sms_group_members
+// exists after 0051, is dropped by Up 0053, and Down 0053 recreates the
 // original 0034 table shape (columns, role CHECK, primary key and account
 // index) without restoring member rows.
-func TestSMSDropGroupMembersMigration052(t *testing.T) {
+func TestSMSDropGroupMembersMigration053(t *testing.T) {
 	dbURL := migrationTestDB(t, 51)
 	pool, err := openPool(dbURL)
 	if err != nil {
@@ -46,9 +46,9 @@ func TestSMSDropGroupMembersMigration052(t *testing.T) {
 		INSERT INTO sms_group_members (group_id, account_id, role)
 		VALUES ($1::uuid, $2::uuid, 'manager')`, groupID, accountID)
 
-	applyMigrationsAfter(t, dbURL, 52)
+	applyMigrationsAfter(t, dbURL, 53)
 	if tableExists(t, pool, "sms_group_members") {
-		t.Fatal("sms_group_members still exists after 0052 Up")
+		t.Fatal("sms_group_members still exists after 0053 Up")
 	}
 
 	conn, err := sql.Open("pgx", dbURL)
@@ -61,15 +61,15 @@ func TestSMSDropGroupMembersMigration052(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build goose provider: %v", err)
 	}
-	if _, err := provider.DownTo(ctx, 51); err != nil {
-		t.Fatalf("down to 51: %v", err)
+	if _, err := provider.DownTo(ctx, 52); err != nil {
+		t.Fatalf("down to 52: %v", err)
 	}
 	if !tableExists(t, pool, "sms_group_members") {
-		t.Fatal("sms_group_members missing after Down 0052")
+		t.Fatal("sms_group_members missing after Down 0053")
 	}
 	for _, col := range []string{"group_id", "account_id", "role", "created_by", "created_at", "updated_at"} {
 		if !columnExists(t, pool, "sms_group_members", col) {
-			t.Errorf("sms_group_members.%s missing after Down 0052", col)
+			t.Errorf("sms_group_members.%s missing after Down 0053", col)
 		}
 	}
 	// Down recreates structure only; the old member row is not restored.
@@ -89,12 +89,12 @@ func TestSMSDropGroupMembersMigration052(t *testing.T) {
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO sms_group_members (group_id, account_id, role)
 		VALUES ($1::uuid, $2::uuid, 'boss')`, groupID, accountID); err == nil {
-		t.Error("invalid role accepted after Down 0052, want check violation")
+		t.Error("invalid role accepted after Down 0053, want check violation")
 	}
-	if _, err := provider.UpTo(ctx, 52); err != nil {
-		t.Fatalf("re-apply 0052: %v", err)
+	if _, err := provider.UpTo(ctx, 53); err != nil {
+		t.Fatalf("re-apply 0053: %v", err)
 	}
 	if tableExists(t, pool, "sms_group_members") {
-		t.Error("sms_group_members still exists after re-applying 0052")
+		t.Error("sms_group_members still exists after re-applying 0053")
 	}
 }
