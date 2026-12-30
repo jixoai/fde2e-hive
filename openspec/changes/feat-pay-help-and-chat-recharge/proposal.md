@@ -43,7 +43,7 @@ Owner 2026-12-30 提出两件事：
    轻量刷新积分并提示；`points.recharged` SSE 事件驱动积分/流水刷新；收银台页对配置了
    `return_url` 的订单显示「返回商户」链接（经网关 `/return` 302）。
 4. **测试**：Go `TestChatRechargeConfigValidation` / `TestChatRechargeOrderAndWebhookCredit`
-   （验签失败 401、金额不符 422、正常入账一次、重放幂等、未知订单 404）、迁移
+   （验签失败 401、金额不符 422、跨应用归属 404、未知订单 503 可重试、正常入账一次、重放幂等、DISPUTED 仅审计）、迁移
    `TestChatRechargeMigration054`（Up/Down/校验）、网关 checkout 返回链接断言；
    Web `pay-help.test.tsx`、`chat-recharge-card.test.tsx`；chat 客户端 `trade-ui-probe.mjs` 更新。
 5. **文档/规格**：`pay-platform` 新增「PAY 使用帮助 Modal」「收银台返回商户链接」；

@@ -33,7 +33,7 @@ PAY 订单并返回 `checkoutUrl`；同账号同幂等键重复提交 MUST 幂�
 
 Hive SHALL 提供匿名端点 `POST /api/chat/recharge/pay-webhook`（公共路径），以原始请求体做
 `perpay:webhook:v1` 验签（±5 分钟窗）；验签失败 401 不入账。`PAYMENT_CONFIRMED` MUST 校验订单归属
-签名应用、商户单号、`CONFIRMED` 状态与实收 ≥ 原价，不符 404/409/422 不入账。通过后在同一事务内
+签名应用、商户单号、`CONFIRMED` 状态与实收 ≥ 原价，不符 404（跨应用归属）/409/422 不入账；未知订单返回 503 可重试（不永久终止投递）。通过后在同一事务内
 提高 Magpie 上限并置 on、更新 `balance_cents`、写 `points_ledger(reason='recharge')`、置充值订单
 `credited`、写审计与 `account:<id>` 事件；同一订单只入账一次（重复回调幂等 ACK 不再入账）。成功返回
 HTTP 200 与 4 字段 ACK（`perpay:webhook-ack:v1`）。`PAYMENT_DISPUTED` 仅记审计并 ACK。
@@ -47,4 +47,4 @@ HTTP 200 与 4 字段 ACK（`perpay:webhook-ack:v1`）。`PAYMENT_DISPUTED` 仅�
 #### Scenario: 验签与金额负例不入账
 
 - **WHEN** 回调使用错误密钥/未知 key_id 签名，或事件金额/商户单号/PAY 订单状态不符
-- **THEN** 分别返回 401/404/409/422，不入账、不写充值流水；错误密钥与未知 key_id 均返回 401
+- **THEN** 分别返回 401/404（跨应用）/409/422，不入账、不写充值流水；错误密钥与未知 key_id 均返回 401；未知订单返回 503 可重试
