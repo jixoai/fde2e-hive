@@ -18,7 +18,14 @@ func InstallHuma() {
 	huma.NewError = func(status int, msg string, errs ...error) huma.StatusError {
 		return fromStatus(status, msg, errs...)
 	}
-	huma.NewErrorWithContext = func(_ huma.Context, status int, msg string, errs ...error) huma.StatusError {
+	huma.NewErrorWithContext = func(ctx huma.Context, status int, msg string, errs ...error) huma.StatusError {
+		// Chat 配置保存的输入类型错误（如 thinkingBudgetTokens 非整数 / temperature 非数字）
+		// 属于请求体校验：对外统一 400 E_VALIDATION（与 OpenSpec chat-model-params 契约一致），
+		// 而不是 huma 默认的 422。
+		if status == http.StatusUnprocessableEntity && ctx != nil &&
+			ctx.Method() == http.MethodPut && ctx.URL().Path == "/api/apps/chat/config" {
+			status = http.StatusBadRequest
+		}
 		return fromStatus(status, msg, errs...)
 	}
 }

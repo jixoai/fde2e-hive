@@ -560,6 +560,13 @@ func TestChatConfigGroupInheritance(t *testing.T) {
 	expectValidation("thinkingBudgetTokens above maximum", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "thinkingBudgetTokens": 1000001}}}), "body.models[0].thinkingBudgetTokens")
 	expectValidation("override temperature invalid", withBase(map[string]any{"groupOverrides": map[string]any{"vip": map[string]any{"mode": "append", "models": []map[string]any{{"id": "v/a", "temperature": 2}}}}}), "body.groupOverrides.vip.models[0].temperature")
 	expectValidation("override thinkingBudgetTokens invalid", withBase(map[string]any{"groupOverrides": map[string]any{"vip": map[string]any{"mode": "append", "models": []map[string]any{{"id": "v/a", "thinkingBudgetTokens": 1023}}}}}), "body.groupOverrides.vip.models[0].thinkingBudgetTokens")
+	// P2-1: 非法类型（小数/字符串/布尔）同样 400 E_VALIDATION 且带字段 location（不返回 422）
+	expectValidation("thinkingBudgetTokens non-integer float", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "thinkingBudgetTokens": 1024.5}}}), "body.models[0].thinkingBudgetTokens")
+	expectValidation("thinkingBudgetTokens string", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "thinkingBudgetTokens": "1024"}}}), "body.models[0].thinkingBudgetTokens")
+	expectValidation("thinkingBudgetTokens bool", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "thinkingBudgetTokens": true}}}), "body.models[0].thinkingBudgetTokens")
+	expectValidation("temperature string", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "temperature": "0.5"}}}), "body.models[0].temperature")
+	expectValidation("temperature bool", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "temperature": true}}}), "body.models[0].temperature")
+	expectValidation("override thinkingBudgetTokens float", withBase(map[string]any{"groupOverrides": map[string]any{"vip": map[string]any{"mode": "append", "models": []map[string]any{{"id": "v/a", "thinkingBudgetTokens": 1024.5}}}}}), "body.groupOverrides.vip.models[0].thinkingBudgetTokens")
 	// groupOverrides
 	expectValidation("unknown group key", withBase(map[string]any{"groupOverrides": map[string]any{"gold": map[string]any{"mode": "inherit"}}}), "body.groupOverrides.gold")
 	expectValidation("invalid mode", withBase(map[string]any{"groupOverrides": map[string]any{"vip": map[string]any{"mode": "merge"}}}), "body.groupOverrides.vip.mode")
