@@ -2,9 +2,9 @@
 
 ## S. 规格
 
-- [ ] S1 `domain-management` delta：新增 Requirement「域名范围授权（子树）」+ 修改「域名管理权限、能力与令牌 scope」补 internal-only realm 强制与范围入口强制
-- [ ] S2 `account-realms` delta：能力可授予范围补 `domain_scope` 维度（不改 realm 矩阵）
-- [ ] S3 `openspec validate feat-domain-scope-grants --strict --json` 通过（无新增 >500 字 WARNING）
+- [x] S1 `domain-management` delta：新增 Requirement「域名范围授权（子树）」+ 修改「域名管理权限、能力与令牌 scope」补 internal-only realm 强制与范围入口强制
+- [x] S2 `account-realms` delta：能力可授予范围补 `domain_scope` 维度（不改 realm 矩阵）
+- [x] S3 `openspec validate feat-domain-scope-grants --strict --json` 通过（无新增 >500 字 WARNING）
 
 ## M. 迁移与纯函数
 
