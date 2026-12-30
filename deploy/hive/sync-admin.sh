@@ -221,14 +221,16 @@ state_get() {
 }
 
 public_smoke() {
-  local accounts_root accounts_health hive_health hive_root
-  # account 统一登录中心首页与健康检查必须 200；hive 页面由 SPA 提供（未登录渲染
-  # Hive 登录页，nginx 不再 302），hive / 与 /healthz 均应为 200（滚动期兼容旧 302）。
+  local accounts_root accounts_health hive_health hive_root hive_login
+  # account 统一登录中心首页与健康检查必须 200；hive 页面（/ 与 /login）由 SPA 提供，
+  # 未登录渲染 Hive 自有登录页（「使用 FDE2E 账户登录」→ account），nginx 不再 302：
+  # hive /、/login 与 /healthz 均必须 200（change fix-hive-login-entry，无滚动兼容分支）。
   accounts_root=$(curl -s --noproxy '*' --max-time 20 -o /dev/null -w '%{http_code}' "https://${ACCOUNTS_HOST}/" || true)
   accounts_health=$(curl -s --noproxy '*' --max-time 20 -o /dev/null -w '%{http_code}' "https://${ACCOUNTS_HOST}/healthz" || true)
   hive_health=$(curl -s --noproxy '*' --max-time 20 -o /dev/null -w '%{http_code}' "https://${PUBLIC_HOST}/healthz" || true)
   hive_root=$(curl -s --noproxy '*' --max-time 20 -o /dev/null -w '%{http_code}' "https://${PUBLIC_HOST}/" || true)
-  printf '%s:%s:%s:%s' "$accounts_root" "$accounts_health" "$hive_health" "$hive_root"
+  hive_login=$(curl -s --noproxy '*' --max-time 20 -o /dev/null -w '%{http_code}' "https://${PUBLIC_HOST}/login" || true)
+  printf '%s:%s:%s:%s:%s' "$accounts_root" "$accounts_health" "$hive_health" "$hive_root" "$hive_login"
 }
 
 api_health() {
@@ -340,10 +342,10 @@ preflight() {
   remote 'true' >/dev/null || die "无法 ssh ${SERVER_ALIAS}（检查 ~/.ssh/config）"
 
   PUBLIC_SMOKE_BEFORE=$(public_smoke)
-  log "前置 smoke：account /、account /healthz、hive /healthz、hive / -> ${PUBLIC_SMOKE_BEFORE}"
+  log "前置 smoke：account /、account /healthz、hive /healthz、hive /、hive /login -> ${PUBLIC_SMOKE_BEFORE}"
   case "$PUBLIC_SMOKE_BEFORE" in
-    200:200:200:200|200:200:200:302) ;;
-    *) die "前置 smoke 失败（期望 account 200:200、hive healthz 200、hive 根 200），中止" ;;
+    200:200:200:200:200) ;;
+    *) die "前置 smoke 失败（期望 account 200:200、hive healthz / root / login 均 200），中止" ;;
   esac
 
   API_HEALTH_BEFORE=$(api_health)
@@ -717,9 +719,9 @@ verify_all() {
 postcheck() {
   local smoke after
   smoke=$(public_smoke)
-  log "后置 smoke：account /、account /healthz、hive /healthz、hive / -> ${smoke}"
+  log "后置 smoke：account /、account /healthz、hive /healthz、hive /、hive /login -> ${smoke}"
   case "$smoke" in
-    200:200:200:200|200:200:200:302) ;;
+    200:200:200:200:200) ;;
     *) log "WARN: 后置 smoke 异常（${smoke}），请人工核查" ;;
   esac
   after=$(container_snapshot)
