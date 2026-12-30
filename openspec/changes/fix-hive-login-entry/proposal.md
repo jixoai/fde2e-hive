@@ -30,9 +30,10 @@ Owner 2026-12-30 反馈三处登录/导航退化：
    保持 短信服务 → 阿里云 RAM → 域名管理 三连相邻；accounts 用户端扁平导航恢复
    首页 / 我的应用 / 账号信息 / 登录与安全 / 关联的应用 / 我的组织 6 项（交易/隧道/WebRTC/
    域名管理/工作邮箱/访问令牌 等 top-level 项移除；相关页面仍可经 我的应用 卡片、登录与安全
-   卡片、`/pay` 双入口到达；`pay-platform` 规格不变）。
+   卡片、`/pay` 双入口到达；`pay-platform` 的导航场景同步为「hive 应用组保留交易条目，accounts 经我的应用卡片/直达 `/pay` 进入」）。
 5. **OpenSpec**：更新 `account-realms`、`console-ux`、`nav-capability`、`domain-management`、
-   `webauthn`、`hive-env` 六个 capability 的 MODIFIED delta。
+   `webauthn`（两条）、`hive-env`、`hive-cli`、`webauthn`、`tunnel-ui`、`webrtc-turn-selfservice`、
+   `pay-platform` 共 10 个 capability 的 MODIFIED delta。
 
 ## Impact
 
@@ -42,7 +43,7 @@ Owner 2026-12-30 反馈三处登录/导航退化：
   redirectTo 白名单，非 admin 返回可读错误；无新增管理端点。
 - 部署：nginx hive vhost 去除未登录页面请求到 accounts 的 302（静态 SPA 直接服务 `/login`）；
   `pnpm hive:login` 输出保持 accounts 登录 URL 或指向 hive 登录入口页。
-- 规格：6 个 capability 的 MODIFIED delta；`pay-platform` 不变。
+- 规格：10 个 capability 的 MODIFIED delta（含 `hive-cli`、`tunnel-ui`、`webrtc-turn-selfservice`、`pay-platform` 的导航场景对齐）。
 
 ## Non-Goals
 

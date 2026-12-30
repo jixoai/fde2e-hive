@@ -6,8 +6,8 @@
 // 「退出登录」destructive（确认后结束会话；hive 域退出后整页回本地 /login 新 Hive 品牌登录页，
 // 不绕过登录页直接跳 accounts，也避免丢 hive 回跳目标）。
 // 单一实现两处呈现（顶栏头像菜单 / 侧栏页脚 NavUser），避免两份菜单各自漂移。
-// 「我的 WebRTC」入口为 spec webrtc-turn-selfservice「我的 WebRTC 页面」所要求
-// （账户中心与顶栏用户菜单 SHALL 有入口）——G1 壳层重做时遗漏，此处补回。
+// 「我的 WebRTC」入口仅在 hive 管理端账户菜单给出（change fix-hive-login-entry 后 accounts
+// 用户端导航与账户菜单不再出现 WebRTC 入口；accounts 经我的应用卡片可达）。
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import {

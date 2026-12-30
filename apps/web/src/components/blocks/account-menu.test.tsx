@@ -18,6 +18,10 @@ vi.mock("@/lib/external-nav", () => ({
   assignExternal: vi.fn(),
 }));
 
+import { MemoryRouter, Route, Routes } from "react-router";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render } from "@testing-library/react";
+
 import { AccountMenu } from "@/components/blocks/account-menu";
 import { EntryProvider } from "@/lib/entry-context";
 import { makeMe, renderPage } from "@/test/list-harness";
@@ -103,12 +107,27 @@ describe("AccountMenu", () => {
 
   it("accounts 入口退出登录：回本地 /login，不跨域", async () => {
     hooks.logout.mockResolvedValue(undefined);
-    renderMenu("accounts", true);
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <EntryProvider entry="accounts">
+          <MemoryRouter initialEntries={["/account"]}>
+            <Routes>
+              <Route path="/account" element={<AccountMenu account={account} isAdmin />} />
+              <Route path="/login" element={<div>login-stub</div>} />
+            </Routes>
+          </MemoryRouter>
+        </EntryProvider>
+      </QueryClientProvider>,
+    );
     openMenu();
     fireEvent.click(within(await screen.findByRole("menu")).getByText("退出登录"));
     const confirm = await screen.findByRole("alertdialog");
     fireEvent.click(within(confirm).getByRole("button", { name: "退出登录" }));
     await waitFor(() => expect(hooks.logout).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(externalNav.replace).not.toHaveBeenCalled());
+    expect(await screen.findByText("login-stub")).toBeInTheDocument();
+    expect(externalNav.replace).not.toHaveBeenCalled();
   });
 });

@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { buildRoutes } from "@/router";
+import { HiveLoginPage } from "@/routes/hive-login-page";
 
 function childPaths(entry: "hive" | "accounts"): string[] {
   const root = buildRoutes(entry)[0];
@@ -72,7 +73,7 @@ describe("hive 管理端路由", () => {
     /* hive /login 元素为 HiveLoginPage（本地页面，不是整页替换到 accounts）。 */
     const root = buildRoutes("hive")[0];
     const loginRoute = root.children?.find((route) => route.path === "/login");
-    expect(loginRoute?.element).toBeTruthy();
+    expect((loginRoute?.element as { type?: unknown } | undefined)?.type).toBe(HiveLoginPage);
   });
 });
 
