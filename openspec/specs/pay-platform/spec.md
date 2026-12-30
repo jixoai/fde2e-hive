@@ -267,10 +267,13 @@ Hive 控制台交易模块（`/pay/*`，hive 与 accounts 双入口）SHALL 在�
 
 ### Requirement: 对账页签按能力显示
 
-子导航「对账中心」页签 MUST 仅在调用者具备 `pay:reconcile` 或 `pay:admin` 时显示；无该能力账号
-不可见该页签，直接访问 `/pay/reconciliation` 仍由页面权限态兜底。
+子导航「对账中心」页签 MUST 仅在调用者具备 `pay:admin`，或同时具备 `pay:reconcile` 与
+`pay:operate` 时显示（与服务端口径一致：对账需 `pay:reconcile` 且同持 `pay:operate`）；
+无该能力的账号不可见该页签，直接访问 `/pay/reconciliation` 仍由页面权限态兜底。
 
 #### Scenario: 无对账能力不显示对账页签
 
 - **WHEN** 仅持 `pay:read` 的账号打开 `/pay` 或 `/pay/apps`
-- **THEN** 子导航不出现「对账中心」；持 `pay:reconcile` 或 `pay:admin` 的账号可见并可跳到 `/pay/reconciliation`
+- **THEN** 子导航不出现「对账中心」；持 `pay:admin` 或 `pay:reconcile`+`pay:operate` 的账号可见并可跳到 `/pay/reconciliation`
+- **WHEN** 仅持 `pay:reconcile`（缺 `pay:operate`）的账号打开 `/pay`
+- **THEN** 子导航不出现「对账中心」

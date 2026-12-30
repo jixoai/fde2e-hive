@@ -12,12 +12,12 @@ Owner 因此找不到配置页。
 1. `PayApp` 容器顶部新增交易模块子导航（line Tabs + NavLink 深链）：总览 `/pay`、应用 `/pay/apps`、
    渠道 `/pay/channels`、订单 `/pay/orders`、对账中心 `/pay/reconciliation`、通知投递
    `/pay/notifications`、交易系统 `/pay/system`；详情页（`apps/:id`、`channels/:id`、`orders/:id`）
-   保持所属页签激活；对账中心页签仅对 `pay:reconcile` 或 `pay:admin` 可见（与页面能力口径一致）。
+   保持所属页签激活；对账中心页签仅对 `pay:admin` 或 `pay:reconcile`+`pay:operate` 可见（与服务端口径一致）。
 2. 总览 `/pay` 的四张指标卡改为可点击链接卡：交易应用 → `/pay/apps`、交易渠道 → `/pay/channels`、
    待支付订单 → `/pay/orders?status=UNPAID`、终止的通知投递 → `/pay/notifications?status=dead`。
 3. 测试：新增 `pay-nav.test.tsx` 锁定子导航链接与激活态、对账页签能力门、总览卡跳转；既有交易页测试
    回归。
-4. OpenSpec：`pay-platform` spec 新增「交易模块子导航与入口」Requirement。
+4. OpenSpec：`pay-platform` spec 新增 3 个 Requirements（交易模块子导航与入口 / 交易总览指标卡可跳转 / 对账页签按能力显示）。
 
 ## Impact
 
