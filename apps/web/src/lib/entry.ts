@@ -1,10 +1,10 @@
 // FDE2E Hive web —— 双入口（Host）判定与登录回跳纯函数（change hive-account-domains §1/§3）
 //
-// accounts.fde2e.com＝统一登录中心与用户端；hive.fde2e.com（及本地开发默认）＝内部管理端。
+// account.fde2e.com＝统一登录中心与用户端；hive.fde2e.com（及本地开发默认）＝内部管理端。
 // 纯函数集中在此，壳层/路由/守卫/登录页共用同一套判定，单测不依赖 jsdom 的 hostname。
 export type Entry = "hive" | "accounts";
 
-export const ACCOUNTS_DEFAULT_ORIGIN = "https://accounts.fde2e.com";
+export const ACCOUNTS_DEFAULT_ORIGIN = "https://account.fde2e.com";
 export const HIVE_DEFAULT_ORIGIN = "https://hive.fde2e.com";
 export const CHAT_DEFAULT_ORIGIN = "https://chat.fde2e.com";
 
@@ -15,13 +15,15 @@ export function normalizeHost(hostname: string): string {
 
 /**
  * Host → 入口。env 覆盖（VITE_ENTRY=accounts|hive）优先；其次按 hostname 首段判定
- * （accounts.* / alpha-accounts.* / local-accounts.* → accounts，其余含 localhost → hive）。
+ * （account.* / alpha-account.* / local-account.* → accounts；旧 accounts.* / *-accounts.* 兜底 → accounts，
+ * 其余含 localhost → hive）。
  */
 export function resolveEntry(hostname: string, envOverride?: string | null): Entry {
   const override = (envOverride ?? "").trim().toLowerCase();
   if (override === "accounts" || override === "hive") return override;
   const host = normalizeHost(hostname);
   const first = host.split(".")[0] ?? "";
+  if (first === "account" || first.endsWith("-account")) return "accounts";
   if (first === "accounts" || first.endsWith("-accounts")) return "accounts";
   return "hive";
 }

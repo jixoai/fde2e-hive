@@ -25,20 +25,20 @@ describe("HiveLegacyRedirect", () => {
   it("/login 折叠到 accounts 登录页并带 hive redirectTo", () => {
     renderAt("/login");
     expect(externalNav.replace).toHaveBeenCalledWith(
-      "https://accounts.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F",
+      "https://account.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F",
     );
   });
 
   it("/register、/forgot-password、/oauth/authorize/consent、/cli/authorize 折叠并保留 query", () => {
     renderAt("/cli/authorize?port=51234&state=st");
     expect(externalNav.replace).toHaveBeenCalledWith(
-      "https://accounts.fde2e.com/cli/authorize?port=51234&state=st",
+      "https://account.fde2e.com/cli/authorize?port=51234&state=st",
     );
     renderAt("/register?invite=abc");
-    expect(externalNav.replace).toHaveBeenCalledWith("https://accounts.fde2e.com/register?invite=abc");
+    expect(externalNav.replace).toHaveBeenCalledWith("https://account.fde2e.com/register?invite=abc");
     renderAt("/oauth/authorize/consent?request=r1");
     expect(externalNav.replace).toHaveBeenCalledWith(
-      "https://accounts.fde2e.com/oauth/authorize/consent?request=r1",
+      "https://account.fde2e.com/oauth/authorize/consent?request=r1",
     );
   });
 

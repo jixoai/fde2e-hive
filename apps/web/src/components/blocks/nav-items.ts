@@ -226,7 +226,7 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-// —— 用户端（accounts.fde2e.com）：消费级扁平一级导航（不做分组） ——
+// —— 用户端（account.fde2e.com）：消费级扁平一级导航（不做分组） ——
 // 首页 / 我的应用 / 账号信息 / 登录与安全 / 关联的应用 / 我的组织（仅组织成员或有申请时可见）。
 export const ACCOUNTS_NAV_GROUPS: NavGroup[] = [
   {
