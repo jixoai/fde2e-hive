@@ -586,7 +586,7 @@ export function ChannelsPage() {
       ) : null}
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <AlertTriangleIcon className="size-3.5" />
-        企业支付宝渠道首期未实现。
+        企业支付宝渠道暂未开放，当前仅支持支付宝个人收款码。
       </p>
     </div>
   );

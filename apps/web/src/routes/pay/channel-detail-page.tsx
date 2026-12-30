@@ -36,6 +36,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useCapabilities } from "@/lib/capability-gate";
+import { useMe } from "@/lib/hooks";
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 import { safeMetaText } from "@/routes/pay/pay-format";
@@ -80,7 +81,9 @@ export function ChannelDetailPage() {
 function ChannelDetailView({ id }: { id: string }) {
   const query = usePayChannel(id);
   const { can } = useCapabilities();
+  const me = useMe();
   const canOperate = can("pay:operate");
+  const canAdmin = can("pay:admin");
   const update = useUpdatePayChannel();
   const remove = useDeletePayChannel();
   const check = useCheckPayChannel();
@@ -142,7 +145,9 @@ function ChannelDetailView({ id }: { id: string }) {
   }
 
   const channel = query.data.channel;
-  const editable = canOperate;
+  // Channel mutations are owner/admin only (server requirePayChannelRole
+  // operate); global pay:operate alone on another owner's channel is read-only.
+  const editable = canAdmin || (canOperate && channel.ownerAccountId === me.data?.account.id);
   const meta = channel.configMeta ?? {};
 
   const saveBasics = () => {
@@ -520,7 +525,7 @@ function ChannelDetailView({ id }: { id: string }) {
               测试连通性
             </Button>
             {!editable ? (
-              <span className="text-xs text-muted-foreground">测试连通性需要「操作收款」能力。</span>
+              <span className="text-xs text-muted-foreground">测试连通性需要「操作收款」能力且仅渠道归属账号可操作。</span>
             ) : null}
           </div>
 

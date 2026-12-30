@@ -1296,7 +1296,9 @@ func (a *api) myOrgAppGrant(ctx context.Context, in *orgAppKeyInput) (*accountsO
 			return err
 		}
 		authorizationID = row.ID
-		// Org-scoped source='app' grants: external-grantable whitelist only.
+		// Org-scoped source='app' grants: external-grantable whitelist only, and
+		// sensitive pay capabilities stay explicitly admin-granted (an external
+		// org owner must not self-obtain pay:secrets / pay:reconcile).
 		orgSlugs := make([]string, 0, len(app.AllowedCapabilities))
 		for _, slug := range app.AllowedCapabilities {
 			def, defErr := q.GetCapabilityDefinition(ctx, slug)
@@ -1304,6 +1306,9 @@ func (a *api) myOrgAppGrant(ctx context.Context, in *orgAppKeyInput) (*accountsO
 				continue
 			}
 			if def.RealmScope == "internal" {
+				continue
+			}
+			if slug == "pay:secrets" || slug == "pay:reconcile" {
 				continue
 			}
 			orgSlugs = append(orgSlugs, slug)

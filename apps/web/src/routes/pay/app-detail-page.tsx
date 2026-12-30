@@ -814,7 +814,7 @@ function AssignmentsCard({ app, canManage }: { app: PayApp; canManage: boolean }
             {editable ? (
               <div className="flex flex-wrap items-end gap-2">
                 <Field className="min-w-48 flex-1">
-                  <FieldLabel htmlFor="pay-assign-account">账号标识（UUID）</FieldLabel>
+                  <FieldLabel htmlFor="pay-assign-account">账号标识</FieldLabel>
                   <Input
                     id="pay-assign-account"
                     className={`font-mono ${PAY_TOUCH_BUTTON}`}

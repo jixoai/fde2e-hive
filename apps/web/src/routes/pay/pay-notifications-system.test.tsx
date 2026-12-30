@@ -236,7 +236,18 @@ describe("收款总览 /pay", () => {
     expect(screen.getByText("待处理通知")).toBeInTheDocument();
   });
 
-  it("空态引导：还没有应用与渠道时给创建入口", async () => {
+  it("空态引导：有操作能力时给创建入口，只读账号不显示创建入口", async () => {
+    mountPayApi({
+      capabilities: ["pay:read", "pay:operate"],
+      fixtures: { apps: [], channels: [], orders: [], deliveries: [] },
+    });
+    renderPay("/pay");
+
+    expect(await screen.findByText("还没有收款应用和渠道")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /创建收款渠道/ }).length).toBeGreaterThan(0);
+  });
+
+  it("空态引导：只读账号显示查看订单入口，不显示创建入口", async () => {
     mountPayApi({
       capabilities: ["pay:read"],
       fixtures: { apps: [], channels: [], orders: [], deliveries: [] },
@@ -244,7 +255,8 @@ describe("收款总览 /pay", () => {
     renderPay("/pay");
 
     expect(await screen.findByText("还没有收款应用和渠道")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /创建收款渠道/ }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /创建收款渠道/ })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /查看收款订单/ }).length).toBeGreaterThan(0);
   });
 
   it("无入口能力（未授予任何 pay 能力）：权限不足，不发收款接口请求", async () => {

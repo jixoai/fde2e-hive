@@ -179,8 +179,9 @@ GitHub Actions：`ci.yml`（ubuntu/macos/windows 矩阵：gofmt、`go vet`、`go
 - 调度器启动/每 tick 续租；未获租约的实例不跑查账/投递/匹配（防多副本双跑）。
 
 **迁移 0048_pay_notify_stream.sql**：追加 `pay_orders.sealed_checkout_token`/`notify_format` 与
-`pay_webhook_deliveries.notify_format`/`key_id` 可空 + CHECK，并创建 `pay_notify_change()` + 全部 14 张
-`pay_*` 表的语句级触发器，变更时 `pg_notify('pay_events', TG_TABLE_NAME)`（控制面 SSE 主通道；含 Down）。
+`pay_webhook_deliveries.notify_format`/`key_id` 可空 + CHECK，并创建 `pay_notify_change()` + 12 张业务
+`pay_*` 表的语句级触发器（排除 `pay_scheduler_leases`/`pay_api_nonces` 等 5s 心跳表，避免空闲 tick 制造
+change 帧风暴），变更时 `pg_notify('pay_events', TG_TABLE_NAME)`（控制面 SSE 主通道；含 Down）。
 
 **审计**：复用 Hive `audit_events`，事件类型清单：`pay.channel.created|updated|deleted|checked`、
 `pay.app.created|updated|deleted`、`pay.app.secret.rotated|viewed`、
@@ -249,7 +250,7 @@ AES-256-GCM 加密，AAD 绑定 `pay-channel/<id>/config`、`pay-app/<id>/api-se
 
 - **实时事件流**：`GET /api/pay/events/stream`（SSE，`pay-entry` 能力门）；每 API 进程一个共享 LISTEN
   连接（`ensureListener` 单飞，独立 1-conn pgxpool，不占 API 请求池；断线重连）监听 `pay_events`，内存 fan-out 给所有浏览器流；
-  `Server.Shutdown` 调用 `payEvents.shutdown()` 关闭监听并终止已打开的 SSE 流；
+  `Server.Shutdown` 调用 `payEvents.shutdown()` 关闭监听并终止已打开的 SSE 流（流循环 select `h.stop`）；
   推送 `ready` 与 `change`（250ms 合并），每 20s 心跳、每 30s 复核会话与入口能力；前端 SSE 不可用/断线
   时 15s 轮询兜底。
 

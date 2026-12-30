@@ -59,7 +59,7 @@ BEGIN
   FOREACH t IN ARRAY ARRAY[
     'pay_apps','pay_channels','pay_app_channels','pay_app_assignments','pay_orders',
     'pay_payment_slots','pay_channel_entries','pay_events','pay_webhook_signing_keys',
-    'pay_webhook_deliveries','pay_reconciliations','pay_api_nonces','pay_jobs','pay_scheduler_leases'
+    'pay_webhook_deliveries','pay_reconciliations','pay_jobs'
   ] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = t || '_notify') THEN
       EXECUTE format('CREATE TRIGGER %I AFTER INSERT OR UPDATE OR DELETE ON %I FOR EACH STATEMENT EXECUTE FUNCTION pay_notify_change()', t || '_notify', t);
@@ -77,7 +77,7 @@ BEGIN
   FOREACH t IN ARRAY ARRAY[
     'pay_apps','pay_channels','pay_app_channels','pay_app_assignments','pay_orders',
     'pay_payment_slots','pay_channel_entries','pay_events','pay_webhook_signing_keys',
-    'pay_webhook_deliveries','pay_reconciliations','pay_api_nonces','pay_jobs','pay_scheduler_leases'
+    'pay_webhook_deliveries','pay_reconciliations','pay_jobs'
   ] LOOP
     EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', t || '_notify', t);
   END LOOP;

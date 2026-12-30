@@ -99,7 +99,7 @@ export const PAY_DELIVERY_STATUS: Record<PayDeliveryStatus, PayStatusMeta> = {
   queued: { tone: "info", label: "排队中", description: "等待下一次投递。" },
   leased: { tone: "info", label: "投递中", description: "正由调度器发送。" },
   succeeded: { tone: "success", label: "已送达", description: "接收端已返回合法 ACK。" },
-  dead: { tone: "danger", label: "已终止", description: "重试耗尽或接收端返回 4xx。" },
+  dead: { tone: "danger", label: "已终止", description: "重试耗尽或接收端拒绝。" },
 };
 
 export const PAY_JOB_STATUS: Record<PayJobStatus, PayStatusMeta> = {

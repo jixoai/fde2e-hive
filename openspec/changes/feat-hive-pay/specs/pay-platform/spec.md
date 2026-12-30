@@ -64,12 +64,14 @@ Hive 个人账号（read/operate/manage）。渠道 `kind` 枚举预留 `static_
 - **WHEN** 非 admin 账号被授予 `pay:operate` 或 `pay:admin`
 - **THEN** `/me` 同时包含 `pay:read` 与对应页面可见；未被授权时导航隐藏且 API 返回 403
 
-#### Scenario: 分配角色与全局能力等价
+#### Scenario: 应用内写动作按应用角色（分配角色与全局能力等价）
 
 - **WHEN** 非 admin 账号被分配某应用 manage/operate 角色（无全局 `pay:operate`）
-- **THEN** 该账号可在该应用执行对应角色的写操作（编辑配置、绑定渠道、分配账号、关单、重试通知），前端 `can(x)`
-  或 `myRole` 满足其一即可操作；密钥明文/人工对账仍额外要求全局 `pay:secrets`/`pay:reconcile`；
-  被分配 manage 的账号调用 `PUT /api/pay/apps/{id}`、渠道绑定/分配替换与 `DELETE` 返回 200 而非 403
+- **THEN** 该账号可在该应用执行对应角色的写操作（编辑配置、绑定渠道、分配账号、关单、重试通知），
+  前端以 `myRole`（或 `pay:admin`）判定；全局 `pay:operate` 不替代应用 read 角色（非 owner 无更高
+  分配时应用内写操作仍 403）；密钥明文/人工对账仍额外要求全局 `pay:secrets`/`pay:reconcile`；
+  被分配 manage 的账号调用 `PUT /api/pay/apps/{id}`、渠道绑定/分配替换与 `DELETE` 返回 200 而非 403；
+  被分配 operate+ 的账号可只读归属者渠道详情（渠道变更加改仍需归属账号且全局 `pay:operate`）
 
 ### Requirement: 独立接单网关 pay.fde2e.com
 
@@ -195,8 +197,8 @@ MUST 按 IP 限流；超限 SHALL 返回 429 且带 `Retry-After`。
 ### Requirement: 控制面实时事件流
 
 Hive SHALL 在控制面提供 `GET /api/pay/events/stream`（SSE，需要收款入口能力），以 PostgreSQL
-`LISTEN/NOTIFY`（`pay_events`）为主通道：任何写入 `pay_*` 表的进程（控制面、网关、`hive serve pay`
-调度器）都在同事务提交后触发通知，流推送 `ready` 与 `change` 帧（250ms 合并突发写入）；浏览器据此失效
+`LISTEN/NOTIFY`（`pay_events`）为主通道：任何写入业务 `pay_*` 表的进程（控制面、网关、`hive serve pay`
+调度器；不含 `pay_scheduler_leases`/`pay_api_nonces` 心跳表）都在同事务提交后触发通知，流推送 `ready` 与 `change` 帧（250ms 合并突发写入）；浏览器据此失效
 收款查询缓存，SSE 断开或不可用时以 15s 轮询兜底。流每 30s 复核会话与入口能力，撤销后断开。
 
 #### Scenario: 独立进程写入秒级可见

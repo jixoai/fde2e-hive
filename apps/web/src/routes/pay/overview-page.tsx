@@ -75,6 +75,7 @@ function MetricCard({
 export function OverviewPage() {
   const { can } = useCapabilities();
   const isAdmin = can("pay:admin");
+  const canOperate = can("pay:operate");
 
   const statusQuery = usePaySystemStatus();
   const appsQuery = usePayApps();
@@ -161,15 +162,23 @@ export function OverviewPage() {
           title="还没有收款应用和渠道"
           description="先创建一个收款渠道（支付宝个人收款码配置），再创建收款应用并绑定渠道；买家付款后由查账任务自动匹配订单。"
           action={
-            <Button className={PAY_TOUCH_BUTTON} render={<Link to="/pay/channels" />} nativeButton={false}>
-              <CreditCardIcon data-icon="inline-start" />
-              创建收款渠道
-            </Button>
+            canOperate ? (
+              <Button className={PAY_TOUCH_BUTTON} render={<Link to="/pay/channels" />} nativeButton={false}>
+                <CreditCardIcon data-icon="inline-start" />
+                创建收款渠道
+              </Button>
+            ) : (
+              <Button className={PAY_TOUCH_BUTTON} render={<Link to="/pay/orders" />} nativeButton={false}>
+                查看收款订单
+              </Button>
+            )
           }
           secondaryAction={
-            <Button variant="outline" className={PAY_TOUCH_BUTTON} render={<Link to="/pay/apps" />} nativeButton={false}>
-              创建收款应用
-            </Button>
+            canOperate ? (
+              <Button variant="outline" className={PAY_TOUCH_BUTTON} render={<Link to="/pay/apps" />} nativeButton={false}>
+                创建收款应用
+              </Button>
+            ) : undefined
           }
         />
       ) : (

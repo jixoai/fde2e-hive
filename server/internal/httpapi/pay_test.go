@@ -976,3 +976,66 @@ func TestPayExternalRealmWorkflowAndAppGate(t *testing.T) {
 		t.Fatalf("uncapable external pay list status = %d, want 403 (body %s)", res.status, res.body)
 	}
 }
+
+// TestPayOrgSelfGrantExcludesSecretsAndReconcile covers B S4: an external org
+// owner self-granting the pay app gets pay:read/operate for the org but never
+// pay:secrets or pay:reconcile (those stay explicitly admin-granted).
+func TestPayOrgSelfGrantExcludesSecretsAndReconcile(t *testing.T) {
+	pool := requireDatabase(t)
+	_, adminName := paySeedAccount(t, pool, "posp", true)
+	adminEnv := payEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "pay test password 123")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `UPDATE applications SET status='public_on' WHERE key='pay'`)
+	})
+
+	ownerID, ownerName := paySeedAccount(t, pool, "pospo", false)
+	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET realm='external' WHERE id=$1::uuid`, ownerID); err != nil {
+		t.Fatalf("mark external: %v", err)
+	}
+	cleanupOwnedOrgsOnRemove(t, pool, ownerID)
+	ownerEnv := payEnv(t, pool)
+	loginOK(t, ownerEnv, ownerName, "pay test password 123")
+	orgID := createOrgViaRequest(t, pool, ownerEnv, adminEnv, "收款组织", ownerName)
+
+	if res := ownerEnv.do(t, http.MethodPost, "/api/me/orgs/"+orgID+"/apps/pay", `{}`, nil); res.status != http.StatusOK {
+		t.Fatalf("org self-grant pay status = %d (body %s)", res.status, res.body)
+	}
+	readGrant := countRows(t, pool, `SELECT count(*) FROM org_capability_grants WHERE org_id=$1::text::uuid AND capability_slug='pay:read'`, orgID)
+	operateGrant := countRows(t, pool, `SELECT count(*) FROM org_capability_grants WHERE org_id=$1::text::uuid AND capability_slug='pay:operate'`, orgID)
+	secretGrant := countRows(t, pool, `SELECT count(*) FROM org_capability_grants WHERE org_id=$1::text::uuid AND capability_slug='pay:secrets'`, orgID)
+	reconcileGrant := countRows(t, pool, `SELECT count(*) FROM org_capability_grants WHERE org_id=$1::text::uuid AND capability_slug='pay:reconcile'`, orgID)
+	if readGrant != 1 || operateGrant != 1 {
+		t.Fatalf("org self-grant pay:read=%d pay:operate=%d, want 1/1", readGrant, operateGrant)
+	}
+	if secretGrant != 0 || reconcileGrant != 0 {
+		t.Fatalf("org self-grant leaked pay:secrets=%d pay:reconcile=%d, want 0/0", secretGrant, reconcileGrant)
+	}
+	me := assertStatus(t, ownerEnv.do(t, http.MethodGet, "/api/auth/me", "", nil), http.StatusOK)
+	if capabilityPresent(me, "pay:secrets") || capabilityPresent(me, "pay:reconcile") {
+		t.Fatalf("external org owner /me has pay:secrets/reconcile after org self-grant: %v", me["capabilities"])
+	}
+}
+
+// TestPayAdminGrantAgentConsistency covers B S5: granting pay:admin to an
+// internal agent account is accepted by both POST and PUT grant endpoints.
+func TestPayAdminGrantAgentConsistency(t *testing.T) {
+	pool := requireDatabase(t)
+	_, adminName := paySeedAccount(t, pool, "paga", true)
+	adminEnv := payEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "pay test password 123")
+
+	agentName := "payagent" + randomSuffix(t)
+	created := assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/admin/accounts", mustJSON(t, map[string]any{
+		"username": agentName, "actorKind": "agent", "password": "agent password 123",
+	}), nil), http.StatusOK)
+	agentID := accountIDFromResponse(t, created)
+	if res := adminEnv.do(t, http.MethodPost, "/api/admin/accounts/"+agentID+"/capabilities",
+		mustJSON(t, map[string]any{"capability": "pay:admin"}), nil); res.status != http.StatusOK {
+		t.Fatalf("POST pay:admin to internal agent status = %d, want 200 (body %s)", res.status, res.body)
+	}
+	if res := adminEnv.do(t, http.MethodPut, "/api/admin/accounts/"+agentID+"/capabilities",
+		mustJSON(t, map[string]any{"grants": []map[string]any{{"capability": "pay:admin"}}}), nil); res.status != http.StatusOK {
+		t.Fatalf("PUT pay:admin to internal agent status = %d, want 200 (body %s)", res.status, res.body)
+	}
+}

@@ -344,6 +344,8 @@ CREATE TABLE pay_scheduler_leases (
 
 DELETE FROM capability_grants WHERE app_key = 'pay' AND source = 'app';
 DELETE FROM applications WHERE key = 'pay';
+DELETE FROM org_capability_grants
+ WHERE capability_slug IN ('pay:read', 'pay:operate', 'pay:reconcile', 'pay:secrets', 'pay:admin');
 DELETE FROM capability_grants
  WHERE capability_slug IN ('pay:read', 'pay:operate', 'pay:reconcile', 'pay:secrets', 'pay:admin');
 UPDATE invite_registrations

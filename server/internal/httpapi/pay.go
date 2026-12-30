@@ -1556,12 +1556,6 @@ func (a *api) payEntriesList(ctx context.Context, in *payEntryListInput) (*payEn
 		if !payUUIDPattern(in.ChannelID) {
 			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "参数校验失败：channelId 须为 uuid")
 		}
-		if !globalView {
-			ch, err := a.pay.GetChannel(actx, in.ChannelID)
-			if err != nil || ch.OwnerAccountID != acc.snap.AccountID {
-				return nil, payNotFound("渠道")
-			}
-		}
 		cid := in.ChannelID
 		channelFilter = &cid
 	}
@@ -1578,9 +1572,31 @@ func (a *api) payEntriesList(ctx context.Context, in *payEntryListInput) (*payEn
 			Items []pay.ChannelEntry `json:"items" doc:"渠道流水列表"`
 		}{Items: entries}}, nil
 	}
-	channels, err := a.pay.ListChannels(actx, &acc.snap.AccountID)
+	channels, err := a.payListVisibleChannels(actx, acc)
 	if err != nil {
 		return nil, payMapError(a, "list channels", err)
+	}
+	if channelFilter != nil {
+		visible := false
+		for _, ch := range channels {
+			if ch.ID == *channelFilter {
+				visible = true
+				break
+			}
+		}
+		if !visible {
+			return nil, payNotFound("渠道")
+		}
+		entries, lerr := a.pay.ListChannelEntries(actx, channelFilter, stateFilter, limit)
+		if lerr != nil {
+			return nil, payMapError(a, "list entries", lerr)
+		}
+		out := &payEntryListOutput{CacheControl: "no-store"}
+		out.Body.Items = entries
+		if out.Body.Items == nil {
+			out.Body.Items = []pay.ChannelEntry{}
+		}
+		return out, nil
 	}
 	if channelFilter == nil {
 		out := &payEntryListOutput{CacheControl: "no-store"}

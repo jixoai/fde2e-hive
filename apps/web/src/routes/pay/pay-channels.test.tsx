@@ -228,6 +228,17 @@ describe("渠道详情 /pay/channels/:id 连通性测试五态", () => {
     expect(screen.getByText("服务暂时不可用")).toBeInTheDocument();
   });
 
+  it("全局 pay:operate 但渠道归属他人：写操作禁用（服务端 mutation 仅归属账号）", async () => {
+    mountPayApi({
+      capabilities: ["pay:read", "pay:operate"],
+      fixtures: { channels: [{ ...PAY_CHANNEL, ownerAccountId: "u-owner" }] },
+    });
+    renderPay(`/pay/channels/${PAY_CHANNEL.id}`);
+    expect(await screen.findByText("小满的支付宝收款码")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /测试连通性/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /停用渠道/ })).toBeDisabled();
+  });
+
   it("无 pay:operate：测试按钮禁用并说明原因", async () => {
     mountPayApi({ capabilities: ["pay:read"] });
     renderPay(`/pay/channels/${PAY_CHANNEL.id}`);

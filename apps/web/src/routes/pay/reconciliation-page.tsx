@@ -86,7 +86,9 @@ function EntryCard({
     <Item variant="outline" role="listitem">
       <ItemContent className="min-w-0">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <ItemTitle className="min-w-0 max-w-full truncate font-mono">{entry.externalTxnId}</ItemTitle>
+          <ItemTitle className="min-w-0 max-w-full truncate font-mono">
+            <span className="block min-w-0 truncate" title={entry.externalTxnId}>{entry.externalTxnId}</span>
+          </ItemTitle>
           <PayStatusBadge meta={meta} raw={entry.state} />
         </div>
         <ItemDescription>

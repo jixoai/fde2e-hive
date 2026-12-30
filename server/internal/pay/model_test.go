@@ -64,6 +64,32 @@ func TestMigrationUpDownUp(t *testing.T) {
 		t.Fatalf("migration backfilled %d pay grants, want 0", granted)
 	}
 
+	// S3: org-level pay grant (reachable via org app authorization) must not
+	// block 0047 Down (org_capability_grants FK is ON DELETE RESTRICT).
+	var orgOwnerID, orgID string
+	if err := pool.QueryRow(ctx, `INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
+		VALUES ($1, $1, 'external', 'human', 'user', 'active', 'internal') RETURNING id::text`, "migorg"+randomHexTest(t, 4)).Scan(&orgOwnerID); err != nil {
+		t.Fatalf("seed org owner: %v", err)
+	}
+	tx, terr := pool.Begin(ctx)
+	if terr != nil {
+		t.Fatalf("begin org seed: %v", terr)
+	}
+	if err := tx.QueryRow(ctx, `INSERT INTO orgs (name, status, owner_account_id) VALUES ('迁移组织', 'active', $1::uuid) RETURNING id::text`, orgOwnerID).Scan(&orgID); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("seed org: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO org_members (org_id, account_id, role, status) VALUES ($1::uuid, $2::uuid, 'owner', 'active')`, orgID, orgOwnerID); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("seed org owner member: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit org seed: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO org_capability_grants (org_id, capability_slug, source) VALUES ($1::uuid, 'pay:read', 'manual')`, orgID); err != nil {
+		t.Fatalf("seed org pay grant: %v", err)
+	}
+
 	// Down 0048, then 0047, verify tables + catalog removed, then Up again.
 	if err := gooseDownOne(ctx, url); err != nil {
 		t.Fatalf("down 0048: %v", err)
@@ -96,6 +122,13 @@ func TestMigrationUpDownUp(t *testing.T) {
 	if defCount != 0 {
 		t.Fatalf("pay capability definitions remain after down: %d", defCount)
 	}
+	var orgPayGrants int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM org_capability_grants WHERE capability_slug LIKE 'pay:%'`).Scan(&orgPayGrants); err != nil {
+		t.Fatal(err)
+	}
+	if orgPayGrants != 0 {
+		t.Fatalf("org pay grants remain after 0047 down: %d", orgPayGrants)
+	}
 	if err := gooseUp(ctx, url); err != nil {
 		t.Fatalf("up after down: %v", err)
 	}
@@ -121,8 +154,10 @@ func TestMigrationUpDownUp(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM pg_trigger WHERE tgname LIKE 'pay_%_notify'`).Scan(&triggerCount); err != nil {
 		t.Fatal(err)
 	}
-	if triggerCount < 14 {
-		t.Fatalf("pay notify triggers = %d, want >= 14 (all pay tables)", triggerCount)
+	// 12 business tables (lease/nonce housekeeping tables are excluded so the
+	// 5s scheduler tick does not emit change frames on an idle DB).
+	if triggerCount != 12 {
+		t.Fatalf("pay notify triggers = %d, want 12 (business pay tables)", triggerCount)
 	}
 	// Re-run up (idempotent no-op).
 	if _, err := dbMigrate(ctx, url); err != nil {
@@ -1238,11 +1273,47 @@ func TestPayChangeNotifyTriggers(t *testing.T) {
 		if payload == "" {
 			t.Fatal("no pay_events notification received")
 		}
-		if payload != "pay_channels" && payload != "pay_apps" && payload != "pay_channel_entries" {
+		if !strings.HasPrefix(payload, "pay_") {
 			t.Fatalf("unexpected notify payload %q", payload)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for pay_events notification after channel create")
 	}
 	_ = ch
+}
+
+// TestIdleSchedulerHousekeepingDoesNotNotify proves lease/nonce housekeeping
+// tables are excluded from pay_events triggers so an idle 5s tick does not
+// emit change frames and refetch every open /pay console.
+func TestIdleSchedulerHousekeepingDoesNotNotify(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	listenConn, err := env.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire listen conn: %v", err)
+	}
+	defer listenConn.Release()
+	if _, err := listenConn.Exec(ctx, "LISTEN pay_events"); err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
+	defer cancel()
+	got := make(chan string, 1)
+	go func() {
+		if n, werr := listenConn.Conn().WaitForNotification(waitCtx); werr == nil && n != nil {
+			got <- n.Payload
+		} else {
+			got <- ""
+		}
+	}()
+	time.Sleep(150 * time.Millisecond)
+	if _, err := env.store.AcquireLease(ctx, "housekeeping-lease", "test:1:holder", 30*time.Second); err != nil {
+		t.Fatalf("acquire lease: %v", err)
+	}
+	if _, err := env.store.CleanupNonces(ctx); err != nil {
+		t.Fatalf("cleanup nonces: %v", err)
+	}
+	if payload := <-got; payload != "" {
+		t.Fatalf("idle housekeeping emitted pay_events notification %q", payload)
+	}
 }

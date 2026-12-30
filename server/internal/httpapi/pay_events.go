@@ -5,7 +5,7 @@ package httpapi
 // The PAY scheduler and gateway run in a separate process (`hive serve pay`),
 // so an in-process hub would miss every write performed there. Instead one
 // shared hub per API process LISTENs on PostgreSQL NOTIFY `pay_events`, fired
-// by statement-level triggers on the pay_* tables (migration 0048). Every SSE
+// by statement-level triggers on the business pay_* tables (migration 0048). Every SSE
 // connection subscribes to that hub in memory, so N browser tabs never occupy
 // N database connections (the production API pool is 4 connections).
 //
@@ -218,6 +218,8 @@ func (a *api) payEventsStream(ctx context.Context, _ *struct{}) (*huma.StreamRes
 		for {
 			select {
 			case <-hctx.Context().Done():
+				return
+			case <-a.payEvents.stop:
 				return
 			case <-events:
 				if debounceC == nil {
