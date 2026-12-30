@@ -37,6 +37,7 @@ func newChatCommand(a *App) *cobra.Command {
 		newChatConfigTestCommand(a),
 	)
 	command.AddCommand(config)
+	command.AddCommand(newChatRechargeCommand(a))
 	return command
 }
 

@@ -61,6 +61,7 @@ type PublicCheckoutData struct {
 	QRURL                string                `json:"qrUrl"`
 	Display              PublicCheckoutDisplay `json:"display"`
 	Check                PublicCheckoutCheck   `json:"check"`
+	ReturnPath           string                `json:"returnPath,omitempty"`
 	ServerTime           time.Time             `json:"serverTime"`
 }
 
@@ -134,7 +135,7 @@ func (g *Gateway) publicCheckoutData(order pay.Order, token string) PublicChecko
 	}
 	// Only UNPAID orders offer the manual "check payment" probe.
 	canCheck := order.PaymentStatus == pay.PaymentStatusUnpaid && order.CheckoutStatus == pay.CheckoutStatusOpen
-	return PublicCheckoutData{
+	out := PublicCheckoutData{
 		OrderID:              order.ID,
 		OrderStatus:          order.CheckoutStatus,
 		PaymentStatus:        order.PaymentStatus,
@@ -162,6 +163,10 @@ func (g *Gateway) publicCheckoutData(order pay.Order, token string) PublicChecko
 		Check:      PublicCheckoutCheck{CanCheck: canCheck},
 		ServerTime: now.UTC(),
 	}
+	if order.ReturnURL != nil && strings.TrimSpace(*order.ReturnURL) != "" {
+		out.ReturnPath = "/checkout/" + token + "/return"
+	}
+	return out
 }
 
 func originHost(raw string) string {
@@ -338,6 +343,10 @@ func writeCheckoutPage(w http.ResponseWriter, publicBase string, data PublicChec
 	if data.Check.CanCheck {
 		checkButton = `<button id="check" type="button">我已支付，立即核实</button>`
 	}
+	returnLink := ""
+	if data.ReturnPath != "" {
+		returnLink = `<a class="return" id="return-link" href="` + html.EscapeString(publicBase+data.ReturnPath) + `">返回商户</a>`
+	}
 	page := `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -366,6 +375,8 @@ button{width:100%;margin-top:16px;padding:12px 16px;border:0;border-radius:10px;
 button:disabled{opacity:.6;cursor:default}
 .meta{margin-top:16px;padding-top:12px;border-top:1px solid #eceef1;font-size:12px;color:#6b7280;word-break:break-all}
 .foot{margin-top:12px;color:#9ca3af;font-size:12px;text-align:center}
+.return{display:block;margin-top:12px;padding:10px 16px;border:1px solid #d1d5db;border-radius:10px;color:#111827;font-size:14px;font-weight:500;text-align:center;text-decoration:none}
+.return:active{background:#f3f4f6}
 @media (prefers-color-scheme:dark){body{background:#0f1115;color:#f3f4f6}.card{background:#181b21;box-shadow:none}.meta{border-color:#262a33}.qr{background:#fff}}
 </style>
 </head>
@@ -379,6 +390,7 @@ button:disabled{opacity:.6;cursor:default}
 <div><span id="state" class="state ` + stateClass + `">` + stateText + `</span></div>
 <div class="countdown" id="countdown">请在 <span id="count">` + strconv.Itoa(data.Display.ExpiresInSeconds) + `</span> 秒内完成支付</div>
 ` + checkButton + `
+` + returnLink + `
 <div class="meta">订单号：<span id="merchant-no">` + html.EscapeString(data.OrderID) + `</span></div>
 <p class="foot">支付成功后页面会自动刷新，请勿关闭</p>
 </main>

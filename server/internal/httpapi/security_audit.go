@@ -337,6 +337,10 @@ var auditMetaReadAllowlist = map[string]bool{
 	"revokedCount": true, "added": true, "removed": true, "skipped": true,
 	"unchanged": true, "targetId": true, "targetType": true, "codeIds": true,
 	"templateVersion": true, "scene": true,
+	// Chat 积分充值事实（无凭据）：充值/支付订单 id、积分包、积分与金额。
+	"rechargeOrderId": true, "payOrderId": true, "packId": true, "packsCount": true,
+	"creditsCents": true, "priceCents": true, "balanceAfterCents": true, "keyId": true,
+	"enabled": true, "payAppId": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {

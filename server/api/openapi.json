@@ -5338,6 +5338,251 @@
         ],
         "type": "object"
       },
+      "ChatRechargeConfigDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "description": "是否启用 Chat 积分充值",
+            "type": "boolean"
+          },
+          "packs": {
+            "description": "积分包列表",
+            "items": {
+              "$ref": "#/components/schemas/ChatRechargePackDTO"
+            },
+            "type": "array"
+          },
+          "payAppId": {
+            "description": "收款用交易应用行 id（/pay/apps 详情 URL 中的 id）",
+            "type": "string"
+          },
+          "updatedBy": {
+            "description": "最近一次保存人用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "payAppId",
+          "packs"
+        ],
+        "type": "object"
+      },
+      "ChatRechargeConfigPutInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "description": "是否启用 Chat 积分充值",
+            "type": "boolean"
+          },
+          "packs": {
+            "description": "积分包列表（启用时至少 1 个）",
+            "items": {
+              "$ref": "#/components/schemas/ChatRechargePackInput"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "payAppId": {
+            "description": "收款用交易应用行 id（启用时必填）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "packs"
+        ],
+        "type": "object"
+      },
+      "ChatRechargeOrderCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "description": "幂等键（1..128）；同一账号同键重复提交返回同一订单",
+            "type": "string"
+          },
+          "packId": {
+            "description": "积分包 id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "packId"
+        ],
+        "type": "object"
+      },
+      "ChatRechargeOrderCreateOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/ChatRechargeOrderDTO",
+            "description": "充值订单"
+          }
+        },
+        "required": [
+          "order"
+        ],
+        "type": "object"
+      },
+      "ChatRechargeOrderDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "checkoutUrl": {
+            "description": "PAY 收银台链接（买家打开付款）",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "creditedAt": {
+            "description": "到账时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "creditsCents": {
+            "description": "到账积分",
+            "format": "int64",
+            "type": "integer"
+          },
+          "expiresAt": {
+            "description": "收银台/订单过期时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "充值订单 id",
+            "type": "string"
+          },
+          "merchantOrderNo": {
+            "description": "PAY 商户订单号",
+            "type": "string"
+          },
+          "packId": {
+            "description": "积分包 id",
+            "type": "string"
+          },
+          "packTitle": {
+            "description": "积分包名称",
+            "type": "string"
+          },
+          "payOrderId": {
+            "description": "PAY 订单 id",
+            "type": "string"
+          },
+          "priceCents": {
+            "description": "应付原价（人民币分；实付含唯一尾数）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "description": "订单状态",
+            "enum": [
+              "pending",
+              "credited"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "packId",
+          "packTitle",
+          "creditsCents",
+          "priceCents",
+          "payOrderId",
+          "merchantOrderNo",
+          "checkoutUrl",
+          "status",
+          "expiresAt",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "ChatRechargePackDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "creditsCents": {
+            "description": "到账积分（balanceCents 增量）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "积分包 id",
+            "type": "string"
+          },
+          "priceCents": {
+            "description": "售价（人民币分）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "description": "积分包名称",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "creditsCents",
+          "priceCents"
+        ],
+        "type": "object"
+      },
+      "ChatRechargePackInput": {
+        "additionalProperties": false,
+        "properties": {
+          "creditsCents": {
+            "description": "到账积分（1..100000000）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "积分包 id（2..32 位小写字母/数字/_/-）",
+            "type": "string"
+          },
+          "priceCents": {
+            "description": "售价（人民币分，1..9999999998）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "description": "积分包名称（1..80 字）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "creditsCents",
+          "priceCents"
+        ],
+        "type": "object"
+      },
+      "ChatRechargeRuntimeDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "description": "是否启用积分充值",
+            "type": "boolean"
+          },
+          "packs": {
+            "description": "可购买的积分包",
+            "items": {
+              "$ref": "#/components/schemas/ChatRechargePackDTO"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled",
+          "packs"
+        ],
+        "type": "object"
+      },
       "ChatRuntimeConfigDTO": {
         "additionalProperties": false,
         "properties": {
@@ -5364,6 +5609,10 @@
             },
             "type": "array"
           },
+          "recharge": {
+            "$ref": "#/components/schemas/ChatRechargeRuntimeDTO",
+            "description": "Chat 积分充值配置（是否启用 + 可购买积分包）"
+          },
           "showModelSelector": {
             "description": "聊天页是否显示模型选择器",
             "type": "boolean"
@@ -5377,7 +5626,8 @@
           "enabled",
           "showModelSelector",
           "models",
-          "groupKey"
+          "groupKey",
+          "recharge"
         ],
         "type": "object"
       },
@@ -28967,6 +29217,180 @@
         "x-hive-name": "hive chat config set"
       }
     },
+    "/api/apps/chat/recharge-config": {
+      "get": {
+        "description": "返回 Chat 积分充值配置：是否启用、收款交易应用 id 与积分包列表（积分包定义到账积分 creditsCents 与售价 priceCents）。",
+        "operationId": "apps-chat-recharge-config-get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatRechargeConfigDTO"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取 Chat 积分充值配置（管理员）",
+        "tags": [
+          "apps",
+          "chat"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive chat recharge get"
+      },
+      "put": {
+        "description": "整体保存 Chat 积分充值配置；启用时校验：收款交易应用存在且 active、应用已配置通知回调域（与 Hive 同主机）与回跳域、应用绑定至少一个启用渠道、积分包列表至少 1 个（id 唯一、到账积分 1..100000000、售价 1..9999999998）。写入与审计同事务。",
+        "operationId": "apps-chat-recharge-config-put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRechargeConfigPutInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatRechargeConfigDTO"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "保存 Chat 积分充值配置（管理员）",
+        "tags": [
+          "apps",
+          "chat"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive chat recharge set"
+      }
+    },
     "/api/apps/chat/test": {
       "post": {
         "description": "使用所选 Magpie 服务（留空使用已保存配置/默认服务）的 baseUrl 与请求里的临时 API Key 请求 /v1/models，返回可用模型列表。",
@@ -35204,6 +35628,119 @@
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
         "x-hive-reason": "chat.fde2e.com 浏览器站点的抗量子消息公钥目录：公私钥只在浏览器本地派生并持有，CLI 不得代持或代为轮换消息公钥"
+      }
+    },
+    "/api/chat/recharge/orders": {
+      "post": {
+        "description": "chat Bearer。请求 {packId, idempotencyKey?}：按当前积分充值配置为登录者创建 PAY 订单（金额=积分包售价；通知回调 Hive 的 PAY webhook；回跳 chat 站点），返回 {order} 含 checkoutUrl（PAY 收银台链接）与过期时间。同账号 + 同 idempotencyKey 重复提交幂等返回同一订单（200）。未启用/未配置返回 503 E_APP_NOT_CONFIGURED；积分包不存在 400 E_VALIDATION。",
+        "operationId": "chat-recharge-order-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRechargeOrderCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatRechargeOrderCreateOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建 Chat 积分充值订单",
+        "tags": [
+          "chat",
+          "recharge"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分充值下单面：订单归属与 PAY 收银台跳转绑定 chat Bearer 会话，CLI 不得代持站点会话或代替用户付款"
       }
     },
     "/api/chat/trade/intents": {

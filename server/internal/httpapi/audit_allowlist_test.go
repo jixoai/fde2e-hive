@@ -53,3 +53,22 @@ func TestAuditReadAllowlistAccountDomainKeys(t *testing.T) {
 		}
 	}
 }
+
+// Chat recharge config/audit facts (no secrets): enabled flag + pay app id
+// written by chat.recharge.config.update must survive read-side sanitization.
+func TestAuditReadAllowlistChatRechargeKeys(t *testing.T) {
+	for _, key := range []string{"enabled", "payAppId", "rechargeOrderId", "packId", "creditsCents", "priceCents", "balanceAfterCents"} {
+		if !auditMetaReadAllowlist[key] {
+			t.Errorf("audit read allowlist missing chat recharge key %q", key)
+		}
+	}
+	meta := sanitizeAuditMeta(json.RawMessage(`{"enabled":true,"payAppId":"app-row","packId":"p100","creditsCents":100,"priceCents":1000,"secret":"leak"}`))
+	for _, key := range []string{"enabled", "payAppId", "packId", "creditsCents", "priceCents"} {
+		if _, ok := meta[key]; !ok {
+			t.Errorf("sanitizeAuditMeta dropped readable chat recharge key %q: %v", key, meta)
+		}
+	}
+	if _, ok := meta["secret"]; ok {
+		t.Errorf("sanitizeAuditMeta leaked secret key: %v", meta)
+	}
+}

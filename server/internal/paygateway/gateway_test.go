@@ -616,6 +616,17 @@ func TestCheckoutStateQRAndReturn(t *testing.T) {
 	}
 	mustContain(t, recPage.Body.String(), "收银台商品")
 	mustContain(t, recPage.Body.String(), token)
+	// return_url is configured -> the page renders a return-to-merchant link
+	// pointing at the gateway's /return redirect; public state exposes only the
+	// relative path (never the merchant return host).
+	mustContain(t, recPage.Body.String(), "返回商户")
+	mustContain(t, recPage.Body.String(), "https://pay.fde2e.com/checkout/"+token+"/return")
+	if state["returnPath"] != "/checkout/"+token+"/return" {
+		t.Errorf("returnPath = %v", state["returnPath"])
+	}
+	if strings.Contains(rawState, "notify.example.com") {
+		t.Error("return path leaked merchant return host")
+	}
 
 	// Missing asset -> 404 JSON.
 	if rec := doCheap(t, h, http.MethodGet, "/api/public/v1/checkouts/"+token+"/logo.png", nil, nil); rec.Code != http.StatusNotFound {
