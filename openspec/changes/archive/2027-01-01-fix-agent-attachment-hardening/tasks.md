@@ -3,7 +3,7 @@
 ## S. 规格
 
 - [x] S1 proposal + specs 增量（`agent-attachment` MODIFIED×1：挂靠令牌 mustChange 豁免与 WS 共用谓词；
-  `token-browser-login` MODIFIED×1：所有 vhost 含 80 口重定向块日志不含 query/Referer）；requirement 正文 ≤500 字符
+  `token-browser-login` MODIFIED×1：账号与 Hive vhost（含 80 口重定向块）日志不含 query/Referer）；requirement 正文 ≤500 字符
 
 ## B. 后端（#61/#62 已合入）
 

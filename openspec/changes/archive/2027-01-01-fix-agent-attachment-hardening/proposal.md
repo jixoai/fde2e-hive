@@ -9,7 +9,7 @@ PR #57 独立复核与后续 #61/#62 复核留下三项收尾，并指出 #61/#6
    Bearer 时与同一令牌换来的令牌登录会话应同口径豁免首登强改密门；HTTP 路径已在 #61 修复，
    但 `/api/models/ws`（挂在 session middleware 之外、自做鉴权）曾单独检查 `MustChangePassword`，
    #62 抽出 `mustChangeExempt` 共享谓词并接入 WS。
-2. **nginx 访问日志脱敏不彻底**：`?token=` 可能出现在首访 URL；#61 起各 vhost 访问日志改为只记
+2. **nginx 访问日志脱敏不彻底**：`?token=` 可能出现在首访 URL；#61 起账号与 Hive vhost（account/hive/旧域 accounts）访问日志改为只记
    `$uri`（不含 args）且不记 `$http_referer`，但 `listen 80;` 重定向 server 块未显式声明 `access_log`，
    会继承 http 级 `main` 格式（`$request` 含 query，会把 token 写进 access.log / 容器 stdout）。本 PR 为
    三个 80 块显式加 safe 格式 `access_log`，并补测试钉住（含变异自证）。

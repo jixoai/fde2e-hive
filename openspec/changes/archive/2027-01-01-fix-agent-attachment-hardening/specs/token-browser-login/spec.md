@@ -4,7 +4,7 @@
 
 ### Requirement: 令牌快速登录入口与 URL 安全
 
-两入口 SPA SHALL 在渲染受保护页与发出任何 API 请求之前读取 `?token=` 或 `#token=`；令牌 MUST 只出现在 `POST /api/auth/token/exchange` 的请求 body 中，MUST NOT 进入任何其他请求 URL、查询串、日志、审计、Referer 或 localStorage/sessionStorage；读取后 MUST 立即以 `history.replaceState` 剥离 `token` 参数（保留其余 path/query/hash）。兑换落地页 MUST 覆盖加载/成功/错误/权限不足五态，错误文案可读（失效/过期/无权限/网络），不得回显令牌；成功进入目标页后 MUST 在壳层显示「令牌登录」身份标识并以该 AI 员工身份退出。nginx 所有 vhost（含 `listen 80;` 重定向块）访问日志 MUST 不记录查询串与 Referer（`log_format` 只用 `$uri`，裸 `$request_uri`/`$args`/`$query_string` 不得进日志格式），页面响应 MUST 设置 `Referrer-Policy: no-referrer` 或等效防泄漏。
+两入口 SPA SHALL 在渲染受保护页与发出任何 API 请求前读取 `?token=`/`#token=`，并以 `history.replaceState` 剥离 `token`；令牌 MUST 只出现在 `POST /api/auth/token/exchange` 的 body，MUST NOT 进入其他 URL、查询串、日志、审计、Referer 或浏览器存储。落地页 MUST 覆盖加载/成功/错误/权限不足五态，文案可读且不回显令牌；成功后壳层 MUST 显示「令牌登录」标识并以该 AI 员工身份退出。账号与 Hive vhost（account.fde2e.com、hive.fde2e.com、旧域 accounts.fde2e.com 的 80/443 块）访问日志 MUST 不记查询串与 Referer（`log_format` 只用 `$uri`；裸 `$request_uri`/`$args`/`$query_string` 不入日志），页面 MUST 设 `Referrer-Policy: no-referrer` 或等效防泄漏。
 
 #### Scenario: query 令牌被立即剥离
 
@@ -26,7 +26,7 @@
 - **WHEN** 令牌兑换成功后进入 hive 或 accounts
 - **THEN** 壳层显示「令牌登录」标识（账号名/显示名）；点击退出只清除该 host 会话并回登录页；不产生多账户挂载条目
 
-#### Scenario: 所有 vhost（含 80 口重定向块）日志不含 query 与 Referer
+#### Scenario: 账号与 Hive vhost（含 80 口重定向块）日志不含 query 与 Referer
 
-- **WHEN** 带 `?token=`（任意大小写或百分号编码，如 `toke%6e=`、`tok%65n=`）的请求命中 account/hive/旧域 vhost 的 443 或 `listen 80;` 重定向 server 块
+- **WHEN** 带 `?token=`（任意大小写或百分号编码，如 `toke%6e=`、`tok%65n=`）的请求命中 account.fde2e.com / hive.fde2e.com / 旧域 accounts.fde2e.com vhost 的 443 或 `listen 80;` 重定向 server 块
 - **THEN** 访问日志仅记 `$request_method $uri $server_protocol` 与 `"-"` 占位 Referer，不含任何查询串；80 块显式使用同一无 query safe 格式，不继承 http 级 `main`；重定向 Location 可保留原 query（不落日志）
