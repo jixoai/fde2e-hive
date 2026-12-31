@@ -91,10 +91,10 @@ func registerMeOrders(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/me/orders",
 		Summary:     "我的订单列表",
-		Description: "accounts 浏览器会话（人类账号；机器凭据 403 E_FORBIDDEN，未登录 401）。只返回当前账号的订单（chat_recharge_orders.account_id = 会话账号，不接受客户端指定账号），按创建时间倒序；limit 缺省/0 按 20、>50 截断为 50、负值或非整数 400 E_VALIDATION；offset 缺省 0、负值或非整数 400 E_VALIDATION。返回 {items, total, limit, offset}（no-store）；每项投影商品/状态/金额/时间与 checkoutUrl（仅 pending 且 PAY 已配置时下发）、canCancel（queued|pending）、canPay（pending 且有 checkoutUrl）；不含 PAY 内部字段（payOrderId/merchantOrderNo/幂等键）。",
+		Description: "accounts 浏览器会话（人类账号；机器凭据 403 E_FORBIDDEN，未登录 401）。只返回当前账号的订单（chat_recharge_orders.account_id = 会话账号，不接受客户端指定账号），按创建时间倒序；limit 缺省/0 按 20、>50 截断为 50、负值或非整数 400 E_VALIDATION；offset 缺省 0、负值或非整数 400 E_VALIDATION。返回 {items, total, limit, offset}（no-store）；每项投影商品/状态/金额/时间与 checkoutUrl（仅 pending 且 PAY 已配置时下发）、canCancel（queued|pending）、canPay（pending 且有 checkoutUrl）；不含 PAY 内部字段（payOrderId/merchantOrderNo/幂等键）。PAY 未配置时列表仍可用（checkoutUrl 为空、canPay=false）。",
 		Tags:        []string{"me", "orders"},
 		Middlewares: noStore,
-		Errors:      []int{400, 401, 403, 500, 503},
+		Errors:      []int{400, 401, 403, 500},
 	}, a.meOrdersList)
 
 	// hive-cli:ignore: accounts 用户端订单自助面只接受浏览器会话：requireMeOrdersSession 拒机器凭据，checkoutUrl 收银台跳转需用户本人浏览器完成，CLI 不得代持站点会话或代替用户付款

@@ -43396,7 +43396,7 @@
     },
     "/api/me/orders": {
       "get": {
-        "description": "accounts 浏览器会话（人类账号；机器凭据 403 E_FORBIDDEN，未登录 401）。只返回当前账号的订单（chat_recharge_orders.account_id = 会话账号，不接受客户端指定账号），按创建时间倒序；limit 缺省/0 按 20、\u003e50 截断为 50、负值或非整数 400 E_VALIDATION；offset 缺省 0、负值或非整数 400 E_VALIDATION。返回 {items, total, limit, offset}（no-store）；每项投影商品/状态/金额/时间与 checkoutUrl（仅 pending 且 PAY 已配置时下发）、canCancel（queued|pending）、canPay（pending 且有 checkoutUrl）；不含 PAY 内部字段（payOrderId/merchantOrderNo/幂等键）。",
+        "description": "accounts 浏览器会话（人类账号；机器凭据 403 E_FORBIDDEN，未登录 401）。只返回当前账号的订单（chat_recharge_orders.account_id = 会话账号，不接受客户端指定账号），按创建时间倒序；limit 缺省/0 按 20、\u003e50 截断为 50、负值或非整数 400 E_VALIDATION；offset 缺省 0、负值或非整数 400 E_VALIDATION。返回 {items, total, limit, offset}（no-store）；每项投影商品/状态/金额/时间与 checkoutUrl（仅 pending 且 PAY 已配置时下发）、canCancel（queued|pending）、canPay（pending 且有 checkoutUrl）；不含 PAY 内部字段（payOrderId/merchantOrderNo/幂等键）。PAY 未配置时列表仍可用（checkoutUrl 为空、canPay=false）。",
         "operationId": "me-orders-list",
         "parameters": [
           {
@@ -43487,16 +43487,6 @@
               }
             },
             "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
           }
         },
         "summary": "我的订单列表",
