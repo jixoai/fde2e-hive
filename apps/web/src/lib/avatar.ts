@@ -7,14 +7,20 @@
 export type AvatarSize = 64 | 128 | 256;
 
 /**
- * 拼接头像图片地址：`base + "/" + size`。
+ * 拼接头像图片地址：`base + "/" + size`；提供 `version`（`account.avatarUpdatedAt`）时
+ * 追加 `?v=<encodeURIComponent(version)>`，替换头像后 URL 立即变化以绕过浏览器缓存。
  * base 为空/空白或仅斜杠时返回 null（表示无头像，调用方显示 fallback）。
  */
-export function avatarImageUrl(base: string | null | undefined, size: AvatarSize): string | null {
+export function avatarImageUrl(
+  base: string | null | undefined,
+  size: AvatarSize,
+  version?: string | null,
+): string | null {
   if (!base) return null;
   const trimmed = base.trim().replace(/\/+$/, "");
   if (!trimmed) return null;
-  return `${trimmed}/${size}`;
+  const url = `${trimmed}/${size}`;
+  return version ? `${url}?v=${encodeURIComponent(version)}` : url;
 }
 
 /** 显示名/用户名的首字母（大写）；空串回退 `?`。 */

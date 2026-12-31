@@ -124,7 +124,7 @@ export function AccountsHomePage() {
   const isInternalAdmin = isAdminAccount(account.role);
   const isInternal = canAccessHive(account);
   const displayName = account.displayName || account.username || "朋友";
-  const avatarSrc = avatarImageUrl(account.avatarUrl, 256);
+  const avatarSrc = avatarImageUrl(account.avatarUrl, 256, account.avatarUpdatedAt);
   const items = apps.data?.items ?? [];
   const shortcuts = linkableApps(items, entry, isInternalAdmin, isInternal);
 

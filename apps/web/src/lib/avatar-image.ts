@@ -199,15 +199,31 @@ export type LoadedImage = {
   objectUrl: string;
 };
 
+const ALLOWED_IMAGE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+  "image/gif",
+]);
+
 const IMAGE_EXTENSION_RE = /\.(?:png|jpe?g|webp|gif)$/i;
 
-function isImageFile(file: File): boolean {
-  if (file.type && file.type.startsWith("image/")) return true;
+/**
+ * 文件类型白名单：MIME 存在时只接受 png/jpeg/webp/gif（svg/heic/avif 等放行会导致
+ * `<img>` 解码分歧或服务端嗅探拒绝）；MIME 缺失时回退扩展名判断。
+ */
+export function isImageFile(file: File): boolean {
+  const rawType = (file.type ?? "").trim().toLowerCase();
+  if (rawType) {
+    const mime = rawType.split(";")[0]?.trim() ?? "";
+    return ALLOWED_IMAGE_TYPES.has(mime);
+  }
   return IMAGE_EXTENSION_RE.test(file.name ?? "");
 }
 
 /**
- * 读取本地图片文件：类型白名单（image/* 或 png/jpg/jpeg/webp/gif 扩展名）→ objectURL 解码。
+ * 读取本地图片文件：类型白名单（png/jpg/jpeg/webp/gif；MIME 缺失走扩展名）→ objectURL 解码。
  * 非图片抛「请选择图片文件」；解码失败抛「图片无法读取」。成功时返回 objectURL，由调用方
  * 在预览生命周期结束后 revoke（失败路径内部立即 revoke）。
  */

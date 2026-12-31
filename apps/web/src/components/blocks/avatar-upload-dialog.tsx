@@ -13,7 +13,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -36,6 +35,13 @@ import { errorMessage } from "@/lib/errors";
 import { useUploadAvatar } from "@/lib/hooks";
 
 const TOUCH_BUTTON = "max-md:h-11 pointer-coarse:h-11";
+/*
+ * 官方 Slider thumb 12px（含 1px 边框，padding box 10px）+ after:-inset-2 命中区仅 26px；
+ * 窄屏/粗指针下扩到 after:-inset-[17px]（10 + 2×17 = 44×44）并把 Control 行高抬到 44px，
+ * 不改官方视觉几何。
+ */
+const SLIDER_TOUCH =
+  "max-md:[&>div]:min-h-11 pointer-coarse:[&>div]:min-h-11 max-md:[&_[data-slot=slider-thumb]]:after:-inset-[17px] pointer-coarse:[&_[data-slot=slider-thumb]]:after:-inset-[17px]";
 
 export type AvatarUploadDialogProps = {
   open: boolean;
@@ -242,10 +248,6 @@ export function AvatarUploadDialog({ open, onOpenChange }: AvatarUploadDialogPro
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>更换头像</DialogTitle>
-          <DialogDescription>
-            选择一张图片，拖动调整位置并用滑杆缩放；保存时统一裁剪为圆形并压缩为 256×256 的
-            WebP（不超过 50KB）。
-          </DialogDescription>
         </DialogHeader>
 
         {error ? (
@@ -285,6 +287,7 @@ export function AvatarUploadDialog({ open, onOpenChange }: AvatarUploadDialogPro
                 <span className="tabular-nums text-muted-foreground">{zoom.toFixed(1)}×</span>
               </div>
               <Slider
+                className={SLIDER_TOUCH}
                 value={[zoom]}
                 min={1}
                 max={3}
@@ -313,7 +316,6 @@ export function AvatarUploadDialog({ open, onOpenChange }: AvatarUploadDialogPro
         ) : (
           <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border p-6 text-center">
             <ImageUpIcon className="size-8 text-muted-foreground" aria-hidden="true" />
-            <p className="text-sm text-muted-foreground">支持 PNG、JPEG、WebP、GIF 图片</p>
             <input
               ref={inputRef}
               id={inputId}

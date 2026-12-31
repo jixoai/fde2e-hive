@@ -402,6 +402,10 @@ func TestAvatarUploadValidation(t *testing.T) {
 	if n := countRows(t, pool, `SELECT count(*) FROM account_avatars WHERE account_id = $1::uuid`, accountID); n != 0 {
 		t.Fatalf("account_avatars rows after invalid uploads = %d, want 0", n)
 	}
+	// None of the failed uploads may append an avatar.update audit fact (P2-2).
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'avatar.update' AND account_id = $1::uuid`, accountID); n != 0 {
+		t.Fatalf("avatar.update audit rows after failed uploads = %d, want 0", n)
+	}
 
 	// Establish a valid avatar, then prove failed uploads leave it untouched.
 	valid := avatarRaw(t, env, http.MethodPut, "/api/me/avatar", avatarPNG(t, 128), nil)
@@ -424,6 +428,10 @@ func TestAvatarUploadValidation(t *testing.T) {
 	}
 	if storedAfter.Width != 128 || storedAfter.Height != 128 {
 		t.Errorf("source dims after failed uploads = %dx%d, want 128x128", storedAfter.Width, storedAfter.Height)
+	}
+	// A failed replacement must not append another avatar.update audit row.
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'avatar.update' AND account_id = $1::uuid`, accountID); n != 1 {
+		t.Errorf("avatar.update audit rows after failed replacements = %d, want 1", n)
 	}
 }
 
@@ -667,6 +675,44 @@ func TestAvatarMustChangePasswordGate(t *testing.T) {
 // TestAvatarReadableByHiveAudience proves GET /api/avatars/{id}/{size} accepts
 // both session audiences: an accounts session uploads; a hive-audience admin
 // session can read the same avatar.
+// TestAvatarWriteForbiddenForHiveAudience proves PUT/DELETE /api/me/avatar are
+// accounts-only: a hive-audience admin session is rejected by the accounts
+// audience gate (403 E_FORBIDDEN) before touching the avatar row, while
+// GET /api/avatars/{id}/{size} remains dual-audience.
+func TestAvatarWriteForbiddenForHiveAudience(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newTestEnv(t, pool, nil)
+	password := "avatar audience write 123"
+	accountID, username := avatarSeedAccount(t, env, pool, password)
+	loginAccountsSession(t, env, username, password)
+
+	adminName := "avhw" + randomSuffix(t)
+	adminID := seedAccount(t, pool, accountSeed{Username: adminName, Password: password, Realm: "internal"})
+	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET role = 'admin' WHERE id = $1::uuid`, adminID); err != nil {
+		t.Fatalf("promote admin: %v", err)
+	}
+	adminEnv := newTestEnv(t, pool, nil)
+	loginAccountsSession(t, adminEnv, adminName, password)
+	exchangeHiveSession(t, adminEnv, "/users")
+
+	put := avatarRaw(t, adminEnv, http.MethodPut, "/api/me/avatar", avatarPNG(t, 64), nil)
+	if put.status != http.StatusForbidden {
+		t.Fatalf("hive-audience PUT avatar status = %d, want 403 (body %s)", put.status, put.body)
+	}
+	assertErrorCode(t, decode(t, put.body), "E_FORBIDDEN")
+	del := adminEnv.do(t, http.MethodDelete, "/api/me/avatar", "", nil)
+	if del.status != http.StatusForbidden {
+		t.Fatalf("hive-audience DELETE avatar status = %d, want 403 (body %s)", del.status, del.body)
+	}
+	assertErrorCode(t, decode(t, del.body), "E_FORBIDDEN")
+	if n := countRows(t, pool, `SELECT count(*) FROM account_avatars WHERE account_id = $1::uuid`, accountID); n != 0 {
+		t.Errorf("account_avatars rows after hive-audience writes = %d, want 0", n)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE account_id = $1::uuid AND event_type IN ('avatar.update','avatar.remove')`, accountID); n != 0 {
+		t.Errorf("avatar audit rows after hive-audience writes = %d, want 0", n)
+	}
+}
+
 func TestAvatarReadableByHiveAudience(t *testing.T) {
 	pool := requireDatabase(t)
 	env := newTestEnv(t, pool, nil)

@@ -71,7 +71,7 @@ export function AccountPage() {
   }
 
   const { account, primaryEmail } = me.data;
-  const avatarSrc = avatarImageUrl(account.avatarUrl, 256);
+  const avatarSrc = avatarImageUrl(account.avatarUrl, 256, account.avatarUpdatedAt);
   const hasAvatar = Boolean(account.avatarUrl);
   const displayName = account.displayName || account.username || "";
 
@@ -181,13 +181,16 @@ export function AccountPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>移除头像？</AlertDialogTitle>
             <AlertDialogDescription>
-              移除后账号菜单、首页与账号信息页将回退为名字首字母占位；可随时重新上传。
+              移除后账号菜单、首页与账号信息页将回退为名字首字母占位。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={removeAvatar.isPending}>取消</AlertDialogCancel>
+            <AlertDialogCancel className={TOUCH_BUTTON} disabled={removeAvatar.isPending}>
+              取消
+            </AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
+              className={TOUCH_BUTTON}
               disabled={removeAvatar.isPending}
               onClick={() => void confirmRemove()}
             >

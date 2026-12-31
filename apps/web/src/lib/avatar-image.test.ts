@@ -11,6 +11,7 @@ import {
   clampZoom,
   cropSourceRect,
   encodeWithLadder,
+  isImageFile,
   readImageFile,
   renderAvatarBlob,
   type AvatarCanvas,
@@ -35,6 +36,19 @@ describe("avatarImageUrl / initialsOf", () => {
     expect(avatarImageUrl("/api/avatars/u-self", 64)).toBe("/api/avatars/u-self/64");
     expect(avatarImageUrl("/api/avatars/u-self/", 128)).toBe("/api/avatars/u-self/128");
     expect(avatarImageUrl("/api/avatars/u-self///", 256)).toBe("/api/avatars/u-self/256");
+  });
+
+  it("提供 version（avatarUpdatedAt）时追加 ?v= 并编码；缺失/null/空串退回无 query", () => {
+    expect(avatarImageUrl("/api/avatars/u-self", 64, "2026-12-31T10:00:00.000Z")).toBe(
+      "/api/avatars/u-self/64?v=2026-12-31T10%3A00%3A00.000Z",
+    );
+    expect(avatarImageUrl("/api/avatars/u-self", 256, "v 1/2")).toBe(
+      "/api/avatars/u-self/256?v=v%201%2F2",
+    );
+    expect(avatarImageUrl("/api/avatars/u-self", 64, undefined)).toBe("/api/avatars/u-self/64");
+    expect(avatarImageUrl("/api/avatars/u-self", 64, null)).toBe("/api/avatars/u-self/64");
+    expect(avatarImageUrl("/api/avatars/u-self", 64, "")).toBe("/api/avatars/u-self/64");
+    expect(avatarImageUrl(null, 64, "2026-12-31T10:00:00.000Z")).toBeNull();
   });
 
   it("initialsOf 取首字符并大写，空串回退 ?", () => {
@@ -247,6 +261,37 @@ describe("renderAvatarBlob（注入假 canvas）", () => {
         factory,
       ),
     ).rejects.toThrow(AVATAR_ERRORS.canvasUnsupported);
+  });
+});
+
+describe("isImageFile（四类白名单）", () => {
+  it("接受 png/jpeg/webp/gif（含 MIME 参数与 image/jpg 变体）", () => {
+    for (const type of [
+      "image/png",
+      "image/jpeg",
+      "image/jpg",
+      "image/webp",
+      "image/gif",
+      "image/png;charset=utf-8",
+      "IMAGE/JPEG",
+    ]) {
+      expect(isImageFile(new File(["x"], "a.bin", { type }))).toBe(true);
+    }
+  });
+
+  it("拒绝 svg/heic/avif/bmp 与伪装扩展名的非图 MIME", () => {
+    for (const type of ["image/svg+xml", "image/heic", "image/avif", "image/bmp", "text/plain"]) {
+      expect(isImageFile(new File(["x"], "photo.png", { type }))).toBe(false);
+    }
+  });
+
+  it("MIME 缺失时按扩展名放行 png/jpg/jpeg/webp/gif（不区分大小写），其余拒绝", () => {
+    for (const name of ["a.png", "a.JPG", "a.jpeg", "a.webp", "a.GIF"]) {
+      expect(isImageFile(new File(["x"], name))).toBe(true);
+    }
+    for (const name of ["a.svg", "a.heic", "a.avif", "a.txt", "noext"]) {
+      expect(isImageFile(new File(["x"], name))).toBe(false);
+    }
   });
 });
 

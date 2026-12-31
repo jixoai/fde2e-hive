@@ -43,6 +43,9 @@ const (
 	avatarMaxBodyBytes = avatar.MaxBytes
 	// avatarReadLimit lets the middleware detect one byte over the limit.
 	avatarReadLimit = avatarMaxBodyBytes + 1
+	// avatarBodyReadTimeout bounds how long a client may take to send the upload
+	// body; the production http.Server sets ReadHeaderTimeout only.
+	avatarBodyReadTimeout = 30 * time.Second
 )
 
 // Browser-only reasons stamped onto OpenAPI as x-hive-reason. The adjacent
@@ -239,6 +242,14 @@ func (a *api) avatarUploadMiddleware(ctx huma.Context, next func(huma.Context)) 
 	reader := ctx.BodyReader()
 	if reader == nil {
 		reader = bytes.NewReader(nil)
+	}
+	// 慢速上传保护：读体期间设 30s 读超时（仅本次请求；defer 清除 deadline，
+	// 避免影响同连接后续 keep-alive 请求）。生产 http.Server 只设了 ReadHeaderTimeout，
+	// 没有整连接 ReadTimeout，所以必须在中间件里显式限时；httptest 的
+	// ResponseController 也支持 SetReadDeadline，单测可验证慢读被拒绝。
+	if rc := http.NewResponseController(w); rc != nil {
+		_ = rc.SetReadDeadline(time.Now().Add(avatarBodyReadTimeout))
+		defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
 	}
 	data, err := io.ReadAll(io.LimitReader(reader, avatarReadLimit))
 	if err != nil {

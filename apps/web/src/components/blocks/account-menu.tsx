@@ -64,7 +64,7 @@ function initialOf(account: Account): string {
 
 /** 头像图（有 avatarUrl 才渲染；菜单/顶栏/侧栏统一用 64 档）。 */
 function AccountAvatar({ account, className }: { account: Account; className?: string }) {
-  const src = avatarImageUrl(account.avatarUrl, 64);
+  const src = avatarImageUrl(account.avatarUrl, 64, account.avatarUpdatedAt);
   return (
     <Avatar className={className}>
       {src ? (

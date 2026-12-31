@@ -118,9 +118,47 @@ describe("AccountPage", () => {
     expect(await screen.findByText("账号信息")).toBeInTheDocument();
     const img = document.querySelector('[data-slot="avatar-image"]');
     expect(img).not.toBeNull();
-    expect(img?.getAttribute("src")).toBe("/api/avatars/u-self/256");
+    expect(img?.getAttribute("src")).toBe(
+      "/api/avatars/u-self/256?v=2026-12-31T10%3A00%3A00.000Z",
+    );
     expect(screen.getByRole("button", { name: /移除头像/ })).toBeInTheDocument();
     expect(screen.getByText(/上次更新于/)).toBeInTheDocument();
+  });
+
+  it("有头像但无 avatarUpdatedAt（旧数据）时头像 URL 不带版本 query", async () => {
+    mocks.useMe.mockReturnValue({
+      isPending: false,
+      isError: false,
+      data: makeMe({ avatarUrl: "/api/avatars/u-self" }),
+      refetch: vi.fn(),
+    });
+    renderPage(<AccountPage />, { route: "/account" });
+    expect(await screen.findByText("账号信息")).toBeInTheDocument();
+    const img = document.querySelector('[data-slot="avatar-image"]');
+    expect(img?.getAttribute("src")).toBe("/api/avatars/u-self/256");
+  });
+
+  it("移除头像确认框：取消/移除按钮带 390 触控热区类，说明不含「可随时重新上传」", async () => {
+    mocks.useMe.mockReturnValue({
+      isPending: false,
+      isError: false,
+      data: makeMe({
+        avatarUrl: "/api/avatars/u-self",
+        avatarUpdatedAt: "2026-12-31T10:00:00.000Z",
+      }),
+      refetch: vi.fn(),
+    });
+    renderPage(<AccountPage />, { route: "/account" });
+    fireEvent.click(await screen.findByRole("button", { name: /移除头像/ }));
+    const confirm = await screen.findByRole("alertdialog");
+    const cancel = within(confirm).getByRole("button", { name: "取消" });
+    const action = within(confirm).getByRole("button", { name: "移除头像" });
+    for (const button of [cancel, action]) {
+      expect(button.className).toContain("max-md:h-11");
+      expect(button.className).toContain("pointer-coarse:h-11");
+    }
+    expect(within(confirm).queryByText(/可随时重新上传/)).toBeNull();
+    expect(within(confirm).getByText(/回退为名字首字母占位/)).toBeInTheDocument();
   });
 
   it("点击「更换头像」打开裁剪弹窗；选图→保存调用 upload 并关闭 + toast", async () => {
