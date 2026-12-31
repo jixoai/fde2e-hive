@@ -30,7 +30,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/jixoai/fde2e-hive/server/internal/pay"
-	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
 const (
@@ -428,10 +427,14 @@ func (a *api) chatRechargeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessionCtx, sessionCancel := context.WithTimeout(r.Context(), 5*time.Second)
-	snap, authErr := a.chatSessionSnapshotByToken(sessionCtx, hello.Token)
+	snap, authErr := a.commResolveHelloToken(sessionCtx, hello.Token)
 	sessionCancel()
 	if authErr != nil {
-		_ = conn.Close(rechargeWSCloseUnauthorized, "invalid session")
+		code, reason := commHelloCloseForError(authErr)
+		if code != rechargeWSCloseUnauthorized {
+			a.logger.Error("chat recharge ws hello internal error", "status", authErr.Status(), "code", string(authErr.Code))
+		}
+		_ = conn.Close(code, reason)
 		return
 	}
 	writeMu := sync.Mutex{}
@@ -497,34 +500,6 @@ func (a *api) chatRechargeWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-}
-
-// chatSessionSnapshotByToken resolves a chat Bearer token into a session
-// snapshot (mirrors chatAuthMiddleware + chatRequireSession checks) without
-// requiring the HTTP request context.
-func (a *api) chatSessionSnapshotByToken(ctx context.Context, token string) (session.Snapshot, error) {
-	row, err := a.queries.GetChatSessionByTokenHash(ctx, session.HashToken(token))
-	if err != nil {
-		return session.Snapshot{}, err
-	}
-	snap := session.Snapshot{
-		SessionID:  row.ID,
-		AccountID:  row.AccountID,
-		TokenHash:  row.TokenHash,
-		ExpiresAt:  row.ExpiresAt.Time,
-		CreatedAt:  row.CreatedAt.Time,
-		Account:    chatSessionAccount(row),
-		AuthSource: session.AuthSourceToken,
-	}
-	if snap.Account.Status == "banned" || snap.Account.MustChangePassword {
-		return session.Snapshot{}, errors.New("account not allowed")
-	}
-	if snap.Account.Realm != "internal" {
-		if gateErr := a.chatExternalAppGate(ctx, snap.AccountID, snap.Account.Username, snap.Account.Realm); gateErr != nil {
-			return session.Snapshot{}, errors.New("external app gate rejected")
-		}
-	}
-	return snap, nil
 }
 
 var _ = sort.Strings

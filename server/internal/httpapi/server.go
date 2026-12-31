@@ -407,7 +407,7 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	a.pointsIntents = newPointsIntentStore()
 	a.pointsAuditHook = cfg.PointsAuditTestHook
 	relayPerMinute, relayBurst := cfg.CommRelayRateLimitPerMinute, cfg.CommRelayRateLimitBurst
-a.recharge = newRechargeWSHub()
+	a.recharge = newRechargeWSHub()
 	if relayPerMinute <= 0 {
 		relayPerMinute = commMaxRatePerMinute
 	}
