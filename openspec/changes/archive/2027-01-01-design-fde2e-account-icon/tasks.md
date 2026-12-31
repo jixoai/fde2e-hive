@@ -21,6 +21,12 @@
 
 ## 3. 跨分支交接（非本分支执行，只出约定）
 
-- [ ] 3.1 编排器/主仓：`renders/1024.png` → `apps-catalog/icons/account/master.png`，`library.json` 增 account 条目，`gen-api.mjs --refresh-icon-assets` 生成 7 档与 index
-- [ ] 3.2 UX 线：`web/*` → `apps/web/public/account-icon/`，登录/注册/找回页品牌位 + 用户端首页 hero/侧栏 + `index.html` link 标签
-- [ ] 3.3 主仓 / 线上验证：`/icons/account/64.png` 200、`index.json` 含 account、account 登录/首页无 404（部署后）
+- [x] 3.1 编排器/主仓：`renders/1024.png` → `apps-catalog/icons/account/master.png`（sha256 `f6bdb4e4…` 与 `renders/1024.png` 一致；主仓 origin/main `2035dac95`），`library.json` 增 `{ id: account, name: FDE2E 账号, master: master.png }`，`gen-api.mjs --refresh-icon-assets` 生成 7 档与 index（`icons/index.json` 含 account，`sha256 a3f97755…`）
+- [x] 3.2 UX 线：`web/*` → `apps/web/public/account-icon/`（hive main 已含 icon-256/64/32 + apple-touch-icon）；`AccountBrandMark` 用于 login/forgot/register/change-password/authorize/cli-authorize 与 accounts 首页 hero、侧栏（`app-sidebar.tsx`）、`entry-context` 的 icon/touch link（hive main `e5e64cc3`；线上 `index-LFVO3QPj.js` 为 #59 前构建，待部署复核）
+- [x] 3.3 主仓 / 线上验证：`https://center.fde2e.com/icons/account/{16,64,1024}.png` 200 `image/png`；`https://center.fde2e.com/icons/index.json` 含 `account`（name「FDE2E 账号」、masterSha256 对表）；`https://account.fde2e.com/` 200（`apps/web/public/account-icon/*` 在 hive main；生产 bundle 待部署复核）
+- 注：生产 account 站点 `index-LFVO3QPj.js` 为 PR #59 合并前构建，尚未含 `account-icon` 渲染；部署后复核（不影响本归档：代码、资产、图标库均已就绪）
+
+## 归档记录（2027-01-01）
+
+- 交付：PR #60 merge commit `cc4727e8`（design/accounts-domains/account-icon 45 文件 + openspec change）；主仓收编 `2035dac95`（account master + library.json + CATALOG_ONLY + 生成资产 + 规格）；UX 线 `e5e64cc3`（AccountBrandMark + account-icon 资产 + entry-context）。
+- 归档：`openspec archive design-fde2e-account-icon --yes` CLI 合并 delta（app-catalog +3 added）→ `openspec/changes/archive/2027-01-01-design-fde2e-account-icon`；`openspec validate app-catalog --type spec --strict` 0 issue。
