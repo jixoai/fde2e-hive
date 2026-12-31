@@ -1,0 +1,248 @@
+// FDE2E Hive web —— /oauth/authorize/consent 第三方授权同意页单测
+//
+// 覆盖：应用图标（chat-web → center 图标库 img；未知 client → lucide 字形 tile 无 img）、
+// 应用名/回跳域名、当前账号行（头像/名字/邮箱）、权限项、允许/拒绝 POST 与整页回跳、
+// 已允许过提示（alreadyApproved）、可重试错误态、无效请求态、成功回执（已允许/已拒绝）。
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+
+const externalNav = vi.hoisted(() => ({ replace: vi.fn(), assign: vi.fn() }));
+vi.mock("@/lib/external-nav", () => ({
+  replaceExternal: externalNav.replace,
+  assignExternal: externalNav.assign,
+}));
+
+import { OAuthConsentPage } from "@/routes/oauth-consent-page";
+import { EntryProvider } from "@/lib/entry-context";
+import { makeMe } from "@/test/list-harness";
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+const VIEW = {
+  requestId: "req-1",
+  clientId: "chat-web",
+  clientName: "FDE2E Chat",
+  redirectUri: "https://chat.fde2e.com/?code=abc",
+  scopes: [
+    { scope: "openid", title: "确认你的身份", description: "返回账号的唯一标识" },
+    { scope: "profile", title: "基础资料", description: "显示名与用户名" },
+  ],
+  expiresAt: "2026-12-31T23:59:59.000Z",
+  alreadyApproved: false,
+};
+
+function renderPage(options: {
+  path?: string;
+  view?: unknown;
+  viewStatus?: number;
+  decide?: (init: RequestInit) => Response;
+  me?: ReturnType<typeof makeMe>;
+} = {}) {
+  const me = options.me ?? makeMe({ displayName: "Alice", username: "alice", email: "alice@example.com" });
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+    const url =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const requestInit = (init ?? {}) as RequestInit;
+    calls.push({ url, init: requestInit });
+    if (url.startsWith("/api/auth/me")) return json(me);
+    if (url === "/api/oauth/consent/req-1") {
+      if (requestInit.method === "POST") {
+        if (options.decide) return options.decide(requestInit);
+        const decision = JSON.parse(String(requestInit.body)).decision;
+        return json({
+          decision,
+          redirectUrl:
+            decision === "approve"
+              ? "https://chat.fde2e.com/?code=one-time&state=s1"
+              : "https://chat.fde2e.com/?error=access_denied&state=s1",
+        });
+      }
+      if (options.viewStatus && options.viewStatus !== 200) {
+        return json(options.view ?? { code: "E_UNAVAILABLE", message: "服务暂时不可用" }, options.viewStatus);
+      }
+      return json(options.view ?? VIEW);
+    }
+    return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <EntryProvider entry="accounts">
+        <MemoryRouter initialEntries={[options.path ?? "/oauth/authorize/consent?request=req-1"]}>
+          <Routes>
+            <Route path="/oauth/authorize/consent" element={<OAuthConsentPage />} />
+            <Route path="/" element={<div>home-page</div>} />
+          </Routes>
+        </MemoryRouter>
+      </EntryProvider>
+    </QueryClientProvider>,
+  );
+  return { calls };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  externalNav.assign.mockReset();
+  externalNav.replace.mockReset();
+});
+
+describe("OAuthConsentPage 第三方授权", () => {
+  it("chat-web：展示应用图标（center 图标库 img）、应用名、回跳域名、账号行与权限项", async () => {
+    renderPage();
+    expect(await screen.findByText(/FDE2E Chat/)).toBeInTheDocument();
+    expect(screen.getByText("chat.fde2e.com")).toBeInTheDocument();
+    /* 账号行：当前登录账号（名字/邮箱/头像首字母）。 */
+    expect(screen.getByText("Alice")).toBeInTheDocument();
+    expect(screen.getByText("alice@example.com")).toBeInTheDocument();
+    expect(screen.getByText("当前账号")).toBeInTheDocument();
+    /* 权限项（带图标）。 */
+    expect(screen.getByText("该应用将获得")).toBeInTheDocument();
+    expect(screen.getByText("确认你的身份")).toBeInTheDocument();
+    expect(screen.getByText("基础资料")).toBeInTheDocument();
+    /* 应用图标：chat-web → appKey chat → 官方图标库名称路由。 */
+    const appIcon = document.querySelector('[data-slot="app-icon"] img');
+    expect(appIcon?.getAttribute("src")).toBe("https://center.fde2e.com/icons/chat/128.png");
+    /* 允许/拒绝动作区 + 安全脚注。 */
+    expect(screen.getByRole("button", { name: "允许" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "拒绝" })).toBeInTheDocument();
+    expect(screen.getByText(/你的密码不会提供给该应用/)).toBeInTheDocument();
+    /* 不再出现内部术语 clientId。 */
+    expect(screen.queryByText(/chat-web/)).toBeNull();
+    expect(screen.queryByText(/客户端/)).toBeNull();
+  });
+
+  it("未知 client（echo-web）：图标回退 lucide 字形 tile（无 img），应用名仍显示", async () => {
+    renderPage({
+      view: { ...VIEW, clientId: "echo-web", clientName: "Echo", redirectUri: "https://echo.example/cb" },
+    });
+    expect(await screen.findByText(/Echo/)).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-icon"] img')).toBeNull();
+    expect(document.querySelector('[data-slot="app-icon"] svg')).not.toBeNull();
+    expect(screen.getByText("echo.example")).toBeInTheDocument();
+  });
+
+  it("点击「允许」→ POST /api/oauth/consent/req-1 {decision:approve} → 整页回跳服务端给定地址", async () => {
+    const { calls } = renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "允许" }));
+    await waitFor(() => expect(externalNav.assign).toHaveBeenCalledTimes(1));
+    expect(externalNav.assign).toHaveBeenCalledWith("https://chat.fde2e.com/?code=one-time&state=s1");
+    const call = calls.find(({ url, init }) => url === "/api/oauth/consent/req-1" && init.method === "POST");
+    expect(JSON.parse(String(call?.init.body))).toEqual({ decision: "approve" });
+    /* 成功回执（已允许，正在返回）。 */
+    expect(await screen.findByRole("status")).toHaveTextContent("已允许");
+  });
+
+  it("点击「拒绝」→ POST {decision:deny} → 回跳带 access_denied 的地址 + 回执", async () => {
+    const { calls } = renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "拒绝" }));
+    await waitFor(() => expect(externalNav.assign).toHaveBeenCalledTimes(1));
+    expect(externalNav.assign).toHaveBeenCalledWith(
+      "https://chat.fde2e.com/?error=access_denied&state=s1",
+    );
+    const call = calls.find(({ url, init }) => url === "/api/oauth/consent/req-1" && init.method === "POST");
+    expect(JSON.parse(String(call?.init.body))).toEqual({ decision: "deny" });
+    expect(await screen.findByRole("status")).toHaveTextContent("已拒绝");
+  });
+
+  it("决定失败（409）：就地可读错误，不跳转，按钮恢复可用", async () => {
+    renderPage({
+      decide: () => json({ code: "E_CONFLICT", message: "授权请求已处理或已过期" }, 409),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "允许" }));
+    expect(await screen.findByText("授权请求已处理或已过期")).toBeInTheDocument();
+    expect(externalNav.assign).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "允许" })).toBeEnabled();
+  });
+
+  it("已允许过（alreadyApproved）：提示先前已允许，本次仍需确认", async () => {
+    renderPage({ view: { ...VIEW, alreadyApproved: true } });
+    expect(await screen.findByText("你之前已允许过该应用")).toBeInTheDocument();
+    expect(screen.getByText(/本次仍需你确认/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "允许" })).toBeEnabled();
+  });
+
+  it("加载中：渲染同形骨架（含 aria-busy），动作区禁用等待", () => {
+    const pending = vi.fn<typeof fetch>(() => new Promise<Response>(() => undefined));
+    vi.stubGlobal("fetch", pending);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EntryProvider entry="accounts">
+          <MemoryRouter initialEntries={["/oauth/authorize/consent?request=req-1"]}>
+            <Routes>
+              <Route path="/oauth/authorize/consent" element={<OAuthConsentPage />} />
+            </Routes>
+          </MemoryRouter>
+        </EntryProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByLabelText("正在读取授权请求")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "允许" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "拒绝" })).toBeDisabled();
+    expect(document.querySelector('[data-slot="app-icon"] img')).toBeNull();
+  });
+
+  it("加载失败可重试（5xx）：显示错误态 + 重试；重试后恢复内容", async () => {
+    let fail = true;
+    const me = makeMe({ displayName: "Alice", username: "alice" });
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith("/api/auth/me")) return json(me);
+      if (url === "/api/oauth/consent/req-1") {
+        if (fail) return json({ code: "E_UNAVAILABLE", message: "服务暂时不可用" }, 503);
+        return json(VIEW);
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <EntryProvider entry="accounts">
+          <MemoryRouter initialEntries={["/oauth/authorize/consent?request=req-1"]}>
+            <Routes>
+              <Route path="/oauth/authorize/consent" element={<OAuthConsentPage />} />
+            </Routes>
+          </MemoryRouter>
+        </EntryProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("暂时无法读取授权请求")).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByText(/FDE2E Chat/)).toBeInTheDocument();
+    expect(container.querySelector('[data-slot="app-icon"] img')).not.toBeNull();
+  });
+
+  it("无效请求（缺 request 参数）：渲染「授权请求无效」错误态 + 返回我的账号", async () => {
+    renderPage({ path: "/oauth/authorize/consent" });
+    expect(await screen.findByText("授权请求无效")).toBeInTheDocument();
+    expect(screen.getByText("返回我的账号").closest("a")).toHaveAttribute("href", "/");
+  });
+
+  it("请求失效（404，服务端「授权请求不存在或已过期」）：不可重试的无效态", async () => {
+    renderPage({
+      view: { code: "E_NOT_FOUND", message: "授权请求不存在或已过期" },
+      viewStatus: 404,
+    });
+    expect(await screen.findByText("授权请求无效")).toBeInTheDocument();
+    expect(screen.getByText("授权请求不存在或已过期")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "允许" })).toBeNull();
+    expect(document.querySelector("[data-slot='app-icon']")).toBeNull();
+  });
+});

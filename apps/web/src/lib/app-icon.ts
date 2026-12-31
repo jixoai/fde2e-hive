@@ -68,6 +68,20 @@ export const APP_GLYPHS: Record<string, LucideIcon> = {
 
 export const DEFAULT_APP_GLYPH: LucideIcon = LayersIcon;
 
+/** OIDC client_id → 官方图标库 app key（第三方授权同意页展示应用图标用）。
+ *  未收录的 client（如自定义 / echo-web）返回 null → 调用方走 lucide 字形 tile 兜底。 */
+const OIDC_CLIENT_APP_KEYS: Record<string, string> = {
+  "chat-web": "chat",
+  "dive-web": "dive",
+  "tokenapi-web": "tokenapi",
+};
+
+/** client_id → app key；无对应母图返回 null。 */
+export function appKeyForClientId(clientId: string): string | null {
+  const key = OIDC_CLIENT_APP_KEYS[clientId.trim().toLowerCase()];
+  return key !== undefined && ICON_LIBRARY_KEYS.has(key) ? key : null;
+}
+
 /** appKey → 字形组件；未映射 key 回退默认字形。 */
 export function appGlyphFor(appKey: string): LucideIcon {
   return Object.prototype.hasOwnProperty.call(APP_GLYPHS, appKey)

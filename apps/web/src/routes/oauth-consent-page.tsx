@@ -1,121 +1,213 @@
 // FDE2E Hive web —— /oauth/authorize/consent 第三方 OIDC 授权同意页
-// （change feat-hive-oidc-provider）
+// （change feat-hive-oidc-provider；企业级版式 change feat-accounts-consent-ux）
 //
 // 流程：外部应用（Echo 等）发起 /oauth/authorize → 服务端校验收据并 302 到本页
-// （?request=<id>）→ 已登录用户核对客户端/回调/scopes → 批准（签发单次 code 并回跳）
+// （?request=<id>）→ 已登录用户核对应用/账号/回跳域名/权限项 → 允许（签发单次 code 并回跳）
 // 或拒绝（error=access_denied&state 回跳）。
 //
 // 安全：真正校验在服务端（redirect 精确匹配 / consent 记录 / 单次 code）；
 // 本页只负责呈现与触发。未登录由 RequireAuth 带 from 跳到 /login?next=，登录后回本页。
+//
+// 版式（Google / Cloudflare 式第三方授权）：应用图标（图标库母图，未知 client 走 lucide 字形
+// tile）+ 应用名与回跳域名 + 当前账号行 + 带图标的权限项 + 吸底动作区（拒绝 outline / 允许
+// 主按钮，移动端 44px 满宽）+ 安全脚注。五态：加载同形骨架 / 可重试错误 / 无效请求 /
+// 已允许过提示（alreadyApproved）/ 成功回执（已允许·已拒绝，正在返回）。
+// 文案消费级白话：不出现 client_id、OIDC、scope 等内部术语（console-ux「用户端边界与内部术语排他」）。
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
-import { GlobeIcon, MailIcon, ShieldCheckIcon, TriangleAlertIcon, UserIcon } from "lucide-react";
+import { Link, useSearchParams } from "react-router";
+import {
+  AppWindowIcon,
+  CircleCheckIcon,
+  GlobeIcon,
+  InfoIcon,
+  MailIcon,
+  RefreshCcwIcon,
+  ShieldCheckIcon,
+  TriangleAlertIcon,
+  UserIcon,
+} from "lucide-react";
 
-import { BrandMark } from "@/components/blocks/brand-mark";
+import { AccountBrandMark } from "@/components/blocks/account-brand-mark";
+import { AppIcon } from "@/components/blocks/app-icon";
+import { ErrorState } from "@/components/blocks/error-state";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/card";
 import {
   Item,
+  ItemActions,
   ItemContent,
   ItemDescription,
   ItemGroup,
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { api, type OAuthConsentScope } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { ApiError, api, type Account, type OAuthConsentView } from "@/lib/api";
+import { appKeyForClientId } from "@/lib/app-icon";
+import { errorInfo, errorMessage } from "@/lib/errors";
+import { assignExternal } from "@/lib/external-nav";
+import { useMe } from "@/lib/hooks";
 
 const SCOPE_ICONS: Record<string, React.ReactNode> = {
   openid: <ShieldCheckIcon />,
   profile: <UserIcon />,
   email: <MailIcon />,
-  offline_access: <GlobeIcon />,
+  offline_access: <RefreshCcwIcon />,
 };
+
+const TOUCH_BUTTON = "w-full max-md:h-11 pointer-coarse:h-11 sm:w-auto";
 
 function BrandHeader() {
   return (
-    <Link to="/" className="flex items-center gap-2 self-center font-medium">
-      <BrandMark />
-      FDE2E
+    <Link to="/" className="flex items-center gap-2 font-medium">
+      <AccountBrandMark />
+      <span>FDE2E</span>
     </Link>
   );
 }
 
 function InvalidRequest({ message }: { message: string }) {
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted p-6 md:p-10">
-      <div className="flex w-full max-w-md flex-col gap-6">
+    <div className="flex min-h-svh flex-col bg-muted">
+      <header className="flex h-16 shrink-0 items-center px-4 lg:px-6">
         <BrandHeader />
-        <Card>
-          <CardHeader>
-            <CardTitle>授权请求无效</CardTitle>
-  
-          </CardHeader>
-          <CardContent className="flex flex-col gap-4">
-            <Alert variant="destructive">
-              <TriangleAlertIcon />
-              <AlertTitle>请重新发起登录</AlertTitle>
-              <AlertDescription>{message}</AlertDescription>
-            </Alert>
-            <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
-              返回我的账号
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+      </header>
+      <main className="flex flex-1 flex-col items-center justify-center p-4 md:p-10">
+        <div className="flex w-full max-w-lg flex-col gap-4">
+          <Card>
+            <CardHeader>
+              <h1 className="cn-font-heading text-xl leading-snug font-semibold">授权请求无效</h1>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              <Alert variant="destructive">
+                <TriangleAlertIcon />
+                <AlertTitle>无法继续这次授权</AlertTitle>
+                <AlertDescription>{message}</AlertDescription>
+              </Alert>
+              <Button
+                variant="outline"
+                className="max-md:h-11 pointer-coarse:h-11"
+                render={<Link to="/" />}
+                nativeButton={false}
+              >
+                返回我的账号
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      </main>
     </div>
   );
 }
 
+/** 加载态：与最终卡片同形（应用图标 + 标题 + 账号行 + 权限项），高度稳定不跳动。 */
+function ConsentSkeleton() {
+  return (
+    <Card aria-busy="true" aria-label="正在读取授权请求">
+      <CardHeader>
+        <div className="flex items-start gap-4">
+          <Skeleton className="size-12 shrink-0 rounded-xl" />
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <Skeleton className="h-6 w-4/5" />
+            <Skeleton className="h-4 w-1/2" />
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <Skeleton className="h-16 w-full rounded-lg" />
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-14 w-full rounded-lg" />
+          <Skeleton className="h-14 w-full rounded-lg" />
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function initialOf(name: string): string {
+  return Array.from(name.trim())[0]?.toUpperCase() ?? "?";
+}
+
+/** 当前账号行：让用户在允许前确认「是谁在授权」（Google / Cloudflare 式账号行）。 */
+function AccountRow({ account, email }: { account: Account; email: string | null }) {
+  const name = account.displayName || account.username || "当前账号";
+  return (
+    <Item variant="outline">
+      <ItemMedia>
+        <Avatar size="lg">
+          <AvatarFallback className="font-medium">{initialOf(name)}</AvatarFallback>
+        </Avatar>
+      </ItemMedia>
+      <ItemContent className="min-w-0">
+        <ItemTitle>{name}</ItemTitle>
+        {email ? <ItemDescription>{email}</ItemDescription> : null}
+      </ItemContent>
+      <ItemActions>
+        <Badge variant="secondary">当前账号</Badge>
+      </ItemActions>
+    </Item>
+  );
+}
+
+type LoadFailure = { message: string; code: string | null; retryable: boolean };
+
+/** 不可重试的授权请求失败（请求参数缺失 / 4xx：请求不存在、已处理、属于其它账号）。 */
+function isTerminalConsentError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  return error.status === 400 || error.status === 403 || error.status === 404 || error.status === 409 || error.status === 410;
+}
+
 export function OAuthConsentPage() {
-  const navigate = useNavigate();
   const [search] = useSearchParams();
   const requestId = (search.get("request") ?? "").trim();
-  const [view, setView] = useState<{
-    clientName: string;
-    clientId: string;
-    redirectUri: string;
-    scopes: OAuthConsentScope[];
-  } | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const me = useMe();
+  const [view, setView] = useState<OAuthConsentView | null>(null);
+  const [loadFailure, setLoadFailure] = useState<LoadFailure | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<{ decision: "approve" | "deny"; redirectUrl: string } | null>(null);
 
   useEffect(() => {
     if (requestId === "") {
-      setLoadError("缺少授权请求参数，请回到原应用重新发起登录。");
+      setLoadFailure({
+        message: "缺少授权请求参数，请回到原应用重新发起登录。",
+        code: null,
+        retryable: false,
+      });
       return;
     }
     let active = true;
+    setView(null);
+    setLoadFailure(null);
     api
       .oauthConsentGet(requestId)
       .then((result) => {
-        if (active) {
-          setView({
-            clientName: result.clientName,
-            clientId: result.clientId,
-            redirectUri: result.redirectUri,
-            scopes: result.scopes,
-          });
-        }
+        if (active) setView(result);
       })
       .catch((error: unknown) => {
-        if (active) setLoadError(errorMessage(error));
+        if (!active) return;
+        setLoadFailure({
+          message: errorMessage(error),
+          code: errorInfo(error).code,
+          retryable: !isTerminalConsentError(error),
+        });
       });
     return () => {
       active = false;
     };
-  }, [requestId, navigate]);
+  }, [requestId, reloadTick]);
 
-  if (loadError !== null) return <InvalidRequest message={loadError} />;
+  if (loadFailure !== null && !loadFailure.retryable) return <InvalidRequest message={loadFailure.message} />;
 
   const redirectHost = (() => {
     if (view === null) return "";
@@ -133,59 +225,80 @@ export function OAuthConsentPage() {
     try {
       const result = await api.oauthConsentDecide(requestId, decision);
       // The server built the final callback (code+state or access_denied+state).
-      window.location.assign(result.redirectUrl);
+      setOutcome({ decision, redirectUrl: result.redirectUrl });
+      setBusy(null);
+      assignExternal(result.redirectUrl);
     } catch (error) {
       setActionError(errorMessage(error));
       setBusy(null);
     }
   };
 
+  const appKey = view === null ? null : appKeyForClientId(view.clientId);
+  const account = me.data?.account ?? null;
+  const email = me.data?.primaryEmail ?? account?.email ?? null;
+  const actionsDisabled = busy !== null || view === null || outcome !== null;
+
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted p-6 md:p-10">
-      <div className="flex w-full max-w-md flex-col gap-6">
+    <div className="flex min-h-svh flex-col bg-muted">
+      <header className="flex h-16 shrink-0 items-center px-4 lg:px-6">
         <BrandHeader />
-        <Card>
-          <CardHeader>
-            <CardTitle>授权第三方应用</CardTitle>
-            <CardDescription>
-              {view === null ? "正在读取授权请求…" : `「${view.clientName}」请求使用你的 FDE2E 账号登录。`}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-4">
-            {view === null ? (
-              <div className="flex items-center justify-center py-6 text-muted-foreground">
-                <Spinner />
-              </div>
-            ) : (
-              <>
-                <ItemGroup>
-                  <Item variant="muted">
-                    <ItemMedia variant="icon">
-                      <GlobeIcon />
-                    </ItemMedia>
-                    <ItemContent>
-                      <ItemTitle>{view.clientName}</ItemTitle>
-                      <ItemDescription>
-                        客户端 <span className="font-mono">{view.clientId}</span>
-                      </ItemDescription>
-                    </ItemContent>
-                  </Item>
-                  <Item variant="muted">
-                    <ItemMedia variant="icon">
-                      <ShieldCheckIcon />
-                    </ItemMedia>
-                    <ItemContent>
-                      <ItemTitle>授权后回跳</ItemTitle>
-                      <ItemDescription>
-                        <span className="font-mono">{redirectHost}</span>
-                      </ItemDescription>
-                    </ItemContent>
-                  </Item>
-                </ItemGroup>
+      </header>
+      <main className="flex flex-1 flex-col items-center justify-center p-4 md:p-10">
+        <div className="flex w-full max-w-lg flex-col gap-4">
+          {loadFailure !== null ? (
+            <Card>
+              <CardHeader>
+                <h1 className="cn-font-heading text-xl leading-snug font-semibold">授权请求未能加载</h1>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4">
+                <ErrorState
+                  title="暂时无法读取授权请求"
+                  message={loadFailure.message}
+                  code={loadFailure.code}
+                  onRetry={() => {
+                    setReloadTick((tick) => tick + 1);
+                  }}
+                />
+                <Button
+                  variant="outline"
+                  className="max-md:h-11 pointer-coarse:h-11"
+                  render={<Link to="/" />}
+                  nativeButton={false}
+                >
+                  返回我的账号
+                </Button>
+              </CardContent>
+            </Card>
+          ) : view === null ? (
+            <ConsentSkeleton />
+          ) : (
+            <Card>
+              <CardHeader>
+                <div className="flex items-start gap-4">
+                  {appKey !== null ? (
+                    <AppIcon appKey={appKey} iconSize={128} className="size-12 rounded-xl" />
+                  ) : (
+                    <AppIcon appKey="" glyph={AppWindowIcon} className="size-12 rounded-xl" />
+                  )}
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <h1 className="cn-font-heading text-xl leading-snug font-semibold break-words">
+                      允许「{view.clientName}」使用你的 FDE2E 账号？
+                    </h1>
+                    <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+                      <GlobeIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span>完成后返回</span>
+                      <span className="font-mono break-all text-foreground">{redirectHost}</span>
+                    </p>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4">
+                {account !== null ? <AccountRow account={account} email={email} /> : null}
 
                 <div className="flex flex-col gap-2">
-                  <p className="text-sm font-medium">将向该应用提供</p>
-                  <ItemGroup>
+                  <h2 className="text-sm font-medium">该应用将获得</h2>
+                  <ItemGroup aria-label="权限项">
                     {view.scopes.map((scope) => (
                       <Item key={scope.scope} variant="outline" size="sm">
                         <ItemMedia variant="icon">
@@ -202,44 +315,74 @@ export function OAuthConsentPage() {
                   </ItemGroup>
                 </div>
 
-              </>
-            )}
+                {view.alreadyApproved ? (
+                  <Alert>
+                    <InfoIcon />
+                    <AlertTitle>你之前已允许过该应用</AlertTitle>
+                    <AlertDescription>本次仍需你确认；确认后会记录一次新的授权。</AlertDescription>
+                  </Alert>
+                ) : null}
 
-            {actionError !== null && (
-              <Alert variant="destructive">
-                <TriangleAlertIcon />
-                <AlertTitle>授权失败</AlertTitle>
-                <AlertDescription>{actionError}</AlertDescription>
-              </Alert>
-            )}
+                {actionError !== null ? (
+                  <Alert variant="destructive">
+                    <TriangleAlertIcon />
+                    <AlertTitle>授权失败</AlertTitle>
+                    <AlertDescription>{actionError}</AlertDescription>
+                  </Alert>
+                ) : null}
 
-            <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
-              <Button
-                variant="outline"
-                disabled={busy !== null || view === null}
-                onClick={() => {
-                  void submit("deny");
-                }}
-              >
-                {busy === "deny" && <Spinner />}
-                拒绝
-              </Button>
-              <Button
-                disabled={busy !== null || view === null}
-                onClick={() => {
-                  void submit("approve");
-                }}
-              >
-                {busy === "approve" && <Spinner />}
-                同意授权
-              </Button>
+                {outcome !== null ? (
+                  <p role="status" className="flex flex-wrap items-center gap-1.5 text-sm text-success">
+                    <CircleCheckIcon className="size-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      {outcome.decision === "approve" ? "已允许" : "已拒绝"}
+                      ，正在返回 {redirectHost}…
+                    </span>
+                    <a
+                      href={outcome.redirectUrl}
+                      className="text-foreground underline underline-offset-4 hover:text-primary"
+                    >
+                      未自动跳转？继续
+                    </a>
+                  </p>
+                ) : null}
+              </CardContent>
+            </Card>
+          )}
+
+          {loadFailure === null ? (
+            <div className="sticky bottom-4 z-10 flex flex-col gap-3 rounded-xl border bg-surface-card p-4">
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <Button
+                  variant="outline"
+                  className={TOUCH_BUTTON}
+                  disabled={actionsDisabled}
+                  onClick={() => {
+                    void submit("deny");
+                  }}
+                >
+                  {busy === "deny" && <Spinner data-icon="inline-start" />}
+                  拒绝
+                </Button>
+                <Button
+                  className={TOUCH_BUTTON}
+                  disabled={actionsDisabled}
+                  onClick={() => {
+                    void submit("approve");
+                  }}
+                >
+                  {busy === "approve" && <Spinner data-icon="inline-start" />}
+                  允许
+                </Button>
+              </div>
+              <p className="flex items-start gap-1.5 text-sm text-muted-foreground">
+                <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                <span>你的密码不会提供给该应用。若不是你发起的操作，请点击「拒绝」。</span>
+              </p>
             </div>
-          </CardContent>
-        </Card>
-        <p className="px-6 text-center text-sm text-muted-foreground">
-          不是你发起的授权？直接拒绝，或关闭本页并回到原应用。
-        </p>
-      </div>
+          ) : null}
+        </div>
+      </main>
     </div>
   );
 }

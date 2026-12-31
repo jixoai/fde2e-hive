@@ -11,6 +11,7 @@ import type * as React from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { ShieldAlertIcon } from "lucide-react";
 
+import { AccountBrandMark } from "@/components/blocks/account-brand-mark";
 import { BrandMark } from "@/components/blocks/brand-mark";
 import { Button } from "@/components/ui/button";
 import {
@@ -51,7 +52,7 @@ function GuardFrame({
     <div className="flex min-h-svh flex-col">
       <header className="flex h-16 shrink-0 items-center border-b px-4 lg:px-6">
         <Link to="/" className="flex items-center gap-2 font-medium">
-          <BrandMark />
+          {entry === "accounts" ? <AccountBrandMark /> : <BrandMark />}
           <span>{entry === "accounts" ? "FDE2E" : "Hive 管理端"}</span>
         </Link>
       </header>

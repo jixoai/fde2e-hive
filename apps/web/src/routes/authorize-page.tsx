@@ -9,7 +9,7 @@ import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { CheckIcon, ShieldCheckIcon, TriangleAlertIcon } from "lucide-react";
 
-import { BrandMark } from "@/components/blocks/brand-mark";
+import { AccountBrandMark } from "@/components/blocks/account-brand-mark";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -44,7 +44,7 @@ function initialOf(name: string): string {
 function BrandHeader() {
   return (
     <Link to="/" className="flex items-center gap-2 self-center font-medium">
-      <BrandMark />
+      <AccountBrandMark />
       FDE2E
     </Link>
   );
