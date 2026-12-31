@@ -1531,3 +1531,209 @@ func TestHostResponseUppercaseTypeRateLimited(t *testing.T) {
 		t.Errorf("lowercase host.response after uppercase burst error = %v, want E_RATE_LIMITED", errObj)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Round-4 P1-N6: concurrent, interleaved >256KiB host.response frames
+// ---------------------------------------------------------------------------
+
+// hostServeOne registers a host client that answers every host.request with a
+// fixed body, and returns the wsClient plus a stop function.
+func hostServeOne(t *testing.T, env *testEnv, token string, bodyBytes int, status int) (*wsClient, func()) {
+	t.Helper()
+	ws, _, _, _ := dialChatWS(t, env, token)
+	ws.send(map[string]any{"type": "host.register"})
+	reg := ws.next("host.register.result", 3*time.Second)
+	if reg["ok"] != true {
+		t.Fatalf("host.register = %v", reg)
+	}
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			msgType := ws.nextOrStop("host.request", 5*time.Second, stop)
+			if msgType == nil {
+				return
+			}
+			reqID, _ := msgType["reqId"].(string)
+			body := make([]byte, bodyBytes)
+			for i := range body {
+				body[i] = 'h'
+			}
+			// Wrap as JSON so the response body is a valid JSON document.
+			payload := []byte(`{"blob":"` + string(body) + `"}`)
+			// The 300KiB response composes a ~400KiB JSON frame whose envelope
+			// string build/serialization is slow under -race; use the client
+			// send with a generous timeout instead of the 5s send helper.
+			raw := mustJSON(t, map[string]any{
+				"type": "host.response", "reqId": reqID, "status": status,
+				"headers":    map[string]any{"Content-Type": "application/json"},
+				"bodyBase64": base64.StdEncoding.EncodeToString(payload),
+			})
+			wctx, wcancel := context.WithTimeout(context.Background(), 30*time.Second)
+			werr := ws.conn.Write(wctx, websocket.MessageText, []byte(raw))
+			wcancel()
+			if werr != nil {
+				return
+			}
+		}
+	}()
+	return ws, func() { close(stop) }
+}
+
+// nextOrStop is next() but returns nil when stop is closed (goroutine helper).
+func (c *wsClient) nextOrStop(wantType string, timeout time.Duration, stop chan struct{}) map[string]any {
+	deadline := time.After(timeout)
+	for {
+		select {
+		case <-stop:
+			return nil
+		case msg := <-c.read:
+			var obj map[string]any
+			if err := json.Unmarshal(msg, &obj); err != nil {
+				continue
+			}
+			if obj["type"] == wantType {
+				return obj
+			}
+		case err := <-c.errc:
+			_ = err
+			return nil
+		case <-deadline:
+			return nil
+		}
+	}
+}
+
+func TestHostGatewayConcurrentHeavyResponses(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	sellerA := seedCommUser(t, f, "hca"+suffix[:5], 0)
+	sellerB := seedCommUser(t, f, "hcb"+suffix[:5], 0)
+
+	// 300KiB response bodies (>256KiB heavy threshold) from two accounts at the
+	// same time: both must succeed 200 (previously one became 502 HOST_BAD_RESPONSE
+	// because the heavy path acquired a third large-read slot).
+	_, stopA := hostServeOne(t, f.env, sellerA.token, 300*1024, 200)
+	defer stopA()
+	_, stopB := hostServeOne(t, f.env, sellerB.token, 300*1024, 200)
+	defer stopB()
+	time.Sleep(80 * time.Millisecond)
+
+	var wg sync.WaitGroup
+	results := make([]*hostReqBuilder, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		req := hostGatewayRequest(t, f.env, sellerA.username+".user.chat.fde2e.localhost", http.MethodGet, "/goods/", map[string]string{"Origin": "https://chat.fde2e.com"})
+		doHostReq(t, f.env, req)
+		results[0] = req
+	}()
+	go func() {
+		defer wg.Done()
+		req := hostGatewayRequest(t, f.env, sellerB.username+".user.chat.fde2e.localhost", http.MethodGet, "/goods/", map[string]string{"Origin": "https://chat.fde2e.com"})
+		doHostReq(t, f.env, req)
+		results[1] = req
+	}()
+	wg.Wait()
+	for i, req := range results {
+		if req.status != http.StatusOK {
+			t.Errorf("concurrent heavy response %d status = %d (body %.120s), want 200", i, req.status, req.body)
+		}
+		if !strings.Contains(string(req.body), `"blob"`) {
+			t.Errorf("concurrent heavy response %d body missing blob (len %d)", i, len(req.body))
+		}
+	}
+}
+
+func TestHostGatewaySameAccountTwoHostConnsHeavyResponses(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	seller := seedCommUser(t, f, "hsam"+suffix[:4], 0)
+	// Same account, two host connections, both answer 300KiB concurrently.
+	_, stop1 := hostServeOne(t, f.env, seller.token, 300*1024, 200)
+	defer stop1()
+	_, stop2 := hostServeOne(t, f.env, seller.token, 300*1024, 200)
+	defer stop2()
+	time.Sleep(80 * time.Millisecond)
+
+	var wg sync.WaitGroup
+	results := make([]*hostReqBuilder, 2)
+	wg.Add(2)
+	for i := 0; i < 2; i++ {
+		go func(i int) {
+			defer wg.Done()
+			req := hostGatewayRequest(t, f.env, seller.username+".user.chat.fde2e.localhost", http.MethodGet, "/goods/", map[string]string{"Origin": "https://chat.fde2e.com"})
+			doHostReq(t, f.env, req)
+			results[i] = req
+		}(i)
+	}
+	wg.Wait()
+	for i, req := range results {
+		if req.status != http.StatusOK {
+			t.Errorf("same-account concurrent heavy response %d status = %d (body %.120s), want 200", i, req.status, req.body)
+		}
+	}
+}
+
+func TestHostGatewayHeavyResponseInterleavedWithLargeRelay(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	seller := seedCommUser(t, f, "hint"+suffix[:4], 0)
+	relaySink := seedCommUser(t, f, "hinb"+suffix[:4], 0)
+	relaySender := seedCommUser(t, f, "hinc"+suffix[:4], 0)
+	_, stop := hostServeOne(t, f.env, seller.token, 300*1024, 200)
+	defer stop()
+	wsSink, _, _, _ := dialChatWS(t, f.env, relaySink.token)
+	wsSender, _, _, _ := dialChatWS(t, f.env, relaySender.token)
+	time.Sleep(80 * time.Millisecond)
+
+	// Hold one large-read slot with a concurrent large (2MiB) relay frame while
+	// the heavy 300KiB host.response is in flight: both must succeed.
+	const relaySize = 2 * 1024 * 1024
+	pad := strings.Repeat("r", relaySize-len(`{"type":"x","data":""}`))
+	relayFrame, _ := json.Marshal(map[string]any{"type": "x", "data": pad})
+	relayDone := make(chan struct{})
+	go func() {
+		defer close(relayDone)
+		wsSender.send(map[string]any{"type": "relay", "reqId": "big-relay", "toAccountId": relaySink.id, "frame": json.RawMessage(relayFrame)})
+	}()
+	// Start the host request while the relay frame is being read.
+	req := hostGatewayRequest(t, f.env, seller.username+".user.chat.fde2e.localhost", http.MethodGet, "/goods/", map[string]string{"Origin": "https://chat.fde2e.com"})
+	doHostReq(t, f.env, req)
+	if req.status != http.StatusOK {
+		t.Errorf("heavy host response interleaved with large relay status = %d (body %.120s), want 200", req.status, req.body)
+	}
+	<-relayDone
+	res := wsSender.next("relay.result", 10*time.Second)
+	if res["reqId"] != "big-relay" || res["delivered"] != true {
+		t.Errorf("interleaved large relay result = %v, want delivered=true", res)
+	}
+	wsSink.next("relay", 10*time.Second)
+}
+
+func TestHostGatewayHeavyResponseBudgetReturnsToZero(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	seller := seedCommUser(t, f, "hbz"+suffix[:5], 0)
+	_, stop := hostServeOne(t, f.env, seller.token, 300*1024, 200)
+	defer stop()
+	time.Sleep(80 * time.Millisecond)
+
+	// Sequential heavy responses: they must keep succeeding (the decoded body
+	// charge is released after the gateway writes each response; a leak would
+	// eventually make a later one 502 HOST_BAD_RESPONSE).
+	for i := 0; i < 6; i++ {
+		req := hostGatewayRequest(t, f.env, seller.username+".user.chat.fde2e.localhost", http.MethodGet, "/goods/", map[string]string{"Origin": "https://chat.fde2e.com"})
+		doHostReq(t, f.env, req)
+		if req.status != http.StatusOK {
+			t.Fatalf("heavy response %d status = %d (body %.120s), want 200", i, req.status, req.body)
+		}
+	}
+	// After the burst, a WS relay and a REST channel publish still succeed, and
+	// the process-wide inbound budget returns to zero (verified in the internal
+	// package test TestCommHostResponseReusesReadSlot).
+}

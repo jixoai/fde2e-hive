@@ -165,6 +165,9 @@ func (a *api) hostGatewayServe(w http.ResponseWriter, r *http.Request, username 
 		writeHostGatewayError(w, r, http.StatusServiceUnavailable, "HOST_BUSY")
 		return
 	}
+	// bodyRelease is idempotent (sync.Once): dispatch releases it right after
+	// the request frame is enqueued (queue budget owns the frame from then on);
+	// the defer covers early error returns (body read/encode failures).
 	defer bodyRelease()
 	clientGone := r.Context()
 	stopWatch := context.AfterFunc(clientGone, func() {
@@ -226,7 +229,7 @@ func (a *api) hostGatewayServe(w http.ResponseWriter, r *http.Request, username 
 	timeout := a.hostGatewayTimeout()
 	waitCtx, waitCancel := context.WithTimeout(r.Context(), timeout)
 	defer waitCancel()
-	res, code := a.commHub.dispatchHostRequest(waitCtx, account.ID, reqID, reqJSON, timeout)
+	res, code := a.commHub.dispatchHostRequest(waitCtx, account.ID, reqID, reqJSON, timeout, bodyRelease)
 	// reqJSON is enqueued (shared slice references); dropping the local header
 	// lets GC release it once every connection writer dequeues the frame.
 	reqJSON = nil

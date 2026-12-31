@@ -398,4 +398,5 @@ test("hive conf: 零存储通讯 /api/chat/ws 与 /api/chat/channel/ 长连接 l
   assert.match(channel, /proxy_buffering off;/);
   assert.match(channel, /proxy_read_timeout 3600s;/);
   assert.match(channel, /limit_conn hive_chat_conn 32;/);
+  assert.match(channel, /proxy_request_buffering off;/);
 });

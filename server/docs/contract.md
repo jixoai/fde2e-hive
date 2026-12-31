@@ -186,7 +186,8 @@ event_subscriptions / event_log）与旧路由（`/api/chat/trade/*`、`/api/cha
   失败 close 4001（握手超时/非 hello）/4401（认证失败/外部应用门 401·403）/
   4500（内部错误，客户端应重试而非登出）/4429（连接数超限，先收 `{type:"error",code:"E_CONNECTION_LIMIT"}`）。
 - 空闲与读超时：等待消息**头**无超时（空闲 WS 保持连接，不会被服务端关闭）；消息体开始读取后
-  施加 60s 体读超时（覆盖 6MiB/慢网络约 15s 的 4 倍余量），超时关闭连接并释放入向预算槽位。
+  施加 60s 体读超时（`HIVE_COMM_BODY_TIMEOUT` 可调；覆盖 6MiB/慢网络约 15s 的 4 倍余量），
+  超时关闭连接并释放入向预算槽位；二进制帧排空同样受该体读超时约束。
 - 连接与内存帽（进程级，超限拒绝；单进程架构）：每账号 4 条 WS（host 连接计入，host 另限每账号 2 条）、
   4 条 SSE 订阅连接、全局 128 条（WS+SSE）；预认证连接全局 128 / 每 IP 32，超限 HTTP 429；
   入向与出向共享内存上限 25MiB：入向大帧（>64KiB）全进程 2 槽 / 入向预算 20MiB，在分配 payload 前
@@ -200,7 +201,11 @@ event_subscriptions / event_log）与旧路由（`/api/chat/trade/*`、`/api/cha
   小帧与 ≤256KiB 的小 host.response 不取门；大 host.response 走独立门 + 每账号 600 帧/分
   （burst 120，超限 `E_RATE_LIMITED`，`"Type"` 大小写不影响限流）；未知 type 帧共享
   relay/channel 限流；channel.publish 封装按实际订阅类型（WS/SSE）计费并在入队后转入队列预算，
-  不阻塞 1s。
+  不阻塞 1s。容量注记：REST publish 经 huma 的请求体缓冲在 Go 1.27 下 6.29MiB body 会增长到
+  ~8MiB 容量（precheck 按 6MiB+4KiB 扣减，差 ~1.7MiB 属已知未计账余量）；并发两帧 6MiB 读取
+  （2 槽全满）期间广播的 WS 封装入队后，SSE 封装可能因 25MiB 共享上限被拒（预算下的降级丢帧：
+  `delivered` 反映至少一类订阅者成功，在线集合非空时 `online=true`）；host.response 的
+  `headers` 计费按原始 JSON 字节数上界（解码后 map/string 差值受 64KiB 上限约束）。
 - `relay`：定向中继（无离线队列），frame 原始字节 ≤6MiB，每账号 600 帧/分（burst 60，与
   `channel.publish` 及未知 type 共用同一账号预算）超限 `{type:"error",code:"E_RATE_LIMITED"}`；目标不存在/非 active/发给本人
   → `relay.result` `{delivered:false,online:false,reason:"E_VALIDATION"}`；对方无连接 → `reason:"OFFLINE"`；

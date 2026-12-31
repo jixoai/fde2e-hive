@@ -54,11 +54,15 @@ type Config struct {
 	// request Host suffix that identifies a user subdomain served by the
 	// zero-storage host gateway (local E2E uses .user.chat.fde2e.localhost).
 	HostGatewaySuffix string
-	Service           Service
-	Turn              Turn
-	Frps              Frps
-	Mail              Mail
-	OIDC              OIDC
+	// CommBodyTimeout is HIVE_COMM_BODY_TIMEOUT (default 60s): the WebSocket
+	// message-body read timeout (header wait is intentionally unbounded so
+	// idle connections stay open); zero means the httpapi default.
+	CommBodyTimeout time.Duration
+	Service         Service
+	Turn            Turn
+	Frps            Frps
+	Mail            Mail
+	OIDC            OIDC
 	// WebAuthN configures the Passkey relying party (WEBAUTHN_RP_ID /
 	// WEBAUTHN_RP_ORIGINS). By default Passkeys are enabled and derive from
 	// OIDC_ISSUER (RPID = issuer host, RPOrigins = issuer origin);
@@ -347,6 +351,7 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 		WebOrigins:        r.csv("WEB_ORIGINS"),
 		ChatOrigins:       r.csv("CHAT_CLIENT_ORIGINS"),
 		HostGatewaySuffix: strings.ToLower(strings.TrimSpace(r.str("HOST_GATEWAY_SUFFIX", ".user.chat.fde2e.com"))),
+		CommBodyTimeout:   r.duration("HIVE_COMM_BODY_TIMEOUT", 60*time.Second),
 		Service: Service{
 			Secret:       r.str("SERVICE_SECRET", ""),
 			TunnelSecret: r.str("TUNNEL_SERVICE_SECRET", ""),

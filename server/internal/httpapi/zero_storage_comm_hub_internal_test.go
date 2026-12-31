@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -182,7 +183,7 @@ func TestCommHubSSEBudgetsAndHostCaps(t *testing.T) {
 	for i := 0; i < commHostMaxPending; i++ {
 		hub.pendingHost[fmt.Sprintf("pending-%d", i)] = commPendingHost{accountID: "x", resp: make(chan hostResult, 1)}
 	}
-	if _, code := hub.dispatchHostRequest(context.Background(), "host-acct", "new-req", []byte(`{}`), time.Second); code != "BUSY" {
+	if _, code := hub.dispatchHostRequest(context.Background(), "host-acct", "new-req", []byte(`{}`), time.Second, nil); code != "BUSY" {
 		t.Errorf("dispatch over pendingHost cap code = %q, want BUSY", code)
 	}
 }
@@ -652,9 +653,9 @@ func TestCommReadInboundMessageBudget(t *testing.T) {
 
 	// Small message: charged 64KiB transiently, then released -> 0.
 	small := []byte(`{"type":"relay","reqId":"1","frame":{"x":1}}`)
-	data, release, code := a.commReadInboundMessage(bytes.NewReader(small))
-	if code != "" || string(data) != string(small) {
-		t.Fatalf("small read = (%q, %q), want full message", data, code)
+	data, release, largeSlot, code := a.commReadInboundMessage(bytes.NewReader(small))
+	if code != "" || string(data) != string(small) || largeSlot {
+		t.Fatalf("small read = (%q, %q, slot=%v), want full message without large slot", data, code, largeSlot)
 	}
 	if used := hub.inboundUsed(); used != commLargeFrameThreshold {
 		t.Errorf("inbound used during small frame = %d, want %d", used, commLargeFrameThreshold)
@@ -677,9 +678,9 @@ func TestCommReadInboundMessageBudget(t *testing.T) {
 		large[i] = 'a'
 	}
 	large[0], large[len(large)-1] = '{', '}'
-	data, release, code = a.commReadInboundMessage(bytes.NewReader(large))
-	if code != "" || len(data) != len(large) || data[0] != '{' || data[len(data)-1] != '}' {
-		t.Fatalf("large read len=%d code=%q", len(data), code)
+	data, release, largeSlot, code = a.commReadInboundMessage(bytes.NewReader(large))
+	if code != "" || len(data) != len(large) || data[0] != '{' || data[len(data)-1] != '}' || !largeSlot {
+		t.Fatalf("large read len=%d code=%q slot=%v", len(data), code, largeSlot)
 	}
 	if used := hub.inboundUsed(); used != commMaxMessageBytes {
 		t.Errorf("inbound used during large frame = %d, want %d", used, commMaxMessageBytes)
@@ -695,9 +696,9 @@ func TestCommReadInboundMessageBudget(t *testing.T) {
 	if !ok {
 		t.Fatal("fill inbound budget")
 	}
-	data, release, code = a.commReadInboundMessage(bytes.NewReader(large))
-	if code != "E_BUSY" || data != nil || release != nil {
-		t.Errorf("read with full budget = (len %d, code %q), want E_BUSY", len(data), code)
+	data, release, largeSlot, code = a.commReadInboundMessage(bytes.NewReader(large))
+	if code != "E_BUSY" || data != nil || release != nil || largeSlot {
+		t.Errorf("read with full budget = (len %d, code %q slot=%v), want E_BUSY", len(data), code, largeSlot)
 	}
 	hold()
 	if used := hub.inboundUsed(); used != 0 {
@@ -709,15 +710,15 @@ func TestCommReadInboundMessageBudget(t *testing.T) {
 			t.Fatalf("acquire large slot %d", i)
 		}
 	}
-	data, release, code = a.commReadInboundMessage(bytes.NewReader(small))
+	data, release, largeSlot, code = a.commReadInboundMessage(bytes.NewReader(small))
 	if code != "" || string(data) != string(small) {
 		t.Errorf("small read with all large slots held = (%q,%q), want ok", string(data), code)
 	}
 	release()
 	// Large message with all large slots held -> E_BUSY, drained, no charge.
-	data, release, code = a.commReadInboundMessage(bytes.NewReader(large))
-	if code != "E_BUSY" || data != nil {
-		t.Errorf("large read with slots held = (%d,%q), want E_BUSY", len(data), code)
+	data, release, largeSlot, code = a.commReadInboundMessage(bytes.NewReader(large))
+	if code != "E_BUSY" || data != nil || largeSlot {
+		t.Errorf("large read with slots held = (%d,%q slot=%v), want E_BUSY", len(data), code, largeSlot)
 	}
 	for i := 0; i < commMaxInboundSlots; i++ {
 		hub.releaseInboundLarge(1 << 20)
@@ -731,11 +732,175 @@ func TestCommReadInboundMessageBudget(t *testing.T) {
 	for i := range tooBig {
 		tooBig[i] = 'b'
 	}
-	_, _, code = a.commReadInboundMessage(bytes.NewReader(tooBig))
-	if code != "E_VALIDATION" {
-		t.Errorf("oversize read code = %q, want E_VALIDATION", code)
+	_, _, largeSlot, code = a.commReadInboundMessage(bytes.NewReader(tooBig))
+	if code != "E_VALIDATION" || largeSlot {
+		t.Errorf("oversize read code = %q slot=%v, want E_VALIDATION", code, largeSlot)
 	}
 	if used := hub.inboundUsed(); used != 0 {
 		t.Errorf("inbound used after oversize = %d, want 0", used)
+	}
+}
+
+// TestCommHostResponseReusesReadSlot pins P1-N6 at the unit level: a heavy
+// host.response handler reuses the large-read slot the read loop already holds
+// (largeSlot=true) instead of acquiring a second one, so two concurrent heavy
+// responses (2 slots total) and a heavy response while another slot is held by
+// a concurrent large relay frame both resolve ok; the decoded body charge is
+// still applied and the budget returns to zero after.
+func TestCommHostResponseReusesReadSlot(t *testing.T) {
+	hub := newCommHub()
+	a := &api{commHub: hub, cfg: Config{}}
+	a.commGateSlotsLarge = make(chan struct{}, 1)
+
+	makeResp := func(reqID string, payloadBytes int) []byte {
+		body := make([]byte, payloadBytes)
+		for i := range body {
+			body[i] = 'x'
+		}
+		enc := base64.StdEncoding.EncodeToString(body)
+		raw, _ := json.Marshal(map[string]any{
+			"type": "host.response", "reqId": reqID, "status": 200,
+			"headers": map[string]any{"Content-Type": "application/json"}, "bodyBase64": enc,
+		})
+		return raw
+	}
+
+	// Register a pending host request that we can resolve and inspect.
+	startPending := func(reqID, accountID string) chan hostResult {
+		ch := make(chan hostResult, 1)
+		hub.mu.Lock()
+		hub.pendingHost[reqID] = commPendingHost{accountID: accountID, resp: ch}
+		hub.mu.Unlock()
+		return ch
+	}
+
+	// Case 1: two concurrent heavy responses, each holding its own read-loop
+	// slot (simulating two WS connections whose read loops acquired a slot).
+	resp1 := makeResp("req-1", 300*1024)
+	resp2 := makeResp("req-2", 300*1024)
+	ch1 := startPending("req-1", "acct-1")
+	ch2 := startPending("req-2", "acct-2")
+	ok, relRead1 := hub.chargeInbound(commMaxMessageBytes, 0)
+	if !ok {
+		t.Fatal("read charge 1")
+	}
+	if !hub.acquireInboundLarge(commMaxMessageBytes) {
+		t.Fatal("read slot 1")
+	}
+	ok, relRead2 := hub.chargeInbound(commMaxMessageBytes, 0)
+	if !ok {
+		t.Fatal("read charge 2")
+	}
+	if !hub.acquireInboundLarge(commMaxMessageBytes) {
+		t.Fatal("read slot 2")
+	}
+	// Both large slots are now held by the two read loops (simulated). The
+	// handlers must run sequentially behind commGateLarge and reuse the slot.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		a.commHandleHostResponse("acct-1", resp1, true)
+	}()
+	go func() {
+		defer wg.Done()
+		a.commHandleHostResponse("acct-2", resp2, true)
+	}()
+	wg.Wait()
+	for i, ch := range []chan hostResult{ch1, ch2} {
+		select {
+		case res := <-ch:
+			if res.bad {
+				t.Errorf("case1 response %d = bad, want ok", i)
+			}
+			if len(res.body) != 300*1024 {
+				t.Errorf("case1 response %d body len = %d, want %d", i, len(res.body), 300*1024)
+			}
+			if res.release != nil {
+				res.release()
+			}
+		default:
+			t.Errorf("case1 response %d not delivered", i)
+		}
+	}
+	// Heavy responses charged their decoded size against the inbound budget
+	// (still held by the read-loop charges) and the release returned them; the
+	// budget then returns to zero after the read-loop releases run.
+	if used := hub.inboundUsed(); used != 2*commMaxMessageBytes {
+		t.Errorf("inbound used after heavy responses + read slots = %d, want %d", used, 2*commMaxMessageBytes)
+	}
+	relRead1()
+	relRead2()
+	// Simulate the read loop's combined release (bytes + large slot).
+	hub.releaseInboundLarge(commMaxMessageBytes)
+	hub.releaseInboundLarge(commMaxMessageBytes)
+	if used := hub.inboundUsed(); used != 0 {
+		t.Errorf("inbound used after read releases = %d, want 0", used)
+	}
+	// Large slots are both free again.
+	if !hub.acquireInboundLarge(commMaxMessageBytes) || !hub.acquireInboundLarge(commMaxMessageBytes) {
+		t.Error("large slots not returned after heavy responses")
+	}
+	hub.releaseInboundLarge(commMaxMessageBytes)
+	hub.releaseInboundLarge(commMaxMessageBytes)
+
+	// Case 2: one other connection holds a large slot (a concurrent large relay
+	// read). The heavy response still reuses its own read-loop slot.
+	if !hub.acquireInboundLarge(commMaxMessageBytes) {
+		t.Fatal("other large slot")
+	}
+	resp3 := makeResp("req-3", 300*1024)
+	ch3 := startPending("req-3", "acct-3")
+	ok, relRead3 := hub.chargeInbound(commMaxMessageBytes, 0)
+	if !ok {
+		t.Fatal("read charge 3")
+	}
+	if !hub.acquireInboundLarge(commMaxMessageBytes) {
+		t.Fatal("read slot 3")
+	}
+	a.commHandleHostResponse("acct-3", resp3, true)
+	select {
+	case res := <-ch3:
+		if res.bad || len(res.body) != 300*1024 {
+			t.Errorf("case2 response bad=%v len=%d", res.bad, len(res.body))
+		}
+		if res.release != nil {
+			res.release()
+		}
+	default:
+		t.Error("case2 response not delivered")
+	}
+	relRead3()
+	hub.releaseInboundLarge(commMaxMessageBytes) // read-loop slot for req-3
+	hub.releaseInboundLarge(commMaxMessageBytes) // other connection's concurrent slot
+	if used := hub.inboundUsed(); used != 0 {
+		t.Errorf("inbound used at end = %d, want 0", used)
+	}
+
+	// Case 3: a direct caller that did NOT come through the large-read path
+	// (largeSlot=false, e.g. a small frame carrying oddly heavy headers) must
+	// still acquire its own slot if free; with both slots held it reports bad.
+	resp4 := makeResp("req-4", 300*1024)
+	ch4 := startPending("req-4", "acct-4")
+	a.commHandleHostResponse("acct-4", resp4, false)
+	select {
+	case res := <-ch4:
+		if res.bad || len(res.body) != 300*1024 {
+			t.Errorf("case3 (direct) response bad=%v len=%d", res.bad, len(res.body))
+		}
+		if res.release != nil {
+			res.release()
+		}
+	default:
+		t.Error("case3 response not delivered")
+	}
+	// Slots must be free after the direct call.
+	if !hub.acquireInboundLarge(commMaxMessageBytes) || !hub.acquireInboundLarge(commMaxMessageBytes) {
+		t.Error("slots leaked by direct heavy response")
+	}
+	hub.releaseInboundLarge(commMaxMessageBytes)
+	hub.releaseInboundLarge(commMaxMessageBytes)
+	if used := hub.inboundUsed(); used != 0 {
+		t.Errorf("inbound used at end = %d, want 0", used)
 	}
 }

@@ -209,6 +209,7 @@ func newServeCmd() *cobra.Command {
 				WebOrigins:          cfg.WebOrigins,
 				ChatClientOrigins:   cfg.ChatOrigins,
 				HostGatewaySuffix:   cfg.HostGatewaySuffix,
+				CommBodyTimeout:     cfg.CommBodyTimeout,
 				HiveOrigin:          cfg.HiveOrigin,
 				Mail:                mailSvc,
 				Webmail:             webmailSvc,

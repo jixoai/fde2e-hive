@@ -9,11 +9,14 @@
 //   - host.register / host.request / host.response：用户子域 HTTP 网关。
 //
 // 内存预算：每账号 4 条 WS + 4 条 SSE、全局 128 条连接（预认证 128 全局 / 32 每 IP，
-// hello 读限 64KiB）；队列字节每账号 7MiB / 全局 8MiB；入向大帧预算全进程 2 槽 /
-// 16MiB（分配 payload 前先扣减；REST publish 与 host 请求体共用该预算）；>64KiB 的
-// relay/channel.publish 走容量 1 重路径门，大 host.response 走独立门 + 每账号限流；
-// host 请求每账号 2 / 全局 4 在飞门（离线先判、不读 body）。最坏活跃堆上界：
-// 入向 16MiB + 出向 8MiB = 24MiB（GOMEMLIMIT=24MiB，容器 48m）。
+// hello 读限 64KiB）；入向与出向共享 25MiB 上限：入向大帧预算全进程 2 槽 / 20MiB
+// （分配 payload 前先扣减，单 buffer 读无 ReadAll 副本；REST publish 与 host 请求体
+// 共用该预算；>256KiB 的 host.response 复用读循环已持有的槽）；出向队列字节每账号
+// 13MiB / 全局 13MiB（单帧 6MiB 的 WS+SSE 封装各一份）；>64KiB 的 relay/channel.publish
+// 走容量 1 重路径门，大 host.response 走独立门 + 每账号限流；host 请求每账号 2 / 全局 4
+// 在飞门（每在飞计 4MiB、离线先判、不读 body）。最坏活跃缓冲：6MiB 广播
+// 6.06+6.0+6.0=18.1MiB、6MiB relay 12.1MiB，全部 ≤ 25MiB（GOMEMLIMIT=24MiB 软限、
+// 容器 48m）。等待消息头无超时（空闲不断线），体读超时 60s。
 //
 // 服务端不落库、不存任何消息/公钥/事件/离线队列；进程重启即清空。
 package httpapi
@@ -777,25 +780,12 @@ func (h *commHub) channelOnline(channel string) bool {
 	return len(h.channels[channel]) > 0
 }
 
-// publishChannel fans a verified frame out to every subscriber of channel.
-// WS subscribers receive {"type":"channel.frame","frame":<frameRaw>}; SSE
-// subscribers receive {"frame":<frameRaw>}. Payloads are built only for the
-// subscriber kinds actually present. It returns (online, delivered): online
-// reports whether any subscriber was registered at publish time; delivered
-// reports whether at least one accepted the frame.
-func (h *commHub) publishChannel(channel string, frameRaw []byte) (online bool, delivered bool) {
-	online, _, _, deliver := h.publishChannelBuilder(channel, frameRaw)
-	if !online {
-		return false, false
-	}
-	return online, deliver(nil)
-}
-
-// publishChannelBuilder is the first phase of publishChannel: it reports
-// whether the channel has subscribers, which subscriber kinds are present
-// (hasWS / hasSSE), and returns a build-and-deliver closure. The caller can
-// therefore charge the memory budget for exactly the wrapped outbound
-// payloads that will be allocated (WS wrap adds 40 bytes, SSE wrap adds 16).
+// publishChannelBuilder reports whether the channel has subscribers, which
+// subscriber kinds are present (hasWS / hasSSE), and returns a build-and-deliver
+// closure. The caller charges the memory budget for exactly the wrapped
+// outbound payloads that will be allocated (WS wrap adds 40 bytes, SSE wrap
+// adds 16) right before allocation and releases right after enqueue. All
+// production callers go through publishWithBudget (P2-N29).
 //
 // charge (optional) is called once per payload kind immediately BEFORE that
 // payload is allocated and returns a release that must be called right after
@@ -892,8 +882,10 @@ type hostResult struct {
 // host.response. Returned errCode is "" on success, "OFFLINE" when the account
 // has no reachable host connection, "BUSY" when pendingHost is full, or
 // "TIMEOUT" on timeout. A late response after timeout/cleanup is ignored.
-func (h *commHub) dispatchHostRequest(ctx context.Context, accountID, reqID string, requestJSON []byte, timeout time.Duration) (hostResult, string) {
-	respCh := make(chan hostResult, 1)
+func (h *commHub) dispatchHostRequest(ctx context.Context, accountID, reqID string, requestJSON []byte, timeout time.Duration, requestRelease func()) (hostResult, string) {
+	// Buffer 2: the first response is delivered and the second (a duplicate or
+	// concurrent race) can also be drained/released without blocking.
+	respCh := make(chan hostResult, 2)
 	h.mu.Lock()
 	if len(h.pendingHost) >= commHostMaxPending {
 		h.mu.Unlock()
@@ -912,6 +904,14 @@ func (h *commHub) dispatchHostRequest(ctx context.Context, accountID, reqID stri
 		if conn.enqueue(requestJSON) {
 			delivered++
 		}
+	}
+	// The request frame is now owned by the outbound queue budget (queue
+	// charge accounts for the shared slice until the writers dequeue it), so
+	// the gateway's construction charge (body + base64/JSON scratch) can be
+	// returned before the 10s wait: holding 4MiB per in-flight request for the
+	// whole wait would starve concurrent large inbound frames (P1-N6).
+	if requestRelease != nil {
+		requestRelease()
 	}
 	if delivered == 0 {
 		return hostResult{}, "OFFLINE"
@@ -1267,13 +1267,18 @@ func commDrainMessage(reader io.Reader) {
 // payload allocation) and "E_BUSY" is returned so the caller can reply with an
 // error frame without holding any buffer. The returned release is idempotent
 // (sync.Once) and must be called after the frame has been fully processed.
-func (a *api) commReadInboundMessage(reader io.Reader) (data []byte, release func(), code string) {
+//
+// largeSlot reports whether this message took one of the process-wide
+// large-read slots (owned until release runs). Handlers that must allocate an
+// additional large buffer for the same frame (host.response heavy path) reuse
+// this slot instead of acquiring a second one (P1-N6).
+func (a *api) commReadInboundMessage(reader io.Reader) (data []byte, release func(), largeSlot bool, code string) {
 	hub := a.commHub
 	waitMs := int64(commInboundWait / time.Millisecond)
 	ok, smallRelease := hub.chargeInbound(commLargeFrameThreshold, waitMs)
 	if !ok {
 		commDrainMessage(reader)
-		return nil, nil, "E_BUSY"
+		return nil, nil, false, "E_BUSY"
 	}
 	// Small messages (the common case: control frames, subscribe, tiny relay)
 	// start in a 2KiB buffer that grows only as bytes arrive; the budget still
@@ -1283,7 +1288,7 @@ func (a *api) commReadInboundMessage(reader io.Reader) (data []byte, release fun
 	n, err := io.ReadAtLeast(reader, readChunk, 1)
 	if err != nil {
 		smallRelease()
-		return nil, nil, "READ_ERROR"
+		return nil, nil, false, "READ_ERROR"
 	}
 	small = append(small, readChunk[:n]...)
 	for {
@@ -1293,7 +1298,7 @@ func (a *api) commReadInboundMessage(reader io.Reader) (data []byte, release fun
 		if len(small) == commMaxMessageBytes {
 			smallRelease()
 			commDrainMessage(reader)
-			return nil, nil, "E_VALIDATION"
+			return nil, nil, false, "E_VALIDATION"
 		}
 		// Read more, up to the 64KiB threshold + 1 probe byte.
 		want := commLargeFrameThreshold + 1 - len(small)
@@ -1305,11 +1310,11 @@ func (a *api) commReadInboundMessage(reader io.Reader) (data []byte, release fun
 			small = append(small, readChunk[:n]...)
 		}
 		if err == io.EOF {
-			return small, smallRelease, ""
+			return small, smallRelease, false, ""
 		}
 		if err != nil {
 			smallRelease()
-			return nil, nil, "READ_ERROR"
+			return nil, nil, false, "READ_ERROR"
 		}
 	}
 	// Message exceeds the small threshold: release the small reservation,
@@ -1318,13 +1323,13 @@ func (a *api) commReadInboundMessage(reader io.Reader) (data []byte, release fun
 	smallRelease()
 	if !hub.acquireInboundLarge(commMaxMessageBytes) {
 		commDrainMessage(io.MultiReader(bytes.NewReader(small), reader))
-		return nil, nil, "E_BUSY"
+		return nil, nil, false, "E_BUSY"
 	}
 	ok, largeRelease := hub.chargeInbound(commMaxMessageBytes, waitMs)
 	if !ok {
 		hub.releaseInboundLarge(commMaxMessageBytes)
 		commDrainMessage(io.MultiReader(bytes.NewReader(small), reader))
-		return nil, nil, "E_BUSY"
+		return nil, nil, false, "E_BUSY"
 	}
 	var once sync.Once
 	release = func() {
@@ -1349,22 +1354,22 @@ func (a *api) commReadInboundMessage(reader io.Reader) (data []byte, release fun
 			full = full[:len(full)+n]
 		}
 		if rerr == io.EOF {
-			return full, release, ""
+			return full, release, true, ""
 		}
 		if rerr != nil {
 			release()
-			return nil, nil, "READ_ERROR"
+			return nil, nil, false, "READ_ERROR"
 		}
 	}
 	// The cap was reached; one more byte means the message exceeds the cap.
 	var probe [1]byte
 	pn, perr := reader.Read(probe[:])
 	if perr == io.EOF || (perr == nil && pn == 0) {
-		return full, release, ""
+		return full, release, true, ""
 	}
 	release()
 	commDrainMessage(reader)
-	return nil, nil, "E_VALIDATION"
+	return nil, nil, false, "E_VALIDATION"
 }
 
 func minInt(a, b int) int {
@@ -1527,13 +1532,17 @@ func (a *api) chatWebSocket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if typ != websocket.MessageText {
-			// Drain the message without allocating and keep the connection.
+			// Drain the message without allocating and keep the connection;
+			// bound the drain with the same body timeout so a half-sent binary
+			// frame cannot pin the read loop forever (P2-N22).
+			drainTimer := time.AfterFunc(a.commBodyTimeoutValue(), msgCancel)
 			commDrainMessage(reader)
+			drainTimer.Stop()
 			msgCancel()
 			continue
 		}
 		bodyTimer := time.AfterFunc(a.commBodyTimeoutValue(), msgCancel)
-		data, release, readCode := a.commReadInboundMessage(reader)
+		data, release, largeSlot, readCode := a.commReadInboundMessage(reader)
 		bodyTimer.Stop()
 		switch readCode {
 		case "":
@@ -1566,7 +1575,7 @@ func (a *api) chatWebSocket(w http.ResponseWriter, r *http.Request) {
 					release()
 				}
 			}()
-			a.commHandleFrame(ctx, snap, commConnObj, data)
+			a.commHandleFrame(ctx, snap, commConnObj, data, largeSlot)
 		}()
 	}
 }
@@ -1673,7 +1682,7 @@ func (a *api) commSendJSON(conn *commConn, v any) {
 // cannot hold the process-wide frame gate or allocate large copies. host.response
 // has its own per-account limiter so host page resources cannot starve the
 // other paths.
-func (a *api) commHandleFrame(ctx context.Context, snap session.Snapshot, conn *commConn, data []byte) {
+func (a *api) commHandleFrame(ctx context.Context, snap session.Snapshot, conn *commConn, data []byte, largeSlot bool) {
 	msgType := commFrameType(data)
 	rateCheckedRelay := false
 	rateCheckedHostResp := false
@@ -1738,7 +1747,7 @@ func (a *api) commHandleFrame(ctx context.Context, snap session.Snapshot, conn *
 			OK   bool   `json:"ok"`
 		}{Type: "host.register.result", OK: true})
 	case "host.response":
-		a.commHandleHostResponse(snap.AccountID, data)
+		a.commHandleHostResponse(snap.AccountID, data, largeSlot)
 	default:
 		a.commSendError(conn, "E_VALIDATION")
 	}
@@ -1924,7 +1933,14 @@ type commHostResponseIncoming struct {
 	Headers map[string]json.RawMessage `json:"headers"`
 }
 
-func (a *api) commHandleHostResponse(accountID string, data []byte) {
+// commHandleHostResponse resolves one host.response frame into the pending host
+// request. largeSlot reports whether the read loop already owns one of the
+// process-wide large-read slots for this frame (true for any message >64KiB,
+// which includes every heavy response >256KiB): the heavy path then reuses
+// that slot instead of acquiring a second one, so concurrent heavy responses
+// (two accounts / two host connections) and a heavy response interleaved with
+// a large relay frame do not run out of slots (P1-N6).
+func (a *api) commHandleHostResponse(accountID string, data []byte, largeSlot bool) {
 	// Cheap pre-checks inside the gate: the type was already confirmed by
 	// commHandleFrame; here we validate reqId/status and the bodyBase64 size
 	// from raw slices before deciding whether the full JSON decode needs a
@@ -1973,11 +1989,17 @@ func (a *api) commHandleHostResponse(accountID string, data []byte) {
 			return
 		}
 		defer releaseGate()
-		if !a.commHub.acquireInboundLarge(commMaxMessageBytes) {
-			a.commHub.completeHostResponse(accountID, reqID, hostResult{bad: true})
-			return
+		// A heavy response is >256KiB, so it always arrived through the
+		// large-read path and the read loop already holds a large-read slot
+		// for this frame: reuse it. Only a direct (non-read-loop) caller must
+		// acquire its own slot.
+		if !largeSlot {
+			if !a.commHub.acquireInboundLarge(commMaxMessageBytes) {
+				a.commHub.completeHostResponse(accountID, reqID, hostResult{bad: true})
+				return
+			}
+			defer a.commHub.releaseInboundLarge(commMaxMessageBytes)
 		}
-		defer a.commHub.releaseInboundLarge(commMaxMessageBytes)
 	}
 	ok, bodyRelease := a.commHub.chargeInbound(decodedBound, int64(commInboundWait/time.Millisecond))
 	if !ok {
