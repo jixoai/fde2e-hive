@@ -447,6 +447,30 @@ describe("PermissionPicker · 形态与只读", () => {
     expect(screen.getByLabelText("变更摘要")).toBeInTheDocument();
   });
 
+  it("hideSave（page 形态）：隐藏内置保存按钮，保留重置与摘要/破坏性提示由外层步骤承担", () => {
+    const onSave = vi.fn();
+    render(
+      <Harness
+        items={makeItems()}
+        variant="page"
+        baseline={[]}
+        initialValue={["domains:read"]}
+        onSave={onSave}
+        hideSave
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /保存变更/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /重置/ })).toBeInTheDocument();
+    /* 摘要照常展示 diff 与已选/风险计数（步骤 3 读取同一份模型）。 */
+    const summary = screen.getByLabelText("变更摘要");
+    expect(within(summary).getByText("变更摘要")).toBeInTheDocument();
+    expect(within(summary).getAllByText("查看域名").length).toBeGreaterThan(0);
+    /* 新授予破坏性能力的确认勾选随保存按钮一起交给外层确认步，不在目录里出现。 */
+    fireEvent.click(rowCheckbox("释放域名"));
+    expect(screen.queryByText(/项破坏性能力待授予/)).not.toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
   it("dialog 形态：搜索在顶部、目录可滚、摘要压底", () => {
     render(<Harness items={makeItems()} variant="dialog" baseline={[]} />);
     expect(searchInput()).toBeInTheDocument();

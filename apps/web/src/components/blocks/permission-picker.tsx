@@ -84,6 +84,7 @@ import {
   isBlocked,
   isInherited,
   isSelectable,
+  pendingDangerAdditions,
   removeSlugs,
   selectionTotals,
   toggleSlug,
@@ -144,6 +145,9 @@ export type PermissionPickerProps = {
   className?: string;
   /** 测试/嵌入时固定 id 前缀（默认 useId 派生）。 */
   idPrefix?: string;
+  /** page 形态下隐藏内置「重置 / 保存变更」按钮（保存动作交给外层步骤页脚，如 Steps 确认步）；
+   *  摘要仍展示 diff/风险计数与破坏性确认勾选。dialog 形态忽略。 */
+  hideSave?: boolean;
 };
 
 const RISK_BADGE_CLASS: Readonly<Record<CapabilityRisk, string>> = {
@@ -528,6 +532,7 @@ export function PermissionPicker({
   cancelLabel = "取消",
   className,
   idPrefix,
+  hideSave = false,
 }: PermissionPickerProps) {
   const reactId = React.useId();
   const baseId = idPrefix ?? `permission-picker-${reactId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
@@ -560,14 +565,11 @@ export function PermissionPicker({
   const totals = React.useMemo(() => selectionTotals(items, value), [items, value]);
   const valueSet = React.useMemo(() => new Set(value), [value]);
   /* 破坏性门只针对**本次新授予**的 danger 项：已保存（baseline）或父账号继承的
-   * danger 不是本次操作引入的风险，不该在每次无关保存时重复要求确认。 */
-  const baselineSet = React.useMemo(() => new Set(baseline ?? []), [baseline]);
+   * danger 不是本次操作引入的风险，不该在每次无关保存时重复要求确认。
+   * 规则与「确认并保存」步骤共用 `pendingDangerAdditions` 纯函数，避免两处口径漂移。 */
   const pendingDangerItems = React.useMemo(
-    () =>
-      totals.dangerItems.filter(
-        (item) => !isInherited(item) && !baselineSet.has(item.slug),
-      ),
-    [baselineSet, totals.dangerItems],
+    () => pendingDangerAdditions(items, baseline ?? [], value),
+    [baseline, items, value],
   );
   const searching = query.trim().length > 0;
 
@@ -892,7 +894,7 @@ export function PermissionPicker({
         />
       </div>
 
-      {pendingDangerItems.length > 0 ? (
+      {hideSave || pendingDangerItems.length === 0 ? null : (
         <>
           <Alert variant="destructive" className="px-2 py-1.5">
             <TriangleAlertIcon aria-hidden />
@@ -919,7 +921,7 @@ export function PermissionPicker({
             <span>我确认这些能力可释放或吊销资源</span>
           </Label>
         </>
-      ) : null}
+      )}
 
       {summaryMeta ? <div className="text-xs text-muted-foreground">{summaryMeta}</div> : null}
 
@@ -934,21 +936,23 @@ export function PermissionPicker({
           <RotateCcwIcon data-icon="inline-start" aria-hidden />
           重置
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          className="flex-1"
-          onClick={handleSave}
-          disabled={!canSave}
-          aria-describedby={pendingDangerItems.length > 0 ? gateHintId : undefined}
-        >
-          {saving ? (
-            <Spinner data-icon="inline-start" aria-hidden />
-          ) : (
-            <SaveIcon data-icon="inline-start" aria-hidden />
-          )}
-          {submitLabel}
-        </Button>
+        {hideSave ? null : (
+          <Button
+            type="button"
+            size="sm"
+            className="flex-1"
+            onClick={handleSave}
+            disabled={!canSave}
+            aria-describedby={pendingDangerItems.length > 0 ? gateHintId : undefined}
+          >
+            {saving ? (
+              <Spinner data-icon="inline-start" aria-hidden />
+            ) : (
+              <SaveIcon data-icon="inline-start" aria-hidden />
+            )}
+            {submitLabel}
+          </Button>
+        )}
       </div>
       <span id={gateHintId} className="sr-only">
         包含破坏性能力时，必须先勾选「我确认这些能力可释放或吊销资源」才能保存。

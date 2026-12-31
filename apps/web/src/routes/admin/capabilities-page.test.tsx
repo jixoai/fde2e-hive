@@ -1,59 +1,67 @@
-// FDE2E Hive web —— 管理组 · 能力分配页单测
-// 覆盖：未选空态 / 选择器接入（主体 + 目录 + 明细四态）/ 回收确认 / 保存 payload /
-// 破坏性移除二次确认（取消拦截）/ 搜索无结果 / 加载失败隐藏保存入口。
+// FDE2E Hive web —— 管理组 · 能力分配页单测（Steps 3 步工作流，change feat-hive-capabilities-steps）
+// 覆盖：未选空态落步骤 1 / 深链直达步骤 2 / 选账户进入步骤 2 / 步骤 2 目录 + 摘要 /
+// 下一步进确认步 / 保存 payload / 破坏性移除二次确认 / 危险授予确认门 / 步骤回跳保留选择 /
+// 切账户不串选择 / 步骤 3 直接能力明细与单项回收 / 搜索无结果 / 加载失败隐藏保存入口。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 
 import { AdminCapabilitiesPage } from "@/routes/admin/capabilities-page";
-import type { AccountsPage, CapabilityAdminResponse } from "@/lib/api";
+import type { AccountsPage, Capability, CapabilityAdminResponse } from "@/lib/api";
+
+type GrantInput = { capability: string; expiresAt?: string };
+
+function makeAccount(id: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    username: id === "u1" ? "alice" : "bob",
+    displayName: id === "u1" ? "Alice" : "Bob",
+    email: `${id}@users.hive.internal`,
+    role: "运维",
+    banned: false,
+    kind: "sub" as const,
+    parentAccountId: "u0",
+    createdVia: "internal" as const,
+    mustChangePassword: false,
+    initialPasswordExpiresAt: null,
+    createdAt: "2026-11-01T08:00:00.000Z",
+    banReason: null,
+    banExpires: null,
+    capabilities: [] as Capability[],
+    ...overrides,
+  };
+}
 
 const ACCOUNTS: AccountsPage = {
-  total: 1,
+  total: 2,
   page: 1,
   pageSize: 20,
-  items: [
-    {
-      id: "u1",
-      username: "alice",
-      displayName: "Alice",
-      email: "alice@users.hive.internal",
-      role: "运维",
-      banned: false,
-      kind: "sub",
-      parentAccountId: "u0",
-      createdVia: "internal",
-      mustChangePassword: false,
-      initialPasswordExpiresAt: null,
-      createdAt: "2026-11-01T08:00:00.000Z",
-      banReason: null,
-      banExpires: null,
-      capabilities: [],
-    },
-  ],
+  items: [makeAccount("u1"), makeAccount("u2")],
 };
 
-const CAPS: CapabilityAdminResponse = {
-  items: [
-    { capability: "domains:read", source: "manual", expiresAt: null },
-    { capability: "tunnels:release", source: "manual", expiresAt: null },
-    { capability: "files.read", source: "invite", expiresAt: "2026-01-01T00:00:00.000Z" },
-  ],
-  effective: [
-    { capability: "domains:read", source: "manual", expiresAt: null },
-    { capability: "tunnels:release", source: "manual", expiresAt: null },
-    { capability: "files.read", source: "invite", expiresAt: "2026-01-01T00:00:00.000Z" },
-    {
-      capability: "audit:read",
-      source: "parent",
-      expiresAt: null,
-      inheritedFromParent: true,
-    },
-  ],
-  parentAccountId: "u0",
-  inheritedFromParent: true,
-};
+const BASE_ITEMS: Capability[] = [
+  { capability: "domains:read", source: "manual", expiresAt: null },
+  { capability: "tunnels:release", source: "manual", expiresAt: null },
+  { capability: "files.read", source: "invite", expiresAt: "2026-01-01T00:00:00.000Z" },
+];
+
+function capsResponse(items: Capability[] = BASE_ITEMS): CapabilityAdminResponse {
+  return {
+    items,
+    effective: [
+      ...items,
+      {
+        capability: "audit:read",
+        source: "parent",
+        expiresAt: null,
+        inheritedFromParent: true,
+      },
+    ],
+    parentAccountId: "u0",
+    inheritedFromParent: true,
+  };
+}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -64,7 +72,9 @@ function json(body: unknown, status = 200): Response {
 
 const fetchMock = vi.fn<typeof fetch>();
 
+/** 有状态 mock：PUT 成功后按提交 grants 更新能力清单（模拟服务端整套替换后回读）。 */
 function mockApi(options: { capsError?: boolean } = {}) {
+  let items: Capability[] = BASE_ITEMS;
   fetchMock.mockImplementation((input, init) => {
     const url = String(input);
     const method = (init as RequestInit | undefined)?.method ?? "GET";
@@ -72,7 +82,15 @@ function mockApi(options: { capsError?: boolean } = {}) {
       if (options.capsError) {
         return Promise.resolve(json({ code: "E_INTERNAL", message: "服务异常" }, 500));
       }
-      return Promise.resolve(json(CAPS));
+      if (method === "PUT") {
+        const body = JSON.parse(String((init as RequestInit).body)) as { grants: GrantInput[] };
+        items = body.grants.map((grant) => ({
+          capability: grant.capability,
+          source: "manual" as const,
+          expiresAt: grant.expiresAt ?? null,
+        }));
+      }
+      return Promise.resolve(json(capsResponse(items)));
     }
     if (url.startsWith("/api/admin/accounts?") && method === "GET") {
       return Promise.resolve(json(ACCOUNTS));
@@ -105,8 +123,14 @@ function putCalls() {
   );
 }
 
-function saveButton(): HTMLElement {
-  return screen.getByRole("button", { name: /保存变更/ });
+function stepEl(id: string): HTMLElement {
+  const el = document.querySelector(`[data-slot="step"][data-step="${id}"]`);
+  if (!el) throw new Error(`step ${id} not found`);
+  return el as HTMLElement;
+}
+
+function currentRegion(name: RegExp): HTMLElement {
+  return screen.getByRole("region", { name });
 }
 
 afterEach(() => {
@@ -114,45 +138,57 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("AdminCapabilitiesPage", () => {
-  it("未选账户：能力区显示「先选择一个账户」空态，且不请求能力端点", async () => {
+describe("AdminCapabilitiesPage · 步骤 1 选择账户", () => {
+  it("未选账户：落步骤 1，不请求能力清单，不渲染目录与保存入口", async () => {
     mockApi();
     renderPage();
 
-    expect(await screen.findByText("先选择一个账户")).toBeInTheDocument();
+    expect(stepEl("select")).toHaveAttribute("aria-current", "step");
+    expect(stepEl("configure")).toHaveAttribute("data-status", "upcoming");
+    const region = currentRegion(/选择账户/);
+    expect(await within(region).findByRole("radio", { name: /Alice/ })).toBeInTheDocument();
     expect(calledUrls().some((url) => url.includes("/capabilities"))).toBe(false);
+    expect(screen.queryByText("能力目录")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /保存变更/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /下一步：配置能力/ })).toBeDisabled();
   });
 
-  it("已选账户：主体面板 + 能力目录 + 直接能力明细（含继承与过期状态）", async () => {
+  it("选中账户后进入步骤 2（配置能力）并加载该账户能力清单", async () => {
+    mockApi();
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("radio", { name: /Alice/ }));
+
+    expect(stepEl("select")).toHaveAttribute("data-status", "done");
+    expect(stepEl("configure")).toHaveAttribute("aria-current", "step");
+    expect(await screen.findByText("能力目录")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Alice" })).toBeInTheDocument();
+    expect(calledUrls().some((url) => url.includes("/api/admin/accounts/u1/capabilities"))).toBe(
+      true,
+    );
+  });
+});
+
+describe("AdminCapabilitiesPage · 步骤 2 配置能力", () => {
+  it("深链 ?accountId= 直达步骤 2：主体面板 + 能力目录 + 摘要，保存按钮只在步骤 3", async () => {
     mockApi();
     renderPage("/capabilities?accountId=u1");
 
-    /* 主体面板：显示名 / 用户名 / 组织成员 / 所属组织 */
     expect(await screen.findByRole("heading", { name: "Alice" })).toBeInTheDocument();
     expect(screen.getAllByText("alice").length).toBeGreaterThan(0);
     expect(screen.getByText("组织成员")).toBeInTheDocument();
     expect(screen.getByText("u0")).toBeInTheDocument();
+    expect(stepEl("configure")).toHaveAttribute("aria-current", "step");
 
-    /* 能力目录：标准目录全量在，可勾选 */
     expect(await screen.findByText("能力目录")).toBeInTheDocument();
     expect(screen.getAllByText("查看域名").length).toBeGreaterThan(0);
     expect(screen.getAllByText("申请与修改").length).toBeGreaterThan(0);
-
-    /* 继承项：显示继承徽章与原因 */
     expect(screen.getAllByText(/继承.*不可在此移除/).length).toBeGreaterThan(0);
 
-    /* 直接能力明细：人话名 + 来源 + 有效期（已过期项仍列出） */
-    const detailCard = screen.getByText("直接能力明细").closest('[data-slot="card"]');
-    expect(detailCard).not.toBeNull();
-    const list = within(detailCard as HTMLElement).getByRole("list");
-    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
-    expect(within(list).getByText("读取文件")).toBeInTheDocument();
-    expect(
-      within(list).getByText(/来源：邀请注册 · 有效至 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/),
-    ).toBeInTheDocument();
-    expect(within(list).getByText("已过期")).toHaveAttribute("data-tone", "warning");
-
-    /* 旧的「当前生效能力」卡片已被选择器取代（不重复铺同一组数据） */
+    /* 步骤 2 页脚：上一步 / 下一步；保存按钮不在本步（hideSave）。 */
+    expect(screen.getByRole("button", { name: /下一步：确认变更/ })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /保存变更/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("直接能力明细")).not.toBeInTheDocument();
     expect(screen.queryByText("当前生效能力")).not.toBeInTheDocument();
   });
 
@@ -169,30 +205,57 @@ describe("AdminCapabilitiesPage", () => {
     expect(screen.queryByText("没有匹配的能力")).not.toBeInTheDocument();
   });
 
-  it("回收单个能力：确认后 DELETE，文案用中文名而不是 slug", async () => {
+  it("步骤 2 → 3 回跳保留未保存选择；切账户不把旧账户选择带过去", async () => {
     mockApi();
     renderPage("/capabilities?accountId=u1");
 
-    fireEvent.click(await screen.findByRole("button", { name: "回收 读取文件" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText(/将从该账户移除「读取文件」/)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "回收能力" }));
+    /* 取消已授予的「查看域名」（baseline 选中）。 */
+    const domainBox = await screen.findByRole("checkbox", { name: "查看域名" });
+    expect(domainBox).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(domainBox);
+    expect(domainBox).toHaveAttribute("aria-checked", "false");
 
-    await waitFor(() => {
-      expect(
-        calledUrls().some((url) => url.includes("/api/admin/accounts/u1/capabilities/files.read")),
-      ).toBe(true);
-    });
+    fireEvent.click(screen.getByRole("button", { name: /下一步：确认变更/ }));
+    expect(stepEl("confirm")).toHaveAttribute("aria-current", "step");
+
+    /* 回跳步骤 2（点击步骤条的已完成步骤）：未保存选择仍保留。 */
+    fireEvent.click(within(stepEl("configure")).getByRole("button"));
+    expect(stepEl("configure")).toHaveAttribute("aria-current", "step");
+    expect(
+      await screen.findByRole("checkbox", { name: "查看域名" }),
+    ).toHaveAttribute("aria-checked", "false");
+
+    /* 回步骤 1 改选 Bob：Bob 的勾选回落到其基线（查看域名 为选中），不继承 Alice 的改动。 */
+    fireEvent.click(screen.getByRole("button", { name: /上一步/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Bob/ }));
+    expect(await screen.findByRole("heading", { name: "Bob" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("checkbox", { name: "查看域名" }),
+    ).toHaveAttribute("aria-checked", "true");
   });
+});
 
-  it("保存变更：继承项不提交、既有项保留 expiresAt、新增项不带过期", async () => {
+describe("AdminCapabilitiesPage · 步骤 3 确认并保存", () => {
+  it("确认步只读变更清单：新增/回收逐项列出，保存 payload 继承项不提交、既有项保留 expiresAt", async () => {
     mockApi();
     renderPage("/capabilities?accountId=u1");
 
     /* 回收 domains:read，授予 domains:write；继承的 audit:read 不在提交面里。 */
     fireEvent.click(await screen.findByRole("checkbox", { name: "查看域名" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "申请与修改" }));
-    fireEvent.click(saveButton());
+    fireEvent.click(screen.getByRole("button", { name: /下一步：确认变更/ }));
+
+    const region = currentRegion(/确认并保存/);
+    expect(await within(region).findByText("变更摘要")).toBeInTheDocument();
+    expect(within(region).getByText("Alice · alice")).toBeInTheDocument();
+    /* 新增/回收逐项（限定在确认步的变更清单里，避免与直接能力明细的同名文本冲突）。 */
+    const diffList = region.querySelector('[data-slot="capability-confirm-diff"]') as HTMLElement;
+    expect(diffList).not.toBeNull();
+    expect(within(diffList).getByText("申请与修改")).toBeInTheDocument();
+    expect(within(diffList).getByText("查看域名")).toBeInTheDocument();
+    expect(within(diffList).getAllByText(/^[+−]$/)).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: /保存变更/ }));
 
     await waitFor(() => expect(putCalls()).toHaveLength(1));
     const body = JSON.parse(String((putCalls()[0][1] as RequestInit).body)) as {
@@ -208,23 +271,59 @@ describe("AdminCapabilitiesPage", () => {
       "2026-01-01T00:00:00.000Z",
     );
     expect(body.grants.some((grant) => grant.capability === "audit:read")).toBe(false);
+
+    /* 回读后（服务端已更新）摘要归零并出现行内成功回执。 */
+    expect(await within(region).findByText(/已保存 3 项能力/)).toBeInTheDocument();
   });
 
-  it("破坏性移除：先弹二次确认，取消不保存，确认后才 PUT", async () => {
+  it("步骤 3 直接能力明细：人话名 + 来源 + 有效期 + 过期状态，可单项回收", async () => {
     mockApi();
     renderPage("/capabilities?accountId=u1");
 
+    fireEvent.click(await screen.findByRole("button", { name: /下一步：确认变更/ }));
+    expect(stepEl("confirm")).toHaveAttribute("aria-current", "step");
+
+    const detailCard = screen.getByText("直接能力明细").closest('[data-slot="card"]');
+    expect(detailCard).not.toBeNull();
+    const list = within(detailCard as HTMLElement).getByRole("list");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(list).getByText("读取文件")).toBeInTheDocument();
+    expect(
+      within(list).getByText(/来源：邀请注册 · 有效至 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/),
+    ).toBeInTheDocument();
+    expect(within(list).getByText("已过期")).toHaveAttribute("data-tone", "warning");
+
+    fireEvent.click(within(list).getByRole("button", { name: "回收 读取文件" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/将从该账户移除「读取文件」/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "回收能力" }));
+
+    await waitFor(() => {
+      expect(
+        calledUrls().some((url) => url.includes("/api/admin/accounts/u1/capabilities/files.read")),
+      ).toBe(true);
+    });
+  });
+
+  it("破坏性移除：步骤 3 保存前弹二次确认，取消不保存，确认后才 PUT", async () => {
+    mockApi();
+    renderPage("/capabilities?accountId=u1");
+
+    /* 取消已授予的「释放隧道」（danger）。 */
     fireEvent.click(await screen.findByRole("checkbox", { name: "释放隧道" }));
-    fireEvent.click(saveButton());
+    fireEvent.click(screen.getByRole("button", { name: /下一步：确认变更/ }));
+    expect(stepEl("confirm")).toHaveAttribute("aria-current", "step");
+
+    fireEvent.click(screen.getByRole("button", { name: /保存变更/ }));
 
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText("保存会回收破坏性能力")).toBeInTheDocument();
     expect(within(dialog).getByText(/不可逆/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     expect(putCalls()).toHaveLength(0);
-    expect(saveButton()).toBeEnabled();
+    expect(screen.getByRole("button", { name: /保存变更/ })).toBeEnabled();
 
-    fireEvent.click(saveButton());
+    fireEvent.click(screen.getByRole("button", { name: /保存变更/ }));
     const retryDialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(retryDialog).getByRole("button", { name: "回收 1 项并保存" }));
 
@@ -235,11 +334,42 @@ describe("AdminCapabilitiesPage", () => {
     expect(body.grants.map((grant) => grant.capability)).not.toContain("tunnels:release");
   });
 
-  it("能力清单加载失败：显示错误块且不渲染保存入口（防误清空）", async () => {
+  it("危险授予确认门：步骤 3 未勾选确认不可保存，勾选后放行", async () => {
+    mockApi();
+    renderPage("/capabilities?accountId=u1");
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: "释放域名" }));
+    fireEvent.click(screen.getByRole("button", { name: /下一步：确认变更/ }));
+
+    const region = currentRegion(/确认并保存/);
+    expect(within(region).getByText("1 项破坏性能力待授予")).toBeInTheDocument();
+    const save = screen.getByRole("button", { name: /保存变更/ });
+    expect(save).toBeDisabled();
+
+    fireEvent.click(
+      within(region).getByRole("checkbox", { name: /我确认这些能力可释放或吊销资源/ }),
+    );
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+
+    await waitFor(() => expect(putCalls()).toHaveLength(1));
+    const body = JSON.parse(String((putCalls()[0][1] as RequestInit).body)) as {
+      grants: Array<{ capability: string }>;
+    };
+    expect(body.grants.map((grant) => grant.capability)).toContain("domains:release");
+  });
+});
+
+describe("AdminCapabilitiesPage · 加载失败", () => {
+  it("能力清单加载失败：当前步骤显示错误块且不渲染保存入口（防误清空）", async () => {
     mockApi({ capsError: true });
     renderPage("/capabilities?accountId=u1");
 
     expect(await screen.findByText("能力清单暂时无法加载")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /保存变更/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /下一步：确认变更/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("能力目录")).not.toBeInTheDocument();
+    /* 错误态仍可回步骤 1 换账户。 */
+    expect(screen.getByRole("button", { name: /上一步：选择账户/ })).toBeEnabled();
   });
 });

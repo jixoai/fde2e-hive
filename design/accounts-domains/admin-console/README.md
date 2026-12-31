@@ -38,7 +38,7 @@ hive.fde2e.com（内部管理端；未登录由 SPA 渲染 Hive 自有登录页�
 | # | 页面 `page=` | 类别 | 设计要点 |
 |---|---|---|---|
 | 1 | `users` | 员工管理 | 列表：全部/人类员工/AI 员工页签、角色/状态筛选、搜索分页、行菜单（分配能力/角色/重置/禁用）；桌面表格 + 390 卡片 |
-| 2 | `capabilities` | 员工管理 | 三栏：主体列表 / 能力目录（checkbox、外部主体禁用 internal-only 项）/ 变更摘要（added/removed/unchanged + 保存/放弃） |
+| 2 | `capabilities` | 员工管理 | 3 步 Steps 工作流（feat-hive-capabilities-steps）：步骤 1 选择账户（搜索 + 单选，`?accountId=` 深链直达步骤 2）→ 步骤 2 配置能力（主体摘要 + 能力目录 + 变更摘要，页脚下一步）→ 步骤 3 确认并保存（只读变更清单 + 直接能力明细 + 单项回收 + 保存）。生产见 `apps/web/src/routes/admin/capabilities-page.tsx`（Steps 组件 = 官方底座件组合） |
 | 3 | `mailboxes` | 员工管理 | 工作邮箱列表（仅 internal 与 AI 员工）、配额、状态、重置密码（一次性展示） |
 | 4 | `invite-registrations` | 员工管理 | 仅内部员工邀请（无公网自助注册）；创建/吊销、一次性邀请码、状态（待接受/已兑换/已过期/已吊销） |
 | 5 | `customers` | 客户管理 | 客户列表（个人/企业、组织、应用、状态）；页签切到 `tab=leads` 为线索转客户列表 |

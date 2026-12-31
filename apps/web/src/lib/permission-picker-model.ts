@@ -94,6 +94,18 @@ export function selectionTotals(
   };
 }
 
+/** 本次新授予（不在已保存 baseline、非继承）的破坏性能力：保存前必须确认。 */
+export function pendingDangerAdditions(
+  items: readonly PermissionItem[],
+  baseline: readonly string[],
+  value: readonly string[],
+): PermissionItem[] {
+  const baselineSet = new Set(baseline);
+  return effectiveSelection(items, value).filter(
+    (item) => item.risk === "danger" && !isInherited(item) && !baselineSet.has(item.slug),
+  );
+}
+
 export type PermissionGroup = CapabilityGroupWithItems<PermissionItem>;
 
 /** 按目录组顺序聚合选择器项；未知组按出现顺序追加。 */
