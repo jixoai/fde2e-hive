@@ -99,6 +99,28 @@ describe("Steps", () => {
     expect(within(footer as HTMLElement).getByRole("button", { name: "下一步" })).toBeInTheDocument();
   });
 
+  it("点击已完成步骤回跳后把焦点交给当前步标签（不落回 body）", () => {
+    const onStepChange = vi.fn();
+    const view = render(
+      <Steps steps={STEPS} current="confirm" onStepChange={onStepChange}>
+        <p>内容</p>
+      </Steps>,
+    );
+    const trigger = within(stepOf("configure")).getByRole("button");
+    trigger.focus();
+    fireEvent.click(trigger);
+    expect(onStepChange).toHaveBeenLastCalledWith("configure");
+    /* 受控切换（parent 更新 current）→ 原按钮卸载，焦点转移到当前步标签。 */
+    view.rerender(
+      <Steps steps={STEPS} current="configure" onStepChange={onStepChange}>
+        <p>内容</p>
+      </Steps>,
+    );
+    const label = within(stepOf("configure")).getByText("（当前步骤）").closest('[data-slot="step-label"]');
+    expect(label).toHaveAttribute("tabindex", "-1");
+    expect(document.activeElement).toBe(label);
+  });
+
   it("步骤条以 ol/li 语义呈现，窄屏纵向布局类齐备", () => {
     render(
       <Steps steps={STEPS} current="select" ariaLabel="能力分配步骤">

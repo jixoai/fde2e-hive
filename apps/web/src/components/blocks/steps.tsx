@@ -58,7 +58,22 @@ export function Steps({
   const baseId = React.useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const resolvedIndex = steps.findIndex((step) => step.id === current);
   const currentIndex = resolvedIndex >= 0 ? resolvedIndex : 0;
-  const currentTitleId = `${baseId}-title-${steps[currentIndex]?.id ?? "step"}`;
+  const currentId = steps[currentIndex]?.id ?? "step";
+  const currentTitleId = `${baseId}-title-${currentId}`;
+  const labelRef = React.useRef<HTMLDivElement>(null);
+  const previousCurrent = React.useRef(current);
+  /* 点击已完成步骤回跳时，原按钮随状态切换卸载——把焦点交给新的当前步标签，
+   * 键盘用户不会掉回 body（不锁焦点：用户仍可继续 Tab）。 */
+  React.useEffect(() => {
+    if (previousCurrent.current === current) return;
+    previousCurrent.current = current;
+    const active = document.activeElement;
+    const lostFocus =
+      active === null ||
+      active === document.body ||
+      active.closest('[data-slot="step"]') !== null;
+    if (lostFocus) labelRef.current?.focus({ preventScroll: true });
+  }, [current]);
 
   return (
     <div data-slot="steps" className={cn("flex flex-col gap-4", className)}>
@@ -120,8 +135,10 @@ export function Steps({
                   </button>
                 ) : (
                   <div
+                    ref={status === "current" ? labelRef : undefined}
                     data-slot="step-label"
-                    className="flex min-w-0 items-center gap-2 px-1 py-1 max-md:min-h-11 pointer-coarse:min-h-11"
+                    tabIndex={status === "current" ? -1 : undefined}
+                    className="flex min-w-0 items-center gap-2 px-1 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 pointer-coarse:min-h-11"
                   >
                     {content}
                   </div>
