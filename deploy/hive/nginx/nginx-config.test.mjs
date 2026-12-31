@@ -18,6 +18,11 @@ const HIVE_CONF = path.join(HERE, "hive.fde2e.com.conf");
 const ACCOUNTS_CONF = path.join(HERE, "account.fde2e.com.conf");
 const ACCOUNTS_LEGACY_CONF = path.join(HERE, "accounts.fde2e.com.conf");
 
+// 旧域 log_format 精确 pin（与 account/hive 同款）：整段两行，只允许 $uri，无 query/无 Referer。
+// 在线断言与变异自证共用这一个字面量，避免重复定义漂移。
+const LEGACY_SAFE_LOG_FORMAT_PIN =
+  /log_format accounts_legacy_safe '\$remote_addr - \$remote_user \[\$time_local\] "\$request_method \$uri \$server_protocol" '\s+'\$status \$body_bytes_sent "-" "\$http_user_agent"';/;
+
 const read = (file) => fs.readFileSync(file, "utf8");
 /** 去掉注释行（# 开头）后用于反向断言，避免把解释性注释误当配置。 */
 const active = (conf) =>
@@ -469,24 +474,48 @@ test("令牌快速登录：反代统一携带可信 X-Forwarded-Host（$host）�
   // Exact whole-format pin (same shape as account/hive): the format is
   // literally these two lines and nothing else, so appending $arg_token /
   // $request / $args / $query_string / $http_referer fails the match.
-  assert.match(
-    legacy,
-    /log_format accounts_legacy_safe '\$remote_addr - \$remote_user \[\$time_local\] "\$request_method \$uri \$server_protocol" '\s+'\$status \$body_bytes_sent "-" "\$http_user_agent"';/,
-    "旧域 log_format 须精确 pin 为无 query/无 referer 的两行格式",
-  );
+  assert.match(legacy, LEGACY_SAFE_LOG_FORMAT_PIN, "旧域 log_format 须精确 pin 为无 query/无 referer 的两行格式");
   const legacyLogFormat = legacy.match(/log_format accounts_legacy_safe [^;]+;/s)?.[0] ?? "";
   assert.ok(legacyLogFormat.length > 0, "旧域 vhost 缺少 log_format");
   assert.match(legacy, /access_log [^;]+ accounts_legacy_safe;/, "旧域 443 未使用无 query log_format");
   // 变异自证：往格式里追加任意变量（$arg_token / $request / $args / $query_string /
   // $http_referer）都必须被同一条精确正则拒绝，证明断言不是枚举 denylist。
-  const legacyPin =
-    /log_format accounts_legacy_safe '\$remote_addr - \$remote_user \[\$time_local\] "\$request_method \$uri \$server_protocol" '\s+'\$status \$body_bytes_sent "-" "\$http_user_agent"';/;
   for (const injected of ["$arg_token", "$request", "$args", "$query_string", "$http_referer", "$request_uri"]) {
     const mutated = legacyLogFormat.replace(
       '"\$http_user_agent"\';',
       `"\$http_user_agent" ${injected}';`,
     );
     assert.notEqual(mutated, legacyLogFormat, `变异构造失败：${injected}`);
-    assert.doesNotMatch(mutated, legacyPin, `精确正则必须拒绝追加 ${injected} 的 log_format`);
+    assert.doesNotMatch(mutated, LEGACY_SAFE_LOG_FORMAT_PIN, `精确正则必须拒绝追加 ${injected} 的 log_format`);
+  }
+});
+
+// 每个 listen 80 server 块都必须显式声明 access_log（safe 格式），不得继承 http 级 main
+// 格式（main 的 $request 含 query，会把 ?token= 写进 access.log / 容器 stdout）。
+const LISTEN_80_ACCESS_LOG_PIN = {
+  [ACCOUNTS_CONF]: /access_log \/var\/log\/nginx\/account\.fde2e\.com\.access\.log account_safe;/,
+  [HIVE_CONF]: /access_log \/var\/log\/nginx\/hive\.fde2e\.com\.access\.log hive_safe;/,
+  [ACCOUNTS_LEGACY_CONF]: /access_log \/var\/log\/nginx\/accounts\.fde2e\.com\.access\.log accounts_legacy_safe;/,
+};
+
+function serverBlockWith80(conf) {
+  const blocks = [...conf.matchAll(/server\s*\{[\s\S]*?\n\}/g)].map((m) => m[0]);
+  return blocks.filter((b) => /\blisten\s+80\b/.test(b));
+}
+
+test("nginx 80 口 server 块显式使用 safe 日志格式（不继承 http 级 main），且 443 与 80 使用同一格式", () => {
+  for (const [file, pin] of Object.entries(LISTEN_80_ACCESS_LOG_PIN)) {
+    const label = path.basename(file);
+    const ac = active(read(file));
+    const blocks80 = serverBlockWith80(ac);
+    assert.equal(blocks80.length, 1, `${label} 应有且仅有一个 listen 80 server 块`);
+    const block = blocks80[0];
+    assert.match(block, pin, `${label} 的 listen 80 块必须显式声明 safe access_log`);
+    assert.doesNotMatch(block, /access_log\s+off/, `${label} 的 listen 80 块不应关闭日志（保持与 443 同格式）`);
+    assert.doesNotMatch(block, /\bmain\b/, `${label} 的 listen 80 块不得使用 main 格式`);
+    // 变异自证：删掉 80 块的 access_log 行后，同一条 pin 必须不再命中。
+    const mutated = block.replace(/\n\s*access_log\s+[^;]+;/, "");
+    assert.notEqual(mutated, block, `${label} 变异构造失败：未找到 80 块 access_log`);
+    assert.doesNotMatch(mutated, pin, `${label} 删除 80 块 access_log 后必须失败（变异自证）`);
   }
 });
