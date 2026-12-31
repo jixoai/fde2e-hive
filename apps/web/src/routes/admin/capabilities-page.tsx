@@ -11,12 +11,12 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
-  CalendarClockIcon,
   CheckIcon,
   SaveIcon,
   SearchIcon,
   Trash2Icon,
 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
@@ -47,7 +47,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import type { AdminAccount, Capability } from "@/lib/api";
+import type { AdminAccount, Capability, CapabilityAdminResponse } from "@/lib/api";
 import { capabilityBySlug } from "@/lib/capability-catalog";
 import {
   buildCapabilityPickerModel,
@@ -60,6 +60,8 @@ import {
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 import {
+  queryKeys,
+  useAdminAccountDetail,
   useAdminAccounts,
   useAdminCapabilities,
   useAdminPutCapabilities,
@@ -135,10 +137,17 @@ export function AdminCapabilitiesPage() {
   const accountsQuery = useAdminAccounts({ page: 1, pageSize: 50, search: debouncedSearch });
   const accounts = useMemo(() => accountsQuery.data?.items ?? [], [accountsQuery.data]);
   const found = accounts.find((account) => account.id === accountId) ?? null;
-  /* 搜索会过滤列表：选中的账户被过滤掉时保留上次解析出的身份，避免身份区丢失名称。 */
-  const selectedRef = useRef<AdminAccount | null>(null);
-  if (found) selectedRef.current = found;
-  const selected = found ?? selectedRef.current;
+  /* 搜索会过滤列表，或深链账户不在第一页：先按 id 保留上次解析出的身份；
+     仍没有时按 id 取账户详情（不拿旧账户身份张冠李戴）。 */
+  const selectedRef = useRef<{ id: string; account: AdminAccount } | null>(null);
+  if (found && accountId) selectedRef.current = { id: accountId, account: found };
+  const detailQuery = useAdminAccountDetail(
+    accountId && !found && selectedRef.current?.id !== accountId ? accountId : null,
+  );
+  const selected =
+    found ??
+    detailQuery.data?.account ??
+    (selectedRef.current?.id === accountId ? selectedRef.current.account : null);
 
   const showSelect = step === STEP_SELECT || !accountId;
   const currentStep: StepId = showSelect ? STEP_SELECT : step;
@@ -160,6 +169,7 @@ export function AdminCapabilitiesPage() {
         ? [...model.value]
         : [];
 
+  const queryClient = useQueryClient();
   const put = useAdminPutCapabilities();
   const revoke = useAdminRevokeCapability();
   const [pendingDestructive, setPendingDestructive] = useState<{
@@ -175,6 +185,12 @@ export function AdminCapabilitiesPage() {
   const gateWarningShown = gateWarning?.accountId === accountId && gateWarning.shown;
   const noticeForAccount = savedNotice?.accountId === accountId ? savedNotice.count : null;
 
+  /* PUT 的失败/进行中状态按账户 id 归属：切账户后旧账户的「保存失败」不串到新账户。 */
+  const putAccountId = put.variables?.accountId;
+  const putPending = put.isPending && putAccountId === accountId;
+  const putError = put.isError && putAccountId === accountId ? put.error : null;
+  const revokePending = revoke.isPending && revoke.variables?.accountId === accountId;
+
   const updateSelected = (next: string[]) => {
     if (!accountId) return;
     setDraft({ accountId, value: next });
@@ -182,7 +198,17 @@ export function AdminCapabilitiesPage() {
     setGateWarning(null);
     /* 选择变了，破坏性授予的确认勾选需要按新集合重新确认（与 PermissionPicker 原口径一致）。 */
     setConfirmDanger(null);
+    /* 旧的保存失败提示随选择变化失效：重试前必须按新选择重新过确认门。 */
+    put.reset();
   };
+
+  /* 切换账户：清掉确认门/二次确认/回收弹层与旧账户的保存错误。 */
+  useEffect(() => {
+    setPendingDestructive(null);
+    setRevokeTarget(null);
+    put.reset();
+    // put.reset 身份稳定（useMutation）；只在切账户时清理。
+  }, [accountId]);
 
   const goStep = (raw: string) => {
     const next: StepId =
@@ -193,12 +219,13 @@ export function AdminCapabilitiesPage() {
     const params = new URLSearchParams();
     if (accountId) params.set("accountId", accountId);
     if (accountId && next !== STEP_CONFIGURE) params.set("step", next);
-    setSearchParams(params, { replace: true });
+    /* 步骤切换写历史：浏览器后退回到上一步，刷新保留当前步骤。 */
+    setSearchParams(params);
   };
 
   const selectAccount = (id: string) => {
-    /* 选账户即进入步骤 2（省略 step 参数 = 默认 configure）。 */
-    setSearchParams({ accountId: id }, { replace: true });
+    /* 选账户即进入步骤 2（省略 step 参数 = 默认 configure）；写历史以便后退回步骤 1。 */
+    setSearchParams({ accountId: id });
   };
 
   const commit = (next: readonly string[]) => {
@@ -209,8 +236,10 @@ export function AdminCapabilitiesPage() {
       { accountId, grants },
       {
         onSuccess: () => {
-          setSavedNotice({ accountId, count: grants.length });
-          toast.success(`已保存 ${grants.length} 项能力`);
+          /* 以本次可调整选择计数（与选择器「已保存 · 共 N」同口径；过期保留项不在计数内）。 */
+          setDraft({ accountId, value: [...next] });
+          setSavedNotice({ accountId, count: next.length });
+          toast.success(`已保存 ${next.length} 项能力`);
         },
         onError: (error) => toast.error(errorMessage(error)),
       },
@@ -231,13 +260,15 @@ export function AdminCapabilitiesPage() {
   );
   const isDirty = diff.added.length > 0 || diff.removed.length > 0;
   const gateSatisfied = pendingDangerItems.length === 0 || confirmDangerChecked;
-  const canSave = !put.isPending && isDirty && gateSatisfied;
+  const saving = putPending || revokePending;
+  /* 保存键只在「无改动 / 保存中」禁用；确认门未满足时保持可点，点击就地给出未确认提示
+     （避免死代码的不可达告警，同时让「重试保存」走同一闸门）。 */
+  const canSave = !saving && isDirty;
 
   const handleSave = () => {
-    if (!canSave) {
-      if (pendingDangerItems.length > 0 && !confirmDangerChecked && accountId) {
-        setGateWarning({ accountId, shown: true });
-      }
+    if (saving || !isDirty) return;
+    if (!gateSatisfied) {
+      if (accountId) setGateWarning({ accountId, shown: true });
       return;
     }
     if (removals.length > 0) {
@@ -279,7 +310,7 @@ export function AdminCapabilitiesPage() {
           上一步
         </Button>
         <Button onClick={() => goStep(STEP_CONFIRM)} className={TOUCH}>
-          下一步：确认变更
+          下一步：确认并保存
           <ArrowRightIcon data-icon="inline-end" aria-hidden />
         </Button>
       </>
@@ -290,7 +321,7 @@ export function AdminCapabilitiesPage() {
         <Button
           variant="ghost"
           onClick={() => goStep(STEP_CONFIGURE)}
-          disabled={put.isPending}
+          disabled={saving}
           className={TOUCH}
         >
           <ArrowLeftIcon data-icon="inline-start" aria-hidden />
@@ -302,7 +333,7 @@ export function AdminCapabilitiesPage() {
           aria-describedby={pendingDangerItems.length > 0 ? "capability-confirm-gate" : undefined}
           className={TOUCH}
         >
-          {put.isPending ? (
+          {saving ? (
             <Spinner data-icon="inline-start" aria-hidden />
           ) : (
             <SaveIcon data-icon="inline-start" aria-hidden />
@@ -393,14 +424,6 @@ export function AdminCapabilitiesPage() {
                 headingRef={headingRef}
               />
             }
-            summaryMeta={
-              <span className="flex items-start gap-1">
-                <CalendarClockIcon className="mt-px shrink-0" aria-hidden />
-                <span>
-                  有效期随能力保留：新授予为永久有效，已有能力保留原到期时间；已过期项请在「确认并保存」步骤的「直接能力明细」中回收。
-                </span>
-              </span>
-            }
             /* 右栏加宽到 320px（默认 22rem=292px 会把「已选 3 / 22」「危险 · 破坏性 0」挤成两行，
                视觉契约 X4）；数字加 nowrap，单位不拆行。 */
             summaryClassName="xl:w-80"
@@ -422,17 +445,17 @@ export function AdminCapabilitiesPage() {
                 setConfirmDanger({ accountId, checked });
                 setGateWarning(null);
               }}
-              saving={put.isPending}
+              saving={saving}
               savedNotice={noticeForAccount}
               isDirty={isDirty}
             />
 
-            {put.isError ? (
+            {putError ? (
               <ErrorState
                 title="保存失败"
-                message={errorMessage(put.error)}
+                message={errorMessage(putError)}
                 hint="勾选与变更未丢失，可直接重试；若持续失败请联系管理员。"
-                onRetry={() => commit(selectedValue)}
+                onRetry={handleSave}
                 retryLabel="重试保存"
               />
             ) : null}
@@ -441,6 +464,7 @@ export function AdminCapabilitiesPage() {
               items={capsQuery.data.items}
               inheritedCount={model.inheritedCount}
               onRevoke={setRevokeTarget}
+              disabled={saving}
             />
           </div>
         )}
@@ -461,7 +485,7 @@ export function AdminCapabilitiesPage() {
           ) : null
         }
         confirmLabel="回收能力"
-        pending={revoke.isPending}
+        pending={revokePending}
         onConfirm={() => {
           if (!revokeTarget || !accountId) return;
           const slug = revokeTarget.capability;
@@ -470,7 +494,21 @@ export function AdminCapabilitiesPage() {
             { accountId, capability: slug },
             {
               onSuccess: () => {
-                /* 回收后把该项从待保存选择里剔除（否则 refetch 后会被误判成「新增」）。 */
+                /* 回收后立即从缓存与待保存选择里剔除：refetch 完成前保存也不会把已回收的
+                   过期项经 buildGrantPayload「保留」重新写回去。 */
+                queryClient.setQueryData<CapabilityAdminResponse>(
+                  queryKeys.adminCapabilities(accountId),
+                  (previous) =>
+                    previous
+                      ? {
+                          ...previous,
+                          items: previous.items.filter((item) => item.capability !== slug),
+                          effective: previous.effective.filter(
+                            (item) => item.capability !== slug,
+                          ),
+                        }
+                      : previous,
+                );
                 setDraft((previous) =>
                   previous && previous.accountId === accountId
                     ? { accountId, value: previous.value.filter((item) => item !== slug) }
@@ -504,7 +542,7 @@ export function AdminCapabilitiesPage() {
           </>
         }
         confirmLabel={`回收 ${pendingDestructive?.removals.length ?? 0} 项并保存`}
-        pending={put.isPending}
+        pending={putPending}
         onConfirm={() => {
           if (!pendingDestructive) return;
           const next = pendingDestructive.next;
@@ -927,10 +965,12 @@ function DirectCapabilityCard({
   items,
   inheritedCount,
   onRevoke,
+  disabled = false,
 }: {
   items: readonly Capability[];
   inheritedCount: number;
   onRevoke: (capability: Capability) => void;
+  disabled?: boolean;
 }) {
   return (
     <Card size="sm">
@@ -986,7 +1026,9 @@ function DirectCapabilityCard({
                       variant="ghost"
                       size="icon-sm"
                       aria-label={`回收 ${name}`}
+                      disabled={disabled}
                       onClick={() => onRevoke(capability)}
+                      className="max-md:size-11 pointer-coarse:size-11"
                     >
                       <Trash2Icon aria-hidden />
                     </Button>

@@ -447,7 +447,7 @@ describe("PermissionPicker · 形态与只读", () => {
     expect(screen.getByLabelText("变更摘要")).toBeInTheDocument();
   });
 
-  it("hideSave（page 形态）：隐藏内置保存按钮，保留重置与摘要/破坏性提示由外层步骤承担", () => {
+  it("hideSave（page 形态）：隐藏内置保存按钮与危险授予门（由步骤 3 承担），保留重置与「待确认」摘要", () => {
     const onSave = vi.fn();
     render(
       <Harness

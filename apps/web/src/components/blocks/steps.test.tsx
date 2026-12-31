@@ -34,9 +34,11 @@ describe("Steps", () => {
     /* 无 onStepChange：步骤只读，不渲染回跳按钮。 */
     expect(within(stepOf("select")).queryByRole("button")).toBeNull();
     expect(within(stepOf("configure")).queryByRole("button")).toBeNull();
-    expect(within(stepOf("configure")).getByText("（当前步骤）")).toBeInTheDocument();
+    expect(within(stepOf("configure")).queryByText(/（当前步骤）/)).toBeNull();
     expect(within(stepOf("select")).getByText("（已完成）")).toBeInTheDocument();
     expect(within(stepOf("confirm")).getByText("（未开始）")).toBeInTheDocument();
+    /* 当前步的 aria-current 落在 li 上（不再用 sr-only「（当前步骤）」重复播报）。 */
+    expect(stepOf("configure")).toHaveAttribute("aria-current", "step");
     /* 描述行可选渲染。 */
     expect(screen.getByText("勾选后进入确认")).toBeInTheDocument();
   });
@@ -63,7 +65,7 @@ describe("Steps", () => {
         <p>第一步内容</p>
       </Steps>,
     );
-    const region = screen.getByRole("region", { name: "选择账户（当前步骤）" });
+    const region = screen.getByRole("region", { name: "选择账户" });
     expect(region).toHaveTextContent("第一步内容");
     expect(region).toHaveAttribute("data-slot", "steps-content");
 
@@ -72,9 +74,7 @@ describe("Steps", () => {
         <p>第三步内容</p>
       </Steps>,
     );
-    expect(screen.getByRole("region", { name: "确认并保存（当前步骤）" })).toHaveTextContent(
-      "第三步内容",
-    );
+    expect(screen.getByRole("region", { name: "确认并保存" })).toHaveTextContent("第三步内容");
   });
 
   it("页脚按需渲染（不给则不渲染）", () => {
@@ -116,9 +116,43 @@ describe("Steps", () => {
         <p>内容</p>
       </Steps>,
     );
-    const label = within(stepOf("configure")).getByText("（当前步骤）").closest('[data-slot="step-label"]');
+    const label = stepOf("configure").querySelector('[data-slot="step-label"]');
     expect(label).toHaveAttribute("tabindex", "-1");
     expect(document.activeElement).toBe(label);
+  });
+
+  it("步骤标记＝官方 Badge（非 span.bg-primary 手工圆点，避免被 solid-glass 方块化）", () => {
+    render(
+      <Steps steps={STEPS} current="configure">
+        <p>内容</p>
+      </Steps>,
+    );
+    const markers = document.querySelectorAll('[data-slot="badge"]');
+    expect(markers.length).toBeGreaterThanOrEqual(3);
+    /* 当前步标记是实心主色；已完成步为软底 success。 */
+    const currentMarker = within(stepOf("configure")).getByText("2").closest('[data-slot="badge"]');
+    expect(currentMarker).toHaveClass("bg-primary");
+    const doneMarker = stepOf("select").querySelector('[data-slot="badge"]');
+    expect(doneMarker).toHaveClass("bg-success-soft");
+    expect(doneMarker?.querySelector("svg.lucide-check")).not.toBeNull();
+    /* 不再有未带 data-slot 的 span.bg-primary 命中 vendor 方块化规则
+       （vendor 规则是 :is(div,span):not([data-slot]).bg-primary[class*="size-"]）。 */
+    expect(document.querySelector('span.bg-primary:not([data-slot])[class*="size-"]')).toBeNull();
+  });
+
+  it("已完成步骤触发器是官方 Button（ghost/sm），窄屏 44px 触控类齐备", () => {
+    render(
+      <Steps steps={STEPS} current="confirm" onStepChange={() => undefined}>
+        <p>内容</p>
+      </Steps>,
+    );
+    const trigger = within(stepOf("select")).getByRole("button");
+    expect(trigger).toHaveAttribute("data-slot", "step-trigger");
+    expect(trigger).toHaveAttribute("data-variant", "ghost");
+    expect(trigger.className).toContain("max-md:min-h-11");
+    expect(trigger.className).toContain("pointer-coarse:min-h-11");
+    /* 当前/未开始步不是按钮（不可点击）。 */
+    expect(within(stepOf("confirm")).queryByRole("button")).toBeNull();
   });
 
   it("步骤条以 ol/li 语义呈现，窄屏纵向布局类齐备", () => {

@@ -145,8 +145,9 @@ export type PermissionPickerProps = {
   className?: string;
   /** 测试/嵌入时固定 id 前缀（默认 useId 派生）。 */
   idPrefix?: string;
-  /** page 形态下隐藏内置「重置 / 保存变更」按钮（保存动作交给外层步骤页脚，如 Steps 确认步）；
-   *  摘要仍展示 diff/风险计数与破坏性确认勾选。dialog 形态忽略。 */
+  /** page 形态下隐藏内置「保存变更」按钮：保存动作交给外层步骤页脚（如 Steps 确认步），
+   *  破坏性能力授予的告警与确认勾选也随保存一起交给外层确认步；「重置」保留在摘要里
+   *  （只把选择恢复为 baseline，供步骤 2 撤改）。dialog 形态忽略。 */
   hideSave?: boolean;
 };
 
@@ -791,7 +792,7 @@ export function PermissionPicker({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="font-mono text-xs tracking-widest text-muted-foreground uppercase">
-            保存后生效
+            {variant === "page" && hideSave ? "待确认" : "保存后生效"}
           </div>
           <h3 className="cn-font-heading text-sm leading-snug font-semibold">变更摘要</h3>
         </div>

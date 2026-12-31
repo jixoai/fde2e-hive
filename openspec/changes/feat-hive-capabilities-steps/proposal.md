@@ -15,15 +15,16 @@ Owner 2026-12-31 指令：以「hive 能力分配」页面为试点，这类多�
 ## What Changes
 
 1. **新组件 `Steps`（`apps/web/src/components/blocks/steps.tsx`，官方底座件组合）**：
-   - 基于官方 `Card` / `Button` / `Separator` / `Badge` / `Badge` 等底座与 lucide 单色图标，
-     不引入第三方 stepper 依赖、不手写仿制官方件几何。
+   - 基于官方 `Badge`（步骤序号/完成勾标记）/ `Button`（已完成步骤的回跳触发器，`ghost`/`sm`）/
+     `Separator`（连接线）底座与 lucide 单色图标，不引入第三方 stepper 依赖、不手写仿制官方件几何。
    - API：`steps: { id, title, description?, status? }[]`、`current`（受控 id）、
      `onStepChange?`（可选：允许点击已完成/可访问步骤跳转）、`ariaLabel`、`children`（当前步内容）、
      `footer`（上一步/下一步/主操作区）。
-   - 语义：根 `nav`/`ol` + `aria-current="step"`，每步显示序号/完成勾（`data-status`）、
-     标题与可选描述；支持 `orientation="horizontal"`（桌面）/`"vertical"`（窄屏纵向列表，390 不横溢）。
-   - 键盘可达：已完成步骤可通过原生 `Button` 回跳（`onStepChange`），当前步内容容器带
-     `aria-labelledby` 指向当前步标题；不锁焦点、不引入新 z-index。
+   - 语义：根 `nav`/`ol` + 每步 `data-status=done|current|upcoming`，`aria-current="step"` 落在 `<li>`；
+     每步显示 Badge 序号/完成勾、标题与可选描述；桌面横向 / 窄屏（`sm` 以下）纵向列表。
+   - 键盘可达：已完成步骤可用官方 `Button` 回跳（`onStepChange`），回跳后焦点交给新当前步标签
+     （`step-label`，`tabIndex=-1`，不落回 body）；当前步内容容器带 `aria-labelledby` 指向当前步标题。
+     不锁焦点、不引入新 z-index。
    - 纯展示 + 导航回调；步骤状态机由调用方持有（本页为选账户→配能力→确认保存）。
 
 2. **`/capabilities` 重构为 3 步工作流（`apps/web/src/routes/admin/capabilities-page.tsx`）**：
@@ -39,12 +40,14 @@ Owner 2026-12-31 指令：以「hive 能力分配」页面为试点，这类多�
    - 既有能力：整套替换语义、继承项不提交、既有项保留 `expiresAt`、过期项原样保留、
      危险授予确认门、破坏性移除 AlertDialog、单项回收 DELETE、能力清单加载失败隐藏保存入口
      （不渲染选择器/保存）全部保留；错误/加载/空/成功态保持五态同形。
-   - URL 状态：`?accountId=` 保留；步骤通过 `?step=`（或组件内状态）保持前进/后退不丢选择；
-     刷新时默认落回所选账户的步骤 1（或 `step=3` 可直达确认步）。
+     保存失败后的「重试保存」与保存键走同一确认门（danger 授予确认 / 破坏性移除二次确认）；
+     失败态/回执/确认勾选均绑定账户 id，切账户不串状态；单项回收成功即更新缓存并从待保存选择剔除。
+   - URL 状态：`?accountId=` 保留；`?step=confirm` 可直达确认步、`?step=select` 落回步骤 1；
+     步骤切换写入历史（后退回到上一步）；不带 `step` 且带 `accountId` 时落步骤 2（配置能力）。
 
-3. **`PermissionPicker` 复用面调整**：为步骤流提供可选 `hideSave`（page 形态下隐藏内置保存
-   按钮/重置按钮，把保存动作交给外层步骤页脚）或等价的 props 扩展；dialog 形态与 `/tokens`、
-   `/invite-registrations` 的既有行为/文案/aria 不变，单测回归。
+3. **`PermissionPicker` 复用面调整**：为步骤流提供可选 `hideSave`（page 形态下隐藏内置「保存变更」
+   按钮，把保存动作与破坏性能力授予确认门交给外层步骤页脚；「重置」保留在摘要里用于步骤 2 撤改；
+   摘要小标题为「待确认」）；dialog 形态与 `/tokens`、`/invite-registrations` 的既有行为/文案/aria 不变，单测回归。
 
 4. **设计文档**：`design/accounts-domains/admin-console/README.md` 能力分配条目更新为 3 步流程
    说明（原「三栏」描述过期）；`design/hive-cloud/README.md` 如涉及导航/流程描述同步检查。

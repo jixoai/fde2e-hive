@@ -226,7 +226,7 @@ const afterStates = [
     readyText: "能力目录",
     setup: async (page) => {
       await page.getByRole("checkbox", { name: "发起邀请注册" }).click();
-      await page.getByRole("button", { name: /下一步：确认变更/ }).click();
+      await page.getByRole("button", { name: /下一步：确认并保存/ }).click();
       await page.getByText("变更摘要").waitFor({ timeout: 5_000 });
     },
     note: "步骤 3 确认并保存：只读变更清单（新增/回收逐项）+ 直接能力明细 + 页脚保存变更",
@@ -237,7 +237,7 @@ const afterStates = [
     readyText: "能力目录",
     setup: async (page) => {
       await page.getByRole("checkbox", { name: "释放域名" }).click();
-      await page.getByRole("button", { name: /下一步：确认变更/ }).click();
+      await page.getByRole("button", { name: /下一步：确认并保存/ }).click();
       await page.getByText("项破坏性能力待授予").waitFor({ timeout: 5_000 });
     },
     note: "步骤 3 危险授予确认门：破坏性能力告警 + 勾选确认（保存按钮锁定）",
@@ -248,21 +248,12 @@ const afterStates = [
     readyText: "能力目录",
     setup: async (page) => {
       await page.getByRole("checkbox", { name: "释放隧道" }).click();
-      await page.getByRole("button", { name: /下一步：确认变更/ }).click();
+      await page.getByRole("button", { name: /下一步：确认并保存/ }).click();
       await page.getByRole("button", { name: /保存变更/ }).click();
       await page.getByRole("alertdialog").waitFor({ timeout: 5_000 });
     },
     note: "步骤 3 破坏性移除：保存前官方 AlertDialog 二次确认（取消即不提交）",
   },
-];
-
-// 视口矩阵（四档：1440 / 1024 / 390 / 375）+ 明暗主题
-const desktopMatrix = [
-  { viewport: { label: "1440", width: 1440, height: 1000 }, theme: "dark" },
-  { viewport: { label: "1024", width: 1024, height: 900 }, theme: "dark" },
-  { viewport: { label: "1440", width: 1440, height: 1000 }, theme: "light" },
-  { viewport: { label: "390", width: 390, height: 844 }, theme: "dark" },
-  { viewport: { label: "375", width: 375, height: 667 }, theme: "dark" },
 ];
 
 const beforeMatrix = [
