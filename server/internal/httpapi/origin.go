@@ -63,6 +63,12 @@ func chatPathAllowsChatOrigins(path string) bool {
 	if strings.HasPrefix(path, "/api/chat/") {
 		return true
 	}
+	// /api/me/attributes is called cross-origin from chat.fde2e.com (state-changing
+	// PUT/DELETE with a chat Bearer token); only that /api/me/ surface accepts
+	// chat origins, other /api/me/* stay same-origin/accounts-only.
+	if path == "/api/me/attributes" || strings.HasPrefix(path, "/api/me/attributes/") {
+		return true
+	}
 	switch path {
 	case "/oauth/token", "/oauth/userinfo", "/oauth/revoke":
 		return true

@@ -268,6 +268,51 @@ event_subscriptions / event_log）与旧路由（`/api/chat/trade/*`、`/api/cha
   （`accountId/accountUsername/accountDisplayName/deltaCents/balanceAfterCents/counterpartyAccountId/counterpartyUsername/reason/refId/memo/createdAt`，
   筛选 q/accountId/reason）；`/api/apps/points/stats`：去 pendingIntents/ordersPaid/ordersDelivered。
 
+## 5.2 账号属性（`/api/me/attributes`）
+
+归属：change `account-attributes`（Owner 2026-12-31 裁决：交易密码 verifier 从 chat 客户端
+localStorage 迁到服务端通用账号属性表）。`account.fde2e.com` 是用户信息面，属性 API 挂
+accounts 用户自助面；`hive.fde2e.com` 企业管理端不暴露该面。
+
+- 数据表（迁移 `0058_account_attributes.sql`）：`account_attributes(account_id uuid REFERENCES
+  accounts(id) ON DELETE CASCADE, key text, value jsonb, created_at, updated_at,
+  PRIMARY KEY (account_id, key))`；DB CHECK：`key ^[a-z][a-z0-9_.-]{0,63}$`、
+  `octet_length(value::text) <= 4096`。`trade_password` 是第一个属性（通用表，写入端 key
+  allowlist 当前仅 `trade_password`）。
+- 鉴权：**同时接受** (a) accounts 浏览器 cookie 会话（audience=accounts）与 (b) chat Bearer
+  令牌（`chat_sessions`，未撤销未过期）——chat.fde2e.com 没有 accounts cookie，其登录态就是
+  chat_sessions 令牌，因此**仅 `/api/me/attributes` 前缀**放行 chat Bearer（其它 `/api/me/*`
+  仍只接受 accounts 会话）。banned → 401；mustChangePassword → 403 `E_PASSWORD_CHANGE_REQUIRED`；
+  外部账号 chat Bearer 还过 chat app 门（与 `/api/chat/*` 同口径）；hive-audience cookie → 403
+  `E_FORBIDDEN`；PAT/CLI 机器凭据 → 403 `E_FORBIDDEN`（账号属性是浏览器会话面，机器凭据不得代持）。
+- CORS/origin：`chat.fde2e.com` 可跨源调用 `/api/me/attributes`——originGuard 接受 chat origins，
+  `chatCORSMiddleware` 下发 `Vary: Origin`/`Access-Control-Allow-Origin`（回显允许的 chat origin）
+  与 `Allow-Methods: GET, PUT, PATCH, DELETE, OPTIONS`、`Allow-Headers: Accept, Content-Type,
+  Authorization, Last-Event-Id`，OPTIONS 预检 204 且不要求登录。
+- 端点（OperationID）：
+  - `GET /api/me/attributes`（`me-attributes-list`）→ `{items:[{key,value,updatedAt}]}`，仅本人，
+    按 key 排序，`Cache-Control: no-store`。
+  - `GET /api/me/attributes/{key}`（`me-attribute-get`）→ `{key,value,updatedAt}`；未设置 404
+    `E_NOT_FOUND`；key 不在 allowlist 400 `E_VALIDATION`。
+  - `PUT /api/me/attributes/{key}`（`me-attribute-put`）body `{value:<json>}` → 校验 key allowlist
+    + value shape → upsert → 200 `{key,value,updatedAt}`；同事务写审计 `account_attribute.set`。
+  - `DELETE /api/me/attributes/{key}`（`me-attribute-delete`）幂等 → 200 `{ok:true,deleted:bool}`
+    （不存在 `deleted:false`）；写审计 `account_attribute.delete`。
+- `trade_password` value shape（客户端算出的 PBKDF2 verifier，**绝不存明文/KEK**）：
+  `{"v":1,"alg":"PBKDF2-HMAC-SHA256","iterations":600000,"salt":"fde2e-trade-verifier-v1:<accountId>","hash":"<base64url(32B) 43 chars>"}`。
+  服务端 MUST 校验：`v==1`；`alg=="PBKDF2-HMAC-SHA256"`；`iterations` 为整数且 100000..2000000
+  （建议 600000，非整数/字符串/指数均拒绝）；`salt` MUST 严格等于
+  `"fde2e-trade-verifier-v1:" + 当前 accountId`（绑定账号防跨账号复制）；`hash` 为 43 字符
+  base64url（无 padding、无 `+/`）且解码后 32 字节；不得含未知字段；序列化后 ≤4096 字节。
+  任何不符 → 400 `E_VALIDATION` 且 `technical.details[].location` 指向 `body.value.*`；被拒绝的
+  请求不落库。客户端本地校验不变：服务端只保存/下发 verifier，确认交易时客户端本地 verify 后调
+  confirm；`/api/chat/points/transfers/{id}/confirm` 接口无改动。
+- 审计：`account_attribute.set` / `account_attribute.delete`（`audit_events` 无 event_type 白名单
+  CHECK），meta 只含 `attributeKey`/`valueBytes`/`deleted`，**绝不记录 value/hash**；审计与业务
+  写同事务（失败回滚）。
+- CLI 元数据：4 个 OperationID 均为 browser-only（reason：账号属性是 account.fde2e.com 用户端
+  个人数据面，含 chat 交易密码 verifier；CLI 机器凭据不得代持或读取交易密码校验材料）。
+
 ## 6. 契约单源与漂移门
 
 - **单一信源＝Go 代码**（huma 注册 + struct 标签）；`server/api/openapi.json` 是**导出产物**（committed）。

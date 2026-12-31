@@ -154,6 +154,12 @@ func (a Account) Banned() bool { return a.Status == "banned" }
 const (
 	AuthSourceSession = "session"
 	AuthSourceToken   = "token"
+	// AuthSourceChat marks a snapshot resolved from the chat_sessions Bearer
+	// token (chat.fde2e.com login state). It is NOT a machine credential:
+	// Machine() stays false so host-audience and scope checks treat it like a
+	// user session, and only the surfaces that explicitly allow chat Bearer
+	// (/api/me/attributes, /api/chat/*) accept it.
+	AuthSourceChat = "chat"
 )
 
 // Token issuance sources (api_tokens.issued_via). The value records how a

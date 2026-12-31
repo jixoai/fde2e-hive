@@ -142,6 +142,8 @@ var eventTypeLabels = map[string]string{
 	"account.ban":                       "封禁账户",
 	"account.unban":                     "解禁账户",
 	"account.create":                    "创建账户",
+	"account_attribute.set":             "设置账号属性",
+	"account_attribute.delete":          "删除账号属性",
 	"account.sub.create":                "开通子账号",
 	"account.bootstrap_admin":           "创建首个管理员",
 	"account.bootstrap_promote":         "提升为管理员",

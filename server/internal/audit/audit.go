@@ -70,6 +70,10 @@ func Summary(eventType, reason string) string {
 		return "退出登录"
 	case "chat.login.ok":
 		return "Chat 站点登录成功"
+	case "account_attribute.set":
+		return "设置账号属性"
+	case "account_attribute.delete":
+		return "删除账号属性"
 	case "points.transfer.create":
 		return "发起积分转账"
 	case "points.transfer.confirm":

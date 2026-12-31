@@ -59,6 +59,20 @@ func chatSessionAccount(row sqlcgen.GetChatSessionByTokenHashRow) session.Accoun
 	}
 }
 
+// chatSessionSnapshot builds the session.Snapshot for a chat_sessions row.
+// shared by chatAuthMiddleware and the /api/me/attributes chat Bearer fallback.
+func chatSessionSnapshot(row sqlcgen.GetChatSessionByTokenHashRow) session.Snapshot {
+	return session.Snapshot{
+		SessionID:  row.ID,
+		AccountID:  row.AccountID,
+		TokenHash:  row.TokenHash,
+		ExpiresAt:  row.ExpiresAt.Time,
+		CreatedAt:  row.CreatedAt.Time,
+		Account:    chatSessionAccount(row),
+		AuthSource: session.AuthSourceToken,
+	}
+}
+
 func readChatBearer(r *http.Request) (string, bool) {
 	raw := strings.TrimSpace(r.Header.Get("Authorization"))
 	if raw == "" {
@@ -123,16 +137,7 @@ func (a *api) chatAuthMiddleware(next http.Handler) http.Handler {
 			apierr.Write(w, databaseError(err))
 			return
 		}
-		snap := session.Snapshot{
-			SessionID:  row.ID,
-			AccountID:  row.AccountID,
-			TokenHash:  row.TokenHash,
-			ExpiresAt:  row.ExpiresAt.Time,
-			CreatedAt:  row.CreatedAt.Time,
-			Account:    chatSessionAccount(row),
-			AuthSource: session.AuthSourceToken,
-		}
-		next.ServeHTTP(w, r.WithContext(withSession(r.Context(), snap)))
+		next.ServeHTTP(w, r.WithContext(withSession(r.Context(), chatSessionSnapshot(row))))
 	})
 }
 
@@ -991,7 +996,8 @@ func (a *api) chatCORSMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if !strings.HasPrefix(r.URL.Path, "/api/chat/") && !oidcCORSPath(r.URL.Path) {
+		if !strings.HasPrefix(r.URL.Path, "/api/chat/") && !oidcCORSPath(r.URL.Path) &&
+			r.URL.Path != "/api/me/attributes" && !strings.HasPrefix(r.URL.Path, "/api/me/attributes/") {
 			next.ServeHTTP(w, r)
 			return
 		}

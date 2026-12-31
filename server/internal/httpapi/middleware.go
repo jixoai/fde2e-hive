@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
@@ -217,6 +218,26 @@ func (a *api) sessionMiddleware(next http.Handler) http.Handler {
 			}
 		}
 
+		// /api/me/attributes additionally accepts chat Bearer sessions: the
+		// chat site (chat.fde2e.com) has no accounts cookie; its login state is
+		// a chat_sessions token. This fallback runs ONLY for that path and ONLY
+		// when no cookie session (and no PAT/CLI token) resolved; every other
+		// /api/me/* stays cookie/token only.
+		if !haveSnapshot && required && chatBearerAttributesPath(path) {
+			if raw, ok := readChatBearer(r); ok {
+				row, chatErr := a.queries.GetChatSessionByTokenHash(r.Context(), session.HashToken(raw))
+				if chatErr == nil {
+					snap = chatSessionSnapshot(row)
+					snap.AuthSource = session.AuthSourceChat
+					haveSnapshot = true
+				} else if !errors.Is(chatErr, pgx.ErrNoRows) {
+					a.logger.Error("resolve chat bearer for /api/me/attributes failed", "error", chatErr, "request_id", requestMetaFrom(r.Context()).RequestID)
+					apierr.Write(w, databaseError(chatErr))
+					return
+				}
+			}
+		}
+
 		if !haveSnapshot {
 			if !required {
 				next.ServeHTTP(w, r)
@@ -311,6 +332,19 @@ func mustChangeGate(next http.Handler) http.Handler {
 // Machine credentials (PAT/CLI) are not host-bound: they carry scopes and the
 // internal admin check applies to console-only operations.
 func enforceSessionAudience(path string, snap session.Snapshot) *apierr.Error {
+	// chat Bearer snapshots are only admitted on the /api/me/attributes surface
+	// (chat.fde2e.com's login state is a chat_sessions token, not an accounts
+	// cookie). They are not machine credentials (Machine() false) and carry no
+	// accounts audience, so without this explicit exception the accounts-audience
+	// rule below would reject them.
+	if snap.AuthSource == session.AuthSourceChat {
+		if chatBearerAttributesPath(path) {
+			return nil
+		}
+		return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该接口只接受 accounts 用户端会话").
+			WithHint("chat 令牌仅可用于 /api/me/attributes").
+			WithAction("请使用 account.fde2e.com 登录")
+	}
 	if snap.Machine() {
 		if strings.HasPrefix(path, "/api/admin/") && !isInternalAdminSnapshot(snap) {
 			return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此操作需要管理员权限").

@@ -73,6 +73,10 @@ const (
 	reasonOrgSelfService    = "组织自助面只接受 accounts 浏览器会话，requireAccountsHuman 拒 API 令牌/PAT，CLI 无等价面"
 	reasonAppCatalogConsole = "应用目录的 beta 名单与应用授权是控制台应用目录页维护面，CLI 仅提供应用列表/show/set-status 与 beta 单主体维护，不暴露名单与授权全量面"
 	reasonMyAppsBrowser     = "用户端我的应用页数据面按应用状态×realm 动态裁剪，CLI 走各自产品应用命令（dive/chat/token-api）"
+	// 账号属性是 accounts 用户端个人数据面（trade_password verifier 等），由
+	// account.fde2e.com 浏览器会话或 chat 站点 Bearer 读写；CLI 机器凭据不得代持
+	// 或读取交易密码校验材料。
+	reasonAccountAttributes = "账号属性是 account.fde2e.com 用户端个人数据面，含 chat 交易密码 verifier；CLI 机器凭据不得代持或读取交易密码校验材料"
 	reasonOrgGrantSet       = "PUT 整套替换组织能力是控制台企业管理页的批量治理动作，CLI 提供 grants grant/revoke/apply-template 等价命令"
 	// Chat points recharge orders belong to the chat browser session and end in
 	// a PAY checkout redirect; a machine credential must not stand in for it.
@@ -248,6 +252,10 @@ var cliOperations = map[string]cliOperation{
 	"auth-sso-issue":                        browser(reasonSSOIssue),
 	"auth-sso-exchange":                     browser(reasonSSOExchange),
 	"me-apps-list":                          browser(reasonMyAppsBrowser),
+	"me-attributes-list":                    browser(reasonAccountAttributes),
+	"me-attribute-get":                      browser(reasonAccountAttributes),
+	"me-attribute-put":                      browser(reasonAccountAttributes),
+	"me-attribute-delete":                   browser(reasonAccountAttributes),
 	"me-orgs-list":                          browser(reasonOrgSelfService),
 	"me-org-get":                            browser(reasonOrgSelfService),
 	"me-org-rename":                         browser(reasonOrgSelfService),

@@ -1,6 +1,75 @@
 {
   "components": {
     "schemas": {
+      "AccountAttributeDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "属性 key",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "最近更新时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "value": {
+            "description": "属性值（JSON）"
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "AccountAttributeDeleteOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "description": "是否实际删除了一行；不存在时为 false",
+            "type": "boolean"
+          },
+          "ok": {
+            "description": "删除操作成功（幂等）",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "AccountAttributePutInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "description": "属性值（JSON；trade_password 为 verifier 对象，必填）"
+          }
+        },
+        "type": "object"
+      },
+      "AccountAttributesListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "本人全部属性（按 key 排序）",
+            "items": {
+              "$ref": "#/components/schemas/AccountAttributeDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "AccountDTO": {
         "additionalProperties": false,
         "properties": {
@@ -41302,6 +41371,430 @@
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
         "x-hive-reason": "用户端我的应用页数据面按应用状态×realm 动态裁剪，CLI 走各自产品应用命令（dive/chat/token-api）"
+      }
+    },
+    "/api/me/attributes": {
+      "get": {
+        "description": "返回当前账号全部属性（按 key 排序）。接受 accounts 会话 cookie 或 chat Bearer；仅本人数据。",
+        "operationId": "me-attributes-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountAttributesListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "本人账号属性列表",
+        "tags": [
+          "me",
+          "attributes"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "账号属性是 account.fde2e.com 用户端个人数据面，含 chat 交易密码 verifier；CLI 机器凭据不得代持或读取交易密码校验材料"
+      }
+    },
+    "/api/me/attributes/{key}": {
+      "delete": {
+        "description": "幂等：属性不存在也返回 200 {ok:true,deleted:false}；删除后 deleted:true。写审计 account_attribute.delete。接受 accounts 会话 cookie 或 chat Bearer。",
+        "operationId": "me-attribute-delete",
+        "parameters": [
+          {
+            "description": "属性 key（allowlist 内）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "属性 key（allowlist 内）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountAttributeDeleteOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除本人账号属性",
+        "tags": [
+          "me",
+          "attributes"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "账号属性是 account.fde2e.com 用户端个人数据面，含 chat 交易密码 verifier；CLI 机器凭据不得代持或读取交易密码校验材料"
+      },
+      "get": {
+        "description": "返回 {key,value,updatedAt}；未设置 404 E_NOT_FOUND。接受 accounts 会话 cookie 或 chat Bearer。",
+        "operationId": "me-attribute-get",
+        "parameters": [
+          {
+            "description": "属性 key（allowlist 内）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "属性 key（allowlist 内）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountAttributeDTO"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取本人单个账号属性",
+        "tags": [
+          "me",
+          "attributes"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "账号属性是 account.fde2e.com 用户端个人数据面，含 chat 交易密码 verifier；CLI 机器凭据不得代持或读取交易密码校验材料"
+      },
+      "put": {
+        "description": "key 须在服务端 allowlist（当前仅 trade_password）；value 按 key 校验 shape（trade_password 为 PBKDF2 verifier，salt 绑定当前 accountId、hash 32 字节 base64url、iterations 100000..2000000、序列化 ≤4096 字节）。upsert 并写审计 account_attribute.set（仅 key/大小）。接受 accounts 会话 cookie 或 chat Bearer。",
+        "operationId": "me-attribute-put",
+        "parameters": [
+          {
+            "description": "属性 key（allowlist 内）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "属性 key（allowlist 内）",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountAttributePutInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountAttributeDTO"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "设置本人账号属性",
+        "tags": [
+          "me",
+          "attributes"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "账号属性是 account.fde2e.com 用户端个人数据面，含 chat 交易密码 verifier；CLI 机器凭据不得代持或读取交易密码校验材料"
       }
     },
     "/api/me/org-creation-requests": {
