@@ -1,0 +1,98 @@
+-- 应用中心登记（change feat-hive-center-management）：center_apps 公开信息覆盖层 +
+-- center_icons 图标母图登记。key 校验在写入端与数据库 CHECK 双向兜底；读取一律按 key 排序。
+
+-- name: ListCenterApps :many
+SELECT key, name, summary, description, category, keywords, kind, publisher_id,
+       updated_by, published_at, created_at, updated_at
+FROM center_apps
+ORDER BY key;
+
+-- name: GetCenterApp :one
+SELECT key, name, summary, description, category, keywords, kind, publisher_id,
+       updated_by, published_at, created_at, updated_at
+FROM center_apps
+WHERE key = sqlc.arg('key')::text;
+
+-- name: UpsertCenterApp :one
+INSERT INTO center_apps (key, name, summary, description, category, keywords, kind, publisher_id, updated_by, updated_at)
+VALUES (
+  sqlc.arg('key')::text,
+  sqlc.arg('name')::text,
+  sqlc.arg('summary')::text,
+  sqlc.arg('description')::text,
+  sqlc.arg('category')::text,
+  sqlc.arg('keywords')::text[],
+  sqlc.arg('kind')::text,
+  sqlc.arg('publisher_id')::text,
+  sqlc.arg('updated_by')::text,
+  now()
+)
+ON CONFLICT (key) DO UPDATE
+  SET name = EXCLUDED.name,
+      summary = EXCLUDED.summary,
+      description = EXCLUDED.description,
+      category = EXCLUDED.category,
+      keywords = EXCLUDED.keywords,
+      kind = EXCLUDED.kind,
+      publisher_id = EXCLUDED.publisher_id,
+      updated_by = EXCLUDED.updated_by,
+      updated_at = now()
+RETURNING key, name, summary, description, category, keywords, kind, publisher_id,
+          updated_by, published_at, created_at, updated_at;
+
+-- name: ListCenterIcons :many
+SELECT key, name, master_sha256, icon_sha256, width, height, sizes,
+       updated_by, published_at, published_sha256, created_at, updated_at
+FROM center_icons
+ORDER BY key;
+
+-- name: GetCenterIconMaster :one
+SELECT key, name, master_png, preview_png, master_sha256, icon_sha256, width, height, sizes,
+       updated_by, published_at, published_sha256, created_at, updated_at
+FROM center_icons
+WHERE key = sqlc.arg('key')::text;
+
+-- name: GetCenterIconPreview :one
+SELECT preview_png
+FROM center_icons
+WHERE key = sqlc.arg('key')::text;
+
+-- name: UpsertCenterIcon :one
+INSERT INTO center_icons (key, name, master_png, preview_png, master_sha256, icon_sha256, width, height, updated_by, updated_at)
+VALUES (
+  sqlc.arg('key')::text,
+  sqlc.arg('name')::text,
+  sqlc.arg('master_png')::bytea,
+  sqlc.arg('preview_png')::bytea,
+  sqlc.arg('master_sha256')::text,
+  sqlc.arg('icon_sha256')::text,
+  sqlc.arg('width')::integer,
+  sqlc.arg('height')::integer,
+  sqlc.arg('updated_by')::text,
+  now()
+)
+ON CONFLICT (key) DO UPDATE
+  SET name = EXCLUDED.name,
+      master_png = EXCLUDED.master_png,
+      preview_png = EXCLUDED.preview_png,
+      master_sha256 = EXCLUDED.master_sha256,
+      icon_sha256 = EXCLUDED.icon_sha256,
+      width = EXCLUDED.width,
+      height = EXCLUDED.height,
+      updated_by = EXCLUDED.updated_by,
+      updated_at = now()
+RETURNING key, name, master_sha256, icon_sha256, width, height, sizes,
+          updated_by, published_at, published_sha256, created_at, updated_at;
+
+-- name: SetCenterAppsPublished :exec
+UPDATE center_apps
+SET published_at = now()
+WHERE key = ANY(sqlc.arg('keys')::text[]);
+
+-- name: SetCenterIconPublished :one
+UPDATE center_icons
+SET published_at = now(),
+    published_sha256 = sqlc.arg('icon_sha256')::text
+WHERE key = sqlc.arg('key')::text
+RETURNING key, name, master_sha256, icon_sha256, width, height, sizes,
+          updated_by, published_at, published_sha256, created_at, updated_at;

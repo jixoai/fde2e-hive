@@ -677,3 +677,57 @@ func TestLoadHiveOrigin(t *testing.T) {
 		t.Errorf("development loopback HIVE_ORIGIN error = %v", err)
 	}
 }
+
+// CENTER_ORIGIN defaults to center.fde2e.com, accepts bare https origins and
+// development loopback; CENTER_PUBLISH_DIR must be absolute and optional.
+func TestLoadCenterConfig(t *testing.T) {
+	cfg := mustLoad(t, minimalEnv())
+	if cfg.Center.Origin != "https://center.fde2e.com" {
+		t.Errorf("Center.Origin default = %q, want https://center.fde2e.com", cfg.Center.Origin)
+	}
+	if cfg.Center.PublishDir != "" {
+		t.Errorf("Center.PublishDir default = %q, want empty", cfg.Center.PublishDir)
+	}
+
+	env := minimalEnv()
+	env["CENTER_ORIGIN"] = "https://alpha-center.fde2e.com/"
+	env["CENTER_PUBLISH_DIR"] = "/www/center"
+	cfg = mustLoad(t, env)
+	if cfg.Center.Origin != "https://alpha-center.fde2e.com" {
+		t.Errorf("Center.Origin override = %q", cfg.Center.Origin)
+	}
+	if cfg.Center.PublishDir != "/www/center" {
+		t.Errorf("Center.PublishDir = %q", cfg.Center.PublishDir)
+	}
+	if err := cfg.ValidateForServe(); err != nil {
+		t.Errorf("valid center config rejected: %v", err)
+	}
+
+	env["CENTER_ORIGIN"] = "https://alpha-center.fde2e.com/path"
+	env["OIDC_SIGNING_KEY"] = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"
+	cfg = mustLoad(t, env)
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "CENTER_ORIGIN") {
+		t.Errorf("CENTER_ORIGIN with path error = %v", err)
+	}
+
+	badDir := minimalEnv()
+	badDir["OIDC_SIGNING_KEY"] = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"
+	badDir["CENTER_PUBLISH_DIR"] = "relative/center"
+	if err := mustLoad(t, badDir).ValidateForServe(); err == nil || !strings.Contains(err.Error(), "CENTER_PUBLISH_DIR") {
+		t.Errorf("relative CENTER_PUBLISH_DIR error = %v", err)
+	}
+
+	prod := minimalEnv()
+	prod["HIVE_ENV"] = "production"
+	prod["OIDC_SIGNING_KEY"] = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"
+	prod["CENTER_ORIGIN"] = "http://center.fde2e.com"
+	if err := mustLoad(t, prod).ValidateForServe(); err == nil || !strings.Contains(err.Error(), "CENTER_ORIGIN must use https") {
+		t.Errorf("plain-http production CENTER_ORIGIN error = %v", err)
+	}
+
+	dev := minimalEnv()
+	dev["CENTER_ORIGIN"] = "http://127.0.0.1:13650"
+	if err := mustLoad(t, dev).ValidateForServe(); err != nil {
+		t.Errorf("development loopback CENTER_ORIGIN error = %v", err)
+	}
+}

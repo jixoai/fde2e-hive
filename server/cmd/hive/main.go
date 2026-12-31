@@ -211,6 +211,8 @@ func newServeCmd() *cobra.Command {
 				HostGatewaySuffix:   cfg.HostGatewaySuffix,
 				CommBodyTimeout:     cfg.CommBodyTimeout,
 				HiveOrigin:          cfg.HiveOrigin,
+				CenterOrigin:        cfg.Center.Origin,
+				CenterPublishDir:    cfg.Center.PublishDir,
 				Mail:                mailSvc,
 				Webmail:             webmailSvc,
 				Contact:             contactSvc,

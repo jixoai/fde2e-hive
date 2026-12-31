@@ -166,6 +166,15 @@ func Summary(eventType, reason string) string {
 		return "轮换挂靠访问令牌"
 	case "agent.attachment.token.revoke":
 		return "吊销挂靠访问令牌"
+
+	case "center.app.update":
+		return "登记应用中心公开信息"
+	case "center.app.publish":
+		return "发布应用中心公开信息"
+	case "center.icon.update":
+		return "上传应用中心图标"
+	case "center.icon.publish":
+		return "发布应用中心图标"
 	default:
 		return humanize.EventTypeLabel(eventType)
 	}

@@ -1,0 +1,55 @@
+# app-catalog Specification (delta: feat-hive-center-management)
+
+## ADDED Requirements
+
+### Requirement: 应用中心公开信息登记
+
+Hive 管理端 SHALL 提供 center.fde2e.com 的公开信息登记与发布：管理员可登记应用名称/简介/描述/
+分类/类型/发布者/关键词，并发布为 `api/v1/app-public/<key>.json` 与 `index.json` 增量包。
+字段约束 MUST 与主仓 catalog 一致（名称≤64、简介≤40、描述≤800、关键词≤16×32、分类与类型枚举、
+key slug 且非 64 位 hex）。登记与发布 MUST 写审计且同事务；未配置 `CENTER_PUBLISH_DIR` 时发布
+MUST 返回 503 `E_CENTER_PUBLISH_UNCONFIGURED` 且登记行仍可保存；未配置 `CENTER_ORIGIN` 时列表
+MUST 返回 503 `E_APP_NOT_CONFIGURED`。
+
+#### Scenario: 登记并发布应用公开信息
+
+- **WHEN** 管理员在「应用中心」页编辑 `account` 的公开信息并保存，然后点击「发布信息」
+- **THEN** `PUT /api/admin/center/apps/account` 校验通过并写入 `center_apps` 与 `center.app.update`
+  审计；`POST /api/admin/center/apps/account/publish` 写出 `api/v1/app-public/account.json` 与
+  `index.json`，回写 `published_at` 并写 `center.app.publish` 审计；列表发布状态变为「已发布」，
+  再次编辑后变为「有更新待发布」
+
+### Requirement: 应用中心图标母图登记与七档发布
+
+Hive 管理端 SHALL 支持应用图标母图登记与发布：上传 PNG 母图（正方形 512..1024 px、≤8 MiB）后
+服务端 MUST 校验 PNG 与尺寸并派生 16..1024 七档 PNG 与图标集哈希，保存母图与 128px 预览；发布
+SHALL 写入 `CENTER_PUBLISH_DIR/icons/<key>/<size>.png` 与 `icons/<sha256>/<size>.png` 并合并
+`icons/index.json`（不丢弃既有条目）。登记与发布 MUST 写审计；未配置发布目录时 503。
+
+#### Scenario: 上传图标母图并发布七档阶梯
+
+- **WHEN** 管理员上传 1024×1024 PNG 母图到 `POST /api/admin/center/icons/account` 后点击「发布图标」
+- **THEN** 上传校验 PNG 与尺寸，派生七档并计算图标集哈希，保存母图与 128px 预览
+  （`GET /api/admin/center/icons/account/preview` 返回 `image/png`、no-store）；发布写出
+  `icons/account/<size>.png` 与 `icons/<sha256>/<size>.png`（名称路由与哈希路由字节一致），并在
+  `icons/index.json` 中合并 `account` 条目（保留既有 `chat` 等条目）
+
+### Requirement: 应用中心管理面合并读取与权限边界
+
+Hive 管理端列表 SHALL 合并 center manifest、`/icons/index.json` 与 Hive 本地登记；center 读取
+失败 MUST 以 `degraded` 体现并仍返回本地登记，不返回 500。管理面端点 MUST 仅 internal admin 可用
+（非 admin 403、未登录 401）；非法输入与未登记对象 MUST 分别返回 400 `E_VALIDATION` 与 404。
+
+#### Scenario: 非法输入与权限边界
+
+- **WHEN** 非管理员调用任一 `/api/admin/center/*` 端点；或上传非 PNG / 256×256 / 非正方形母图；
+  或提交名称/简介/描述为空的公开信息；或发布未在 Hive 登记的应用/图标
+- **THEN** 非管理员 403（未登录 401）；非法公开信息/图标 400 `E_VALIDATION`；未登记 404；均不落库、
+  不改动中心静态文件
+
+#### Scenario: 中心站点不可达时降级展示
+
+- **WHEN** center.fde2e.com 的 manifest 或 icons/index.json 读取失败
+- **THEN** `GET /api/admin/center/apps` 返回 200，`degraded` 列出失败块（`manifest`/`icons`），
+  页面显示「部分中心数据读取失败」提示并继续展示 Hive 本地登记；仅 `CENTER_ORIGIN` 未配置时返回
+  503 `E_APP_NOT_CONFIGURED`

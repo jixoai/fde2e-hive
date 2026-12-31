@@ -104,6 +104,9 @@ const AdminOrgDetailPage = lazy(() =>
 const AdminAppsPage = lazy(() =>
   import("@/routes/admin/apps-catalog-page").then((module) => ({ default: module.AdminAppsPage })),
 );
+const AdminCenterPage = lazy(() =>
+  import("@/routes/admin/center-page").then((module) => ({ default: module.AdminCenterPage })),
+);
 const AdminPermissionTemplatesPage = lazy(() =>
   import("@/routes/admin/permission-templates-page").then((module) => ({
     default: module.AdminPermissionTemplatesPage,
@@ -281,6 +284,7 @@ function hiveRoutes() {
           element: <AdminOnly><AdminOrgCreationRequestsPage /></AdminOnly>,
         },
         { path: "apps", element: <AdminOnly><AdminAppsPage /></AdminOnly> },
+        { path: "apps/center", element: <AdminOnly><AdminCenterPage /></AdminOnly> },
         {
           path: "permission-templates",
           element: <AdminOnly><AdminPermissionTemplatesPage /></AdminOnly>,

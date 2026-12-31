@@ -115,6 +115,10 @@ const (
 	// Avatar upload body exceeds the 50 KiB (51200 bytes) hard limit
 	// (change feat-account-avatar-upload).
 	CodeAvatarTooLarge Code = "E_AVATAR_TOO_LARGE"
+	// Center registry publish is not configured on this deployment
+	// (CENTER_PUBLISH_DIR empty): management rows are still editable, but
+	// publishing answers 503 with a readable hint.
+	CodeCenterPublishUnconfigured Code = "E_CENTER_PUBLISH_UNCONFIGURED"
 )
 
 // AllCodes is the published catalog (order is the order shown in OpenAPI).
@@ -183,6 +187,7 @@ var AllCodes = []Code{
 	CodePayInternal,
 	CodeOrgCreationRequiresReview,
 	CodeAvatarTooLarge,
+	CodeCenterPublishUnconfigured,
 }
 
 // Detail is one machine-readable validation/structure detail.

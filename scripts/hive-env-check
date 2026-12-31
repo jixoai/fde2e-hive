@@ -323,6 +323,7 @@ check_https_url HIVE_PAY_PUBLIC_URL
 check_optional_url BUGSINK_URL
 check_optional_url SKILLS_PUBLIC_URL
 check_optional_url SKILLS_ADMIN_URL
+check_optional_url CENTER_ORIGIN
 
 WEB_ORIGINS_VALUE=$(read_env_value WEB_ORIGINS || true)
 if [ -n "${WEB_ORIGINS_VALUE:-}" ]; then

@@ -4990,6 +4990,444 @@
         ],
         "type": "object"
       },
+      "CenterAppDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "availability": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "hasLocal": {
+            "type": "boolean"
+          },
+          "iconMasterSha256": {
+            "type": "string"
+          },
+          "iconSha256": {
+            "type": "string"
+          },
+          "iconSizes": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "inCenter": {
+            "type": "boolean"
+          },
+          "inIconLibrary": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "latestVersion": {
+            "type": "string"
+          },
+          "local": {
+            "$ref": "#/components/schemas/CenterLocalAppDTO"
+          },
+          "localPublishedAt": {
+            "type": "string"
+          },
+          "localUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "localUpdatedBy": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "publishState": {
+            "enum": [
+              "none",
+              "unpublished",
+              "published",
+              "stale"
+            ],
+            "type": "string"
+          },
+          "publisherId": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "summary",
+          "description",
+          "category",
+          "kind",
+          "publisherId",
+          "keywords",
+          "inCenter",
+          "inIconLibrary",
+          "latestVersion",
+          "availability",
+          "iconSha256",
+          "iconMasterSha256",
+          "iconSizes",
+          "hasLocal",
+          "localUpdatedBy",
+          "publishState"
+        ],
+        "type": "object"
+      },
+      "CenterAppPublishOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "key": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "publishPath": {
+            "type": "string"
+          },
+          "publishedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "key",
+          "publishPath",
+          "bytes",
+          "publishedAt"
+        ],
+        "type": "object"
+      },
+      "CenterAppUpsertInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "description": "分类：hub/automation/browser/desktop/dev-tools/voice",
+            "type": "string"
+          },
+          "description": {
+            "description": "描述（1-800 字）",
+            "type": "string"
+          },
+          "keywords": {
+            "description": "关键词（≤16 个，每个 1-32 字）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "类型：app/plugin/tool/extension（默认 app）",
+            "type": "string"
+          },
+          "name": {
+            "description": "应用名称（1-64 字）",
+            "type": "string"
+          },
+          "publisherId": {
+            "description": "发布者标识（默认 fde2e）",
+            "type": "string"
+          },
+          "summary": {
+            "description": "一句话简介（1-40 字）",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "CenterAppUpsertOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/CenterLocalAppDTO"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "app"
+        ],
+        "type": "object"
+      },
+      "CenterAppsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "centerOrigin": {
+            "type": "string"
+          },
+          "degraded": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "generatedAt": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CenterAppDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "publishConfigured": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "degraded",
+          "centerOrigin",
+          "publishConfigured",
+          "revision",
+          "generatedAt"
+        ],
+        "type": "object"
+      },
+      "CenterIconDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "hasLocal": {
+            "type": "boolean"
+          },
+          "height": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "inCenter": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "localMasterSha256": {
+            "type": "string"
+          },
+          "localPublishedAt": {
+            "type": "string"
+          },
+          "localSha256": {
+            "type": "string"
+          },
+          "localUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "localUpdatedBy": {
+            "type": "string"
+          },
+          "masterSha256": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "previewUrl": {
+            "type": "string"
+          },
+          "publishState": {
+            "enum": [
+              "none",
+              "unpublished",
+              "published",
+              "stale"
+            ],
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "sizes": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "width": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "sha256",
+          "masterSha256",
+          "sizes",
+          "inCenter",
+          "hasLocal",
+          "localSha256",
+          "localMasterSha256",
+          "width",
+          "height",
+          "localUpdatedBy",
+          "publishState",
+          "previewUrl"
+        ],
+        "type": "object"
+      },
+      "CenterIconUploadOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "icon": {
+            "$ref": "#/components/schemas/CenterIconDTO"
+          },
+          "key": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "key",
+          "icon"
+        ],
+        "type": "object"
+      },
+      "CenterIconsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "centerOrigin": {
+            "type": "string"
+          },
+          "degraded": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CenterIconDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "publishConfigured": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "degraded",
+          "centerOrigin",
+          "publishConfigured"
+        ],
+        "type": "object"
+      },
+      "CenterLocalAppDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "publishedAt": {
+            "type": "string"
+          },
+          "publisherId": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updatedBy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "summary",
+          "description",
+          "category",
+          "kind",
+          "publisherId",
+          "keywords",
+          "updatedBy",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "Channel": {
         "additionalProperties": false,
         "properties": {
@@ -8680,7 +9118,8 @@
               "pay_rate_limited",
               "pay_internal",
               "E_ORG_CREATION_REQUIRES_REVIEW",
-              "E_AVATAR_TOO_LARGE"
+              "E_AVATAR_TOO_LARGE",
+              "E_CENTER_PUBLISH_UNCONFIGURED"
             ],
             "type": "string"
           },
@@ -21891,6 +22330,734 @@
         "x-hive-audience": "admin",
         "x-hive-destructive": true,
         "x-hive-name": "hive accounts apps beta-remove"
+      }
+    },
+    "/api/admin/center/apps": {
+      "get": {
+        "description": "合并 center.fde2e.com 的 /api/v1/manifest、/icons/index.json 与 Hive 本地登记（center_apps/center_icons）。中心站点读取失败时 degraded 列出失败块并仍返回本地登记；未配置 CENTER_ORIGIN 返回 503 E_APP_NOT_CONFIGURED。响应 no-store。",
+        "operationId": "admin-center-apps-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterAppsResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "应用中心目录总览（管理员）",
+        "tags": [
+          "admin",
+          "center"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "应用中心管理面是控制台图像与表单交互：图标为 PNG 原始上传与预览、公开信息为控制台编辑表单，CLI 无等价图像处理与预览面"
+      }
+    },
+    "/api/admin/center/apps/{key}": {
+      "put": {
+        "description": "在 Hive 登记/更新应用公开信息（名称/简介/描述/分类/类型/发布者/关键词），按主仓 catalog 校验规则（名称≤64、简介≤40、描述≤800、关键词≤16×32）。写 center.app.update 审计并返回本地登记行；不直接改动 center 静态站（发布走 POST .../publish）。",
+        "operationId": "admin-center-app-put",
+        "parameters": [
+          {
+            "description": "应用标识（slug）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "应用标识（slug）",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CenterAppUpsertInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterAppUpsertOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "登记应用公开信息（管理员）",
+        "tags": [
+          "admin",
+          "center"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "应用中心管理面是控制台图像与表单交互：图标为 PNG 原始上传与预览、公开信息为控制台编辑表单，CLI 无等价图像处理与预览面"
+      }
+    },
+    "/api/admin/center/apps/{key}/publish": {
+      "post": {
+        "description": "把本地登记行写入 CENTER_PUBLISH_DIR 的 api/v1/app-public/\u003ckey\u003e.json 并重建 index.json；同时回写 published_at 并写 center.app.publish 审计。未配置 CENTER_PUBLISH_DIR 返回 503 E_CENTER_PUBLISH_UNCONFIGURED；无本地登记返回 404。",
+        "operationId": "admin-center-app-publish",
+        "parameters": [
+          {
+            "description": "应用标识（slug）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "应用标识（slug）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterAppPublishOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "发布应用公开信息到应用中心（管理员）",
+        "tags": [
+          "admin",
+          "center"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "应用中心管理面是控制台图像与表单交互：图标为 PNG 原始上传与预览、公开信息为控制台编辑表单，CLI 无等价图像处理与预览面"
+      }
+    },
+    "/api/admin/center/icons": {
+      "get": {
+        "description": "返回 center.fde2e.com /icons/index.json 的图标条目并合并 Hive 本地图标登记（母图/图标集哈希、尺寸阶梯、发布状态）。中心站点读取失败时 degraded 含 icons 并仍返回本地登记。响应 no-store。",
+        "operationId": "admin-center-icons-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterIconsResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "应用中心图标库（管理员）",
+        "tags": [
+          "admin",
+          "center"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "应用中心管理面是控制台图像与表单交互：图标为 PNG 原始上传与预览、公开信息为控制台编辑表单，CLI 无等价图像处理与预览面"
+      }
+    },
+    "/api/admin/center/icons/{key}": {
+      "post": {
+        "description": "原始二进制 PNG（正方形 512..1024 px，≤8 MiB）。服务端校验 PNG 签名与尺寸，派生 16/32/64/128/256/512/1024 七档 PNG 并计算图标集哈希（主仓 gen-api 同规则），保存母图与 128px 预览到 Hive DB 并写 center.icon.update 审计。非法图/尺寸 400 E_VALIDATION；超限 413 E_VALIDATION；不直接改 center 静态站（发布走 POST .../publish）。",
+        "operationId": "admin-center-icon-upload",
+        "parameters": [
+          {
+            "description": "应用标识（slug）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "应用标识（slug）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "图标显示名（缺省取应用名）",
+            "explode": false,
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "description": "图标显示名（缺省取应用名）",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "image/png": {
+              "schema": {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterIconUploadOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "上传应用图标母图（管理员）",
+        "tags": [
+          "admin",
+          "center"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "应用中心管理面是控制台图像与表单交互：图标为 PNG 原始上传与预览、公开信息为控制台编辑表单，CLI 无等价图像处理与预览面"
+      }
+    },
+    "/api/admin/center/icons/{key}/preview": {
+      "get": {
+        "description": "读取 Hive 本地登记的 128px 预览 PNG（image/png，no-store，nosniff）；未登记返回 404 E_NOT_FOUND。仅管理员浏览器会话可读，机器凭据 403。",
+        "operationId": "admin-center-icon-preview",
+        "parameters": [
+          {
+            "description": "应用标识（slug）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "应用标识（slug）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "图标预览 PNG 字节流"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取本地图标预览（管理员）",
+        "tags": [
+          "admin",
+          "center"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "应用中心管理面是控制台图像与表单交互：图标为 PNG 原始上传与预览、公开信息为控制台编辑表单，CLI 无等价图像处理与预览面"
+      }
+    },
+    "/api/admin/center/icons/{key}/publish": {
+      "post": {
+        "description": "从 Hive 登记的母图重新派生七档阶梯，写入 CENTER_PUBLISH_DIR 的 icons/\u003ckey\u003e/\u003csize\u003e.png 与 icons/\u003csha256\u003e/\u003csize\u003e.png，并合并 icons/index.json；回写 published_at/published_sha256 并写 center.icon.publish 审计。未配置 CENTER_PUBLISH_DIR 返回 503 E_CENTER_PUBLISH_UNCONFIGURED；未登记图标返回 404。",
+        "operationId": "admin-center-icon-publish",
+        "parameters": [
+          {
+            "description": "应用标识（slug）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "应用标识（slug）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterAppPublishOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "发布应用图标到应用中心（管理员）",
+        "tags": [
+          "admin",
+          "center"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "应用中心管理面是控制台图像与表单交互：图标为 PNG 原始上传与预览、公开信息为控制台编辑表单，CLI 无等价图像处理与预览面"
       }
     },
     "/api/admin/contact/events": {

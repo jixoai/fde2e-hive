@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -157,6 +158,29 @@ func TestAuditReadAllowlistAgentAttachmentKeys(t *testing.T) {
 	for _, key := range []string{"token", "tokenHash", "plaintext"} {
 		if _, ok := meta[key]; ok {
 			t.Errorf("sanitizeAuditMeta leaked sensitive key %q: %v", key, meta)
+
+// Center registry facts (change feat-hive-center-management): icon hashes,
+// sizes and publish path survive the read-side allowlist; no credential key bends.
+func TestAuditReadAllowlistCenterKeys(t *testing.T) {
+	for _, key := range []string{"appKey", "iconSha256", "masterSha256", "publishPath", "bytes", "pixelWidth", "pixelHeight"} {
+		if !auditMetaReadAllowlist[key] {
+			t.Errorf("audit read allowlist missing center key %q", key)
+		}
+	}
+	raw := json.RawMessage(`{
+		"appKey": "account", "iconSha256": "` + strings.Repeat("a", 64) + `",
+		"masterSha256": "` + strings.Repeat("b", 64) + `", "publishPath": "/api/v1/app-public/account.json",
+		"bytes": 1234, "pixelWidth": 1024, "pixelHeight": 1024, "token": "leak", "secret": "leak"
+	}`)
+	meta := sanitizeAuditMeta(raw)
+	for _, key := range []string{"appKey", "iconSha256", "masterSha256", "publishPath", "bytes", "pixelWidth", "pixelHeight"} {
+		if _, ok := meta[key]; !ok {
+			t.Errorf("sanitizeAuditMeta dropped center key %q: %v", key, meta)
+		}
+	}
+	for _, key := range []string{"token", "secret"} {
+		if _, ok := meta[key]; ok {
+			t.Errorf("sanitizeAuditMeta leaked secret key %q", key)
 		}
 	}
 }

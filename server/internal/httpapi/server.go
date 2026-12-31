@@ -171,6 +171,14 @@ type Config struct {
 	// the hook with the event type and return its error instead of writing.
 	PointsAuditTestHook func(ctx context.Context, eventType, intentID string) error
 
+	// CenterOrigin is CENTER_ORIGIN (default https://center.fde2e.com): the
+	// static FDE2E 应用中心 root read by the center admin BFF.
+	CenterOrigin string
+	// CenterPublishDir is CENTER_PUBLISH_DIR (optional; empty = read-only
+	// center management). Existing directory mounted from the center site root
+	// that the publish adapter writes the additive public-info/icon bundle to.
+	CenterPublishDir string
+
 	// WebAuthN configures the Relying Party for Passkeys. WebAuthNRPID empty
 	// (or an unusable config, or an empty AuthSecret) disables the passkey
 	// endpoints (readable 503 E_UNAVAILABLE).

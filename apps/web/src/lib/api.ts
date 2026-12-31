@@ -1447,6 +1447,105 @@ export type AppAuthorization = {
   revokedAt?: string | null;
 };
 
+
+// —— 应用中心（center.fde2e.com）管理面（change feat-hive-center-management）——
+
+export type CenterPublishState = "none" | "unpublished" | "published" | "stale";
+
+export type CenterAppCategory = "hub" | "automation" | "browser" | "desktop" | "dev-tools" | "voice";
+export type CenterAppKind = "app" | "plugin" | "tool" | "extension";
+
+export type CenterLocalApp = {
+  key: string;
+  name: string;
+  summary: string;
+  description: string;
+  category: CenterAppCategory;
+  kind: CenterAppKind;
+  publisherId: string;
+  keywords: string[];
+  updatedBy: string;
+  updatedAt: string;
+  publishedAt?: string | null;
+};
+
+export type CenterApp = {
+  key: string;
+  name: string;
+  summary: string;
+  description: string;
+  category: string;
+  kind: string;
+  publisherId: string;
+  keywords: string[];
+  inCenter: boolean;
+  inIconLibrary: boolean;
+  latestVersion: string;
+  availability: string;
+  iconSha256: string;
+  iconMasterSha256: string;
+  iconSizes: number[];
+  hasLocal: boolean;
+  localUpdatedAt?: string | null;
+  localUpdatedBy: string;
+  localPublishedAt?: string | null;
+  publishState: CenterPublishState;
+  local?: CenterLocalApp;
+};
+
+export type CenterAppsResponse = {
+  items: CenterApp[];
+  degraded: string[];
+  centerOrigin: string;
+  publishConfigured: boolean;
+  revision: string;
+  generatedAt: string;
+};
+
+export type CenterIcon = {
+  key: string;
+  name: string;
+  sha256: string;
+  masterSha256: string;
+  sizes: number[];
+  inCenter: boolean;
+  hasLocal: boolean;
+  localSha256: string;
+  localMasterSha256: string;
+  width: number;
+  height: number;
+  localUpdatedAt?: string | null;
+  localPublishedAt?: string | null;
+  localUpdatedBy: string;
+  publishState: CenterPublishState;
+  previewUrl: string;
+};
+
+export type CenterIconsResponse = {
+  items: CenterIcon[];
+  degraded: string[];
+  centerOrigin: string;
+  publishConfigured: boolean;
+};
+
+export type CenterAppPublicInput = {
+  name: string;
+  summary: string;
+  description: string;
+  category: CenterAppCategory;
+  kind?: CenterAppKind;
+  publisherId?: string;
+  keywords?: string[];
+};
+
+export type CenterPublishResult = {
+  ok: true;
+  key: string;
+  publishPath: string;
+  bytes: number;
+  publishedAt: string;
+};
+
 export type OrgRole = "owner" | "admin" | "member";
 export type OrgStatus = "active" | "suspended" | "dissolved";
 
@@ -2089,6 +2188,41 @@ export const api = {
       method: "DELETE",
       body: JSON.stringify(input),
     }),
+
+
+  adminCenterApps: () => apiFetch<CenterAppsResponse>("/api/admin/center/apps"),
+
+  adminCenterIcons: () => apiFetch<CenterIconsResponse>("/api/admin/center/icons"),
+
+  adminCenterPutApp: (key: string, input: CenterAppPublicInput) =>
+    apiFetch<{ ok: true; app: CenterLocalApp }>(
+      `/api/admin/center/apps/${encodeURIComponent(key)}`,
+      { method: "PUT", body: JSON.stringify(input) },
+    ),
+
+  adminCenterPublishApp: (key: string) =>
+    apiFetch<CenterPublishResult>(
+      `/api/admin/center/apps/${encodeURIComponent(key)}/publish`,
+      { method: "POST" },
+    ),
+
+  adminCenterUploadIcon: (key: string, file: File, name?: string) => {
+    const query = name ? `?name=${encodeURIComponent(name)}` : "";
+    return apiFetch<{ ok: true; key: string; icon: CenterIcon }>(
+      `/api/admin/center/icons/${encodeURIComponent(key)}${query}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "image/png" },
+        body: file,
+      },
+    );
+  },
+
+  adminCenterPublishIcon: (key: string) =>
+    apiFetch<CenterPublishResult>(
+      `/api/admin/center/icons/${encodeURIComponent(key)}/publish`,
+      { method: "POST" },
+    ),
 
   adminOrgs: (params: { page: number; pageSize: number; search?: string; status?: string }) => {
     const query = new URLSearchParams({ page: String(params.page), pageSize: String(params.pageSize) });

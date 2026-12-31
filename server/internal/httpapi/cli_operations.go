@@ -75,6 +75,7 @@ const (
 	reasonSSOExchange       = "SSO code 兑换 hive 管理会话必须由 hive 浏览器站点匿名调用并写 host-only cookie，CLI 无浏览器 cookie 等价面（CLI 用 hive auth login）"
 	reasonOrgSelfService    = "组织自助面只接受 accounts 浏览器会话，requireAccountsHuman 拒 API 令牌/PAT，CLI 无等价面"
 	reasonAppCatalogConsole = "应用目录的 beta 名单与应用授权是控制台应用目录页维护面，CLI 仅提供应用列表/show/set-status 与 beta 单主体维护，不暴露名单与授权全量面"
+	reasonCenterConsole     = "应用中心管理面是控制台图像与表单交互：图标为 PNG 原始上传与预览、公开信息为控制台编辑表单，CLI 无等价图像处理与预览面"
 	reasonMyAppsBrowser     = "用户端我的应用页数据面按应用状态×realm 动态裁剪，CLI 走各自产品应用命令（dive/chat/token-api）"
 	// 账号属性是 accounts 用户端个人数据面（trade_password verifier 等），由
 	// account.fde2e.com 浏览器会话或 chat 站点 Bearer 读写；CLI 机器凭据不得代持
@@ -342,6 +343,13 @@ var cliOperations = map[string]cliOperation{
 	"admin-app-authorizations-list":         browser(reasonAppCatalogConsole),
 	"admin-app-authorization-grant":         browser(reasonAppCatalogConsole),
 	"admin-app-authorization-revoke":        browser(reasonAppCatalogConsole),
+	"admin-center-apps-list":                browser(reasonCenterConsole),
+	"admin-center-icons-list":               browser(reasonCenterConsole),
+	"admin-center-app-put":                  browser(reasonCenterConsole),
+	"admin-center-app-publish":              browser(reasonCenterConsole),
+	"admin-center-icon-upload":              browser(reasonCenterConsole),
+	"admin-center-icon-publish":             browser(reasonCenterConsole),
+	"admin-center-icon-preview":             browser(reasonCenterConsole),
 	"admin-permission-templates-list":       {Name: "hive accounts templates list", Audience: cliAudienceAdmin},
 	"admin-permission-template-get":         {Name: "hive accounts templates show", Audience: cliAudienceAdmin},
 	"admin-permission-template-create":      {Name: "hive accounts templates create", Audience: cliAudienceAdmin, Destructive: true},

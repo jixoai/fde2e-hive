@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -96,6 +97,22 @@ type Config struct {
 	// pay.fde2e.com). It is separate from the main API listener and only needs
 	// AUTH_SECRET + DATABASE_URL + a valid Pay section (see ValidateForServePay).
 	Pay Pay
+
+	// Center configures the FDE2E 应用中心 (center.fde2e.com) registry used by
+	// the admin console's 「应用中心」 page (change feat-hive-center-management).
+	Center Center
+}
+
+// Center is the center.fde2e.com configuration.
+type Center struct {
+	// Origin is CENTER_ORIGIN (default https://center.fde2e.com): the static
+	// center site root read by the admin BFF (/api/v1/manifest, /icons/index.json).
+	Origin string
+	// PublishDir is CENTER_PUBLISH_DIR (optional; empty = read-only management).
+	// When set, it must be an existing directory mounted from the center site
+	// root (/www/center): the publish adapter writes the additive bundle
+	// api/v1/app-public/** and icons/** there.
+	PublishDir string
 }
 
 // Pay holds the PAY gateway listener and public URL configuration.
@@ -425,6 +442,10 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			Port:      r.intRange("HIVE_PAY_PORT", 8810, 1, 65535),
 			PublicURL: strings.TrimRight(r.str("HIVE_PAY_PUBLIC_URL", "https://pay.fde2e.com"), "/"),
 		},
+		Center: Center{
+			Origin:     strings.TrimRight(r.str("CENTER_ORIGIN", "https://center.fde2e.com"), "/"),
+			PublishDir: r.str("CENTER_PUBLISH_DIR", ""),
+		},
 	}
 
 	if cfg.DatabaseURL != "" && !isPostgresURL(cfg.DatabaseURL) {
@@ -549,6 +570,17 @@ func (c *Config) ValidateForServe() error {
 	}
 	if c.AliyunSTSEndpoint != "" && c.Env != "development" {
 		errs = append(errs, errors.New("ALIYUN_STS_ENDPOINT is only allowed when HIVE_ENV=development"))
+	}
+	if c.Center.Origin != "" {
+		parsed, err := url.Parse(c.Center.Origin)
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.User != nil {
+			errs = append(errs, fmt.Errorf("CENTER_ORIGIN must be a bare absolute origin, got %q", c.Center.Origin))
+		} else if parsed.Scheme != "https" && !(c.Env == "development" && (parsed.Hostname() == "localhost" || parsed.Hostname() == "127.0.0.1")) {
+			errs = append(errs, fmt.Errorf("CENTER_ORIGIN must use https outside development (got %q)", c.Center.Origin))
+		}
+	}
+	if c.Center.PublishDir != "" && !filepath.IsAbs(c.Center.PublishDir) {
+		errs = append(errs, fmt.Errorf("CENTER_PUBLISH_DIR must be an absolute path, got %q", c.Center.PublishDir))
 	}
 	for _, originErr := range validateWebAuthNOrigins(c.WebAuthN, c.Env) {
 		errs = append(errs, originErr)
