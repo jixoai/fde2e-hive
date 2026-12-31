@@ -695,7 +695,7 @@ func (a *api) payAppSecretView(ctx context.Context, in *paySecretInput) (*paySec
 	// Browser-only disclosure: the CLI projection marks this operation
 	// browser(reason); machine credentials must not pull plaintext into shell
 	// history or logs even when they carry pay:secrets.
-	if acc.snap.Machine() {
+	if acc.snap.Scoped() {
 		a.recordPayFailureAudit(ctx, acc.snap, "pay.app.secret.viewed", "查看交易应用密钥被拒绝", "pay_app", in.ID, map[string]any{
 			"appId": in.ID, "secretKind": in.Kind, "reason": "machine_credential",
 		})

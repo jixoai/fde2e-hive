@@ -50,6 +50,9 @@ type meResponse struct {
 	// other audience. Machine credentials (PAT/CLI/chat bearer) carry no host
 	// audience and return null.
 	SessionAudience *string `json:"sessionAudience" nullable:"true" enum:"accounts,hive" doc:"会话受众：accounts＝账号中心/用户端；hive＝Hive 管理端；机器凭据（令牌）为 null"`
+	// TokenLogin reports whether the current session was established by
+	// exchanging an AI employee API token (shell identity badge).
+	TokenLogin bool `json:"tokenLogin" doc:"当前会话是否由 API 令牌快速登录建立"`
 }
 
 // sessionAudienceValue returns a pointer copy of snap.Audience, or nil when
@@ -472,6 +475,7 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		PrimaryEmail:       primaryEmail,
 		Emails:             emails,
 		SessionAudience:    sessionAudienceValue(snap),
+		TokenLogin:         snap.TokenSession(),
 	}}, nil
 }
 

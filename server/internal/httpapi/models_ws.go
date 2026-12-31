@@ -192,7 +192,7 @@ func (a *api) modelsWSAuthenticate(r *http.Request) (session.Snapshot, *apierr.E
 			WithHint("当前会话属于 hive 管理端").
 			WithAction("请使用 account.fde2e.com 登录")
 	}
-	if snap.Machine() && !snap.HasScope(modelsScopeRead) {
+	if snap.Scoped() && !snap.HasScope(modelsScopeRead) {
 		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此令牌没有该操作的权限").
 			WithHint("令牌作用域为 " + strings.Join(snap.TokenScopes, ", ")).
 			WithAction("请新建包含 " + modelsScopeRead + " 的令牌")

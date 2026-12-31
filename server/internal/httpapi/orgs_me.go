@@ -401,8 +401,8 @@ func requireAccountsHuman(ctx context.Context) (session.Snapshot, *apierr.Error)
 	if apiErr != nil {
 		return snap, apiErr
 	}
-	if snap.Machine() {
-		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "组织自助仅支持浏览器会话")
+	if snap.Scoped() {
+		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "组织自助仅支持浏览器登录会话")
 	}
 	if snap.Account.Realm != "external" || snap.Account.ActorKind != "human" {
 		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "组织由外部人类客户账号管理").

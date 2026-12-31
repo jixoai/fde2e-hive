@@ -936,7 +936,7 @@ FROM dive_devices WHERE account_id = $1::text::uuid AND device_id = $2::text`
 // authorized the call (prevents a write-only token from reading keys back via
 // save-profile's embedded snapshot).
 func diveCanRevealSecrets(snap session.Snapshot) bool {
-	return !snap.Machine() || snap.HasScope(diveScopeRead)
+	return !snap.Scoped() || snap.HasScope(diveScopeRead)
 }
 
 func (a *api) diveBuildSnapshot(ctx context.Context, snap session.Snapshot, deviceID string, revealActive bool) (diveSnapshotDTO, *apierr.Error) {

@@ -147,6 +147,25 @@ func Summary(eventType, reason string) string {
 		return "更新头像"
 	case "avatar.remove":
 		return "移除头像"
+	case "token.login":
+		return "使用 API 令牌快速登录"
+	case "token.login.fail":
+		if label, ok := humanize.ReasonLabel(reason); ok {
+			return "API 令牌快速登录失败：" + label
+		}
+		return "API 令牌快速登录失败"
+	case "agent.attachment.create":
+		return "创建 AI 员工挂靠"
+	case "agent.attachment.revoke":
+		return "撤销 AI 员工挂靠"
+	case "agent.attachment.revoke.fail":
+		return "撤销 AI 员工挂靠失败"
+	case "agent.attachment.token.issue":
+		return "签发挂靠访问令牌"
+	case "agent.attachment.token.rotate":
+		return "轮换挂靠访问令牌"
+	case "agent.attachment.token.revoke":
+		return "吊销挂靠访问令牌"
 	default:
 		return humanize.EventTypeLabel(eventType)
 	}

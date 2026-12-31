@@ -132,3 +132,31 @@ func TestAuditReadAllowlistSessionSwitchAndConsentKeys(t *testing.T) {
 		}
 	}
 }
+
+// AI employee attachment + token quick-login facts: attachment/agent/mentor
+// ids, host/audience and token prefix/status stay readable; token plaintext,
+// hash and cookie material stay dropped.
+func TestAuditReadAllowlistAgentAttachmentKeys(t *testing.T) {
+	for _, key := range []string{"attachmentId", "agentAccountId", "mentorAccountId", "host", "tokenPrefix", "tokenStatus", "attachmentStatus", "tokenId", "tokenIds", "scopes", "expiresAt", "issuedVia", "audience"} {
+		if !auditMetaReadAllowlist[key] {
+			t.Errorf("audit read allowlist missing agent attachment key %q", key)
+		}
+	}
+	for _, key := range []string{"token", "tokenHash", "plaintext", "cookie", "hash"} {
+		if auditMetaReadAllowlist[key] {
+			t.Errorf("audit read allowlist must not admit credential key %q", key)
+		}
+	}
+	raw := json.RawMessage(`{"attachmentId":"att-1","agentAccountId":"acc-1","mentorAccountId":"acc-2","tokenId":"tok-1","host":"hive.fde2e.com","audience":"hive","tokenPrefix":"hive_abc","reason":"token_not_found","token":"leak","tokenHash":"leak","plaintext":"leak"}`)
+	meta := sanitizeAuditMeta(raw)
+	for _, key := range []string{"attachmentId", "agentAccountId", "mentorAccountId", "tokenId", "host", "audience", "tokenPrefix", "reason"} {
+		if _, ok := meta[key]; !ok {
+			t.Errorf("sanitizeAuditMeta dropped readable key %q: %v", key, meta)
+		}
+	}
+	for _, key := range []string{"token", "tokenHash", "plaintext"} {
+		if _, ok := meta[key]; ok {
+			t.Errorf("sanitizeAuditMeta leaked sensitive key %q: %v", key, meta)
+		}
+	}
+}

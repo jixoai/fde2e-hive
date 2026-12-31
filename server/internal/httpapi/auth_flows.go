@@ -554,9 +554,9 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 	}
 	// Machine credentials are not a password owner: a PAT cannot rotate the
 	// password (and the forced-change gate does not exempt tokens either).
-	if snap.Machine() {
+	if snap.Scoped() {
 		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "API 令牌不能修改密码").
-			WithHint("改密只接受浏览器会话").
+			WithHint("改密只接受浏览器登录会话").
 			WithAction("请在控制台登录后修改密码")
 	}
 

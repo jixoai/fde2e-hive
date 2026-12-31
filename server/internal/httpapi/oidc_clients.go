@@ -109,7 +109,7 @@ func (a *api) oidcConsentGet(ctx context.Context, in *oidcConsentGetInput) (*oid
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	if snap.Machine() {
+	if snap.Scoped() {
 		return nil, consentBrowserOnly()
 	}
 	if !isAccountID(strings.TrimSpace(in.RequestID)) {
@@ -143,7 +143,7 @@ func (a *api) oidcConsentDecide(ctx context.Context, in *oidcConsentDecisionInpu
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	if snap.Machine() {
+	if snap.Scoped() {
 		return nil, consentBrowserOnly()
 	}
 	if !isAccountID(strings.TrimSpace(in.RequestID)) {

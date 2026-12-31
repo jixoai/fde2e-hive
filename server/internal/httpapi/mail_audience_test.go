@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
 )
 
@@ -95,4 +97,54 @@ WHERE account_id=$1::uuid AND event_type='capability.denied' AND result='failed'
 		mustJSON(t, map[string]any{"currentPassword": userPass, "mode": "random"}), readToken); got.status != http.StatusForbidden {
 		t.Errorf("machine token /api/mail/me/password status = %d, want 403 browser-only (body %s)", got.status, got.body)
 	}
+}
+
+// Token quick-login session reading GET /api/mail/me: the hive-audience token
+// session is accepted when the token carries mail:read and the AI employee
+// holds mail.basic; without the scope it is refused (403); the reset endpoint
+// stays browser-login only (403 for token sessions).
+func TestMailMeTokenLoginSession(t *testing.T) {
+	pool := requireDatabase(t)
+	svc, _ := newMailTestService(pool)
+	suffix := randomSuffix(t)
+	agentName := "mailtok" + suffix
+	agentPass := "mail tok agent password 123"
+	agentID := seedAccount(t, pool, accountSeed{Username: agentName, Password: agentPass, Realm: "internal", ActorKind: "agent"})
+	seedActiveMailbox(t, pool, svc, agentID, "acct-tok-"+suffix)
+	_ = seedAccount(t, pool, accountSeed{Username: "mailtokm" + suffix, Password: agentPass})
+
+	loginEnv := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
+	plain := issuePATForAgent(t, pool, agentID, "hive_pat_mailtok_"+suffix, "{mail:read}")
+	res := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
+		mustJSON(t, map[string]any{"token": plain}), nil)
+	assertStatus(t, res, http.StatusOK)
+	useSessionToken(t, loginEnv, sessionTokenFromSetCookie(t, res))
+
+	me := loginEnv.do(t, http.MethodGet, "/api/mail/me", "", nil)
+	if me.status != http.StatusOK {
+		t.Fatalf("token-login /api/mail/me with mail:read status = %d, want 200 (body %s)", me.status, me.body)
+	}
+	pw := loginEnv.do(t, http.MethodPost, "/api/mail/me/password",
+		mustJSON(t, map[string]any{"currentPassword": agentPass, "mode": "random"}), nil)
+	if pw.status != http.StatusForbidden {
+		t.Errorf("token-login mail password reset status = %d, want 403 (body %s)", pw.status, pw.body)
+	}
+
+	// Token without mail:read -> 403.
+	narrow := issuePATForAgent(t, pool, agentID, "hive_pat_mailnarrow_"+suffix, "{account:read}")
+	narrowEnv := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
+	res2 := narrowEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
+		mustJSON(t, map[string]any{"token": narrow}), nil)
+	assertStatus(t, res2, http.StatusOK)
+	useSessionToken(t, narrowEnv, sessionTokenFromSetCookie(t, res2))
+	if got := narrowEnv.do(t, http.MethodGet, "/api/mail/me", "", nil); got.status != http.StatusForbidden {
+		t.Errorf("token-login without mail:read status = %d, want 403 (body %s)", got.status, got.body)
+	}
+}
+
+// issuePATForAgent seeds a self_service PAT for an agent account.
+func issuePATForAgent(t *testing.T, pool *pgxpool.Pool, accountID, token, scopes string) string {
+	t.Helper()
+	seedPAT(t, pool, accountID, token, scopes)
+	return token
 }

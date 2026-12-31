@@ -120,8 +120,8 @@ func requireMeOrdersSession(ctx context.Context) (session.Snapshot, *apierr.Erro
 	if apiErr != nil {
 		return snap, apiErr
 	}
-	if snap.Machine() {
-		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "用户订单仅支持浏览器会话").
+	if snap.Scoped() {
+		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "用户订单仅支持浏览器登录会话").
 			WithHint("API 令牌/CLI 不能读取或取消用户订单")
 	}
 	if snap.Account.ActorKind != "human" {

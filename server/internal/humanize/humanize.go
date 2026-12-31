@@ -174,6 +174,14 @@ var eventTypeLabels = map[string]string{
 	"webrtc.credential.rate_limited":    "TURN 领用限流",
 	"token.create":                      "创建令牌",
 	"token.revoke":                      "吊销令牌",
+	"token.login":                       "使用 API 令牌快速登录",
+	"token.login.fail":                  "API 令牌快速登录失败",
+	"agent.attachment.create":           "创建 AI 员工挂靠",
+	"agent.attachment.revoke":           "撤销 AI 员工挂靠",
+	"agent.attachment.revoke.fail":      "撤销 AI 员工挂靠失败",
+	"agent.attachment.token.issue":      "签发挂靠访问令牌",
+	"agent.attachment.token.rotate":     "轮换挂靠访问令牌",
+	"agent.attachment.token.revoke":     "吊销挂靠访问令牌",
 	"cli.authorize":                     "CLI 授权",
 	"cli.token.exchange":                "CLI 换取令牌",
 	"dive.profile.create":               "创建 Dive 配置档",
@@ -384,6 +392,11 @@ var reasonLabels = map[string]string{
 	"password_change_required": "需要先修改初始密码",
 	"not_internal_human":       "仅 FDE2E 内部账号可以进入 Hive 管理端",
 	"user_denied":              "用户取消授权",
+	// 令牌快速登录失败原因（对外统一文案，审计可读）
+	"token_not_found":      "令牌不存在或已吊销",
+	"token_expired":        "令牌已过期",
+	"token_owner_invalid":  "令牌所属账号不可用于快速登录",
+	"token_attachment_off": "挂靠关系已撤销或过期",
 }
 
 // PayErrorCodeLabel returns the Chinese label for a PAY error code. Unknown

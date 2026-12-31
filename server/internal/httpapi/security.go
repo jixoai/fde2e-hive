@@ -175,7 +175,11 @@ func requireAdminConsole(ctx context.Context) (session.Snapshot, *apierr.Error) 
 	if err != nil {
 		return snap, err
 	}
-	if snap.Machine() && snap.TokenIssuedVia != session.IssuedViaCLI {
+	if snap.TokenSession() {
+		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "管理员操作不支持 API 令牌").
+			WithHint("令牌登录会话不获得管理端权限").WithAction("请使用浏览器管理员会话，或经 `hive auth login` 授权")
+	}
+	if snap.Scoped() && snap.TokenIssuedVia != session.IssuedViaCLI {
 		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "管理员操作不支持 API 令牌").
 			WithHint("自服务 API 令牌只能访问个人资源").WithAction("请使用浏览器管理员会话，或经 `hive auth login` 授权")
 	}
@@ -271,6 +275,7 @@ SELECT id::text, name, prefix, scopes, expires_at, last_used_at, created_at
 FROM api_tokens
 WHERE account_id = $1::text::uuid
   AND revoked_at IS NULL
+  AND attachment_id IS NULL
 ORDER BY created_at DESC, id DESC`
 
 // tokenGetForUpdateSQL is the owner-scoped row lock used by revoke so the
@@ -282,6 +287,7 @@ SELECT id::text, name, prefix, scopes, expires_at, last_used_at, revoked_at, cre
 FROM api_tokens
 WHERE id = $1::text::uuid
   AND account_id = $2::text::uuid
+  AND attachment_id IS NULL
 FOR UPDATE`
 
 type tokensListOutput struct {
