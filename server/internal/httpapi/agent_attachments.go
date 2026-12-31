@@ -445,6 +445,18 @@ func (a *api) attachmentCapabilities(ctx context.Context, accountID string) (map
 
 // resolveAttachmentScopes validates requested scopes against the whitelist and
 // the AI employee's CURRENT capabilities (capability intersection ceiling).
+// attachmentScopeForbidden reports whether a scope must never be granted to an
+// attachment token regardless of the AI employee's own capabilities: token
+// management scopes (tokens:read/tokens:write) are excluded so an attachment
+// token can never enumerate or mint credentials (and a token-login session
+// built from it inherits the same ceiling).
+func attachmentScopeForbidden(scope string) bool {
+	return scope == "tokens:read" || scope == "tokens:write"
+}
+
+// resolveAttachmentScopes validates requested scopes against the whitelist and
+// the AI employee's CURRENT capabilities (capability intersection ceiling).
+// tokens:read/tokens:write are always excluded from attachment tokens.
 func (a *api) resolveAttachmentScopes(ctx context.Context, agentID string, requested []string) ([]string, *apierr.Error) {
 	held, capErr := a.attachmentCapabilities(ctx, agentID)
 	if capErr != nil {
@@ -453,6 +465,9 @@ func (a *api) resolveAttachmentScopes(ctx context.Context, agentID string, reque
 	if len(requested) == 0 {
 		out := make([]string, 0, len(tokenScopeOrder))
 		for _, scope := range tokenScopeOrder {
+			if attachmentScopeForbidden(scope) {
+				continue
+			}
 			req := scopeRequiredCapability(scope)
 			if req == "" || moduleCapabilitySatisfied(held, req) {
 				out = append(out, scope)
@@ -468,6 +483,11 @@ func (a *api) resolveAttachmentScopes(ctx context.Context, agentID string, reque
 		return nil, scopeErr
 	}
 	for _, scope := range picked {
+		if attachmentScopeForbidden(scope) {
+			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+				"参数校验失败：挂靠令牌不能声明 scope "+scope).
+				WithDetails(apierr.Detail{Message: "tokens:read / tokens:write 不允许授予挂靠令牌", Location: "body.scopes"})
+		}
 		req := scopeRequiredCapability(scope)
 		if req == "" || moduleCapabilitySatisfied(held, req) {
 			continue
@@ -916,6 +936,13 @@ func (a *api) issueAttachmentToken(ctx context.Context, snap session.Snapshot, i
 				"agentAccountId": row.AgentAccountID, "mentorAccountId": row.MentorAccountID,
 			}, apierr.New(http.StatusConflict, apierr.CodeConflict, "该挂靠已有有效访问令牌").
 				WithHint("请使用轮换生成新令牌（旧令牌立即失效）"))
+		}
+		// Expired-but-unrevoked tokens are not active (CountActiveAttachmentTokens
+		// excludes them), but the partial unique index on api_tokens(attachment_id)
+		// still treats them as live rows. Revoke them before minting the fresh
+		// token so a naturally expired token never blocks re-issue.
+		if _, revokeErr := qtx.RevokeAttachmentTokens(ctx, row.ID); revokeErr != nil {
+			return nil, internalError(a.logger, "revoke expired attachment tokens", revokeErr)
 		}
 	}
 

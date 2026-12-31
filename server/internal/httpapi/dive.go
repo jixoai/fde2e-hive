@@ -502,7 +502,7 @@ func diveDeviceAccessDenied() *apierr.Error {
 // authority is capability-gated); machine tokens must prove possession of the
 // device secret whose sha256 is stored on dive_devices.secret_hash.
 func (a *api) diveCheckDeviceSecret(ctx context.Context, snap session.Snapshot, deviceID, rawSecret string) *apierr.Error {
-	if !snap.Machine() {
+	if !snap.Scoped() {
 		return nil
 	}
 	// Hash before touching the database so missing/unknown/mismatch paths
@@ -817,7 +817,7 @@ func diveProfileVisible(r diveProfileRow, snap session.Snapshot, deviceID string
 	}
 	// Browser sessions are the account owner acting in the console; machine
 	// credentials are device-bound and must name the matching device.
-	return !snap.Machine()
+	return !snap.Scoped()
 }
 
 func (a *api) diveProfileDTO(ctx context.Context, r diveProfileRow, reveal bool) (diveProfileDTO, *apierr.Error) {
@@ -1031,9 +1031,10 @@ FROM dive_profiles
 WHERE account_id = $1::text::uuid
   AND (scope = 'shared' OR (scope = 'device' AND device_id = $2::text))
 ORDER BY created_at DESC, id DESC`, snap.AccountID, deviceID)
-	} else if snap.Machine() {
-		// Machine tokens without a deviceId only see account-shared profiles;
-		// device-private copies require proving the device secret.
+	} else if snap.Scoped() {
+		// Machine credentials and token-login sessions without a deviceId only
+		// see account-shared profiles; device-private copies require proving
+		// the device secret.
 		rows, err = a.pool.Query(ctx, `
 SELECT id::text, account_id::text, name, description, scope, device_id, config,
        secrets_sealed, version, created_at, updated_at

@@ -436,6 +436,20 @@ func (a *api) createToken(ctx context.Context, in *tokensCreateInput) (*tokensCr
 	if err != nil {
 		return nil, err
 	}
+	// Any token-derived principal is refused before scope checks: a token-login
+	// browser session or an attachment token (Bearer) must never mint a fresh
+	// self_service PAT (which would outlive revocation/rotation and escape the
+	// scopes of the origin token). Only interactive browser logins create PATs.
+	if snap.TokenSession() {
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "令牌会话不能创建新的 API 令牌").
+			WithHint("令牌登录会话受原令牌作用域封顶，不能签发新令牌").
+			WithAction("请使用 FDE2E 账号或 Passkey 浏览器登录后创建令牌")
+	}
+	if snap.TokenIssuedVia == session.IssuedViaAttachment {
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "挂靠令牌不能创建新的 API 令牌").
+			WithHint("挂靠令牌只能经挂靠接口轮换，不能自建自服务令牌").
+			WithAction("请联系受托方或管理员经挂靠管理轮换令牌")
+	}
 	if scopeErr := requireScope(ctx, "tokens:write"); scopeErr != nil {
 		return nil, scopeErr
 	}

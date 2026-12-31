@@ -60,6 +60,11 @@ CREATE INDEX sessions_origin_token_idx
 
 -- +goose Down
 
+-- 回滚前清理令牌登录会话（origin_token_id 指向的令牌不可再解析，避免悬挂会话）
+-- 并吊销所有挂靠令牌（issued_via='attachment' 在回滚后的 CHECK 约束中不存在）。
+DELETE FROM sessions WHERE origin_token_id IS NOT NULL;
+UPDATE api_tokens SET revoked_at = now() WHERE issued_via = 'attachment' AND revoked_at IS NULL;
+
 DROP INDEX IF EXISTS sessions_origin_token_idx;
 ALTER TABLE sessions DROP COLUMN IF EXISTS origin_token_id;
 

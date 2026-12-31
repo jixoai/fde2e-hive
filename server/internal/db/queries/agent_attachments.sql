@@ -124,11 +124,14 @@ VALUES (
 )
 RETURNING id::text AS id, name, prefix, scopes, expires_at, last_used_at, revoked_at, created_at;
 
+-- 有效（active）挂靠令牌：未吊销且未过期。已过期未吊销的令牌不算 active，
+-- 允许自然过期后重新签发（不必先轮换）。
 -- name: CountActiveAttachmentTokens :one
 SELECT count(*)::bigint AS total
 FROM api_tokens
 WHERE attachment_id = sqlc.arg('attachment_id')::text::uuid
-  AND revoked_at IS NULL;
+  AND revoked_at IS NULL
+  AND (expires_at IS NULL OR expires_at > now());
 
 -- 令牌快速登录：按哈希查令牌 + 属主账号 + 挂靠有效性（不区分失败原因，
 -- 由应用层分型审计）。只返回可区分状态的字段。

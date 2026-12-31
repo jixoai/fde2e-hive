@@ -16,8 +16,11 @@ SELECT count(*)::bigint AS total
 FROM api_tokens
 WHERE attachment_id = $1::text::uuid
   AND revoked_at IS NULL
+  AND (expires_at IS NULL OR expires_at > now())
 `
 
+// 有效（active）挂靠令牌：未吊销且未过期。已过期未吊销的令牌不算 active，
+// 允许自然过期后重新签发（不必先轮换）。
 func (q *Queries) CountActiveAttachmentTokens(ctx context.Context, attachmentID string) (int64, error) {
 	row := q.db.QueryRow(ctx, countActiveAttachmentTokens, attachmentID)
 	var total int64

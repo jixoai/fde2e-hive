@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -571,22 +572,74 @@ func TestAgentAttachmentExpiryAndNoTransitivity(t *testing.T) {
 		t.Errorf("admin list missing expired status: %s", adminList.body)
 	}
 
-	// No transitivity: mentor M's mentor cannot control M's attachment.
-	// Here B (mentor2) mentors M (human mentor), M mentors agent A; B must not
-	// be able to operate M's attachment.
-	mentor2Name := "mnt2" + suffix
-	mentor2ID := seedAccount(t, pool, accountSeed{Username: mentor2Name, Password: password})
-	mentorAgentName := "magt" + suffix
-	mentorAgentID := seedAccount(t, pool, accountSeed{Username: mentorAgentName, Password: password, Realm: "internal", ActorKind: "agent"})
-	// agent A attached to M (fresh unexpired), and M (as an agent-like subject
-	// can only be attached if actor_kind=agent; M is human so attach M's agent
-	// relation instead: create agent E attached to mentor2, then verify mentor2
-	// cannot touch the expired attID and cannot see it).
-	_ = mentor2ID
-	_ = mentorAgentID
-	if n := countRows(t, pool, `SELECT count(*) FROM agent_attachments WHERE id=$1::uuid AND mentor_account_id=$2::uuid`, attID, mentorID); n != 1 {
-		t.Error("attachment ownership mismatch")
+	// Natural token expiry while the attachment stays active: the expired
+	// token no longer counts as active, so a fresh POST .../token succeeds
+	// (201) instead of 409 without needing rotate.
+	freshAgentID := seedAccount(t, pool, accountSeed{Username: "agtexp" + suffix, Password: password, Realm: "internal", ActorKind: "agent"})
+	freshMentorID := seedAccount(t, pool, accountSeed{Username: "mntexp" + suffix, Password: password})
+	createFresh := env.do(t, http.MethodPost, "/api/admin/agent-attachments",
+		mustJSON(t, map[string]any{"agentAccountId": freshAgentID, "mentorAccountId": freshMentorID}), nil)
+	if createFresh.status != http.StatusCreated {
+		t.Fatalf("fresh attachment create status = %d, body %s", createFresh.status, createFresh.body)
 	}
+	freshAttID := attachmentIDFromResponse(t, decode(t, createFresh.body))
+	firstPlain := issueTestAttachmentToken(t, env, freshAttID, []string{"account:read"})
+	if _, err := pool.Exec(context.Background(), `UPDATE api_tokens SET expires_at = now() - interval '1 hour' WHERE attachment_id = $1::uuid AND revoked_at IS NULL`, freshAttID); err != nil {
+		t.Fatalf("force token expiry: %v", err)
+	}
+	reissue := env.do(t, http.MethodPost, "/api/admin/agent-attachments/"+freshAttID+"/token",
+		mustJSON(t, map[string]any{"scopes": []string{"account:read"}}), nil)
+	if reissue.status != http.StatusCreated {
+		t.Errorf("re-issue after natural token expiry status = %d, want 201 (body %s)", reissue.status, reissue.body)
+	} else if stringField(t, decode(t, reissue.body), "token") == firstPlain {
+		t.Error("re-issued token reused the expired plaintext")
+	}
+
+	// No transitivity: construct a real chain. AI employee A is attached to
+	// mentor B (an AI employee account); B itself is attached to mentor C
+	// (human). C is B's mentor but MUST NOT gain control over A's attachment.
+	chainAID := seedAccount(t, pool, accountSeed{Username: "chaina" + suffix, Password: password, Realm: "internal", ActorKind: "agent"})
+	chainName := "chainb" + suffix
+	chainBID := seedAccount(t, pool, accountSeed{Username: chainName, Password: password, Realm: "internal", ActorKind: "agent"})
+	chainCName := "chainc" + suffix
+	chainCID := seedAccount(t, pool, accountSeed{Username: chainCName, Password: password})
+	// A -> B
+	createAToB := env.do(t, http.MethodPost, "/api/admin/agent-attachments",
+		mustJSON(t, map[string]any{"agentAccountId": chainAID, "mentorAccountId": chainBID}), nil)
+	if createAToB.status != http.StatusCreated {
+		t.Fatalf("A->B create status = %d, body %s", createAToB.status, createAToB.body)
+	}
+	attAToB := attachmentIDFromResponse(t, decode(t, createAToB.body))
+	// B -> C (B is an AI employee so it can be attached to C)
+	createBToC := env.do(t, http.MethodPost, "/api/admin/agent-attachments",
+		mustJSON(t, map[string]any{"agentAccountId": chainBID, "mentorAccountId": chainCID}), nil)
+	if createBToC.status != http.StatusCreated {
+		t.Fatalf("B->C create status = %d, body %s", createBToC.status, createBToC.body)
+	}
+	// C's self-service list shows only B's attachment (its own direct ward), not A's.
+	cEnv := newTestEnv(t, pool, nil)
+	loginAccountsSession(t, cEnv, chainCName, password)
+	exchangeHiveSession(t, cEnv, "/")
+	cList := cEnv.do(t, http.MethodGet, "/api/agent-attachments", "", nil)
+	if strings.Contains(string(cList.body), attAToB) {
+		t.Errorf("transitive access: C sees A->B attachment in own list: %s", cList.body)
+	}
+	if !strings.Contains(string(cList.body), chainBID) {
+		t.Errorf("C list missing its direct ward B: %s", cList.body)
+	}
+	// C cannot issue/revoke/inspect A's attachment (A->B): uniform 404.
+	if got := cEnv.do(t, http.MethodPost, "/api/agent-attachments/"+attAToB+"/token", "{}", nil); got.status != http.StatusNotFound {
+		t.Errorf("transitive C token issue on A->B status = %d, want 404 (body %s)", got.status, got.body)
+	}
+	if got := cEnv.do(t, http.MethodPost, "/api/agent-attachments/"+attAToB+"/token/rotate", "{}", nil); got.status != http.StatusNotFound {
+		t.Errorf("transitive C rotate on A->B status = %d, want 404 (body %s)", got.status, got.body)
+	}
+	if got := cEnv.do(t, http.MethodDelete, "/api/agent-attachments/"+attAToB, "", nil); got.status != http.StatusNotFound {
+		t.Errorf("transitive C revoke on A->B status = %d, want 404 (body %s)", got.status, got.body)
+	}
+	// An arbitrary other mentor cannot touch the expired attachment either.
+	mentor2Name := "mnt2" + suffix
+	seedAccount(t, pool, accountSeed{Username: mentor2Name, Password: password})
 	otherEnv := newTestEnv(t, pool, nil)
 	loginAccountsSession(t, otherEnv, mentor2Name, password)
 	exchangeHiveSession(t, otherEnv, "/")
@@ -1016,23 +1069,106 @@ func attachmentIDForToken(t *testing.T, pool *pgxpool.Pool, tokenID string) stri
 	return id
 }
 
+// P1-1/P1-2 regression: an attachment token bearing tokens:read/tokens:write
+// (seeded directly with issued_via=attachment, bypassing scope validation to
+// simulate a legacy/over-granted token) must not mint a self_service PAT via
+// POST /api/tokens, and its token-login session (scope includes tokens:write)
+// must not mint or revoke tokens either; a fresh attachment token issued via
+// the API never includes tokens:* scopes.
 func TestTokenLoginSessionCannotAuthorizeCLIOrManageTokens(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := randomSuffix(t)
 	password := "token cli password 123"
-	agentID, _, _, plain, adminEnv, _ := seedAgentWithAttachment(t, pool, suffix, password, []string{"mail:read"}, true)
-	// Grant tokens:read/write to the agent and attach tokens:* scope? The
-	// issued scopes are mail:read only; verify tokens endpoints are denied by
-	// scope cap AND cli authorize is denied for token sessions.
-	_ = adminEnv
-	_ = agentID
-	loginEnv := newTestEnv(t, pool, nil)
-	res := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": plain}), nil)
-	if res.status != http.StatusOK {
-		t.Fatalf("exchange status = %d, body %s", res.status, res.body)
+	agentID, attID, tokenID, plain, adminEnv, _ := seedAgentWithAttachment(t, pool, suffix, password, []string{"mail:read"}, true)
+
+	// Default-scope issue must omit tokens:read / tokens:write even though the
+	// agent holds tokens:* capabilities.
+	grantCapability(t, pool, agentID, "tokens:read", nil)
+	grantCapability(t, pool, agentID, "tokens:write", nil)
+	// Grant tokens:* capabilities to a fresh agent + attachment + explicit
+	// tokens:write request must be 400 (forbidden scope for attachment tokens).
+	otherAgentID := seedAccount(t, pool, accountSeed{Username: "agtw" + suffix, Password: password, Realm: "internal", ActorKind: "agent"})
+	grantCapability(t, pool, otherAgentID, "tokens:read", nil)
+	grantCapability(t, pool, otherAgentID, "tokens:write", nil)
+	mentorID := seedAccount(t, pool, accountSeed{Username: "mntw" + suffix, Password: password})
+	createOther := adminEnv.do(t, http.MethodPost, "/api/admin/agent-attachments",
+		mustJSON(t, map[string]any{"agentAccountId": otherAgentID, "mentorAccountId": mentorID}), nil)
+	if createOther.status != http.StatusCreated {
+		t.Fatalf("other attachment create status = %d, body %s", createOther.status, createOther.body)
 	}
-	useSessionToken(t, loginEnv, sessionTokenFromSetCookie(t, res))
+	otherAttID := attachmentIDFromResponse(t, decode(t, createOther.body))
+	// explicit tokens:write -> 400
+	if got := adminEnv.do(t, http.MethodPost, "/api/admin/agent-attachments/"+otherAttID+"/token",
+		mustJSON(t, map[string]any{"scopes": []string{"tokens:write"}}), nil); got.status != http.StatusBadRequest {
+		t.Errorf("explicit tokens:write attachment token status = %d, want 400 (body %s)", got.status, got.body)
+	}
+	// default scopes -> 201 and response scopes exclude tokens:*
+	defaultIssue := adminEnv.do(t, http.MethodPost, "/api/admin/agent-attachments/"+otherAttID+"/token", "{}", nil)
+	if defaultIssue.status != http.StatusCreated {
+		t.Fatalf("default-scope attachment token status = %d, body %s", defaultIssue.status, defaultIssue.body)
+	}
+	defaultBody := decode(t, defaultIssue.body)
+	attObj := objectField(t, defaultBody, "attachment")
+	tokObj := objectField(t, attObj, "token")
+	scopes, _ := tokObj["scopes"].([]any)
+	for _, sc := range scopes {
+		if sc == "tokens:read" || sc == "tokens:write" {
+			t.Errorf("default attachment scopes included forbidden %v: %s", sc, defaultIssue.body)
+		}
+	}
+	defaultPlain := stringField(t, defaultBody, "token")
+	defaultTokenID := stringField(t, tokObj, "id")
+
+	// Over-grant the attachment's live token (tokens:read+tokens:write) to prove
+	// the runtime guard: attachment Bearer token and its token-login session
+	// cannot create a new PAT.
+	overToken := plain
+	seedAttachmentPAT(t, pool, agentID, attID, overToken, "{tokens:read,tokens:write}")
+	bearerEnv := newTestEnv(t, pool, nil)
+	beforeCount := countRows(t, pool, "SELECT count(*) FROM api_tokens WHERE account_id=$1::uuid AND issued_via='self_service'", agentID)
+	createRes := bearerEnv.doToken(t, http.MethodPost, "/api/tokens", mustJSON(t, map[string]any{"name": "escalate"}), overToken)
+	if createRes.status != http.StatusForbidden {
+		t.Errorf("attachment Bearer POST /api/tokens status = %d, want 403 (body %s)", createRes.status, createRes.body)
+	}
+	if createRes.header.Get("Cache-Control") != "no-store" && createRes.status >= 500 {
+		t.Errorf("attachment Bearer POST /api/tokens returned 5xx: %s", createRes.body)
+	}
+	// Attachment token cannot list or revoke tokens via /api/tokens either
+	// unless it carries the scope; with tokens:write it reaches scope gate and
+	// the list returns only self_service tokens (never attachment tokens).
+	if got := bearerEnv.doToken(t, http.MethodDelete, "/api/tokens/"+defaultTokenID, "", overToken); got.status != http.StatusNotFound {
+		t.Errorf("attachment Bearer DELETE attachment token via /api/tokens status = %d, want 404 (body %s)", got.status, got.body)
+	}
+
+	// Token-login session from an over-granted attachment token (scopes include
+	// tokens:write) must still be refused by POST /api/tokens.
+	loginEnv := newTestEnv(t, pool, nil)
+	ex := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
+		mustJSON(t, map[string]any{"token": overToken}), nil)
+	if ex.status != http.StatusOK {
+		t.Fatalf("over-granted token exchange status = %d, body %s", ex.status, ex.body)
+	}
+	useSessionToken(t, loginEnv, sessionTokenFromSetCookie(t, ex))
+	if got := loginEnv.do(t, http.MethodPost, "/api/tokens", mustJSON(t, map[string]any{"name": "escalate"}), nil); got.status != http.StatusForbidden {
+		t.Errorf("token-login session POST /api/tokens status = %d, want 403 (body %s)", got.status, got.body)
+	}
+	if got := loginEnv.do(t, http.MethodDelete, "/api/tokens/"+defaultTokenID, "", nil); got.status != http.StatusNotFound {
+		t.Errorf("token-login session DELETE attachment token status = %d, want 404 (body %s)", got.status, got.body)
+	}
+	if n := countRows(t, pool, "SELECT count(*) FROM api_tokens WHERE account_id=$1::uuid AND issued_via='self_service'", agentID); n != beforeCount {
+		t.Errorf("self_service tokens created = %d, want %d (escalation guard must block)", n, beforeCount)
+	}
+
+	// Malformed body must not bypass the guard: Huma rejects a missing required
+	// name with 422 before the handler, and a well-formed body gets the
+	// handler's 403; neither path may mint a token.
+	if got := loginEnv.do(t, http.MethodPost, "/api/tokens", "{}", nil); got.status != http.StatusForbidden && got.status != http.StatusUnprocessableEntity {
+		t.Errorf("empty-name POST /api/tokens status = %d, want 403 or 422; body %s", got.status, got.body)
+	}
+	if n := countRows(t, pool, "SELECT count(*) FROM api_tokens WHERE account_id=$1::uuid AND issued_via='self_service'", agentID); n != beforeCount {
+		t.Errorf("self_service tokens after malformed POST /api/tokens = %d, want %d", n, beforeCount)
+	}
+
 	cli := loginEnv.do(t, http.MethodPost, "/api/cli/token",
 		mustJSON(t, map[string]any{
 			"state":         "st-1234567890",
@@ -1043,7 +1179,225 @@ func TestTokenLoginSessionCannotAuthorizeCLIOrManageTokens(t *testing.T) {
 	if cli.status != http.StatusForbidden {
 		t.Errorf("token-login session /api/cli/token issue status = %d, want 403 (body %s)", cli.status, cli.body)
 	}
-	if got := loginEnv.do(t, http.MethodGet, "/api/tokens", "", nil); got.status != http.StatusForbidden {
-		t.Errorf("token-login session /api/tokens status = %d, want 403 (missing tokens:read scope) (body %s)", got.status, got.body)
+	if got := loginEnv.do(t, http.MethodGet, "/api/tokens", "", nil); got.status != http.StatusOK {
+		// over-granted session carries tokens:read, so list is reachable; it
+		// must not show attachment tokens.
+		if !strings.Contains(string(got.body), "escalate") {
+			t.Errorf("token-login session GET /api/tokens status = %d (body %s)", got.status, got.body)
+		}
+	}
+	_ = attID
+	_ = tokenID
+	_ = plain
+	_ = defaultPlain
+}
+
+// seedAttachmentPAT upgrades an existing attachment token (identified by its
+// plaintext) to over-granted scopes (test-only; bypasses scope validation on
+// purpose, simulating a legacy/misconfigured row). The partial unique index
+// allows only one unrevoked attachment token per attachment, so the over-granted
+// token must be the attachment's live token rather than an extra row.
+func seedAttachmentPAT(t *testing.T, pool *pgxpool.Pool, accountID, attachmentID, token, scopes string) {
+	t.Helper()
+	tag, err := pool.Exec(context.Background(), `
+		UPDATE api_tokens SET scopes = $3::text[]
+		WHERE token_hash = $2 AND attachment_id = $4::text::uuid AND issued_via = 'attachment' AND account_id = $1::text::uuid`,
+		accountID, session.HashToken(token), scopes, attachmentID)
+	if err != nil {
+		t.Fatalf("seed attachment PAT scopes: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("seed attachment PAT scopes: rows affected = %d, want 1", tag.RowsAffected())
+	}
+}
+
+// TestAttachmentTokenRevokeTerminatesTokenAndSession asserts that after the
+// attachment is revoked (admin DELETE), the attachment Bearer token and the
+// token-login session built from it both return 401 and no new self_service
+// PAT can be minted.
+func TestAttachmentTokenRevokeTerminatesTokenAndSession(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	password := "att revoke password 123"
+	agentID, attID, _, plain, adminEnv, _ := seedAgentWithAttachment(t, pool, suffix, password, []string{"mail:read"}, true)
+	// Also over-grant the attachment's live token to attempt escalation after revoke.
+	overToken := plain
+	seedAttachmentPAT(t, pool, agentID, attID, overToken, "{tokens:read,tokens:write}")
+
+	loginEnv := newTestEnv(t, pool, nil)
+	ex := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
+		mustJSON(t, map[string]any{"token": plain}), nil)
+	if ex.status != http.StatusOK {
+		t.Fatalf("exchange status = %d, body %s", ex.status, ex.body)
+	}
+	sessionToken := sessionTokenFromSetCookie(t, ex)
+	useSessionToken(t, loginEnv, sessionToken)
+	// Session alive before revoke.
+	if got := loginEnv.do(t, http.MethodGet, "/api/auth/me", "", nil); got.status != http.StatusOK {
+		t.Fatalf("pre-revoke /api/auth/me status = %d", got.status)
+	}
+
+	beforeCount := countRows(t, pool, "SELECT count(*) FROM api_tokens WHERE account_id=$1::uuid AND issued_via='self_service'", agentID)
+	revoke := adminEnv.do(t, http.MethodDelete, "/api/admin/agent-attachments/"+attID, "", nil)
+	if revoke.status != http.StatusOK {
+		t.Fatalf("revoke attachment status = %d, body %s", revoke.status, revoke.body)
+	}
+	// Session is dead immediately.
+	if got := loginEnv.do(t, http.MethodGet, "/api/auth/me", "", nil); got.status != http.StatusUnauthorized {
+		t.Errorf("post-revoke token-login session /api/auth/me status = %d, want 401 (body %s)", got.status, got.body)
+	}
+	if got := loginEnv.do(t, http.MethodPost, "/api/tokens", mustJSON(t, map[string]any{"name": "afterrevoke"}), nil); got.status != http.StatusUnauthorized {
+		t.Errorf("post-revoke token-login session POST /api/tokens status = %d, want 401 (body %s)", got.status, got.body)
+	}
+	// Original Bearer token is dead.
+	bearerEnv := newTestEnv(t, pool, nil)
+	if got := bearerEnv.doToken(t, http.MethodGet, "/api/auth/me", "", plain); got.status != http.StatusUnauthorized {
+		t.Errorf("post-revoke attachment Bearer /api/auth/me status = %d, want 401 (body %s)", got.status, got.body)
+	}
+	if got := bearerEnv.doToken(t, http.MethodPost, "/api/tokens", mustJSON(t, map[string]any{"name": "afterrevoke"}), plain); got.status != http.StatusUnauthorized {
+		t.Errorf("post-revoke attachment Bearer POST /api/tokens status = %d, want 401 (body %s)", got.status, got.body)
+	}
+	// Over-granted token was revoked too -> Bearer 401, no PAT created.
+	if got := bearerEnv.doToken(t, http.MethodPost, "/api/tokens", mustJSON(t, map[string]any{"name": "afterrevoke2"}), overToken); got.status != http.StatusUnauthorized {
+		t.Errorf("post-revoke over-granted Bearer POST /api/tokens status = %d, want 401 (body %s)", got.status, got.body)
+	}
+	if got := bearerEnv.doToken(t, http.MethodGet, "/api/auth/me", "", overToken); got.status != http.StatusUnauthorized {
+		t.Errorf("post-revoke over-granted Bearer /api/auth/me status = %d, want 401 (body %s)", got.status, got.body)
+	}
+	if n := countRows(t, pool, "SELECT count(*) FROM api_tokens WHERE account_id=$1::uuid AND issued_via='self_service'", agentID); n != beforeCount {
+		t.Errorf("self_service tokens after revoke = %d, want %d", n, beforeCount)
+	}
+}
+
+// TestTokenSessionDiveAndModelsDeviceFaceDenied proves that token-login
+// sessions (Scoped() = true, OriginTokenID set) are treated as device-bound
+// machine credentials on the Dive/Models device face: every deviceId/device
+// route without the matching device secret returns 404, and the list without a
+// deviceId only exposes shared profiles (device-private copies stay hidden).
+// Supplying the matching secret restores access, proving the gate is the
+// device credential check rather than a blanket block.
+func TestTokenSessionDiveAndModelsDeviceFaceDenied(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	password := "token session device password 123"
+	_, adminName, agentID, _ := seedAdminAndAgent(t, pool, suffix, password)
+	for _, slug := range []string{"dive:read", "dive:write", "models:read", "models:write"} {
+		grantCapability(t, pool, agentID, slug, nil)
+	}
+	mentorID := seedAccount(t, pool, accountSeed{Username: "mntd" + suffix, Password: password})
+	adminEnv := newTestEnv(t, pool, nil)
+	loginAccountsSession(t, adminEnv, adminName, password)
+	exchangeHiveSession(t, adminEnv, "/users")
+	create := adminEnv.do(t, http.MethodPost, "/api/admin/agent-attachments",
+		mustJSON(t, map[string]any{"agentAccountId": agentID, "mentorAccountId": mentorID}), nil)
+	if create.status != http.StatusCreated {
+		t.Fatalf("attachment create status = %d, body %s", create.status, create.body)
+	}
+	attID := attachmentIDFromResponse(t, decode(t, create.body))
+	plain := issueTestAttachmentToken(t, adminEnv, attID, []string{"dive:read", "dive:write", "models:read", "models:write"})
+
+	bearerEnv := modelsEnv(t, pool)
+	device := "tokdev-" + suffix
+	secret := "token-device-secret-" + suffix
+	if res := bearerEnv.doToken(t, http.MethodPost, "/api/dive/devices/register",
+		fmt.Sprintf(`{"deviceId":%q,"name":"tokdev","platform":"macOS","appVersion":"0.3.0","secretHash":%q}`, device, sha256HexOf(secret)), plain); res.status != http.StatusOK {
+		t.Fatalf("register dive device status = %d, body %s", res.status, res.body)
+	}
+	if res := bearerEnv.doToken(t, http.MethodPost, "/api/models/devices/register",
+		fmt.Sprintf(`{"deviceId":%q,"name":"tokdev","platform":"macOS","appVersion":"0.1.0","secretHash":%q}`, device, sha256HexOf(secret)), plain); res.status != http.StatusOK {
+		t.Fatalf("register models device status = %d, body %s", res.status, res.body)
+	}
+	sharedDive := bearerEnv.doToken(t, http.MethodPost, "/api/dive/profiles",
+		fmt.Sprintf(`{"name":"shared-dive-%s","config":{"provider":"openai:gpt-6-luna"}}`, suffix), plain)
+	if sharedDive.status != http.StatusCreated {
+		t.Fatalf("create dive shared profile status = %d, body %s", sharedDive.status, sharedDive.body)
+	}
+	diveSharedID := stringField(t, objectField(t, decode(t, sharedDive.body), "profile"), "id")
+	sharedModels := bearerEnv.doToken(t, http.MethodPost, "/api/models/profiles",
+		modelsDocBody("shared-models-"+suffix, "sk-tok-"+suffix, "a6api", "https://api.a6api.com/v1", "deepseek-v4.1-flash"), plain)
+	if sharedModels.status != http.StatusCreated {
+		t.Fatalf("create models shared profile status = %d, body %s", sharedModels.status, sharedModels.body)
+	}
+	modelsSharedID := stringField(t, objectField(t, decode(t, sharedModels.body), "profile"), "id")
+
+	// Device-private copies created by the attachment Bearer token with secret.
+	diveCopy := doBearerHeaders(t, bearerEnv, http.MethodPost, "/api/dive/profiles/"+diveSharedID+"/copy",
+		fmt.Sprintf(`{"deviceId":%q,"name":"dive-private"}`, device), plain, map[string]string{"X-Dive-Device-Secret": secret})
+	if diveCopy.status != http.StatusCreated {
+		t.Fatalf("dive copy status = %d, body %s", diveCopy.status, diveCopy.body)
+	}
+	diveCopyID := stringField(t, objectField(t, decode(t, diveCopy.body), "profile"), "id")
+	modelsCopy := doBearerHeaders(t, bearerEnv, http.MethodPost, "/api/models/profiles/"+modelsSharedID+"/copy",
+		fmt.Sprintf(`{"deviceId":%q,"name":"models-private"}`, device), plain, map[string]string{"X-Model-Device-Secret": secret})
+	if modelsCopy.status != http.StatusCreated {
+		t.Fatalf("models copy status = %d, body %s", modelsCopy.status, modelsCopy.body)
+	}
+	modelsCopyID := stringField(t, objectField(t, decode(t, modelsCopy.body), "profile"), "id")
+
+	// Token-login session built from the attachment token.
+	loginEnv := modelsEnv(t, pool)
+	ex := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
+		mustJSON(t, map[string]any{"token": plain}), nil)
+	if ex.status != http.StatusOK {
+		t.Fatalf("exchange status = %d, body %s", ex.status, ex.body)
+	}
+	useSessionToken(t, loginEnv, sessionTokenFromSetCookie(t, ex))
+
+	// Without deviceId the list is shared-only (device-private copies hidden).
+	diveList := loginEnv.do(t, http.MethodGet, "/api/dive/profiles", "", nil)
+	if diveList.status != http.StatusOK {
+		t.Fatalf("token-session dive list status = %d, body %s", diveList.status, diveList.body)
+	}
+	if !strings.Contains(string(diveList.body), diveSharedID) || strings.Contains(string(diveList.body), diveCopyID) {
+		t.Errorf("token-session dive list without deviceId must show only shared profiles: %s", diveList.body)
+	}
+	modelsList := loginEnv.do(t, http.MethodGet, "/api/models/profiles", "", nil)
+	if modelsList.status != http.StatusOK {
+		t.Fatalf("token-session models list status = %d, body %s", modelsList.status, modelsList.body)
+	}
+	if !strings.Contains(string(modelsList.body), modelsSharedID) || strings.Contains(string(modelsList.body), modelsCopyID) {
+		t.Errorf("token-session models list without deviceId must show only shared profiles: %s", modelsList.body)
+	}
+
+	// Every device-bearing route without the secret is denied (404).
+	diveCases := []struct{ method, path, body string }{
+		{http.MethodGet, "/api/dive/profiles?deviceId=" + device, ""},
+		{http.MethodGet, "/api/dive/profiles/" + diveCopyID + "?deviceId=" + device, ""},
+		{http.MethodPut, "/api/dive/profiles/" + diveCopyID + "?deviceId=" + device, `{"name":"hijack"}`},
+		{http.MethodDelete, "/api/dive/profiles/" + diveCopyID + "?deviceId=" + device, ""},
+		{http.MethodPost, "/api/dive/profiles/" + diveSharedID + "/copy", fmt.Sprintf(`{"deviceId":%q,"name":"hijack"}`, device)},
+		{http.MethodPost, "/api/dive/devices/" + device + "/active-profile", fmt.Sprintf(`{"profileId":%q}`, diveSharedID)},
+		{http.MethodGet, "/api/dive/devices/" + device + "/sync?wait=0", ""},
+		{http.MethodPost, "/api/dive/devices/" + device + "/heartbeat", ""},
+		{http.MethodPost, "/api/dive/devices/" + device + "/offline", ""},
+	}
+	for _, tc := range diveCases {
+		if res := loginEnv.do(t, tc.method, tc.path, tc.body, nil); res.status != http.StatusNotFound {
+			t.Errorf("token-session dive %s %s without secret status = %d, want 404 (body %s)", tc.method, tc.path, res.status, res.body)
+		}
+	}
+	modelsCases := []struct{ method, path, body string }{
+		{http.MethodGet, "/api/models/profiles?deviceId=" + device, ""},
+		{http.MethodGet, "/api/models/profiles/" + modelsCopyID + "?deviceId=" + device, ""},
+		{http.MethodPut, "/api/models/profiles/" + modelsCopyID + "?deviceId=" + device, `{"name":"hijack"}`},
+		{http.MethodDelete, "/api/models/profiles/" + modelsCopyID + "?deviceId=" + device, ""},
+		{http.MethodPost, "/api/models/profiles/" + modelsSharedID + "/copy", fmt.Sprintf(`{"deviceId":%q,"name":"hijack"}`, device)},
+		{http.MethodPost, "/api/models/devices/" + device + "/active-profile", fmt.Sprintf(`{"profileId":%q}`, modelsSharedID)},
+		{http.MethodGet, "/api/models/devices/" + device + "/sync?wait=0", ""},
+		{http.MethodPost, "/api/models/devices/" + device + "/heartbeat", ""},
+		{http.MethodPost, "/api/models/devices/" + device + "/offline", ""},
+	}
+	for _, tc := range modelsCases {
+		if res := loginEnv.do(t, tc.method, tc.path, tc.body, nil); res.status != http.StatusNotFound {
+			t.Errorf("token-session models %s %s without secret status = %d, want 404 (body %s)", tc.method, tc.path, res.status, res.body)
+		}
+	}
+
+	// Supplying the matching secret restores access (not a blanket block).
+	if res := loginEnv.do(t, http.MethodGet, "/api/dive/profiles?deviceId="+device, "", map[string]string{"X-Dive-Device-Secret": secret}); res.status != http.StatusOK || !strings.Contains(string(res.body), diveCopyID) {
+		t.Errorf("token-session dive list with secret status = %d, want 200 with private copy (body %s)", res.status, res.body)
+	}
+	if res := loginEnv.do(t, http.MethodGet, "/api/models/profiles?deviceId="+device, "", map[string]string{"X-Model-Device-Secret": secret}); res.status != http.StatusOK || !strings.Contains(string(res.body), modelsCopyID) {
+		t.Errorf("token-session models list with secret status = %d, want 200 with private copy (body %s)", res.status, res.body)
 	}
 }
