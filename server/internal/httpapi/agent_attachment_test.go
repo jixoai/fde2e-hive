@@ -976,6 +976,38 @@ func TestTokenLoginMustChangeExemptAndNarrowScopes(t *testing.T) {
 	if got := webEnv.do(t, http.MethodGet, "/api/mail/webmail/emails?accountId=other", "", nil); got.status != http.StatusBadRequest {
 		t.Errorf("token-login accountId status = %d, want 400 (body %s)", got.status, got.body)
 	}
+
+	// P2 mustChange gate: an attachment-issued machine Bearer token for the
+	// must_change AI employee is exempt like its token-login session (same
+	// provisioned credential, same business surface). A webmail-enabled env
+	// answers the business endpoint 200 (not 503/403).
+	bearerEnv := newWebmailEnv(t, pool, fake)
+	if got := bearerEnv.doToken(t, http.MethodGet, "/api/mail/webmail/session", "", plain); got.status == http.StatusOK {
+		if body := decode(t, got.body); stringField(t, body, "address") != address {
+			t.Errorf("attachment Bearer /api/mail/webmail/session address = %q, want %q", stringField(t, body, "address"), address)
+		}
+	} else {
+		t.Errorf("mustChange attachment Bearer blocked by forced-change gate: status = %d, body %s", got.status, got.body)
+	}
+	if got := bearerEnv.doToken(t, http.MethodGet, "/api/mail/webmail/emails?mailbox=inbox&limit=10", "", plain); got.status != http.StatusOK {
+		t.Errorf("mustChange attachment Bearer emails status = %d, want 200 (body %s)", got.status, got.body)
+	}
+	// A self-service PAT of the SAME must_change AI employee stays gated.
+	agentSelfPAT := "hive_self_service_mc_" + suffix
+	seedPAT(t, pool, agentID, agentSelfPAT, "{mail:read}")
+	if got := bearerEnv.doToken(t, http.MethodGet, "/api/mail/webmail/session", "", agentSelfPAT); got.status != http.StatusForbidden ||
+		stringField(t, decode(t, got.body), "code") != "E_PASSWORD_CHANGE_REQUIRED" {
+		t.Errorf("mustChange agent self-service PAT status = %d, want 403 E_PASSWORD_CHANGE_REQUIRED (body %s)", got.status, got.body)
+	}
+	// A must_change human's ordinary PAT is still gated too.
+	humanName := "mch" + suffix
+	humanID := seedAccount(t, pool, accountSeed{Username: humanName, Password: password, MustChangePassword: true})
+	humanPAT := "hive_human_mc_" + suffix
+	seedPAT(t, pool, humanID, humanPAT, "{account:read}")
+	if got := bearerEnv.doToken(t, http.MethodGet, "/api/overview", "", humanPAT); got.status != http.StatusForbidden ||
+		stringField(t, decode(t, got.body), "code") != "E_PASSWORD_CHANGE_REQUIRED" {
+		t.Errorf("mustChange human PAT status = %d, want 403 E_PASSWORD_CHANGE_REQUIRED (body %s)", got.status, got.body)
+	}
 }
 
 func TestTokenLoginRejectionsAndRateLimit(t *testing.T) {
@@ -1133,11 +1165,18 @@ func TestTokenLoginSessionCannotAuthorizeCLIOrManageTokens(t *testing.T) {
 	if createRes.header.Get("Cache-Control") != "no-store" && createRes.status >= 500 {
 		t.Errorf("attachment Bearer POST /api/tokens returned 5xx: %s", createRes.body)
 	}
-	// Attachment token cannot list or revoke tokens via /api/tokens either
-	// unless it carries the scope; with tokens:write it reaches scope gate and
-	// the list returns only self_service tokens (never attachment tokens).
+	// DELETE /api/tokens/{id} on the caller's OWN attachment token must be 404
+	// because the self-service revoke is filtered by attachment_id IS NULL
+	// (owner matches, so this exercises the attachment filter rather than an
+	// owner mismatch). The attachment token stays active afterwards.
+	if got := bearerEnv.doToken(t, http.MethodDelete, "/api/tokens/"+tokenID, "", overToken); got.status != http.StatusNotFound {
+		t.Errorf("attachment Bearer DELETE own attachment token via /api/tokens status = %d, want 404 (body %s)", got.status, got.body)
+	}
 	if got := bearerEnv.doToken(t, http.MethodDelete, "/api/tokens/"+defaultTokenID, "", overToken); got.status != http.StatusNotFound {
-		t.Errorf("attachment Bearer DELETE attachment token via /api/tokens status = %d, want 404 (body %s)", got.status, got.body)
+		t.Errorf("attachment Bearer DELETE foreign attachment token via /api/tokens status = %d, want 404 (body %s)", got.status, got.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM api_tokens WHERE id = $1::text::uuid AND revoked_at IS NULL`, tokenID); n != 1 {
+		t.Errorf("own attachment token after DELETE attempt active rows = %d, want 1 (must stay active)", n)
 	}
 
 	// Token-login session from an over-granted attachment token (scopes include
@@ -1152,8 +1191,14 @@ func TestTokenLoginSessionCannotAuthorizeCLIOrManageTokens(t *testing.T) {
 	if got := loginEnv.do(t, http.MethodPost, "/api/tokens", mustJSON(t, map[string]any{"name": "escalate"}), nil); got.status != http.StatusForbidden {
 		t.Errorf("token-login session POST /api/tokens status = %d, want 403 (body %s)", got.status, got.body)
 	}
+	if got := loginEnv.do(t, http.MethodDelete, "/api/tokens/"+tokenID, "", nil); got.status != http.StatusNotFound {
+		t.Errorf("token-login session DELETE own attachment token status = %d, want 404 (body %s)", got.status, got.body)
+	}
 	if got := loginEnv.do(t, http.MethodDelete, "/api/tokens/"+defaultTokenID, "", nil); got.status != http.StatusNotFound {
-		t.Errorf("token-login session DELETE attachment token status = %d, want 404 (body %s)", got.status, got.body)
+		t.Errorf("token-login session DELETE foreign attachment token status = %d, want 404 (body %s)", got.status, got.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM api_tokens WHERE id = $1::text::uuid AND revoked_at IS NULL`, tokenID); n != 1 {
+		t.Errorf("own attachment token after token-login DELETE attempt active rows = %d, want 1", n)
 	}
 	if n := countRows(t, pool, "SELECT count(*) FROM api_tokens WHERE account_id=$1::uuid AND issued_via='self_service'", agentID); n != beforeCount {
 		t.Errorf("self_service tokens created = %d, want %d (escalation guard must block)", n, beforeCount)
@@ -1179,17 +1224,34 @@ func TestTokenLoginSessionCannotAuthorizeCLIOrManageTokens(t *testing.T) {
 	if cli.status != http.StatusForbidden {
 		t.Errorf("token-login session /api/cli/token issue status = %d, want 403 (body %s)", cli.status, cli.body)
 	}
-	if got := loginEnv.do(t, http.MethodGet, "/api/tokens", "", nil); got.status != http.StatusOK {
-		// over-granted session carries tokens:read, so list is reachable; it
-		// must not show attachment tokens.
-		if !strings.Contains(string(got.body), "escalate") {
-			t.Errorf("token-login session GET /api/tokens status = %d (body %s)", got.status, got.body)
+	// GET /api/tokens: the over-granted token-login session carries tokens:read,
+	// so the list is reachable, but it MUST NOT show attachment tokens (neither
+	// the caller's own nor another agent's) and only lists self_service rows.
+	listRes := loginEnv.do(t, http.MethodGet, "/api/tokens", "", nil)
+	if listRes.status != http.StatusOK {
+		t.Fatalf("token-login session GET /api/tokens status = %d, body %s", listRes.status, listRes.body)
+	}
+	listBody := decode(t, listRes.body)
+	items := arrayField(t, listBody, "items")
+	listTotal := int(numberField(t, listBody, "total"))
+	if listTotal != beforeCount {
+		t.Errorf("GET /api/tokens total = %d, want %d (self_service only)", listTotal, beforeCount)
+	}
+	for _, rawItem := range items {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			t.Fatalf("token list item is not an object: %v", rawItem)
+		}
+		if id := stringField(t, item, "id"); id == tokenID || id == defaultTokenID {
+			t.Errorf("GET /api/tokens leaked attachment token %s: %s", id, listRes.body)
+		}
+	}
+	for _, forbidden := range []string{tokenID, defaultTokenID, plain, defaultPlain} {
+		if strings.Contains(string(listRes.body), forbidden) {
+			t.Errorf("GET /api/tokens response contains attachment token material %q: %s", forbidden, listRes.body)
 		}
 	}
 	_ = attID
-	_ = tokenID
-	_ = plain
-	_ = defaultPlain
 }
 
 // seedAttachmentPAT upgrades an existing attachment token (identified by its
