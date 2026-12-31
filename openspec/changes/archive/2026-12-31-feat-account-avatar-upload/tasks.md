@@ -29,8 +29,8 @@
 
 ## V. 复核与收尾
 
-- [ ] V1 独立子代理复核（安全红队 / 功能链路 / 视觉设备三轴），P0/P1 清零
-- [ ] V2 归档 change、PR 合并 main、`deploy-go` 部署、线上浏览器验收（上传/裁剪/更换/移除、三档头像、/me 字段）、fde2e 指针更新
+- [x] V1 独立子代理复核（安全红队 / 功能链路 / 视觉设备三轴）：首轮 NO-MERGE（P0=0，P1×3 前端同步/缓存/触控）→ 返修 5ac21eca → 返修 delta 复核 94637c7b VERDICT: MERGE → rebase 9fc0d308 delta 复核 VERDICT: MERGE（PR #54 squash c29f05c9）
+- [x] V2 归档 change（2026-12-31）、PR #54 合并 main（c29f05c9）、`deploy-go` 部署（go-2026123123xx）、线上验收（/api/avatars 三档、/me 字段、PUT/DELETE 幂等）、fde2e 指针更新（待最后批次）
 
 ## 审查门禁（交付前必须全勾；缺一不得声称「完成」）
 

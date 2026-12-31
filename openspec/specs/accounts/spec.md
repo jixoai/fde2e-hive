@@ -129,8 +129,8 @@ username SHALL 为小写归一后的连续字母数字串（`^[a-z0-9]{3,30}$`�
 旧 `kind`（personal/sub）与 `parentId` 字段 MUST 删除，企业成员关系由 `org_members` 与
 `org_capability_grants` 承载（见 `org-management`）；
 本期 SHALL 提供最小管理 API 与 `/api/auth/me` 能力回声，完整产品面由员工管理/客户管理/企业管理承接。
-`/api/auth/me` 的 `account` MUST 携带 `passwordUpdatedAt`（nullable RFC3339，当前密码凭证的 `updated_at`；
-无密码凭证时为 `null`），供 accounts 登录与安全页展示「上次更新于」。
+`/api/auth/me` 的 `account` MUST 携带 `passwordUpdatedAt`、`avatarUrl`（无头像为 null）与
+`avatarUpdatedAt`（均 nullable RFC3339；见 account-avatars）。
 
 #### Scenario: /me 回显能力
 
@@ -142,6 +142,11 @@ username SHALL 为小写归一后的连续字母数字串（`^[a-z0-9]{3,30}$`�
 
 - **WHEN** 用户调用 `POST /api/auth/password` 成功后再请求 `GET /api/auth/me`
 - **THEN** `account.passwordUpdatedAt` 为最近的凭证更新时间（ISO 时间，晚于改密前值）；无密码凭证的账号为 `null`
+
+#### Scenario: /me 回显头像字段
+
+- **WHEN** 账号已上传头像后请求 `GET /api/auth/me`
+- **THEN** `account.avatarUrl` 为 `/api/avatars/{accountId}`、`account.avatarUpdatedAt` 非空 ISO 时间；未上传或已移除时为 `null`
 
 ### Requirement: 账号属性（/api/me/attributes）
 
