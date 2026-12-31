@@ -74,8 +74,8 @@ describe("AccountSecurityPage", () => {
     expect(screen.queryByText(/读取 API 令牌/)).toBeNull();
   });
 
-  it("有 tokens:read 能力时显示访问令牌卡片，入口外链到 hive /tokens（accounts 域无 /tokens 路由）", async () => {
-    mocks.useMe.mockReturnValue(meWith({ workMailbox: null }));
+  it("internal 有 tokens:read 能力时显示访问令牌卡片，入口外链到 hive /tokens（accounts 域无 /tokens 路由）", async () => {
+    mocks.useMe.mockReturnValue(meWith({ workMailbox: null, realm: "internal" }));
     mocks.useCapabilities.mockReturnValue({
       capabilities: [{ capability: "tokens:read", source: "manual", expiresAt: null }],
       can: (need: string) => need === "tokens:read",
@@ -86,6 +86,19 @@ describe("AccountSecurityPage", () => {
     const link = screen.getByRole("button", { name: /管理访问令牌/ });
     expect(link.className).toContain("max-md:h-11");
     expect(link.getAttribute("href")).toBe("https://hive.fde2e.com/tokens");
+  });
+
+  it("external 即使有遗留 tokens:read 也不显示访问令牌卡片（hive /tokens 不可达，不外链权限不足态）", async () => {
+    mocks.useMe.mockReturnValue(meWith({ workMailbox: null, realm: "external" }));
+    mocks.useCapabilities.mockReturnValue({
+      capabilities: [{ capability: "tokens:read", source: "manual", expiresAt: null }],
+      can: (need: string) => need === "tokens:read",
+      isLoading: false,
+    });
+    renderPage(<AccountSecurityPage />, { route: "/account/security" });
+    expect(await screen.findByText("登录与安全")).toBeInTheDocument();
+    expect(screen.queryByText("访问令牌")).toBeNull();
+    expect(screen.queryByRole("button", { name: /管理访问令牌/ })).toBeNull();
   });
 
   it("有 workMailbox 但缺少 mail.basic 能力时整块不渲染", async () => {

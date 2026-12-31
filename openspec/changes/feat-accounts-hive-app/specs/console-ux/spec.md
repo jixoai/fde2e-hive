@@ -53,7 +53,7 @@ accounts 用户端 `我的应用` 卡片 MUST 使用消费级短标签：public_
 「尝鲜」（info 徽标）、public_off → 「停止服务」（warning 徽标）、internal_only 不显示徽标（且对
 external 隐藏）；首页快捷卡：beta → 「尝鲜」（info 徽标）、public_off → 「停止服务」（warning
 徽标），public_on/internal_only 不显示状态徽标。卡片 MUST 呈现应用图标（`AppIcon`：图标库名称路由图
-或 lucide 单色字形兜底）、名称、状态行与打开/查看状态按钮，MUST NOT 展示描述长句或能力 slug。internal 账号的「我的应用」与首页快捷卡 MUST 把 hive 托管的控制台页面（交易/隧道/WebRTC/域名/工作邮箱/访问令牌/应用目录等）聚合为单一「Hive」应用卡（打开跳 `https://hive.fde2e.com/`），不再逐条列出这些页面；外站产品应用（Chat）保留各自卡片；external 账号不渲染「Hive」卡与任何 hive 页面卡片。首页
+或 lucide 单色字形兜底）、名称、状态行与打开/查看状态按钮，MUST NOT 展示描述长句或能力 slug。internal 账号的「我的应用」与首页快捷卡 MUST 把 hive 托管的控制台页面（交易/隧道/WebRTC/域名/工作邮箱/访问令牌/应用目录等）聚合为单一「Hive」应用卡（打开跳 `https://hive.fde2e.com/`），不再逐条列出这些页面；外站产品应用（Chat）保留各自卡片；external 账号不渲染「Hive」卡，也不渲染任何 hive 控制台页面卡片（服务端若仍返回无法打开的 hive 控制台 key，前端按入口解析为不可用并整卡不渲染，不出现「可用」却无打开按钮的死链卡）；「登录与安全」的访问令牌卡仅 internal 且 `tokens:read` 时渲染（external 即使有遗留能力也不显示，因为 hive `/tokens` 不可达）。首页
 MUST 为 hero（头像 72px / 名字 / 用户名）+ 图标化应用快捷卡 + 常用入口；无工作邮箱时 MUST NOT 渲染
 工作邮箱卡片/空态说明；组织正常状态不加徽章（徽章只用于停用/待审核等异常）。
 
@@ -71,4 +71,9 @@ MUST 为 hero（头像 72px / 名字 / 用户名）+ 图标化应用快捷卡 + 
 
 - **WHEN** internal 账号（admin 或普通员工）打开 accounts「我的应用」或首页
 - **THEN** 显示一张「Hive」应用卡（图标 tile 用 lucide 字形兜底，打开跳 `https://hive.fde2e.com/`）与 Chat 等外站产品应用卡；不再出现 交易/隧道/WebRTC/域名/工作邮箱/令牌/应用目录 等独立卡片与 `/pay` 等 accounts 域控制台链接
+
+#### Scenario: external 的 hive 控制台应用与访问令牌卡
+
+- **WHEN** external 账号打开 accounts「我的应用」、首页或「登录与安全」
+- **THEN** 不出现「Hive」卡，也不出现任何无法打开的 hive 控制台应用卡（如服务端残留的 `pay`/`domains`/`tunnels`）；「登录与安全」不出现访问令牌卡（即使有遗留 `tokens:read`），因为入口指向的 hive `/tokens` 对 external 不可达
 

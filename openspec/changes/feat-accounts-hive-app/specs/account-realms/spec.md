@@ -51,3 +51,18 @@ hive.fde2e.com 未登录 MUST 渲染 Hive 登录页（Hive 管理端品牌）并
 - **WHEN** 普通 internal 账号（human 或 agent，非 admin，active，非 mustChangePassword）在 accounts 已登录并访问带 hive `redirectTo`（如 `/tunnels`）的地址
 - **THEN** accounts 签发一次性 `sso_code` 回跳；hive `POST /api/auth/sso/exchange` 建立 audience=hive 会话并进入对应自助页；`/api/admin/*` 仍 403 并写审计
 
+## ADDED Requirements
+
+### Requirement: 工作邮箱自助接口双受众
+
+`GET /api/mail/me` 与 `POST /api/mail/me/password` SHALL 为双受众（`accounts` 与 `hive` 受众会话均可）：accounts 用户端与 hive 管理端的工作邮箱页面共用这两个自助端点，hive 受众会话不得因受众门得到 403。两接口 MUST 保持原有 realm 与能力门（`mail.basic` 且 internal，external 即使有遗留 `mail.basic` 也 403 并写 `realm_external` 失败审计）；密码重置 MUST 仅浏览器会话可用（机器凭据 403）并校验当前 FDE2E 密码；机器凭据访问 `GET /api/mail/me` MUST 显式携带 `mail:read` scope。`/api/mail/webmail/*` 同样保持双受众。
+
+#### Scenario: hive 会话读写自己的工作邮箱
+
+- **WHEN** 持 `mail.basic` 的 internal 账号以 hive 受众会话请求 `GET /api/mail/me` 或 `POST /api/mail/me/password`
+- **THEN** 不再被受众门拦下（200/401 按密码校验），返回本人邮箱与一次性密码；无 `mail.basic` 的 internal 或 external 仍 403；accounts 受众会话行为不变
+
+#### Scenario: 机器凭据保持邮件 scope 规则
+
+- **WHEN** 机器凭据以 `mail:read` scope 请求 `GET /api/mail/me`，或不带 `mail:read`，或尝试重置密码
+- **THEN** 带 `mail:read` 放行；缺 scope 403；重置密码因需校验当前 FDE2E 密码一律 403（仅浏览器）

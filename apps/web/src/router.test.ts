@@ -104,6 +104,12 @@ describe("hive 管理端路由", () => {
     expect(gate?.type).toBe(CapabilityGate);
     expect(gate?.props?.need).toBe("tokens:read");
   });
+
+  it("hive 旧管理台路径对所有账号都存在（运行时 admin → canonical，非 admin → `/`）", () => {
+    const paths = childPaths("hive");
+    expect(paths).toContain("/admin/settings");
+    expect(paths).toContain("/admin/accounts");
+  });
 });
 
 describe("accounts 用户端路由", () => {

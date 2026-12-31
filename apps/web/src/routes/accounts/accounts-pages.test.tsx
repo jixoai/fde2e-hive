@@ -65,7 +65,7 @@ describe("accounts 用户端页面", () => {
     expect(screen.getByRole("button", { name: "查看状态" })).toBeInTheDocument();
   });
 
-  it("我的应用：external 账号按 accounts 入口解析（tokenapi→/apps/token-api；domains 等 hive 控制台应用不出死链；非 admin 隐藏内部应用；未知 key 不出链接）", async () => {
+  it("我的应用：external 账号按 accounts 入口解析（tokenapi→/apps/token-api；domains/tunnels 等不可用 key 不渲染卡片/死链；非 admin 隐藏内部应用；未知 key 不出卡片）", async () => {
     fetchMock.mockImplementation(async (input) => {
       if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "external" }));
       if (String(input) === "/api/me/apps") {
@@ -92,13 +92,13 @@ describe("accounts 用户端页面", () => {
     expect(hrefs).not.toContain("/apps/chat");
     expect(hrefs).not.toContain("/apps/bugsink");
     expect(hrefs).not.toContain("/apps/mystery");
-    /* accounts 域已删除控制台路由：domains/tunnels 不产生 /domains、/tunnels 等死链，卡片仍在但无「打开」按钮 */
+    /* accounts 域已删除控制台路由：domains/tunnels（hive 控制台）与其他不可用/未知 key 不渲染卡片，避免「可用却无打开按钮」的死链卡。 */
     expect(hrefs).not.toContain("/domains");
     expect(hrefs).not.toContain("/tunnels");
-    expect(screen.getByText("域名")).toBeInTheDocument();
-    expect(screen.getByText("隧道")).toBeInTheDocument();
-    expect(screen.getByText("未知应用")).toBeInTheDocument();
-    /* 打开按钮：chat（外链）+ tokenapi（accounts 路由）= 2；domains/tunnels/bugsink/mystery 无按钮 */
+    expect(screen.queryByText("域名")).toBeNull();
+    expect(screen.queryByText("隧道")).toBeNull();
+    expect(screen.queryByText("未知应用")).toBeNull();
+    /* 打开按钮：chat（外链）+ tokenapi（accounts 路由）= 2；其余卡片被过滤。 */
     expect(screen.getAllByRole("button", { name: "打开" })).toHaveLength(2);
   });
 
@@ -176,7 +176,7 @@ describe("accounts 用户端页面", () => {
     expect(hrefs).toContain("https://hive.fde2e.com/apps/bugsink");
   });
 
-  it("我的应用：external 若服务端残留返回 hive key，不渲染 Hive 打开入口（unknown/unavailable 无死链）", async () => {
+  it("我的应用：external 若服务端残留返回 hive key，不渲染 Hive 卡片/打开入口（空态引导）", async () => {
     fetchMock.mockImplementation(async (input) => {
       if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "external" }));
       if (String(input) === "/api/me/apps") {
@@ -189,7 +189,8 @@ describe("accounts 用户端页面", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderWith(<MyAppsPage />);
 
-    expect(await screen.findByText("Hive")).toBeInTheDocument();
+    expect(await screen.findByText("还没有可用应用")).toBeInTheDocument();
+    expect(screen.queryByText("Hive")).toBeNull();
     const hrefs = Array.from(document.querySelectorAll("a")).map((a) => a.getAttribute("href"));
     expect(hrefs).not.toContain("https://hive.fde2e.com/");
     expect(screen.queryByRole("button", { name: "打开" })).toBeNull();
@@ -444,7 +445,7 @@ describe("accounts 用户端页面", () => {
 
   it("我的应用：图标 tile 按 key 渲染母图 img 或字形（chat→img，bugsink→svg 无 img）", async () => {
     fetchMock.mockImplementation(async (input) => {
-      if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "external" }));
+      if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "internal" }));
       if (String(input) === "/api/me/apps") {
         return json({
           items: [
@@ -494,7 +495,7 @@ describe("accounts 用户端页面", () => {
 
   it("我的应用：状态行（public_on→可用，beta→尝鲜，public_off→停止服务，internal_only 无徽标）且不展示描述", async () => {
     fetchMock.mockImplementation(async (input) => {
-      if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "external" }));
+      if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "internal" }));
       if (String(input) === "/api/me/apps") {
         return json({
           items: [

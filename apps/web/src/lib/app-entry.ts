@@ -8,9 +8,9 @@
 //     bugsink/skills/magpie/models/dive）统一指向 hive 管理端对应路径（服务端聚合后通常只返回
 //     `hive` 单卡，这里保留兜底映射）；
 //   - external 账号：accounts 域仅保留 `/apps/token-api`（tokenapi），其余 hive 控制台应用返回
-//     unavailable（UI 隐藏按钮，不产生 accounts 域死链 —— `/pay` 等控制台路由已删除）；
+//     unavailable（UI 不渲染卡片、无打开按钮，不产生 accounts 域死链 —— `/pay` 等控制台路由已删除）；
 //   - 停止服务（public_off）→ 状态页；
-//   - 未知 key → unknown（UI 不渲染链接，避免 404）。
+//   - 未知 key → unknown（UI 不渲染卡片，避免 404）。
 import { chatOrigin, hiveOrigin, type Entry } from "@/lib/entry";
 import type { MyApp } from "@/lib/api";
 

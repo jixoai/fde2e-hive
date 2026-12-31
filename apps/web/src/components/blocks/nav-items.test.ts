@@ -360,7 +360,8 @@ describe("ROUTE_META 与最长前缀匹配", () => {
     expect(routeMetaFor("/pay/apps", "hive")).toEqual({ title: "交易应用", group: "应用" });
     expect(routeMetaFor("/pay/products", "hive")).toEqual({ title: "商品", group: "应用" });
     expect(routeMetaFor("/pay/products/abc", "hive")).toEqual({ title: "商品详情", group: "应用" });
-    expect(routeMetaFor("/pay/products", "accounts")).toEqual({ title: "商品", group: "我的应用" });
+    /* accounts 域已无 /pay 路由覆盖：回退到 hive ROUTE_META 的「应用」分组。 */
+    expect(routeMetaFor("/pay/products", "accounts")).toEqual({ title: "商品", group: "应用" });
     expect(routeMetaFor("/pay/apps/11111111-1111-1111-1111-111111111111", "hive")).toEqual({ title: "应用详情", group: "应用" });
     expect(routeMetaFor("/pay/orders/abc", "hive")).toEqual({ title: "订单详情", group: "应用" });
     expect(routeMetaFor("/pay/channels/abc", "hive")).toEqual({ title: "渠道详情", group: "应用" });

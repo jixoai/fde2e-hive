@@ -39,3 +39,15 @@
 - WHEN 渲染管理端侧栏与命令面板（「应用」组与「系统」组）
 - THEN 「应用」组含应用目录、短信服务、阿里云 RAM、域名管理、隧道（`/tunnels`）、WebRTC（`/webrtc`）、工作邮箱（`/mail`）、聊天/机器人类应用与交易等；「系统」组含 OIDC 应用、API 令牌（`/tokens`）、审计日志、注册策略；短信服务 → 阿里云 RAM → 域名管理 保持三连相邻，API 令牌不在「应用」组。
 
+#### Scenario: 访问令牌页与账户菜单按能力放行
+
+- GIVEN 非 admin internal 账号持有 `tokens:read`（无 `tokens:read` 时同理见下一例）
+- WHEN 直接访问 hive `/tokens` 或打开 hive 账户菜单
+- THEN `/tokens` 由 `CapabilityGate(tokens:read)` 放行并渲染令牌页（不再撞 AdminOnly「需要管理员权限」）；无 `tokens:read` 的非 admin 得缺能力的权限不足态；admin 直通；hive 账户菜单仅 admin 显示「员工列表」「审计日志」，「我的 WebRTC」仅 admin 或 `webrtc:read` 显示，非 admin 无对应能力时只留身份区与「退出登录」。
+
+#### Scenario: 非 admin 的首页回退不落管理组
+
+- GIVEN 非 admin internal 账号访问 hive 未知路径或旧管理台路径（如 `/admin/settings`）
+- WHEN 页面回首页
+- THEN 落 `/`（由 HiveIndexRedirect 按能力落地或显示无可用应用的权限态），不落 `/users` 撞 AdminOnly；空态面包屑不显示「员工管理」分组。
+
