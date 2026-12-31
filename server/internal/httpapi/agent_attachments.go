@@ -402,17 +402,6 @@ func isAgentAttachmentAdminPath(path string) bool {
 	return path == "/api/admin/agent-attachments" || strings.HasPrefix(path, "/api/admin/agent-attachments/")
 }
 
-// attachmentAdminBypass allows browser sessions of internal accounts through the
-// /api/admin/* audience/role gate (hive audience only) so the handler can
-// enforce admin-or-mentor per operation. Scoped credentials (machine tokens /
-// token-login sessions) keep the ordinary admin console rules.
-func attachmentAdminBypass(snap session.Snapshot) bool {
-	if snap.Scoped() {
-		return false
-	}
-	return snap.Account.Realm == "internal"
-}
-
 // scopeRequiredCapability maps a token scope to the AI employee capability that
 // must be currently held for an attachment token to declare it. "" means the
 // scope is not tied to a module capability.
@@ -443,8 +432,6 @@ func (a *api) attachmentCapabilities(ctx context.Context, accountID string) (map
 	return held, nil
 }
 
-// resolveAttachmentScopes validates requested scopes against the whitelist and
-// the AI employee's CURRENT capabilities (capability intersection ceiling).
 // attachmentScopeForbidden reports whether a scope must never be granted to an
 // attachment token regardless of the AI employee's own capabilities: token
 // management scopes (tokens:read/tokens:write) are excluded so an attachment
