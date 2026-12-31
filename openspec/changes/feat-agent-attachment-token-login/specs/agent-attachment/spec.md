@@ -32,7 +32,7 @@ AI 员工挂靠 SHALL 以 `agent_attachments` 表承载：委托方 `agent_accou
 
 ### Requirement: 挂靠令牌的签发、轮换、撤销与界面
 
-受托人 SHALL 可凭有效挂靠关系为该 AI 员工签发或轮换一枚 `api_tokens` 记录：令牌 owner MUST 为该 AI 员工账号，`issued_via=attachment`，`attachment_id` 指向挂靠记录，明文 MUST 仅在签发/轮换响应中出现一次；同一挂靠至多一枚有效令牌，轮换 MUST 吊销旧令牌后签发新令牌。作用域 MUST 为白名单子集且逐请求与该 AI 员工当前有效能力取交集，不得提权。挂靠令牌 MUST 不出现在 AI 员工自服务 `GET /api/tokens` 列表与吊销面；撤销挂靠或到期 MUST 立即吊销关联令牌并终止由其建立的令牌会话。签发/轮换/撤销 MUST 落审计（不含明文/哈希）。hive 管理端 SHALL 提供 admin 挂靠管理等界面与受托人自助视图，均覆盖五态。
+受托人 SHALL 可凭有效挂靠关系为该 AI 员工签发或轮换一枚 `api_tokens` 记录：令牌 owner MUST 为该 AI 员工账号，`issued_via=attachment`，`attachment_id` 指向挂靠记录，明文 MUST 仅在签发/轮换响应中出现一次；同一挂靠至多一枚有效令牌，轮换 MUST 吊销旧令牌后签发新令牌。作用域 MUST 为白名单子集（MUST 排除 `tokens:read`/`tokens:write`）且逐请求与该 AI 员工当前有效能力取交集，不得提权；挂靠令牌与由其换来的令牌会话 MUST NOT 经 `POST /api/tokens` 创建新的自服务令牌。挂靠令牌 MUST 不出现在 AI 员工自服务 `GET /api/tokens` 列表与吊销面；撤销挂靠或到期 MUST 立即吊销关联令牌并终止由其建立的令牌会话。签发/轮换/撤销 MUST 落审计（不含明文/哈希）。hive 管理端 SHALL 提供 admin 挂靠管理等界面与受托人自助视图，均覆盖五态。
 
 #### Scenario: 签发挂靠令牌
 

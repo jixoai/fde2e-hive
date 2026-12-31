@@ -16,7 +16,7 @@ Owner 2026-12-31 原话：
 1. **AI 员工挂靠（`agent_attachments`）**：
    - 模型：委托方＝被挂靠 AI 员工账号（`actor_kind=agent`、realm=internal、active），受托方（mentor）＝另一个 internal active 账号（human 或 agent）；关系多对多、同一 (agent, mentor) 仅一条 active、可选到期、可撤销、**不可传递**（mentor 的 mentor 不自动获得控制）。
    - 权限语义：**挂靠关系本身就是受托人控制该 AI 员工的唯一授权**——受托人可凭该关系为该 AI 员工签发/轮换/吊销一枚真实 `api_tokens`（owner＝AI 员工账号，`issued_via=attachment`，`attachment_id` 指向挂靠记录），明文仅一次返回；作用域为白名单子集且逐请求与 AI 员工当前有效能力取交集（令牌作用域封顶）；撤销挂靠即吊销其令牌并使其快速登录会话立即失效。
-   - 挂靠令牌不进 AI 员工自服务 `/api/tokens` 列表；仅经挂靠接口（`/api/admin/agent-attachments*` 管理面 + `/api/agent-attachments*` 受托人自助）管理，全部落审计。受托人自助签发/轮换/撤销要求浏览器会话（含令牌快速登录建立的会话）。
+   - 挂靠令牌不进 AI 员工自服务 `/api/tokens` 列表；仅经挂靠接口（`/api/admin/agent-attachments*` 管理面 + `/api/agent-attachments*` 受托人自助）管理，全部落审计。受托人自助签发/轮换/撤销/解除挂靠要求浏览器会话；令牌快速登录会话只读挂靠列表，不可签发/轮换/撤销/解除挂靠（防令牌续命）。
    - UI：hive 员工详情/「AI 员工挂靠」管理面（admin）与受托人自己的挂靠列表；一次性令牌展示 + 复制快速登录链接（`?token=`）；五态。
 
 2. **令牌快速登录（`POST /api/auth/token/exchange`）**：

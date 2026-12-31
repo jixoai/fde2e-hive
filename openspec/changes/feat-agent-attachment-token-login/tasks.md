@@ -52,6 +52,20 @@
 - [x] N1 `deploy/hive/nginx/account.fde2e.com.conf`、`hive.fde2e.com.conf`：对 `?token=` 做访问日志脱敏（`map $args $log_args` 将 `token=[^&]*` 替换为 `token=***` 并落自定义 `log_format`；或该入口 `access_log off` 保留证据不记 query）；页面响应 `Referrer-Policy: no-referrer`（至少对带 token 首访；可全站收紧并在规格注记）；确认 `/api/auth/token/exchange` 走现有 `location /api/` 反代（同一 API 进程 8804），hive 域 `/api/` 也反代到 8804（既有）；`nginx-config.test.mjs` 增断言；`nginx -t` 后 reload；写部署/验收步骤
 - [x] N2 合并前核对迁移号（0059 之后）；已 rebase 到 B/D 最新 main（8e411eae），已按最终基线核对 `account-realms`/`api-tokens`/`mail-service` MODIFIED（保留基线全部 scenario 名）
 
+## R. 复核 NO-MERGE → 返修（P0=0，P1×1 + P2×8）
+
+- [x] P1-1 `security.go` `createToken`：`snap.TokenSession()` 与 `snap.TokenIssuedVia == session.IssuedViaAttachment` 在 `requireScope("tokens:write")` 之前一律 403（可读文案「令牌会话不能创建新的 API 令牌」/「挂靠令牌不能创建新的 API 令牌」）
+- [x] P1-2 `agent_attachments.go` `resolveAttachmentScopes`：`attachmentScopeForbidden` 恒排除 `tokens:read`/`tokens:write`（默认集跳过；显式请求 400 校验失败）；admin 与受托人自助路径共用同一 helper
+- [x] P1-3 负向 Go 测试（新独立库，创建/DROP 留证）：超授 attachment Bearer `POST /api/tokens` 403、`DELETE /api/tokens/{id}` 404；默认签发 scope 不含 `tokens:*`、显式 `tokens:write` 400；令牌登录会话（来源超授令牌）`POST /api/tokens` 403、`DELETE` 404、`/api/cli/token` 403、`self_service` 计数不变；撤销挂靠后原 Bearer 与会话均 401 且无新 PAT；`TestTokenLoginSessionCannotAuthorizeCLIOrManageTokens` 改用 `tokens:read/tokens:write` 证明提权被拒
+- [x] P2-4 `dive.go:504,820`、`models.go:470,759`：设备凭据检查与可见性由 `!snap.Machine()` 改 `!snap.Scoped()`；新增 `TestTokenSessionDiveAndModelsDeviceFaceDenied`（令牌会话无 device secret 全部 404；无 deviceId 列表仅 shared；带匹配 secret 恢复 200）
+- [x] P2-5 nginx `account.fde2e.com.conf`/`hive.fde2e.com.conf` 全部 `proxy_set_header Host $host` 后补 `X-Forwarded-Host $host`；`requestHost` 仅 TrustProxy 读取 X-Forwarded-Host；`nginx-config.test.mjs` 断言两 conf 两者数量相等
+- [x] P2-6 nginx 脱敏加固：`map $request_uri` + `~*token=`/`~*%74oken`/`~*%2574oken`；日志不含 `$http_referer`（记 `-`）；SPA location 用无 args 的 `*_safe_spa`；旧域 `accounts.fde2e.com` 301 vhost 同口径 `accounts_legacy_safe`；测试断言 `%74oken`/大小写变体/Referer 不落盘
+- [x] P2-7 迁移 0059 Down 前 `DELETE FROM sessions WHERE origin_token_id IS NOT NULL;` + 吊销 `issued_via='attachment'` 未吊销令牌；新增 `TestMigration0059AgentAttachments` 验 up→down→up（会话行删除、令牌吊销、列/表移除后重建）
+- [x] P2-8 `proposal.md:19` 与 spec/tasks 对齐：受托人自助写操作须浏览器会话；令牌快速登录会话只读挂靠列表、不可签发/轮换/撤销/解除挂靠；`agent-attachment` spec 补 tokens:* 排除与令牌会话不可 `POST /api/tokens`
+- [x] P2-9 `CountActiveAttachmentTokens` 排除已过期未吊销（`expires_at IS NULL OR expires_at > now()`）；签发前 Revoke 过期未吊销令牌规避部分唯一索引冲突；测试：自然过期后重新 `POST .../token` 201 且明文不复用
+- [x] P2-10 传递性测试构造真实链（A→B（agent）、B→C（human），C 列表含 B 不含 A→B，C 对 A→B 签发/轮换/撤销 404）；`token-login-gate.test.tsx` 首次 fetch 内断言 URL 已剥离；`token-login-gate.tsx` 移除不可达 403 态
+- [x] 收尾：rebase 最新 origin/main（07979830）；全量门禁（新独立库，DROP 留证）；`tasks.md` 更新；提交（trailer）；`git push --force-with-lease origin feat/agent-attachment-token-login`；更新 PR #57 body「复核 NO-MERGE → 返修」
+
 ## V. 复核、合并、部署、线上验收
 
 - [ ] V1 独立子代理复核（项目禁用 Codex，仅子代理）：安全红队（A）/ 功能链路（B）/ 视觉设备（C）三轴，P0/P1 清零；缺陷分级表回填
@@ -76,4 +90,4 @@
 - 令牌快速登录兑换在 middleware `requestMeta.Host` 归一（TrustProxy 时取 X-Forwarded-Host 首段，否则 r.Host），`audienceForHost` 与前端 `resolveEntry` 同口径。
 - 设计原型位于独立分支 `design/agent-token-login`（`design/accounts-domains/agent-token/`），未 cherry-pick 入本分支；D1/D2 由设计线完成，本分支按 README 组件映射落 shadcn 实现。
 - 令牌登录会话额外拒绝：CLI 浏览器授权（`/api/cli/token` issue 腿）、`/api/tokens*`（tokens:read/write 作用域仍封顶）、`/api/mail/me/password`、账号属性/订单/组织/Passkey/SSO consent/OIDC consent/交易密钥明文/改密（均按 `snap.Scoped()` 拒绝）。
-- nginx：`map $args $<domain>_log_args` 将含 `token=` 的 args 整段脱敏为 `token=***`，自定义 `log_format <domain>_safe` 记录脱敏 args；页面 `Referrer-Policy: no-referrer`；`/api/auth/token/exchange` 走既有 `/api/` 反代。
+- nginx：`map $request_uri $<domain>_log_args`（大小写不敏感 + `%74oken`/`%2574oken` 编码变体）脱敏为 `token=***`，`log_format <domain>_safe` 不含 `$http_referer`（记 `-`）；SPA location 用无 args 的 `<domain>_safe_spa`；页面 `Referrer-Policy: no-referrer`；反代统一 `X-Forwarded-Host $host`（受众判定 `requestHost` 仅 TrustProxy 读取）；`/api/auth/token/exchange` 走既有 `/api/` 反代。
