@@ -75,7 +75,7 @@ func registerAuthSSO(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/auth/sso/consent",
 		Summary:     "用户显式允许后签发一次性 sso_code（accounts 授权确认页）",
-		Description: "仅 accounts 浏览器会话可用（hive 管理端会话与机器凭据一律 403）：校验 redirectTo 白名单与账号 internal（internal 账号 human 与 agent）active 非 mustChangePassword（否则 403 + sso.issue.fail 审计），写 sso.consent.approve 审计并在同一事务签发 ≥32B 随机 code（库内只存 sha256、TTL 60s、绑定 accountId+redirectTo+target=hive）。",
+		Description: "仅 accounts 浏览器会话可用（hive 管理端会话与机器凭据一律 403）：校验 redirectTo 白名单与账号 internal（human 与 agent）active 非 mustChangePassword（否则 403 + sso.issue.fail 审计），写 sso.consent.approve 审计并在同一事务签发 ≥32B 随机 code（库内只存 sha256、TTL 60s、绑定 accountId+redirectTo+target=hive）。",
 		Tags:        []string{"auth"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 422, 500, 503},
