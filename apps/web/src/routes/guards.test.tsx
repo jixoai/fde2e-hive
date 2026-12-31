@@ -149,14 +149,14 @@ describe("RequireAuth", () => {
     );
   });
 
-  it("accounts 入口已登录且带合法 redirectTo → 导航到 /authorize?redirectTo=…（不自动签发、不整页跳转）", async () => {
+  it("已登录且带合法 redirectTo 且会话受众匹配入口 → /authorize?redirectTo=…（不自动签发、不整页跳转）", async () => {
     const target = "https://hive.fde2e.com/users?x=1";
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.startsWith("/api/auth/me")) return meResponse(ME);
+      if (url.startsWith("/api/auth/me")) return meResponse({ ...ME, sessionAudience: "accounts" });
       return meResponse({ code: "E_NOT_FOUND", message: "not found" }, 404);
     });
-    renderGuarded(ME, 200, {
+    renderGuarded({ ...ME, sessionAudience: "accounts" }, 200, {
       entry: "accounts",
       path: `/secret?redirectTo=${encodeURIComponent(target)}`,
       fetchMock,
@@ -168,6 +168,34 @@ describe("RequireAuth", () => {
     ).toBeInTheDocument();
     expect(externalNav.assign).not.toHaveBeenCalled();
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/auth/sso/"))).toBe(false);
+  });
+
+  it("hive 入口会话受众不匹配（accounts）→ 视为未登录跳 /login?redirectTo=<当前 hive URL>，不渲染受保护内容", async () => {
+    renderGuarded({ ...ME, sessionAudience: "accounts" }, 200, { entry: "hive" });
+    const stub = await screen.findByText(/^login-stub:/);
+    expect(screen.queryByText("secret-content")).not.toBeInTheDocument();
+    const search = (stub.textContent ?? "").split("|from=")[0];
+    expect(externalNav.replace).not.toHaveBeenCalled();
+    const raw = decodeURIComponent(search.replace(/^login-stub:\?redirectTo=/, ""));
+    expect(raw).toBe(`${window.location.origin}/secret`);
+  });
+
+  it("hive 入口会话受众匹配（hive）→ 渲染受保护内容", async () => {
+    renderGuarded({ ...ME, sessionAudience: "hive" }, 200, { entry: "hive" });
+    expect(await screen.findByText("secret-content")).toBeInTheDocument();
+  });
+
+  it("hive 入口 RequireAdmin + 受众不匹配（生产症状）：跳登录页，不渲染 admin-content、不出现「加载失败」", async () => {
+    renderGuarded({ ...ME, sessionAudience: "accounts" }, 200, { entry: "hive", admin: true });
+    expect(await screen.findByText(/^login-stub:/)).toBeInTheDocument();
+    expect(screen.queryByText("admin-content")).not.toBeInTheDocument();
+    expect(screen.queryByText("加载失败")).not.toBeInTheDocument();
+  });
+
+  it("accounts 入口会话受众不匹配（hive）→ 视为未登录跳 /login，无 redirectTo 保留 state.from", async () => {
+    renderGuarded({ ...ME, sessionAudience: "hive" }, 200, { entry: "accounts" });
+    expect(await screen.findByText("login-stub:|from=/secret")).toBeInTheDocument();
+    expect(screen.queryByText("secret-content")).not.toBeInTheDocument();
   });
 
   it("accounts 入口已登录且相对 redirectTo=/users → /authorize 携带绝对 hive URL", async () => {
@@ -326,6 +354,13 @@ describe("RedirectIfAuthenticated", () => {
     );
     expect(await screen.findByText("login-form")).toBeInTheDocument();
     expect(screen.queryByText("home-page")).toBeNull();
+  });
+
+  it("accounts 入口会话受众不匹配（hive）→ 视为未登录，渲染登录表单 children（不归位 / 不跳 /authorize）", async () => {
+    renderPublic({ entry: "accounts", me: { ...ME, sessionAudience: "hive" } });
+    expect(await screen.findByText("login-form")).toBeInTheDocument();
+    expect(screen.queryByText("home-page")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^authorize-stub:/)).not.toBeInTheDocument();
   });
 
   it("已登录且非强改密、带 redirectTo → 导航到 /authorize 授权确认（不自动签发、不整页跳转）", async () => {

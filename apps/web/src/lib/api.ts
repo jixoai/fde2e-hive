@@ -121,6 +121,8 @@ export type MeResponse = {
   capabilities: Capability[];
   primaryEmail: string | null;
   emails: EmailIdentity[];
+  /** 会话受众：accounts＝账号中心/用户端；hive＝Hive 管理端；机器凭据为 null。可选以兼容旧夹具。 */
+  sessionAudience?: "accounts" | "hive" | null;
 };
 
 export type AuthResult = { account: Account; mustChangePassword: boolean };

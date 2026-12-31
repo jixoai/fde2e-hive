@@ -176,6 +176,32 @@ describe("HiveLoginPage", () => {
     expect(await screen.findByText(`change-password:${expected}`)).toBeInTheDocument();
   });
 
+  it("会话受众不匹配（hive 域残留 accounts 受众会话）→ 展示登录卡、不归位首页、不跳 /change-password", async () => {
+    renderPage({ me: { ...ME, sessionAudience: "accounts" } });
+    expect(await screen.findByRole("button", { name: "使用 FDE2E 账户登录" })).toBeInTheDocument();
+    expect(screen.queryByText("home-page:/")).not.toBeInTheDocument();
+    expect(externalNav.assign).not.toHaveBeenCalled();
+  });
+
+  it("会话受众不匹配时点击主按钮 → 前往 accounts 登录页（redirectTo 为 hive URL），经授权换取 hive 会话", async () => {
+    renderPage({ me: { ...ME, sessionAudience: "accounts" } });
+    fireEvent.click(await screen.findByRole("button", { name: "使用 FDE2E 账户登录" }));
+    expect(externalNav.assign).toHaveBeenCalledWith(
+      "https://account.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F",
+    );
+  });
+
+  it("会话受众不匹配且带 redirectTo=/users → 按钮携带绝对 hive URL 回跳目标", async () => {
+    renderPage({
+      me: { ...ME, sessionAudience: "accounts" },
+      path: `/login?redirectTo=${encodeURIComponent("/users")}`,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "使用 FDE2E 账户登录" }));
+    expect(externalNav.assign).toHaveBeenCalledWith(
+      `https://account.fde2e.com/login?redirectTo=${encodeURIComponent("https://hive.fde2e.com/users")}`,
+    );
+  });
+
   it("已登录且 redirectTo 为归一化后 // 逃逸路径 → 拒绝并回首页（不站内跳转）", async () => {
     renderPage({
       me: ME,
