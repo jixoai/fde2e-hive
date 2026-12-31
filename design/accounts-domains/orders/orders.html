@@ -529,6 +529,8 @@ svg { display: block; }
 .card-head .card-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .card-body { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.states-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.states-grid > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 
 .icon-tile {
   width: 40px; height: 40px; border-radius: 10px; flex: 0 0 auto;
@@ -574,7 +576,7 @@ svg { display: block; }
     0 6px 16px -6px var(--glass-lift);
 }
 .dialog h2 { font-size: 18px; line-height: 1.4; }
-.dialog p { color: var(--muted-foreground); line-height: 1.5; }
+.dialog p { color: var(--muted-foreground); line-height: 1.5; text-wrap: pretty; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 
 /* ---- Toast ---- */
@@ -670,8 +672,8 @@ svg { display: block; }
 .table-status { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .table-amount { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; font-variant-numeric: tabular-nums; }
 .table-amount.is-muted .amount-value { color: var(--muted-foreground); font-weight: 500; }
-.col-amount { text-align: right; }
-.col-actions { text-align: right; white-space: nowrap; }
+.table-wrap .col-amount, .col-amount { text-align: right; }
+.table-wrap .col-actions, .col-actions { text-align: right; white-space: nowrap; }
 .table-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .table-time { font-size: 13px; line-height: 1.5; color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .order-fallback { display: none; }
@@ -683,13 +685,13 @@ svg { display: block; }
   grid-template-columns: minmax(0, 1fr) 184px 176px 124px;
   grid-template-areas: "main meta amount actions";
   align-items: center; gap: 20px;
-  padding: 26px 20px;
+  padding: 20px;
 }
 .sk-order + .sk-order { border-top: 1px solid var(--border); }
 .sk-main { grid-area: main; display: flex; align-items: center; gap: 12px; min-width: 0; }
 .sk-meta { grid-area: meta; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .sk-amount { grid-area: amount; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
-.sk-actions { grid-area: actions; }
+.sk-actions { grid-area: actions; display: flex; flex-direction: column; gap: 8px; }
 .sk-tile { width: 40px; height: 40px; border-radius: 10px; flex: 0 0 auto; }
 .sk-pill { width: 64px; height: 22px; border-radius: 999px; }
 .sk-w-110 { width: 110px; }
@@ -714,12 +716,13 @@ svg { display: block; }
   .order-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main amount" "meta actions"; row-gap: 12px; }
   .order-actions { flex-direction: row; align-items: center; justify-content: flex-end; }
   .order-actions .btn { width: auto; min-height: 40px; }
-  .sk-order { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main amount" "meta actions"; row-gap: 14px; }
-  .sk-actions { justify-self: end; }
+  .sk-order { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main amount" "meta actions"; row-gap: 12px; }
+  .sk-actions { flex-direction: row; justify-self: end; }
   .sk-btn { width: 124px; }
   .orders-table-wrap { display: none; }
   .order-fallback { display: block; }
   .grid-2 { grid-template-columns: 1fr; }
+  .states-grid { grid-template-columns: 1fr; }
   .demo-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 767px) {
@@ -729,6 +732,14 @@ svg { display: block; }
   .app-shell.nav-open .sidebar {
     display: flex; position: fixed; left: 0; top: 0; height: 100vh; width: min(288px, 86vw);
     z-index: var(--layer-dialog);
+    background-color: var(--popover);
+    color: var(--popover-foreground);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    backdrop-filter: blur(26px) saturate(180%);
+    box-shadow:
+      inset -1px 0 0 var(--glass-edge),
+      inset 0 1px 0 var(--glass-rim),
+      0 24px 60px -18px var(--glass-shade);
   }
   .app-shell.nav-open .nav-scrim {
     display: block; position: fixed; inset: 0; z-index: var(--layer-veil);
@@ -752,10 +763,10 @@ svg { display: block; }
   .amount-break { justify-content: flex-start; }
   .order-actions { flex-direction: row; }
   .order-actions .btn { flex: 1; width: auto; min-height: 44px; }
-  .sk-order { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "meta" "amount" "actions"; gap: 12px; padding: 20px 16px; }
+  .sk-order { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "meta" "amount" "actions"; gap: 12px; padding: 16px; }
   .sk-amount { align-items: flex-start; }
-  .sk-actions { justify-self: stretch; }
-  .sk-btn { width: 100%; }
+  .sk-actions { flex-direction: row; justify-self: stretch; }
+  .sk-btn { flex: 1; width: auto; min-width: 0; }
   .orders-table-wrap { display: none; }
   .order-fallback { display: block; }
   .toast-region { right: 16px; bottom: 16px; left: 16px; max-width: none; }
@@ -763,6 +774,7 @@ svg { display: block; }
   .dialog { max-width: none; border-radius: var(--radius-xl) var(--radius-xl) 0 0; max-height: 88vh; padding: 20px 16px; }
   .dialog-actions .btn { flex: 1; }
   .state-block { padding: 32px 16px; }
+  .state-details summary { min-height: 44px; }
   .search-results { max-height: 50vh; }
   .load-more .btn { width: 100%; }
   .floating-menu { min-width: 220px; }
@@ -991,8 +1003,18 @@ const ICON_PATHS = {
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { region.innerHTML = ''; }, 6000);
   }
-  function openDialog(d) { state.dialog = d; renderDialog(); }
-  function closeDialog() { state.dialog = null; renderDialog(); }
+  let dialogReturnFocus = null;
+  function openDialog(d, fromEl) {
+    if (fromEl) dialogReturnFocus = fromEl;
+    state.dialog = d; renderDialog();
+  }
+  function closeDialog() {
+    state.dialog = null; renderDialog();
+    if (dialogReturnFocus && document.contains(dialogReturnFocus)) {
+      try { dialogReturnFocus.focus({ preventScroll: true }); } catch (e) {}
+    }
+    dialogReturnFocus = null;
+  }
   function openMenu(m) { state.menu = m; renderMenu(); }
   function closeMenu() { if (state.menu) { state.menu = null; renderMenu(); } }
 
@@ -1017,7 +1039,7 @@ const ICON_PATHS = {
           '<div class="dialog-order-main"><span class="dialog-order-name">' + esc(o.name) + '</span><span class="dialog-order-cat">' + esc(o.cat) + '</span></div>' +
           '<span class="dialog-amount">应付 ' + yuan(o.payable) + '</span>' +
         '</div>' +
-        '<p>取消后，锁定的 ' + yuan(o.payable) + ' 会立即释放，收银台链接同时失效。</p>';
+        '<p>取消后释放锁定的 ' + yuan(o.payable) + '，收银台链接失效。</p>';
       actions = cancelBtn + '<button type="button" class="btn btn-danger" data-action="confirm-cancel">取消订单</button>';
     } else if (d.type === 'search') {
       const all = d.items || [];
@@ -1134,13 +1156,15 @@ const ICON_PATHS = {
     return list.slice(0, state.pageSize);
   }
 
-  function receiptHtml() {
-    const r = state.receipt;
-    if (!r) return '';
+  function receiptHtmlFor(name, amount) {
     return '<div class="alert alert-success" role="status">' +
       '<span class="alert-icon">' + icon('circle-check') + '</span>' +
-      '<div class="alert-body"><div class="alert-title">已取消「' + esc(r.name) + '」</div><div>锁定的 ' + yuan(r.amount) + ' 已释放。</div></div>' +
+      '<div class="alert-body"><div class="alert-title">已取消「' + esc(name) + '」</div><div>锁定的 ' + yuan(amount) + ' 已释放。</div></div>' +
       '</div>';
+  }
+  function receiptHtml() {
+    const r = state.receipt;
+    return r ? receiptHtmlFor(r.name, r.amount) : '';
   }
 
   function orderRowHtml(o, primaryRef) {
@@ -1162,7 +1186,7 @@ const ICON_PATHS = {
         '<div class="sk-main"><span class="sk sk-tile"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div>' +
         '<div class="sk-meta"><span class="sk sk-pill"></span><span class="sk sk-line sk-w-110"></span><span class="sk sk-line sk-w-110"></span></div>' +
         '<div class="sk-amount"><span class="sk sk-line sk-w-72"></span><span class="sk sk-line sk-w-110"></span></div>' +
-        '<div class="sk-actions"><span class="sk sk-btn"></span></div>' +
+        '<div class="sk-actions"><span class="sk sk-btn"></span><span class="sk sk-btn"></span></div>' +
         '</div>';
     }
     return '<div class="sk-orders" role="status" aria-busy="true" aria-label="正在加载订单">' + rows + '</div>';
@@ -1276,16 +1300,14 @@ const ICON_PATHS = {
         desc: '你的登录状态可能已过期。',
         actions: '<button type="button" class="btn btn-outline btn-sm" data-action="re-login">重新登录</button>'
       }) },
-      { label: '成功', inner: stateBlock({
-        icon: 'circle-check', tone: 'is-brand', title: '已取消「100 积分」',
-        desc: '锁定的 ¥9.99 已释放。',
-        actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="orders">查看订单</button>'
-      }) }
+      { label: '成功', inner: receiptHtmlFor('100 积分', 999) +
+        '<div class="state-actions"><button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="orders">查看订单</button></div>'
+      }
     ];
       const cards = blocks.map(function (b) {
       return '<section class="card"><div class="card-head"><div class="card-titles"><h2>' + esc(b.label) + '</h2></div></div><div class="card-body">' + b.inner + '</div></section>';
     }).join('');
-    return pageHead('五态总览') + '<div class="grid-2">' + cards + '</div>';
+    return pageHead('五态总览') + '<div class="states-grid">' + cards + '</div>';
   }
 
   // ---------------------------------------------------------------- 壳层
@@ -1408,7 +1430,7 @@ const ICON_PATHS = {
       }
       case 'open-search': {
         const items = NAV_ITEMS.map(function (x) { return { label: x.label, page: x.page, icon: x.icon }; });
-        openDialog({ type: 'search', items: items });
+        openDialog({ type: 'search', items: items }, el);
         break;
       }
       case 'search-go': {
@@ -1437,7 +1459,7 @@ const ICON_PATHS = {
         const o = orderOf(el.getAttribute('data-id'));
         if (!o) break;
         if (o.status !== 'pending' && o.status !== 'queued') { toast('info', '这张订单不能取消'); break; }
-        openDialog({ type: 'cancel-order', id: o.id });
+        openDialog({ type: 'cancel-order', id: o.id }, el);
         break;
       }
       case 'dialog-cancel': closeDialog(); break;
@@ -1451,9 +1473,11 @@ const ICON_PATHS = {
         o.remain = '';
         o.checkoutUrl = '';
         state.uiState = 'default';
-        state.receipt = null;
+        state.receipt = { name: o.name, amount: o.payable };
+        dialogReturnFocus = null;
         render();
-        toast('success', '订单已取消', '锁定的 ' + yuan(o.payable) + ' 已释放');
+        const mainEl = document.getElementById('main');
+        if (mainEl) mainEl.focus({ preventScroll: true });
         break;
       }
       default: break;
@@ -1511,10 +1535,18 @@ const ICON_PATHS = {
   // ---------------------------------------------------------------- 初始化（深链：?page=&state=&theme=&view=&dialog=&demo=）
   (function initFromURL() {
     let q = {};
-    try {
-      const sp = new URLSearchParams(window.location.search);
-      sp.forEach(function (v, k) { q[k] = v; });
-    } catch (e) { q = {}; }
+    function parseParams(str) {
+      try {
+        new URLSearchParams(str).forEach(function (v, k) { q[k] = v; });
+      } catch (e) {}
+    }
+    if (window.location.search) parseParams(window.location.search);
+    else if (window.location.hash.length > 1) {
+      var h = window.location.hash.replace(/^#/, '');
+      var qi = h.indexOf('?');
+      if (qi >= 0) h = h.slice(qi + 1);
+      if (h.indexOf('=') >= 0) parseParams(h.replace(/^\/?/, ''));
+    }
     if (q.page && Object.prototype.hasOwnProperty.call(PAGE_LABELS, q.page)) state.page = q.page;
     if (q.state && ['default', 'loading', 'empty', 'error', 'forbidden', 'success'].indexOf(q.state) >= 0) state.uiState = q.state;
     if (q.theme === 'dark' || q.theme === 'light') state.theme = q.theme;

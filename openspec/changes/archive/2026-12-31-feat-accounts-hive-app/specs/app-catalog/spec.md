@@ -20,4 +20,3 @@ accounts「我的应用」对 internal 账号 SHALL 把 hive 托管的控制台�
 
 - **WHEN** internal 账号（admin 或普通员工）打开 accounts「我的应用」
 - **THEN** 目录中的 hive 控制台应用聚合为一张「Hive」卡（名称 Hive，打开 `https://hive.fde2e.com/`），不逐条渲染 交易/隧道/WebRTC/域名/工作邮箱/应用目录 等卡片；Chat 等外站产品应用保留各自卡片；external 账号不显示「Hive」卡
-

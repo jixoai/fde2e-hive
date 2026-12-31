@@ -50,4 +50,3 @@
 - GIVEN 非 admin internal 账号访问 hive 未知路径或旧管理台路径（如 `/admin/settings`）
 - WHEN 页面回首页
 - THEN 落 `/`（由 HiveIndexRedirect 按能力落地或显示无可用应用的权限态），不落 `/users` 撞 AdminOnly；空态面包屑不显示「员工管理」分组。
-

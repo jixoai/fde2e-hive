@@ -138,3 +138,32 @@ design/accounts-domains/orders/
 ```
 
 > 复跑审计：`NODE_PATH=/Users/admin/Development/GitHub/jixoai/open-intelligent-nsh/node_modules node <design-skill>/scripts/audit.mjs "file://<绝对路径>/orders.html?theme=dark&demo=0" 1440,1024,390`
+
+## 8. 更新段 · 2026-12-31 vision 评审修复（P1×2 + P2 若干）
+
+> 来源：C 线订单设计原型的独立 vision 评审 NO-PASS（P1×2）。本段记录设计物修复；**生产代码未改**（`apps/`、`server/`、`cli/`、openspec 均未触碰）。
+> 修复落在本分支 `design/accounts-domains/orders/orders.html`（该文件继承自 `05d8a446`）；**兄弟工作树 `hive-account-orders` 里同名文件未改** —— 合并时请以本分支（或 cherry-pick 本设计修复 commit）为准，避免覆盖。
+
+### P1（已修 + 已重拍 + 已审计）
+
+| # | 问题 | 修法（design 物） | 证据 |
+|---|---|---|---|
+| P1-1 | 390 抽屉导航半透明：`.sidebar` 背景带 alpha 且无 backdrop-filter，scrim 0.6 不足，抽屉下文字叠印 | `.app-shell.nav-open .sidebar` 覆写为 `--popover`（暗 0.96 / 亮 0.96）+ `-webkit-backdrop-filter/backdrop-filter: blur(26px) saturate(180%)` + `inset -1px 0 0 var(--glass-edge)` 与 `0 24px 60px -18px var(--glass-shade)` 阴影；scrim 仍 `--overlay`（暗 60%） | 390 打开抽屉截图无叠印；computed `background-color` = `oklch(0.22 0 0 / 0.96)`、`backdrop-filter` = `blur(26px) saturate(1.8)`、`z-index: 50` |
+| P1-2 | 表格变体 `th.col-amount` 被 `.orders-table th { text-align:left }` 覆盖（特异度更高），金额列头左对齐而数值右对齐 | 新增 `.table-wrap .col-amount, .col-amount { text-align: right }` 与 `.table-wrap .col-actions, .col-actions { text-align: right; white-space: nowrap }` | `11-orders-table-1440-dark.png` / `12-orders-table-1440-light.png` 重拍：金额列头右对齐（与 `¥9.99` 右边缘对齐） |
+
+### P2（一并修）
+
+- **390 取消对话框孤字成行**：说明文案由「取消后，锁定的 ¥9.99 会立即释放，收银台链接同时失效。」缩短为「取消后释放锁定的 ¥9.99，收银台链接失效。」+ `.dialog p { text-wrap: pretty }`，390 单行不折（`14-orders-390-cancel-dialog-dark.png` 重拍）。
+- **焦点回触发按钮**：`openDialog(d, fromEl)` 记录触发元素；`closeDialog()` 在 `document.contains` 时 `focus({preventScroll:true})`；确认取消后行被移除/重渲染时先清空再聚焦 `#main`（脚本实测 Esc 后 `activeElement[data-action]` = `cancel-open`）。
+- **骨架几何**：`.sk-order` 与订单行同为 `minmax(0,1fr) 184px 176px 124px` / 1024 两列 / 390 单列，动作位改为 2 个按钮位（`sk-actions` flex 列 → 1024 行 → 390 等宽），padding 与行卡统一为 20px / 16px（`06-loading-1440-dark.png` 重拍）。
+- **技术详情 summary 触控 44px**：390 下 `.state-details summary { min-height: 44px }`（实测 52×44）。
+- **`#` 深链失效**：`initFromURL()` 同时解析 `location.search` 与 `location.hash`（`#?page=…` 或 `#page=…&…`），实测 `#dialog=cancel&theme=light` 打开对话框且切亮色。
+- **五态总览落单 / 文案统一**：成功块改为与列表同源的 `alert-success` 行内回执 + 「查看订单」；网格 `.states-grid > :last-child:nth-child(odd) { grid-column: 1 / -1 }` 让第 5 块跨列（`16-states-1440-dark.png` 重拍）。
+- **成功回执两套形态统一**：取消成功只保留行内回执条（去掉 Toast 重复）；静态 `?state=success` 与点击确认后的回执形态一致（`19-cancel-confirm-result-1440-dark.png` 重拍）。
+- **对话框保留列表上下文**：维持单焦点模态（底层 `aria-hidden + inert + visibility:hidden` + 不透明页底）；**未采用**「半透明遮罩下仍可见列表」方案——审计将遮罩下的底层文本判为 `textCollision`（4/2 个 must-fix），故保留 01/08 的单一焦点屏幕形态，仅记录为设计取舍。
+
+### 复跑审计（本版修复后）
+
+- 对 `default dark`、`theme=light`、`view=table dark/light`、`dialog=cancel`、`page=states dark/light`、`state=success|loading|empty|error|forbidden` 在 **1440×900 / 1024×768 / 390×844** 逐深链运行 design `audit.mjs`：**must-fix total 全为 0**（`dialog=cancel` 在底层可见方案下曾出现 8 个 textCollision，改回不透明底后 0）；无 `consoleError`、`horizontalOverflow`、`lowContrast`、`smallText`、`truncated`、`smallTarget`。
+- 重拍截图：`06-loading-1440-dark.png`、`08-cancel-dialog-1440-dark.png`、`11-orders-table-1440-dark.png`、`12-orders-table-1440-light.png`、`14-orders-390-cancel-dialog-dark.png`、`16-states-1440-dark.png`、`18-cancel-dialog-click-1440-dark.png`、`19-cancel-confirm-result-1440-dark.png`；其余 `01–05/07/09/10/13/15/17` 未受影响（同版重截判断一致）。
+- 交互冒烟（Playwright 真实指针）：390 抽屉开 → 点 scrim 关；`#dialog=cancel&theme=light` 深链；Esc 关对话框焦点回 `cancel-open`；技术详情 summary 390 高 44px；0 console error。

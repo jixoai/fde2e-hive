@@ -47,7 +47,7 @@ Owner 2026-12-31：「在 hive 中有『交易』这个大类，但是在 accoun
    - `apps/web/src/lib/api.ts`：`MeOrder` 类型 + `api.myOrders(query)` / `api.cancelMyOrder(id)`；
      `lib/hooks.ts`：`queryKeys.myOrders` + `useMyOrders` / `useCancelMyOrder`（成功后 invalidate）。
    - `components/blocks/nav-items.ts`：`ACCOUNTS_NAV_GROUPS` 增「订单」条目（icon 用 lucide `ReceiptTextIcon`/优先已用过的图标
-     家族）；`ROUTE_META_BY_ENTRY.accounts` 增 `/orders`；`router.tsx` accountsRoutes 增 `{ path: "orders", element: <OrdersPage/> }`。
+     家族）；`ROUTE_META_BY_ENTRY.accounts` 增 `/orders`；`router.tsx` accountsRoutes 增 `{ path: "orders", element: <AccountOrdersPage/> }`。
    - 订单来源：当前生产用户订单为 `chat_recharge_orders`（Chat 积分充值；PAY 订单由 Chat 站点下单入口创建）。
      （在飞 `feat-pay-products-recharge-queue` 会把它扩展为商品+队列模型，字段更多；本线读取时需兼容其字段并
      以合并后的 main 为准。）

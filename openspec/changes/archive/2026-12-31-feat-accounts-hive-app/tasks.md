@@ -23,5 +23,10 @@
 
 ## V. 复核与收尾
 
-- [ ] V1 独立子代理复核（安全红队：internal 员工不能进 admin API/管理组；external 仍拒；功能链路：Hive 卡/侧栏/清理；视觉：hive 侧栏非 admin 截图），P0/P1 清零
-- [ ] V2 归档、PR 合并、部署、线上验收（internal admin + 普通 internal 员工登录 → accounts 我的应用见 Hive 单卡 → 打开 hive → 侧栏仅自助条目；external 无 Hive 卡；accounts 域 /pay 404）、fde2e 指针
+- [x] V1 独立子代理复核（安全红队：internal 员工不能进 admin API/管理组；external 仍拒；功能链路：Hive 卡/侧栏/清理；视觉：hive 侧栏非 admin 截图），P0/P1 清零
+- [x] V2 归档、PR 合并、部署、线上验收（internal admin + 普通 internal 员工登录 → accounts 我的应用见 Hive 单卡 → 打开 hive → 侧栏仅自助条目；external 无 Hive 卡；accounts 域 /pay 404）、fde2e 指针
+
+## 归档记录（2026-12-31）
+
+- 实现：PR #53 merge commit `fc528445`（我的应用聚合单一 Hive 应用 + hive 对 internal human/agent 开放 + 清理 accounts 域控制台链接）；复核 NO-MERGE 返修 `b2354e7b`（P1 令牌门/邮箱双受众 + P2 菜单/卡片/回首页/面包屑）+ openapi 重生成 `aca1b370`；独立复核确认 MERGE（P0=0/P1=0）。
+- 归档：`openspec archive feat-accounts-hive-app -y` CLI 合并 delta（account-realms +1 added、console-ux/account-realms/nav-capability/app-catalog/pay-platform 9 modified）→ `openspec/changes/archive/2026-12-31-feat-accounts-hive-app`；归档后把 3 条超 500 字 requirement 压缩至 ≤500（场景保留），`console-ux` Purpose 占位填充；`openspec validate <cap> --type spec --strict` 0 issue。

@@ -1,13 +1,14 @@
 # console-ux Specification
 
 ## Purpose
-TBD - created by archiving change hive-console-redesign. Update Purpose after archive.
+
+定义 Hive 控制台（`hive.fde2e.com` 管理端与 `account.fde2e.com` 用户端）的壳层、导航分组、用户端边界与内部术语排他、应用卡片与首页版式等界面体验契约。
 
 ## Requirements
 
 ### Requirement: 统一全局壳层
 
-控制台 SHALL 按 Host 提供两个入口：`account.fde2e.com` 是统一登录中心与用户端（人类账号登录、我的账号、已授权应用等消费级自助面，见「用户端扁平一级导航」）；`hive.fde2e.com` 是内部管理端（仅 internal admin 可建立管理会话，承载员工管理/客户管理/企业管理/应用/权限模板/系统）。两入口各有壳层与导航但共享基础组件、材质与路由 canonical 表；同一入口内 MUST NOT 存在「用户页一套壳、管理页另一套壳」。管理端侧栏 MUST 为可折叠分组导航：员工管理、客户管理、企业管理、应用、权限模板、系统（分组条目见「管理端导航分组」场景）；hive 顶栏 MUST 含作用域切换器、搜索、通知、主题切换与账户菜单；accounts 顶栏 MUST 仅含搜索、通知、主题切换与账户菜单，无作用域切换器。
+控制台 SHALL 按 Host 提供两个入口：`account.fde2e.com` 是统一登录中心与用户端（人类账号登录、我的账号、已授权应用等消费级自助面）；`hive.fde2e.com` 是内部管理端（所有 internal 账号（human 与 agent）可建立会话并按能力使用应用自助页；员工管理/客户管理/企业管理/应用目录/权限模板/系统等管理组仅 internal admin 可用）。两入口各有壳层与导航但共享基础组件、材质与路由 canonical 表；同一入口内 MUST NOT 存在「用户页一套壳、管理页另一套壳」。管理端侧栏 MUST 为可折叠分组导航：员工管理、客户管理、企业管理、应用、权限模板、系统；非 admin 的 internal 员工在 hive 侧栏只看到「应用」组中能力门通过的条目，管理组整组隐藏；hive 顶栏 MUST 含作用域切换器、搜索、通知、主题切换与账户菜单；accounts 顶栏 MUST 仅含搜索、通知、主题切换与账户菜单，无作用域切换器。
 
 #### Scenario: 同一壳服务所有登录页
 
@@ -26,8 +27,8 @@ TBD - created by archiving change hive-console-redesign. Update Purpose after ar
 
 #### Scenario: 用户端账户菜单的 Hive 管理端入口
 
-- **WHEN** internal admin 打开 `account.fde2e.com` 顶栏账户菜单
-- **THEN** 菜单出现「Hive 管理端」入口并可跳转到 hive 管理端；非 internal 或非 admin 账号不出现该入口
+- **WHEN** internal 账号打开 `account.fde2e.com` 顶栏账户菜单
+- **THEN** 菜单出现「Hive 管理端」入口并可跳转到 hive 管理端；external 账号不出现该入口
 
 #### Scenario: 用户端顶栏无作用域切换器
 
@@ -36,26 +37,31 @@ TBD - created by archiving change hive-console-redesign. Update Purpose after ar
 
 ### Requirement: 用户端扁平一级导航
 
-用户端 MUST 提供与消费级账号门户同构的**扁平一级导航**（单层）：`首页`（账号概览：头像/名字/用户名、可用应用快捷、常用入口）、`我的应用`（可打开的应用，只显示可用/尝鲜/停止服务状态与「打开」）、`账号信息`（名字/用户名/可选联系方式；不展示 realm/actor_kind/role 等内部枚举；无工作邮箱时不显示）、`登录与安全`（改密码、通行密钥、登录设备、个人访问令牌（仅具 tokens:read）；工作邮箱仅账号确有工作邮箱（internal 且有 mail.basic）时出现，否则整块隐藏）、`关联的应用`（使用账号登录的应用，可搜索/移除关联；无分类 tabs——数据只有一类，移除「全部/已使用 FDE2E 账号登录」筛选）、`我的组织`（仅组织成员或有待审核创建申请时可见；组织卡片简洁：名称、角色、成员数、席位进度，正常状态不加徽章；创建组织走「申请创建组织」→ 管理员审核，待审核/被拒绝（显示原因，可重新申请）/可撤销；进入组织为 成员/邀请/应用/设置 四页；管理员在 Hive 管理端审核创建申请）；另有登录/注册/改密/找回入口。
+用户端 MUST 提供与消费级账号门户同构的**扁平一级导航**（单层）：`首页`（账号概览：头像/名字/用户名、可用应用快捷、常用入口）、`订单`（当前用户的订单：只列本人订单，状态/金额/时间，支付中订单可「取消订单」「打开收银台/继续支付」；见 account-orders）、`我的应用`（可打开的应用，只显示可用/尝鲜/停止服务状态与「打开」）、`账号信息`（不展示 realm/actor_kind/role 等内部枚举；无工作邮箱时不显示）、`登录与安全`（改密码、通行密钥、登录设备、个人访问令牌（仅具 tokens:read）；工作邮箱仅账号确有工作邮箱（internal 且有 mail.basic）时出现，否则整块隐藏）、`关联的应用`（可搜索/移除关联；无分类 tabs）、`我的组织`（仅组织成员或有待审核创建申请时可见；创建组织走「申请创建组织」→ 管理员审核；组织内为 成员/邀请/应用/设置 四页）；另有登录/注册/改密/找回入口。
 
 #### Scenario: 双入口壳层分流
 
 - **WHEN** internal admin 访问 `hive.fde2e.com`，或任意人类账号访问 `account.fde2e.com`
-- **THEN** hive 呈现管理端壳层与员工管理/客户管理/企业管理/应用/权限模板/系统导航；accounts 呈现用户端壳层与扁平一级导航（首页/我的应用/账号信息/登录与安全/关联的应用/我的组织），不出现管理导航与作用域切换器
+- **THEN** hive 呈现管理端壳层与员工管理/客户管理/企业管理/应用/权限模板/系统导航；accounts 呈现用户端壳层与扁平一级导航（首页/订单/我的应用/账号信息/登录与安全/关联的应用/我的组织），不出现管理导航与作用域切换器
 
 #### Scenario: 用户端导航不含控制台条目
 
 - **WHEN** 任意账号（含 admin）打开 `account.fde2e.com`
-- **THEN** 侧栏/命令面板的一级导航仅含 首页 / 我的应用 / 账号信息 / 登录与安全 / 关联的应用 / 我的组织（我的组织按成员/申请显隐），不出现 交易 / 隧道 / WebRTC / 域名管理 / 工作邮箱 / 访问令牌 等控制台 top-level 条目；相关页面仍可经 我的应用 卡片、登录与安全 卡片或 `/pay` 双入口路由到达
+- **THEN** 侧栏/命令面板的一级导航仅含 首页 / 订单 / 我的应用 / 账号信息 / 登录与安全 / 关联的应用 / 我的组织（我的组织按成员/申请显隐），不出现 交易 / 隧道 / WebRTC / 域名管理 / 工作邮箱 / 访问令牌 等控制台 top-level 条目；相关页面仍可经 我的应用 卡片或登录与安全 卡片到达（accounts 域不再保留控制台路由）
 
 ### Requirement: 用户端边界与内部术语排他
 
-用户端 MUST NOT 出现管理导航、作用域切换器或内部术语（授权范围、能力 slug、组织授权、模板、席位、主体类型、账号类型）。普通 internal 员工（非 admin）MUST NOT 进入 hive 管理端，其自助面在 accounts 用户端。
+用户端 MUST NOT 出现管理导航、作用域切换器或内部术语（授权范围、能力 slug、组织授权、模板、席位、主体类型、账号类型）。普通 internal 账号（非 admin）可进入 hive 管理端使用其能力门通过的应用自助页（管理组仍仅 admin）；accounts 用户端保持消费级扁平导航。
 
 #### Scenario: 普通内部员工使用用户端自助
 
-- **WHEN** 普通 internal 员工（非 admin）登录 `account.fde2e.com`
-- **THEN** 可按能力进入隧道/WebRTC/个人令牌等自助面，不出现管理导航；访问 `hive.fde2e.com` 或管理 API 被拒
+- **WHEN** 普通 internal 账号（非 admin）登录 `account.fde2e.com`
+- **THEN** 用户端不出现管理导航；可按能力经「Hive」应用进入 hive 管理端使用隧道/WebRTC/域名/工作邮箱/交易等应用自助页；访问 management 组页面与 `/api/admin/*` 被拒并呈现权限不足态
+
+#### Scenario: 普通内部员工使用 hive 应用自助
+
+- **WHEN** 普通 internal 账号（非 admin）登录 `account.fde2e.com`
+- **THEN** 用户端不出现管理导航；可按能力经「Hive」应用进入 hive 管理端使用隧道/WebRTC/域名/工作邮箱/交易等应用自助页；访问 management 组页面与 `/api/admin/*` 被拒并呈现权限不足态
 
 ### Requirement: 作用域切换器与真源唯一
 
@@ -231,13 +237,7 @@ MUST 使用消费级白话（`首页`、`我的应用`、`账号信息`、`登�
 
 ### Requirement: 用户端应用卡片与首页版式
 
-accounts 用户端 `我的应用` 卡片 MUST 使用消费级短标签：public_on → 「可用」（普通文本）、beta →
-「尝鲜」（info 徽标）、public_off → 「停止服务」（warning 徽标）、internal_only 不显示徽标（且对
-external 隐藏）；首页快捷卡：beta → 「尝鲜」（info 徽标）、public_off → 「停止服务」（warning
-徽标），public_on/internal_only 不显示状态徽标。卡片 MUST 呈现应用图标（`AppIcon`：图标库名称路由图
-或 lucide 单色字形兜底）、名称、状态行与打开/查看状态按钮，MUST NOT 展示描述长句或能力 slug。首页
-MUST 为 hero（头像 72px / 名字 / 用户名）+ 图标化应用快捷卡 + 常用入口；无工作邮箱时 MUST NOT 渲染
-工作邮箱卡片/空态说明；组织正常状态不加徽章（徽章只用于停用/待审核等异常）。
+accounts 用户端 `我的应用` 卡片 MUST 使用消费级短标签：public_on「可用」、beta「尝鲜」、public_off「停止服务」、internal_only 不显示徽标（样式见场景）；首页快捷卡仅 beta「尝鲜」、public_off「停止服务」，public_on/internal_only 不显示徽标。卡片 MUST 呈现应用图标（`AppIcon`）、名称、状态行与打开/查看状态按钮，MUST NOT 展示描述长句或能力 slug。internal 账号的「我的应用」与首页快捷卡 MUST 把 hive 托管控制台页面聚合为单一「Hive」应用卡（打开跳 `https://hive.fde2e.com/`），外站产品应用（Chat）保留各自卡片；external 账号不渲染「Hive」卡或任何 hive 控制台页面卡片；「登录与安全」访问令牌卡仅 internal 且 `tokens:read` 时渲染。首页 MUST 为 hero + 图标化应用快捷卡 + 常用入口；无工作邮箱时 MUST NOT 渲染工作邮箱卡片；组织正常状态不加徽章。
 
 #### Scenario: 用户端状态标签与卡片内容
 
@@ -248,6 +248,16 @@ MUST 为 hero（头像 72px / 名字 / 用户名）+ 图标化应用快捷卡 + 
 
 - **WHEN** 同一客户打开 accounts 首页
 - **THEN** 快捷卡仅 beta 显示「尝鲜」徽标、public_off 显示「停止服务」徽标，public_on 不显示状态徽标；页面为 hero（头像/名字/用户名）+ 图标化快捷卡 + 常用入口（修改密码/通行密钥）
+
+#### Scenario: internal 用户的「我的应用」聚合为单一 Hive 应用
+
+- **WHEN** internal 账号（admin 或普通员工）打开 accounts「我的应用」或首页
+- **THEN** 显示一张「Hive」应用卡（图标 tile 用 lucide 字形兜底，打开跳 `https://hive.fde2e.com/`）与 Chat 等外站产品应用卡；不再出现 交易/隧道/WebRTC/域名/工作邮箱/令牌/应用目录 等独立卡片与 `/pay` 等 accounts 域控制台链接
+
+#### Scenario: external 的 hive 控制台应用与访问令牌卡
+
+- **WHEN** external 账号打开 accounts「我的应用」、首页或「登录与安全」
+- **THEN** 不出现「Hive」卡，也不出现任何无法打开的 hive 控制台应用卡（如服务端残留的 `pay`/`domains`/`tunnels`）；「登录与安全」不出现访问令牌卡（即使有遗留 `tokens:read`），因为入口指向的 hive `/tokens` 对 external 不可达
 
 ### Requirement: 品牌元信息
 

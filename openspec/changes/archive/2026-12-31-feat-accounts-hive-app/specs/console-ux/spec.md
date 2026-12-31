@@ -76,4 +76,3 @@ MUST 为 hero（头像 72px / 名字 / 用户名）+ 图标化应用快捷卡 + 
 
 - **WHEN** external 账号打开 accounts「我的应用」、首页或「登录与安全」
 - **THEN** 不出现「Hive」卡，也不出现任何无法打开的 hive 控制台应用卡（如服务端残留的 `pay`/`domains`/`tunnels`）；「登录与安全」不出现访问令牌卡（即使有遗留 `tokens:read`），因为入口指向的 hive `/tokens` 对 external 不可达
-

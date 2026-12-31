@@ -66,8 +66,8 @@ Hive 个人账号（read/operate/manage）。渠道 `kind` 枚举预留 `static_
 
 - **WHEN** 非 admin 账号被授予 `pay:operate` 或 `pay:admin`
 - **THEN** `/me` 同时包含 `pay:read` 且 API 放行，hive 管理端「应用」组保留「交易」条目（能力门 `pay:read` / `pay.app:*`，admin 直通）；未被授权时 hive 导航隐藏且 API 返回 403
-- **WHEN** 账号查看 `account.fde2e.com` 用户端导航
-- **THEN** 用户端扁平导航不再显示「交易」top-level 条目；具 `pay:read` / `pay.app:*` 或被分配应用角色的账号仍可经「我的应用」卡片或直达 `/pay`（双入口路由）进入交易模块
+- **WHEN** 账号查看 `account.fde2e.com` 用户端导航或访问 `/pay`
+- **THEN** 用户端扁平导航不显示「交易」top-level 条目，且 accounts 域已删除 `/pay` 控制台路由（Alpha 零兼容，旧链接落 NotFound）；internal 账号经「Hive」应用进入 hive 管理端 `/pay`（能力门不变）；external 账号不进入 hive 管理端，其用户订单入口为 accounts 用户端「订单」页（`/orders`，见 account-orders），交易控制面仅在 hive 管理端承载
 
 #### Scenario: 应用内写动作按应用角色（分配角色与全局能力等价）
 
@@ -107,7 +107,7 @@ Hive SHALL 以独立进程角色 `hive serve pay`（回环端口 8810）在独�
 订单 SHALL 支持幂等键与商户单号去重、关闭、过期；金额字段 MUST 区分下单金额、应付金额与实收金额；
 收银台 token MUST 为 32 字节 base64url 高熵随机、不携带 PII、按 IP 限流；订单表 SHALL 保存
 `checkout_token_hash`（唯一）以按 token 查单并保存密文 token 供重放复用；幂等重放与易支付重复查询
-MUST 返回同一 `checkout_url`。
+MUST 返回同一 `checkout_url`；用户订单（`chat_recharge_orders` 等归属于账号的订单）SHALL 由用户端 `/api/me/orders` 只读本人订单并支持取消（见 account-orders）。
 
 #### Scenario: 尾数防冲突
 
@@ -248,14 +248,14 @@ Hive SHALL 在控制面提供 `GET /api/pay/events/stream`（SSE，需要交易�
 
 ### Requirement: 交易模块子导航与入口
 
-Hive 控制台交易模块（`/pay/*`，hive 与 accounts 双入口）SHALL 在模块容器内提供常驻子导航（shadcn
-`Tabs` `variant="line"` 行内页签 + `NavLink` 深链），覆盖总览 `/pay`、应用 `/pay/apps`、渠道
-`/pay/channels`、订单 `/pay/orders`、对账中心 `/pay/reconciliation`、通知投递 `/pay/notifications`、
-交易系统 `/pay/system` 七个页签。
+Hive 控制台交易模块（`/pay/*`，仅 hive 管理端承载；accounts 域已删除 `/pay` 双入口路由）SHALL 在模块容器内
+提供常驻子导航（shadcn `Tabs` `variant="line"` 行内页签 + `NavLink` 深链），覆盖总览 `/pay`、应用
+`/pay/apps`、渠道 `/pay/channels`、订单 `/pay/orders`、对账中心 `/pay/reconciliation`、通知投递
+`/pay/notifications`、交易系统 `/pay/system` 七个页签。
 
 #### Scenario: 从总览到渠道页
 
-- **WHEN** 持有 `pay:read` 的账号在 `/pay` 总览点击「交易渠道」事实链接行或子导航「渠道」
+- **WHEN** 持有 `pay:read` 的账号在 `/pay` 总览点击「交易渠道」指标卡或子导航「渠道」
 - **THEN** 跳转到 `/pay/channels` 渠道列表，子导航「渠道」为激活态
 
 #### Scenario: 详情页激活所属页签
@@ -265,8 +265,8 @@ Hive 控制台交易模块（`/pay/*`，hive 与 accounts 双入口）SHALL 在�
 
 #### Scenario: 子导航在双入口可用
 
-- **WHEN** 分别从 hive 管理端（`hive.fde2e.com/pay`）与 accounts 用户端（`account.fde2e.com/pay`）打开交易模块
-- **THEN** 两个入口均渲染同一子导航且链接为各自入口内的相对路径，不产生跨域死链
+- **WHEN** 在 hive 管理端（`hive.fde2e.com/pay`）打开交易模块；或在 accounts 域请求 `/pay`（旧双入口链接）
+- **THEN** hive 管理端渲染完整子导航且链接为入口内相对路径，不产生跨域死链；accounts 域因已删除 `/pay` 路由（Alpha 零兼容）落 NotFound，不再提供 accounts 入口的子导航
 
 ### Requirement: 对账页签按能力显示
 
