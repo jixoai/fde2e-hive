@@ -141,9 +141,14 @@ describe("accounts 多账户与授权端点", () => {
       "ssoConsentDeny",
       "ssoExchange",
     ]);
+  });
 });
 
 describe("用户订单 API（/api/me/orders）", () => {
+  afterEach(() => {
+    fetchMock.mockReset();
+  });
+
   it("myOrders：GET /api/me/orders，limit/offset 用 URLSearchParams 编码；不传参数时无查询串", async () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({ items: [], total: 0, limit: 20, offset: 0 }),
