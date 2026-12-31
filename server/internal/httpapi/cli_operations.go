@@ -88,6 +88,9 @@ const (
 	reasonChatRechargeBrowser = "chat.fde2e.com 浏览器站点的积分充值下单面：订单归属与 PAY 收银台跳转绑定 chat Bearer 会话，CLI 不得代持站点会话或代替用户付款"
 	reasonChatRechargeOrder   = "chat.fde2e.com 浏览器站点的积分充值订单面（查询/取消/队列）：订单归属绑定 chat Bearer 会话与收银台二维码，CLI 不得代持站点会话"
 	reasonChatProductsBrowser = "chat.fde2e.com 浏览器的充值商品面：商品列表与二维码池计数供站点选品，登录者会话绑定 chat Bearer，CLI 管理商品走 hive pay products"
+	// accounts 用户端订单自助面只接受浏览器会话（requireMeOrdersSession 拒机器
+	// 凭据），收银台跳转需用户本人浏览器完成，CLI 无等价面。
+	reasonMeOrdersBrowser = "accounts 用户端订单自助面只接受浏览器会话（requireMeOrdersSession 拒机器凭据），checkoutUrl 收银台跳转需用户本人浏览器完成，CLI 不得代持站点会话或代替用户付款"
 )
 
 func browser(reason string) cliOperation {
@@ -265,6 +268,8 @@ var cliOperations = map[string]cliOperation{
 	"auth-accounts-list":                    browser(reasonAccountsList),
 	"auth-account-switch":                   browser(reasonAccountSwitch),
 	"me-apps-list":                          browser(reasonMyAppsBrowser),
+	"me-orders-list":                        browser(reasonMeOrdersBrowser),
+	"me-order-cancel":                       browser(reasonMeOrdersBrowser),
 	"me-attributes-list":                    browser(reasonAccountAttributes),
 	"me-attribute-get":                      browser(reasonAccountAttributes),
 	"me-attribute-put":                      browser(reasonAccountAttributes),

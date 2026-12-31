@@ -54,6 +54,25 @@ func TestAuditReadAllowlistAccountDomainKeys(t *testing.T) {
 	}
 }
 
+// User order cancellation (accounts /api/me/orders) reuses the chat recharge
+// fact keys: the me.order.cancelled meta must survive the read-side allowlist.
+func TestAuditReadAllowlistMeOrderCancelledKeys(t *testing.T) {
+	for _, key := range []string{"rechargeOrderId", "productId", "status", "reason"} {
+		if !auditMetaReadAllowlist[key] {
+			t.Errorf("audit read allowlist missing me.order.cancelled key %q", key)
+		}
+	}
+	meta := sanitizeAuditMeta(json.RawMessage(`{"rechargeOrderId":"ord-1","productId":"prod-1","status":"cancelled","reason":"user_cancelled","secret":"leak"}`))
+	for _, key := range []string{"rechargeOrderId", "productId", "status", "reason"} {
+		if _, ok := meta[key]; !ok {
+			t.Errorf("sanitizeAuditMeta dropped me.order.cancelled key %q: %v", key, meta)
+		}
+	}
+	if _, ok := meta["secret"]; ok {
+		t.Errorf("sanitizeAuditMeta leaked secret key: %v", meta)
+	}
+}
+
 // Chat recharge config/audit facts (no secrets): enabled flag + pay app id
 // written by chat.recharge.config.update must survive read-side sanitization.
 func TestAuditReadAllowlistChatRechargeKeys(t *testing.T) {

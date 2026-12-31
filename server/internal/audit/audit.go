@@ -84,6 +84,8 @@ func Summary(eventType, reason string) string {
 		return "创建 Chat 积分充值订单"
 	case "chat.recharge.order.cancelled":
 		return "取消 Chat 充值订单"
+	case "me.order.cancelled":
+		return "取消订单"
 	case "chat.recharge.order.expired":
 		return "Chat 充值订单过期"
 	case "chat.recharge.order.recycled":

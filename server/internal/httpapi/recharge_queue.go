@@ -619,8 +619,21 @@ func (a *api) chatRechargeOrderCancel(ctx context.Context, in *chatRechargeOrder
 // cancelRechargeOrder cancels one in-progress order owned by accountID. A
 // pending order closes its PAY order immediately (zero cooldown) and returns
 // the amount to the pool; queued orders just flip status. After release the
-// queue is drained for the affected product.
+// queue is drained for the affected product when drain is true.
+//
+// It keeps the chat-site audit contract (actor "chat-user", event
+// chat.recharge.order.cancelled). Callers on other surfaces use
+// cancelRechargeOrderWithAudit to emit their own event/actor.
 func (a *api) cancelRechargeOrder(ctx context.Context, accountID, orderID, reason string, drain bool) (*chatRechargeOrderRow, *apierr.Error) {
+	return a.cancelRechargeOrderWithAudit(ctx, accountID, orderID, reason, "chat-user", "chat.recharge.order.cancelled", nil, drain)
+}
+
+// cancelRechargeOrderWithAudit is the shared cancel state machine. auditActor
+// and auditEvent select the surface-specific audit fact: the chat site keeps
+// chat-user/chat.recharge.order.cancelled, while the accounts user surface
+// writes me.order.cancelled as the signed-in user. extraMeta merges additional
+// non-secret facts (e.g. status) into the audit meta.
+func (a *api) cancelRechargeOrderWithAudit(ctx context.Context, accountID, orderID, reason, auditActor, auditEvent string, extraMeta map[string]any, drain bool) (*chatRechargeOrderRow, *apierr.Error) {
 	row, err := scanChatRechargeOrder(a.pool.QueryRow(ctx,
 		chatRechargeOrderSelect+` WHERE r.id = $1::uuid AND r.account_id = $2::uuid`, orderID, accountID))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -673,9 +686,19 @@ func (a *api) cancelRechargeOrder(ctx context.Context, accountID, orderID, reaso
 	default:
 		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "订单当前状态不可取消")
 	}
-	if err := a.auditRechargeOrder(ctx, accountID, "chat-user", "chat.recharge.order.cancelled", map[string]any{
+	if auditActor == "" {
+		auditActor = "chat-user"
+	}
+	if auditEvent == "" {
+		auditEvent = "chat.recharge.order.cancelled"
+	}
+	meta := map[string]any{
 		"rechargeOrderId": orderID, "productId": row.ProductID, "reason": reason,
-	}); err != nil {
+	}
+	for k, v := range extraMeta {
+		meta[k] = v
+	}
+	if err := a.auditRechargeOrder(ctx, accountID, auditActor, auditEvent, meta); err != nil {
 		a.logger.Warn("chat recharge cancel audit failed", "error", err)
 	}
 	updated, serr := scanChatRechargeOrder(a.pool.QueryRow(ctx, chatRechargeOrderSelect+` WHERE r.id = $1::uuid`, orderID))

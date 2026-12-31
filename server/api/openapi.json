@@ -9924,6 +9924,172 @@
         ],
         "type": "object"
       },
+      "MeOrderCancelOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/MeOrderDTO",
+            "description": "取消后的订单"
+          }
+        },
+        "required": [
+          "order"
+        ],
+        "type": "object"
+      },
+      "MeOrderDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "activatedAt": {
+            "description": "进入支付中的时间（2 分钟后可被回收）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "canCancel": {
+            "description": "是否可取消（queued|pending）",
+            "type": "boolean"
+          },
+          "canPay": {
+            "description": "是否可继续支付（pending 且已生成 checkoutUrl）",
+            "type": "boolean"
+          },
+          "cancelledAt": {
+            "description": "取消时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "checkoutUrl": {
+            "description": "PAY 收银台链接（仅 pending 且 PAY 已配置时下发；买家打开付款）",
+            "type": "string"
+          },
+          "closedReason": {
+            "description": "关闭原因 user_cancelled|replaced|recycled|expired",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "creditedAt": {
+            "description": "到账时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "creditsCents": {
+            "description": "到账积分",
+            "format": "int64",
+            "type": "integer"
+          },
+          "expiresAt": {
+            "description": "收银台/订单过期时间（activatedAt+5 分钟）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "订单 id",
+            "type": "string"
+          },
+          "payableCents": {
+            "description": "锁定应付金额（人民币分；原价 ±0.10 元尾数）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "priceCents": {
+            "description": "商品原价（人民币分）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "productCategory": {
+            "description": "商品分类（下单时快照）",
+            "type": "string"
+          },
+          "productId": {
+            "description": "商品 id",
+            "type": "string"
+          },
+          "productName": {
+            "description": "商品名称（下单时快照）",
+            "type": "string"
+          },
+          "recycleAt": {
+            "description": "可被回收时间点（activatedAt+2 分钟）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "requestedCents": {
+            "description": "PAY 下单原价（人民币分）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "description": "订单状态",
+            "enum": [
+              "queued",
+              "pending",
+              "credited",
+              "cancelled",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "tailCents": {
+            "description": "尾数差（payable-requested 分；负=幸运红包，正=手续费）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "productId",
+          "productName",
+          "productCategory",
+          "creditsCents",
+          "priceCents",
+          "status",
+          "createdAt",
+          "canCancel",
+          "canPay"
+        ],
+        "type": "object"
+      },
+      "MeOrdersListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "当前账号的订单（按创建时间倒序）",
+            "items": {
+              "$ref": "#/components/schemas/MeOrderDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "本次生效的每页条数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "本次生效的偏移量",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "当前账号订单总数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "type": "object"
+      },
       "MeResponse": {
         "additionalProperties": false,
         "properties": {
@@ -43226,6 +43392,236 @@
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
         "x-hive-reason": "账号属性是 account.fde2e.com 用户端个人数据面，含 chat 交易密码 verifier；CLI 机器凭据不得代持或读取交易密码校验材料"
+      }
+    },
+    "/api/me/orders": {
+      "get": {
+        "description": "accounts 浏览器会话（人类账号；机器凭据 403 E_FORBIDDEN，未登录 401）。只返回当前账号的订单（chat_recharge_orders.account_id = 会话账号，不接受客户端指定账号），按创建时间倒序；limit 缺省/0 按 20、\u003e50 截断为 50、负值或非整数 400 E_VALIDATION；offset 缺省 0、负值或非整数 400 E_VALIDATION。返回 {items, total, limit, offset}（no-store）；每项投影商品/状态/金额/时间与 checkoutUrl（仅 pending 且 PAY 已配置时下发）、canCancel（queued|pending）、canPay（pending 且有 checkoutUrl）；不含 PAY 内部字段（payOrderId/merchantOrderNo/幂等键）。",
+        "operationId": "me-orders-list",
+        "parameters": [
+          {
+            "description": "每页条数（缺省/0 按 20；\u003e50 截断为 50；负值或非整数返回 400 E_VALIDATION）",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "每页条数（缺省/0 按 20；\u003e50 截断为 50；负值或非整数返回 400 E_VALIDATION）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "偏移量（缺省按 0；负值或非整数返回 400 E_VALIDATION）",
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "description": "偏移量（缺省按 0；负值或非整数返回 400 E_VALIDATION）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOrdersListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "我的订单列表",
+        "tags": [
+          "me",
+          "orders"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "accounts 用户端订单自助面只接受浏览器会话（requireMeOrdersSession 拒机器凭据），checkoutUrl 收银台跳转需用户本人浏览器完成，CLI 不得代持站点会话或代替用户付款"
+      }
+    },
+    "/api/me/orders/{id}/cancel": {
+      "post": {
+        "description": "accounts 浏览器会话（人类账号；机器凭据 403 E_FORBIDDEN，未登录 401）。仅取消本人订单：queued 直接置 cancelled；pending 关闭 PAY 订单并立即释放锁定金额（冷却归零），再按队列顺序为队首分配；已到账/已取消/已过期 409 E_CONFLICT；未知/他人/非法 id 统一 404 E_NOT_FOUND（不泄露存在性）；PAY 未配置 503 pay_not_configured。成功返回 {order} 投影（no-store）并写审计 me.order.cancelled（meta: rechargeOrderId/productId/status/reason）。",
+        "operationId": "me-order-cancel",
+        "parameters": [
+          {
+            "description": "订单 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "订单 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOrderCancelOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "取消我的订单",
+        "tags": [
+          "me",
+          "orders"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "accounts 用户端订单自助面只接受浏览器会话（requireMeOrdersSession 拒机器凭据），checkoutUrl 收银台跳转需用户本人浏览器完成，CLI 不得代持站点会话或代替用户付款"
       }
     },
     "/api/me/org-creation-requests": {

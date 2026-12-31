@@ -17,6 +17,7 @@ func TestSummaryIsHumanAndReasonAware(t *testing.T) {
 		{"login.fail", "unknown-reason", "登录失败"},
 		{"logout", "", "退出登录"},
 		{"token.create", "", "创建令牌"},
+		{"me.order.cancelled", "", "取消订单"},
 		{"something.unmapped", "", "其他事件"},
 	}
 	for _, tc := range cases {

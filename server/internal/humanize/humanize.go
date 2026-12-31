@@ -191,6 +191,7 @@ var eventTypeLabels = map[string]string{
 	"app.chat.config.update":            "更新 Chat 应用配置",
 	"chat.recharge.order.created":       "创建 Chat 积分充值订单",
 	"chat.recharge.order.cancelled":     "取消 Chat 充值订单",
+	"me.order.cancelled":                "取消订单",
 	"chat.recharge.order.expired":       "Chat 充值订单过期",
 	"chat.recharge.order.recycled":      "回收 Chat 充值订单（队列重分配）",
 	"chat.recharge.queue.assigned":      "排队充值订单分配支付金额",
