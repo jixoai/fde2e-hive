@@ -41,6 +41,7 @@ import { MyOrgsPage, OrgAppsPage, OrgInvitationsPage, OrgMembersPage, OrgSetting
 import { OAuthConsentPage } from "@/routes/oauth-consent-page";
 import { RegisterPage } from "@/routes/register-page";
 import { SsoExchangeGate } from "@/routes/sso-exchange-gate";
+import { TokenLoginGate } from "@/routes/token-login-gate";
 import { SwitchAccountPage } from "@/routes/switch-account-page";
 import { CapabilityDenied, CapabilityGate } from "@/lib/capability-gate";
 import { accountsOrigin, currentEntry, resolveEntry, type Entry } from "@/lib/entry";
@@ -48,6 +49,16 @@ import { EntryProvider } from "@/lib/entry-context";
 import { useMe } from "@/lib/hooks";
 import { isAdminAccount } from "@/lib/scope";
 
+const AdminAgentAttachmentsPage = lazy(() =>
+  import("@/routes/admin/agent-attachments-page").then((module) => ({
+    default: module.AdminAgentAttachmentsPage,
+  })),
+);
+const AgentAttachmentsPage = lazy(() =>
+  import("@/routes/agent-attachments-page").then((module) => ({
+    default: module.AgentAttachmentsPage,
+  })),
+);
 const AdminAccountsPage = lazy(() =>
   import("@/routes/admin/accounts-page").then((module) => ({ default: module.AdminAccountsPage })),
 );
@@ -190,6 +201,13 @@ function RamAdminOnly({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** /agent-attachments：admin → 管理面；其他 internal → 受托人自助面。 */
+function AgentAttachmentsRoute() {
+  const me = useMe();
+  const isAdmin = isAdminAccount(me.data?.account.role);
+  return isAdmin ? <AdminAgentAttachmentsPage /> : <AgentAttachmentsPage />;
+}
+
 function LegacyRedirect({ to }: { to: string }) {
   return <Navigate to={to} replace />;
 }
@@ -245,6 +263,15 @@ function hiveRoutes() {
         {
           path: "invite-registrations",
           element: <AdminOnly><AdminInviteRegistrationsPage /></AdminOnly>,
+        },
+        /* AI 员工挂靠：共用一个路由；内部管理员看到管理面，其他 internal 账号看到受托人自助面。 */
+        {
+          path: "agent-attachments",
+          element: (
+            <SuspensePage>
+              <AgentAttachmentsRoute />
+            </SuspensePage>
+          ),
         },
         { path: "customers", element: <AdminOnly><AdminCustomersPage /></AdminOnly> },
         { path: "orgs", element: <AdminOnly><AdminOrgsPage /></AdminOnly> },
@@ -539,7 +566,9 @@ export function buildRoutes(entry: Entry) {
       path: "/",
       element: (
         <EntryProvider entry={entry}>
-          <EntryOutlet />
+          <TokenLoginGate>
+            <EntryOutlet />
+          </TokenLoginGate>
         </EntryProvider>
       ),
       children: routes,

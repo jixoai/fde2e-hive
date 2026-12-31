@@ -146,15 +146,17 @@ export function RedirectIfAuthenticated({ children }: { children: React.ReactNod
   if (me.isPending) return <FullPageLoading />;
   if (me.isError) return <ErrorScreen message={me.error instanceof Error ? me.error.message : "网络异常"} />;
   if (me.data && !isMismatchedSession(me.data, entry)) {
-    if (me.data.mustChangePassword) {
+    if (me.data.mustChangePassword && me.data.tokenLogin !== true) {
       return <Navigate to={changePasswordHref(location)} replace />;
     }
     /* 已登录的「添加账号」入口（账户菜单 → /login state.addAccount）：允许查看登录表单挂载新账户。 */
     if ((location.state as { addAccount?: boolean } | null)?.addAccount === true) {
       return <>{children}</>;
     }
-    const redirectTo = resolveRedirectTo(location.search);
-    if (redirectTo !== null) return <Navigate to={authorizeHref(redirectTo)} replace />;
+    if (me.data.tokenLogin !== true) {
+      const redirectTo = resolveRedirectTo(location.search);
+      if (redirectTo !== null) return <Navigate to={authorizeHref(redirectTo)} replace />;
+    }
     return <Navigate to="/" replace />;
   }
   return <>{children}</>;
@@ -164,6 +166,7 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
   const me = useMe();
   const location = useLocation();
   const entry = useEntry();
+  const tokenLogin = me.data?.tokenLogin === true;
   if (me.isPending || (me.isFetching && !me.data)) return <FullPageLoading />;
   if (me.isError) return <ErrorScreen message={me.error instanceof Error ? me.error.message : "网络异常"} />;
   // 双入口会话受众判定：cookie 属于另一入口（如 hive 域上残留的 accounts 受众
@@ -182,11 +185,14 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
     }
     return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
-  if (me.data.mustChangePassword && location.pathname !== "/change-password") {
+  // 令牌登录会话豁免首登强改密门（令牌不是密码；服务端已置 false，此处防御式兜底）。
+  if (me.data.mustChangePassword && !tokenLogin && location.pathname !== "/change-password") {
     return <Navigate to={changePasswordHref(location)} replace />;
   }
+  // 令牌登录不走 /authorize 授权确认（令牌持有即授权）。
   if (
     entry === "accounts" &&
+    !tokenLogin &&
     location.pathname !== "/change-password" &&
     location.pathname !== "/authorize" &&
     location.pathname !== "/switch-account"

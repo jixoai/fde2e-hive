@@ -26,7 +26,15 @@ import type { Account } from "@/lib/api";
 import { useCapabilities } from "@/lib/capability-gate";
 import { useEntry } from "@/lib/entry-context";
 
-export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
+export function AppSidebar({
+  account,
+  isAdmin,
+  tokenLogin = false,
+}: {
+  account: Account;
+  isAdmin: boolean;
+  tokenLogin?: boolean;
+}) {
   const { pathname } = useLocation();
   const entry = useEntry();
   const activeItem = matchNavItem(pathname, entry);
@@ -36,6 +44,7 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
   const groups = visibleNavGroups({
     isAdmin: entry === "hive" && isAdmin,
     entry,
+    internal: entry === "hive" && account.realm === "internal",
     hasOrgMembership,
     can,
   });
@@ -106,7 +115,7 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
       <SidebarFooter>
         {/* NavUser 的「Hive 管理端」入口按 realm（internal 即可）判定，isAdmin 仅管 hive 侧菜单的
             admin 项（员工列表等）；accounts 侧该入口由 canAccessHive 控制。 */}
-        <NavUser account={account} isAdmin={isAdmin} />
+        <NavUser account={account} isAdmin={isAdmin} tokenLogin={tokenLogin} />
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>

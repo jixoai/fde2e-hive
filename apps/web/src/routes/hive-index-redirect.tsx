@@ -23,8 +23,18 @@ export function HiveIndexRedirect() {
   if (isLoading && !me.data) return null;
 
   const isAdmin = isAdminAccount(me.data?.account.role);
-  const groups = visibleNavGroups({ isAdmin, entry: "hive", can });
-  const first = groups[0]?.items[0];
+  const groups = visibleNavGroups({
+    isAdmin,
+    entry: "hive",
+    internal: me.data?.account.realm === "internal",
+    can,
+  });
+  /* 「AI 员工挂靠」是任何 internal 账号都可用的工具页，不作为首页默认落地目标（否则无应用能力的账号会失去空态引导）。 */
+  const groupsWithoutUtility = groups.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => item.url !== "/agent-attachments"),
+  }));
+  const first = groupsWithoutUtility.find((group) => group.items.length > 0)?.items[0];
   if (first) {
     return <Navigate to={first.url} replace />;
   }

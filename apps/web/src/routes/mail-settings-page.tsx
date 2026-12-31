@@ -425,6 +425,7 @@ function MailContent({
       : 0;
   const me = useMe();
   const isAdmin = isAdminAccount(me.data?.account?.role);
+  const tokenLogin = me.data?.tokenLogin === true;
   const client = mailbox.client;
   const aliasDomain = mailbox.address.split("@")[1] || "你的域名";
   const clientText = client
@@ -439,6 +440,15 @@ function MailContent({
 
   return (
     <div className="flex flex-col gap-4">
+      {tokenLogin ? (
+        <Alert>
+          <MailIcon />
+          <AlertTitle>令牌登录会话</AlertTitle>
+          <AlertDescription>
+            当前会话由访问令牌快速登录建立，可查看邮箱设置与收发邮件；重置邮箱密码需要重新以 FDE2E 账号登录并校验当前密码。
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {mailbox.status === "pending" ? (
         <Alert>
           <MailIcon />
@@ -494,7 +504,8 @@ function MailContent({
               size="sm"
               className="max-md:h-11 pointer-coarse:h-11"
               onClick={onReset}
-              disabled={resetDisabled || mailbox.status !== "active"}
+              disabled={resetDisabled || mailbox.status !== "active" || tokenLogin}
+              title={tokenLogin ? "令牌登录会话不能重置邮箱密码，请使用 FDE2E 账号登录后操作" : undefined}
             >
               <KeyRoundIcon data-icon="inline-start" />
               设置邮箱密码

@@ -411,3 +411,37 @@ test("hive conf: 零存储通讯 /api/chat/ws 与 /api/chat/channel/ 长连接 l
   assert.match(channel, /limit_conn hive_chat_conn 32;/);
   assert.match(channel, /proxy_request_buffering off;/);
 });
+
+test("令牌快速登录：account/hive 两域访问日志对 ?token= 脱敏并设 Referrer-Policy: no-referrer", () => {
+  for (const [label, file, prefix] of [
+    ["account", ACCOUNTS_CONF, "account"],
+    ["hive", HIVE_CONF, "hive"],
+  ]) {
+    const conf = read(file);
+    const ac = active(conf);
+    // map 对含 token= 的 args 整段脱敏
+    assert.match(
+      ac,
+      new RegExp(`map \\$args \\$${prefix}_log_args \\{[^}]*~token= "token=\\*\\*\\*";`, "s"),
+      `${label} conf 缺少对 args 含 token= 的脱敏 map`,
+    );
+    // 自定义 log_format 记录 args 变量时用脱敏后的 args（不是 $request_uri / $args 原值）
+    assert.match(
+      ac,
+      new RegExp(`log_format ${prefix}_safe [^;]*args=\\$${prefix}_log_args`, "s"),
+      `${label} conf 的 log_format 必须使用脱敏后的 args`,
+    );
+    assert.doesNotMatch(
+      ac,
+      new RegExp(`log_format ${prefix}_safe [^;]*\\$args(?!_)`, "s"),
+      `${label} conf 的 log_format 不得直接记录原始 $args`,
+    );
+    assert.match(ac, new RegExp(`access_log [^;]+ ${prefix}_safe;`), `${label} conf 未使用脱敏 log_format`);
+    // 页面响应 Referrer-Policy 收紧为 no-referrer（令牌不入 Referer）
+    assert.match(ac, /add_header Referrer-Policy no-referrer always;/);
+    assert.doesNotMatch(ac, /Referrer-Policy strict-origin-when-cross-origin/);
+    // /api/auth/token/exchange 走既有 /api/ 反代
+    const api = locationBlock(conf, "location /api/");
+    assert.ok(api && /proxy_pass http:\/\/127\.0\.0\.1:8804;/.test(api), `${label} conf /api/ 反代 8804`);
+  }
+});

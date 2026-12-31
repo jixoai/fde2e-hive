@@ -33,6 +33,7 @@ import {
   ShieldCheckIcon,
   SlidersHorizontalIcon,
   TicketIcon,
+  UserCheckIcon,
   UserRoundIcon,
   UsersIcon,
   WalletIcon,
@@ -71,6 +72,8 @@ export type NavItem = {
   capabilityAny?: string[];
   /** 用户端：仅组织成员可见（无组织归属时隐藏）。 */
   requiresOrgMembership?: boolean;
+  /** 仅 internal 账号可见（hive 应用组自助页：任何 internal 账号可看，数据由服务端按 realm/关系过滤）。 */
+  requiresInternal?: boolean;
 };
 
 export type NavGroup = {
@@ -256,6 +259,13 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         adminOnly: true,
         keywords: "积分管理 积分 points 转账 支付 交易 upstream trade ledger 分组 并发 VIP SVIP",
       },
+      {
+        title: "AI 员工挂靠",
+        url: "/agent-attachments",
+        icon: UserCheckIcon,
+        keywords: "AI 员工 挂靠 受托 访问令牌 agent attachment",
+        requiresInternal: true,
+      },
     ],
   },
   {
@@ -335,6 +345,7 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/capabilities": { title: "能力分配", group: "员工管理" },
   "/mailboxes": { title: "邮箱管理", group: "员工管理" },
   "/invite-registrations": { title: "邀请注册", group: "员工管理" },
+  "/agent-attachments": { title: "AI 员工挂靠", group: "应用" },
   "/customers": { title: "客户列表", group: "客户管理" },
   "/orgs": { title: "组织列表", group: "企业管理" },
   "/org-requests": { title: "创建申请审核", group: "企业管理" },
@@ -448,6 +459,8 @@ export function visibleNavGroups(options: {
   isAdmin: boolean;
   /** 入口（缺省 hive，保持旧调用兼容）。 */
   entry?: Entry;
+  /** 当前账号是否 internal（requiresInternal 条目的可见性；admin 直通）。 */
+  internal?: boolean;
   /** 是否属于任一组织或有待审核/被拒创建申请（用户端「我的组织」可见性；缺省隐藏）。 */
   hasOrgMembership?: boolean;
   can?: (need: string) => boolean;
@@ -463,6 +476,7 @@ export function visibleNavGroups(options: {
         if (item.admin && !isHiveAdmin) return false;
         if (item.adminOnly && !isHiveAdmin) return false;
         if (item.requiresOrgMembership && !options.hasOrgMembership) return false;
+        if (item.requiresInternal && !isHiveAdmin && !options.internal) return false;
         if (item.capability && !options.isAdmin && !options.can?.(item.capability)) return false;
         if (
           item.capabilityAny &&

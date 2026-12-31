@@ -465,6 +465,22 @@ describe("AppShell 键盘与可访问性", () => {
     }
   });
 
+  it("令牌登录会话：顶栏显示「令牌登录」标识并保留退出登录（隐藏切换/添加账号）", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) {
+        const me = makeMe({ displayName: "小蜂", actorKind: "agent", realm: "internal" });
+        me.tokenLogin = true;
+        return json(me);
+      }
+      if (url.startsWith("/api/oauth/consents")) return json({ items: [] });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderShell();
+    const main = await screen.findByRole("main");
+    expect(main).toBeInTheDocument();
+    expect(await screen.findByTestId("token-login-badge")).toHaveTextContent("令牌登录");
+  });
+
   it("Toast 区域以 aria-live=polite 播报（role=status 语义）且中文标注", () => {
     render(<Toaster containerAriaLabel="通知" />);
     const region = screen.getByLabelText(/通知/);

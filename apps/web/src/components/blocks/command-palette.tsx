@@ -91,7 +91,13 @@ export function CommandPalette({
   /* 组织成员或有待审核/被拒创建申请时都显示「我的组织」。 */
   const hasOrgMembership = (account.orgCount ?? 0) > 0 || (account.orgRequestCount ?? 0) > 0;
   const effectiveAdmin = entry === "hive" && isAdmin;
-  const groups = visibleNavGroups({ isAdmin: effectiveAdmin, entry, hasOrgMembership, can });
+  const groups = visibleNavGroups({
+    isAdmin: effectiveAdmin,
+    entry,
+    internal: entry === "hive" && account.realm === "internal",
+    hasOrgMembership,
+    can,
+  });
   const search = useAccountSearch({ isAdmin: effectiveAdmin, open });
 
   useEffect(() => {

@@ -191,3 +191,74 @@ export function accountsTargetForLegacyPath(
 export function entryDocumentTitle(entry: Entry): string {
   return entry === "accounts" ? "FDE2E 账号" : "Hive 管理端";
 }
+
+// —— 令牌快速登录（change feat-agent-attachment-token-login W1）——
+//
+// 入口：account.fde2e.com?token=xxx / hive.fde2e.com?token=xxx / /mail?token=xxx。
+// SPA 在**任何 API 请求之前**读取 `?token=` 或 `#token=`，立即 history.replaceState 剥离；
+// 令牌只进 POST /api/auth/token/exchange 请求体，绝不进 URL、日志、localStorage。
+
+/** 从 search 或 hash 读取令牌（`?token=` / `#token=` 均可；空值返回 null）。 */
+export function readTokenLoginToken(search: string, hash: string): string | null {
+  const fromSearch = new URLSearchParams(search).get("token")?.trim() ?? "";
+  if (fromSearch !== "") return fromSearch;
+  const rawHash = (hash ?? "").replace(/^#/, "");
+  if (rawHash === "") return null;
+  const fromHash = new URLSearchParams(rawHash).get("token")?.trim() ?? "";
+  if (fromHash !== "") return fromHash;
+  // 也接受纯 hash 值（#token 被省略为 `#<token>` 的极简形态仅在形如 hive_ 前缀时）。
+  if (/^(hive_|hvt_)/.test(rawHash)) return rawHash;
+  return null;
+}
+
+/** 剥离 href 中的 token 参数（query 与 hash 都清），保留其余 path/query/hash。 */
+export function stripTokenParam(href: string): string {
+  const url = new URL(href, "https://hive.invalid");
+  url.searchParams.delete("token");
+  if (url.hash) {
+    const raw = url.hash.slice(1);
+    const params = new URLSearchParams(raw);
+    if (params.has("token")) {
+      params.delete("token");
+      const rest = params.toString();
+      url.hash = rest ? `#${rest}` : "";
+    }
+  }
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/**
+ * 生成快速登录链接。默认 `?token=`（符合 Owner 原话）；`hash: true` 可切 `#token=`（不进服务端日志/Referer）。
+ * path 如 `/`、`/mail`。
+ */
+export function quickLoginUrl(
+  origin: string,
+  path: string,
+  token: string,
+  options: { hash?: boolean } = {},
+): string {
+  const base = `${trimTrailingSlash(origin)}${path === "" ? "/" : path}`;
+  const encoded = encodeURIComponent(token);
+  if (options.hash) {
+    const [beforeHash, existingHash] = base.split("#");
+    const hash = existingHash
+      ? `${existingHash}&token=${encoded}`
+      : `token=${encoded}`;
+    return `${beforeHash}#${hash}`;
+  }
+  const sep = base.includes("?") ? "&" : "?";
+  return `${base}${sep}token=${encoded}`;
+}
+
+/** 三条快速登录链接（accounts / hive / mail）：默认 `?token=`。 */
+export function quickLoginLinks(token: string, options: { hash?: boolean } = {}): Array<{
+  key: "accounts" | "hive" | "mail";
+  label: string;
+  url: string;
+}> {
+  return [
+    { key: "accounts", label: "FDE2E 账号", url: quickLoginUrl(accountsOrigin(), "/", token, options) },
+    { key: "hive", label: "Hive 管理端", url: quickLoginUrl(hiveOrigin(), "/", token, options) },
+    { key: "mail", label: "工作邮箱", url: quickLoginUrl(hiveOrigin(), "/mail", token, options) },
+  ];
+}
