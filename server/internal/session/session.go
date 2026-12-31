@@ -134,6 +134,18 @@ func InsertParamsWithAudience(p PreparedSession, accountID string, ip, userAgent
 	}
 }
 
+// InsertParamsForTokenLogin builds insert params for a session minted by
+// POST /api/auth/token/exchange: the session records origin_token_id so every
+// later request re-checks the token and caps scopes.
+func InsertParamsForTokenLogin(p PreparedSession, accountID string, ip, userAgent *string, audience, originTokenID string) sqlcgen.InsertSessionParams {
+	params := InsertParamsWithAudience(p, accountID, ip, userAgent, audience)
+	if originTokenID != "" {
+		id := originTokenID
+		params.OriginTokenID = &id
+	}
+	return params
+}
+
 // Session audiences. A session minted on account.fde2e.com (audience=accounts)
 // is rejected by hive management APIs and vice versa.
 const (
@@ -182,6 +194,11 @@ const (
 const (
 	IssuedViaSelfService = "self_service"
 	IssuedViaCLI         = "cli"
+	// IssuedViaAttachment marks a token issued through an AI-employee
+	// attachment (owner = the AI employee account, attachment_id set). It is
+	// managed only through the attachment surface, never listed/revoked via
+	// /api/tokens, and never admitted to requireAdminConsole.
+	IssuedViaAttachment = "attachment"
 )
 
 // Snapshot is the resolved session plus its account snapshot.
@@ -205,19 +222,34 @@ type Snapshot struct {
 	// sessions, which are governed by the capability model instead.
 	TokenScopes []string
 	// TokenIssuedVia records the machine credential's issuance source
-	// (IssuedViaSelfService / IssuedViaCLI). It stays empty for browser
-	// sessions.
+	// (IssuedViaSelfService / IssuedViaCLI / IssuedViaAttachment). For a
+	// token-login browser session it echoes the origin token's issuance source.
 	TokenIssuedVia string
+	// OriginTokenID is the api_tokens id behind a token-login browser session
+	// (empty for password/SSO/Passkey sessions). The session is re-checked
+	// against this token on every request and stays scope-capped.
+	OriginTokenID string
 }
 
 // Machine reports whether the request authenticated with a personal access
 // token rather than a browser session.
 func (s Snapshot) Machine() bool { return s.AuthSource == AuthSourceToken }
 
-// HasScope reports whether a machine credential carries a scope. Browser
-// sessions always pass; their authority is checked by capability gates.
+// TokenSession reports whether the browser session was established by
+// exchanging an API token (POST /api/auth/token/exchange).
+func (s Snapshot) TokenSession() bool { return s.OriginTokenID != "" }
+
+// Scoped reports whether the caller's authority is additionally capped by
+// token scopes: machine credentials (Bearer/PAT/CLI) AND token-login browser
+// sessions. Ordinary browser sessions always pass scope checks.
+func (s Snapshot) Scoped() bool { return s.Machine() || s.TokenSession() }
+
+// HasScope reports whether a scoped credential carries a scope. Browser
+// password/SSO sessions always pass; their authority is checked by capability
+// gates. Machine credentials and token-login sessions are scope-capped so a
+// narrow token can never be amplified into a full browser session.
 func (s Snapshot) HasScope(scope string) bool {
-	if !s.Machine() {
+	if !s.Scoped() {
 		return true
 	}
 	for _, got := range s.TokenScopes {
@@ -262,18 +294,30 @@ func (m *Manager) LookupByHash(ctx context.Context, tokenHash string) (Snapshot,
 		CreatedAt: row.CreatedAt.Time,
 		Audience:  row.Audience,
 		Account: Account{
-			ID:                       row.AccountID,
-			Username:                 row.Username,
-			DisplayName:              row.DisplayName,
-			Realm:                    row.Realm,
-			ActorKind:                row.ActorKind,
-			Role:                     row.Role,
-			Status:                   row.Status,
-			MustChangePassword:       row.MustChangePassword,
+			ID:                 row.AccountID,
+			Username:           row.Username,
+			DisplayName:        row.DisplayName,
+			Realm:              row.Realm,
+			ActorKind:          row.ActorKind,
+			Role:               row.Role,
+			Status:             row.Status,
+			MustChangePassword: row.MustChangePassword,
+			// Token-login sessions are exempt from the forced password-change
+			// gate: a token is not a password (Owner-decided default #1).
 			InitialPasswordExpiresAt: timePtr(row.InitialPasswordExpiresAt),
 			CreatedVia:               row.CreatedVia,
 			CreatedAt:                row.AccountCreatedAt.Time,
 		},
+	}
+	if row.OriginTokenID != "" {
+		snap.OriginTokenID = row.OriginTokenID
+		snap.TokenScopes = row.OriginTokenScopes
+		if row.OriginTokenIssuedVia != nil {
+			snap.TokenIssuedVia = *row.OriginTokenIssuedVia
+		}
+		if snap.Account.MustChangePassword {
+			snap.Account.MustChangePassword = false
+		}
 	}
 	return snap, nil
 }

@@ -468,7 +468,7 @@ func modelsDeviceAccessDenied() *apierr.Error {
 }
 
 func (a *api) modelsCheckDeviceSecret(ctx context.Context, snap session.Snapshot, deviceID, rawSecret string) *apierr.Error {
-	if !snap.Machine() {
+	if !snap.Scoped() {
 		return nil
 	}
 	digest := hashSecret(rawSecret)
@@ -756,7 +756,7 @@ func modelsProfileVisible(r modelsProfileRow, snap session.Snapshot, deviceID st
 	if deviceID != "" {
 		return *r.DeviceID == deviceID
 	}
-	return !snap.Machine()
+	return !snap.Scoped()
 }
 
 func (a *api) modelsProfileDTO(r modelsProfileRow, reveal bool) (modelsProfileDTO, *apierr.Error) {
@@ -953,7 +953,7 @@ FROM model_profiles
 WHERE account_id = $1::text::uuid
   AND (scope = 'shared' OR (scope = 'device' AND device_id = $2::text))
 ORDER BY created_at DESC, id DESC`, snap.AccountID, deviceID)
-	} else if snap.Machine() {
+	} else if snap.Scoped() {
 		rows, err = a.pool.Query(ctx, `
 SELECT id::text, account_id::text, name, description, scope, device_id, config,
        secrets_sealed, version, created_at, updated_at

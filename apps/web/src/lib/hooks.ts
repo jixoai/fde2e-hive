@@ -55,6 +55,10 @@ import {
   type UpdateTunnelResponse,
   type UsernameAvailability,
   type WebrtcIceResponse,
+  type AgentAttachmentCreateInput,
+  type AgentAttachmentTokenIssueInput,
+  type AgentAttachmentTokenIssueResponse,
+  type AgentAttachmentsPage,
 } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { formatCents } from "@/routes/pay/pay-format";
@@ -109,6 +113,14 @@ export const queryKeys = {
   webauthnCredentials: ["auth", "webauthn-credentials"] as const,
   /** 用户端订单（列出与取消成功后按此前缀失效；分页子键见 `myOrdersQueryOptions`）。 */
   myOrders: ["me", "orders"] as const,
+  adminAgentAttachments: (params: {
+    page: number;
+    pageSize: number;
+    agentAccountId: string;
+    mentorAccountId: string;
+  }) => ["admin", "agent-attachments", params] as const,
+  myAgentAttachments: (params: { page: number; pageSize: number }) =>
+    ["agent-attachments", "self", params] as const,
 };
 
 function invalidateAuth(queryClient: QueryClient): void {
@@ -342,6 +354,101 @@ export function useSsoExchange() {
     onSuccess: () => invalidateAuth(queryClient),
   });
 }
+
+/** 令牌快速登录：以 AI 员工 API 令牌换取 host-only 浏览器会话（成功清缓存并失效 auth）。 */
+export function useTokenExchange() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (token: string) => api.tokenExchange(token),
+    onSuccess: () => {
+      queryClient.clear();
+    },
+  });
+}
+
+// —— AI 员工挂靠（admin + 受托人自助）——
+
+export function useAdminAgentAttachments(params: {
+  page: number;
+  pageSize: number;
+  agentAccountId: string;
+  mentorAccountId: string;
+}) {
+  return useQuery<AgentAttachmentsPage>({
+    queryKey: queryKeys.adminAgentAttachments(params),
+    queryFn: () =>
+      api.adminAgentAttachments({
+        page: params.page,
+        pageSize: params.pageSize,
+        agentAccountId: params.agentAccountId || undefined,
+        mentorAccountId: params.mentorAccountId || undefined,
+      }),
+    retry: false,
+  });
+}
+
+export function useMyAgentAttachments(params: { page: number; pageSize: number }) {
+  return useQuery<AgentAttachmentsPage>({
+    queryKey: queryKeys.myAgentAttachments(params),
+    queryFn: () => api.myAgentAttachments({ page: params.page, pageSize: params.pageSize }),
+    retry: false,
+  });
+}
+
+function invalidateAgentAttachments(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: ["admin", "agent-attachments"] });
+  void queryClient.invalidateQueries({ queryKey: ["agent-attachments", "self"] });
+}
+
+export function useCreateAgentAttachment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: AgentAttachmentCreateInput) => api.createAgentAttachment(input),
+    onSuccess: () => invalidateAgentAttachments(queryClient),
+  });
+}
+
+export function useRevokeAgentAttachment(mode: "admin" | "self" = "admin") {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      mode === "admin" ? api.revokeAgentAttachment(id) : api.selfRevokeAgentAttachment(id),
+    onSuccess: () => invalidateAgentAttachments(queryClient),
+  });
+}
+
+export function useIssueAgentAttachmentToken(mode: "admin" | "self" = "admin") {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input?: AgentAttachmentTokenIssueInput }) =>
+      mode === "admin"
+        ? api.issueAgentAttachmentToken(id, input ?? {})
+        : api.selfIssueAgentAttachmentToken(id, input ?? {}),
+    onSuccess: () => invalidateAgentAttachments(queryClient),
+  });
+}
+
+export function useRotateAgentAttachmentToken(mode: "admin" | "self" = "admin") {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input?: AgentAttachmentTokenIssueInput }) =>
+      mode === "admin"
+        ? api.rotateAgentAttachmentToken(id, input ?? {})
+        : api.selfRotateAgentAttachmentToken(id, input ?? {}),
+    onSuccess: () => invalidateAgentAttachments(queryClient),
+  });
+}
+
+export function useRevokeAgentAttachmentToken(mode: "admin" | "self" = "admin") {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      mode === "admin" ? api.revokeAgentAttachmentToken(id) : api.selfRevokeAgentAttachmentToken(id),
+    onSuccess: () => invalidateAgentAttachments(queryClient),
+  });
+}
+
+export type { AgentAttachmentTokenIssueResponse };
 
 export function useLogout() {
   const queryClient = useQueryClient();

@@ -323,7 +323,7 @@ func (a *api) requirePayEntry(ctx context.Context, scope string) (payAccess, *ap
 	if !acc.admin && !acc.canEnter() {
 		return acc, payForbidden("没有交易服务的访问权限", "账号未被授予任何 pay:* 能力，也没有被分配到交易应用")
 	}
-	if scope == capPayAdmin && acc.snap.Machine() && acc.snap.TokenIssuedVia != session.IssuedViaCLI {
+	if scope == capPayAdmin && acc.snap.Scoped() && acc.snap.TokenIssuedVia != session.IssuedViaCLI {
 		return acc, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "交易管理操作不支持自助 API 令牌").
 			WithHint("自服务 API 令牌只能访问个人资源").
 			WithAction("请使用浏览器会话，或经 `hive auth login` 授权的 CLI 令牌")

@@ -80,7 +80,15 @@ function AccountAvatar({ account, className }: { account: Account; className?: s
   );
 }
 
-function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
+function AccountMenuContent({
+  account,
+  isAdmin,
+  tokenLogin = false,
+}: {
+  account: Account;
+  isAdmin: boolean;
+  tokenLogin?: boolean;
+}) {
   const logout = useLogout();
   const navigate = useNavigate();
   const location = useLocation();
@@ -116,18 +124,22 @@ function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: b
         <DropdownMenuGroup>
           {entry === "accounts" ? (
             <>
-              <DropdownMenuItem render={<Link to="/switch-account" />}>
-                <ArrowLeftRightIcon />
-                切换账号
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => {
-                  navigate("/login", { state: { addAccount: true } });
-                }}
-              >
-                <UserRoundPlusIcon />
-                添加账号
-              </DropdownMenuItem>
+              {tokenLogin ? null : (
+                <>
+                  <DropdownMenuItem render={<Link to="/switch-account" />}>
+                    <ArrowLeftRightIcon />
+                    切换账号
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      navigate("/login", { state: { addAccount: true } });
+                    }}
+                  >
+                    <UserRoundPlusIcon />
+                    添加账号
+                  </DropdownMenuItem>
+                </>
+              )}
               <DropdownMenuItem render={<Link to="/account" />}>
                 <CircleUserRoundIcon />
                 账号信息
@@ -136,7 +148,7 @@ function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: b
                 <FingerprintIcon />
                 关联的应用
               </DropdownMenuItem>
-              {canAccessHive(account) && (
+              {canAccessHive(account) && !tokenLogin && (
                 <DropdownMenuItem
                   render={
                     <Link to={`/?redirectTo=${encodeURIComponent(`${hiveOrigin()}/`)}`} />
@@ -149,14 +161,16 @@ function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: b
             </>
           ) : (
             <>
-              <DropdownMenuItem
-                onClick={() => {
-                  assignExternal(accountsLoginUrl(currentAbsoluteUrl(location)));
-                }}
-              >
-                <ArrowLeftRightIcon />
-                切换账号
-              </DropdownMenuItem>
+              {tokenLogin ? null : (
+                <DropdownMenuItem
+                  onClick={() => {
+                    assignExternal(accountsLoginUrl(currentAbsoluteUrl(location)));
+                  }}
+                >
+                  <ArrowLeftRightIcon />
+                  切换账号
+                </DropdownMenuItem>
+              )}
               {(isAdmin || can("webrtc:read")) && (
                 <DropdownMenuItem render={<Link to="/webrtc" />}>
                   <CircleUserRoundIcon />
@@ -215,7 +229,15 @@ function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: b
 }
 
 /** 顶栏形态：头像 + 用户名（窄屏只留头像）。 */
-export function AccountMenu({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
+export function AccountMenu({
+  account,
+  isAdmin,
+  tokenLogin = false,
+}: {
+  account: Account;
+  isAdmin: boolean;
+  tokenLogin?: boolean;
+}) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -226,13 +248,21 @@ export function AccountMenu({ account, isAdmin }: { account: Account; isAdmin: b
           </Button>
         }
       />
-      <AccountMenuContent account={account} isAdmin={isAdmin} />
+      <AccountMenuContent account={account} isAdmin={isAdmin} tokenLogin={tokenLogin} />
     </DropdownMenu>
   );
 }
 
 /** 侧栏页脚形态（官方 sidebar-07 NavUser）。 */
-export function NavUser({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
+export function NavUser({
+  account,
+  isAdmin,
+  tokenLogin = false,
+}: {
+  account: Account;
+  isAdmin: boolean;
+  tokenLogin?: boolean;
+}) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -245,7 +275,7 @@ export function NavUser({ account, isAdmin }: { account: Account; isAdmin: boole
         </span>
         <ChevronsUpDownIcon className="ml-auto" />
       </DropdownMenuTrigger>
-      <AccountMenuContent account={account} isAdmin={isAdmin} />
+      <AccountMenuContent account={account} isAdmin={isAdmin} tokenLogin={tokenLogin} />
     </DropdownMenu>
   );
 }

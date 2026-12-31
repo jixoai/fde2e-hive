@@ -811,9 +811,9 @@ func requireWebAuthnBrowserSession(ctx context.Context) (session.Snapshot, *apie
 	if apiErr != nil {
 		return snap, apiErr
 	}
-	if snap.Machine() {
+	if snap.Scoped() {
 		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "API 令牌不能管理通行密钥").
-			WithHint("通行密钥管理只接受浏览器会话").
+			WithHint("通行密钥管理只接受浏览器登录会话").
 			WithAction("请在控制台「账户」页管理通行密钥")
 	}
 	if snap.Audience != session.AudienceAccounts {

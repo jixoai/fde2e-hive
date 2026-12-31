@@ -987,7 +987,7 @@ func (a *api) webmailAccountParamGuard(next http.Handler) http.Handler {
 					WithHint("账号由登录会话绑定，Webmail 只访问当前账号的邮箱"))
 				return
 			}
-			if snap, ok := SessionFromContext(r.Context()); ok && snap.Machine() {
+			if snap, ok := SessionFromContext(r.Context()); ok && snap.Scoped() {
 				scope, known := webmailTokenScope(r.Method, r.URL.Path)
 				if !known {
 					// Fail closed: a route added without a scope decision must not
@@ -1140,7 +1140,7 @@ func (a *api) handleWebmailUpload(w http.ResponseWriter, r *http.Request) {
 	// The router guard already enforced mail:write; this repeats the check
 	// because the raw upload path bypasses huma and must not depend on middleware
 	// ordering alone.
-	if snap.Machine() && !snap.HasScope(mailScopeWrite) {
+	if snap.Scoped() && !snap.HasScope(mailScopeWrite) {
 		apierr.Write(w, webmailTokenScopeDenied(mailScopeWrite))
 		return
 	}
@@ -1216,7 +1216,8 @@ func (a *api) webmailMailbox(ctx context.Context) (*mail.Mailbox, *apierr.Error)
 	}
 	// Admin "open mailbox" scope: the id comes from ?mailboxId= (SSE, links and
 	// remote images cannot send custom headers). Authorization happens here so
-	// every Webmail route shares one gate.
+	// every Webmail route shares one gate. Token-login sessions NEVER get the
+	// impersonation path (requireAdminConsole refuses token sessions as well).
 	if id := requestMetaFrom(ctx).WebmailMailboxID; id != "" {
 		if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
 			return nil, apiErr

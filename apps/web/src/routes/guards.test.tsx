@@ -432,4 +432,39 @@ describe("RequireAdmin", () => {
       "https://account.fde2e.com/account",
     );
   });
+
+  it("令牌登录会话豁免强改密门且不跳 /authorize（令牌持有即授权）", async () => {
+    const tokenMe: MeResponse = {
+      ...ME,
+      account: { ...ME.account, role: "user", actorKind: "agent", mustChangePassword: true },
+      mustChangePassword: true,
+      tokenLogin: true,
+    };
+    const fetchMock = vi.fn<typeof fetch>(async () => meResponse(tokenMe));
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EntryProvider entry="hive">
+          <MemoryRouter initialEntries={["/mail"]}>
+            <Routes>
+              <Route
+                path="/mail"
+                element={
+                  <RequireAuth>
+                    <div>mail-page</div>
+                  </RequireAuth>
+                }
+              />
+              <Route path="/change-password" element={<ChangePasswordStub />} />
+            </Routes>
+          </MemoryRouter>
+        </EntryProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("mail-page")).toBeInTheDocument();
+    expect(screen.queryByText(/change-password-stub/)).toBeNull();
+  });
 });

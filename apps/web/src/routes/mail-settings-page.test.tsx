@@ -172,4 +172,31 @@ describe("MailPage", () => {
     expect(await screen.findByText("权限不足")).toBeInTheDocument();
     expect(screen.queryByText(/mail\.basic/)).not.toBeInTheDocument();
   });
+
+  it("令牌登录会话：可查看邮箱设置但重置密码按钮禁用并给出说明", async () => {
+    mountApi((url) => {
+      if (url === "/api/auth/me") {
+        const me = meWithMailCapability();
+        me.tokenLogin = true;
+        return json(me);
+      }
+      if (url === "/api/mail/me") return json(makeMailbox());
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPage(<MailSettingsPage />, { route: "/mail/settings" });
+    expect((await screen.findAllByText("alice@fde2e.com")).length).toBeGreaterThan(0);
+    expect(screen.getByText("令牌登录会话")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /设置邮箱密码/ })).toBeDisabled();
+  });
+
+  it("hive 受众会话读取 /api/mail/me 正常（不再是 403）", async () => {
+    mountApi((url) => {
+      if (url === "/api/auth/me") return json(meWithMailCapability());
+      if (url === "/api/mail/me") return json(makeMailbox());
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPage(<MailSettingsPage />, { route: "/mail/settings" });
+    expect((await screen.findAllByText("alice@fde2e.com")).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/该接口只接受 accounts 用户端会话/)).toBeNull();
+  });
 });

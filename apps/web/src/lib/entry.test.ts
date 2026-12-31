@@ -170,3 +170,52 @@ describe("absoluteHiveRedirect", () => {
     );
   });
 });
+
+// —— 令牌快速登录入口纯函数（change feat-agent-attachment-token-login W1）——
+import { quickLoginLinks, quickLoginUrl, readTokenLoginToken, stripTokenParam } from "@/lib/entry";
+
+describe("令牌快速登录入口纯函数", () => {
+  it("readTokenLoginToken 读取 ?token= 与 #token=，空值返回 null", () => {
+    expect(readTokenLoginToken("?token=abc", "")).toBe("abc");
+    expect(readTokenLoginToken("?foo=1&token=abc&bar=2", "")).toBe("abc");
+    expect(readTokenLoginToken("", "#token=xyz")).toBe("xyz");
+    expect(readTokenLoginToken("", "#foo=1&token=xyz")).toBe("xyz");
+    expect(readTokenLoginToken("?token=abc", "#token=xyz")).toBe("abc");
+    expect(readTokenLoginToken("", "")).toBeNull();
+    expect(readTokenLoginToken("?token=", "#")).toBeNull();
+    expect(readTokenLoginToken("?foo=1", "#bar=2")).toBeNull();
+    expect(readTokenLoginToken("?token=%20%20", "")).toBeNull();
+  });
+
+  it("stripTokenParam 剥离 query 与 hash 中的 token，保留 path/其余 query/hash", () => {
+    expect(stripTokenParam("/mail?token=abc")).toBe("/mail");
+    expect(stripTokenParam("/?token=abc&x=1#frag")).toBe("/?x=1#frag");
+    expect(stripTokenParam("/mail#token=xyz")).toBe("/mail");
+    expect(stripTokenParam("/mail?a=1#token=xyz&b=2")).toBe("/mail?a=1#b=2");
+    expect(stripTokenParam("/?token=abc#token=xyz")).toBe("/");
+    expect(stripTokenParam("/settings?tab=3")).toBe("/settings?tab=3");
+  });
+
+  it("quickLoginUrl 默认 ?token=；hash 选项改 #token=；路径保留", () => {
+    expect(quickLoginUrl("https://hive.fde2e.com", "/", "tok")).toBe(
+      "https://hive.fde2e.com/?token=tok",
+    );
+    expect(quickLoginUrl("https://hive.fde2e.com/", "/mail", "tok")).toBe(
+      "https://hive.fde2e.com/mail?token=tok",
+    );
+    expect(quickLoginUrl("https://account.fde2e.com", "/", "tok", { hash: true })).toBe(
+      "https://account.fde2e.com/#token=tok",
+    );
+    expect(quickLoginUrl("https://hive.fde2e.com", "/mail", "a b", { hash: true })).toBe(
+      "https://hive.fde2e.com/mail#token=a%20b",
+    );
+  });
+
+  it("quickLoginLinks 生成 accounts/hive/mail 三条链接", () => {
+    const links = quickLoginLinks("tok");
+    expect(links.map((l) => l.key)).toEqual(["accounts", "hive", "mail"]);
+    expect(links[0].url).toBe("https://account.fde2e.com/?token=tok");
+    expect(links[1].url).toBe("https://hive.fde2e.com/?token=tok");
+    expect(links[2].url).toBe("https://hive.fde2e.com/mail?token=tok");
+  });
+});

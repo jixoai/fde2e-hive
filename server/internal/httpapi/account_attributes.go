@@ -178,8 +178,8 @@ func (a *api) requireAttributeOwner(ctx context.Context) (session.Snapshot, *api
 	// user-side browser surface (trade_password verifier); a machine credential
 	// must not stand in for the browser session (same boundary as
 	// requireAccountsHuman in orgs_me.go).
-	if snap.Machine() {
-		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "账号属性仅支持浏览器会话").
+	if snap.Scoped() {
+		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "账号属性仅支持浏览器登录会话").
 			WithHint("CLI 机器凭据不得代持账号属性").
 			WithAction("请使用 account.fde2e.com 或 chat.fde2e.com 登录")
 	}

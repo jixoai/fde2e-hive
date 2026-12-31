@@ -1324,7 +1324,7 @@ func tokenAPIAdminConsole(snap session.Snapshot) bool {
 	if !isAdmin(snap) {
 		return false
 	}
-	return !snap.Machine() || snap.TokenIssuedVia == session.IssuedViaCLI
+	return !snap.Scoped() || snap.TokenIssuedVia == session.IssuedViaCLI
 }
 
 func (a *api) tokenAPIListAccountFilter(snap session.Snapshot, all bool) (accountID string, err *apierr.Error) {

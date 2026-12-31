@@ -127,9 +127,68 @@ export type MeResponse = {
   emails: EmailIdentity[];
   /** 会话受众：accounts＝账号中心/用户端；hive＝Hive 管理端；机器凭据为 null。可选以兼容旧夹具。 */
   sessionAudience?: "accounts" | "hive" | null;
+  /** 当前会话是否由 API 令牌快速登录建立（壳层「令牌登录」标识）。 */
+  tokenLogin?: boolean;
 };
 
 export type AuthResult = { account: Account; mustChangePassword: boolean };
+
+// —— AI 员工挂靠（change feat-agent-attachment-token-login）——
+export type AgentAttachmentStatus = "active" | "revoked" | "expired";
+export type AgentAttachmentTokenStatus = "active" | "revoked" | "expired";
+
+export type AgentAttachmentToken = {
+  id: string;
+  prefix: string;
+  scopes: string[];
+  status: AgentAttachmentTokenStatus;
+  statusLabel: string;
+  createdAt: string;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+};
+
+export type AgentAttachment = {
+  id: string;
+  agentAccountId: string;
+  agentUsername: string;
+  agentDisplayName: string;
+  mentorAccountId: string;
+  mentorUsername: string;
+  mentorDisplayName: string;
+  mentorActorKind: "human" | "agent";
+  mentorActorKindLabel: string;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  status: AgentAttachmentStatus;
+  statusLabel: string;
+  token?: AgentAttachmentToken | null;
+};
+
+export type AgentAttachmentsPage = {
+  total: number;
+  page: number;
+  pageSize: number;
+  items: AgentAttachment[];
+};
+
+export type AgentAttachmentCreateInput = {
+  agentAccountId: string;
+  mentorAccountId: string;
+  expiresAt?: string;
+};
+
+export type AgentAttachmentTokenIssueInput = {
+  scopes?: string[];
+  expiresInDays?: number;
+};
+
+export type AgentAttachmentTokenIssueResponse = {
+  token: string;
+  attachment: AgentAttachment;
+};
 
 /** 已挂载的 accounts 账户（GET /api/auth/accounts；只含公开档案，不含邮箱/能力）。 */
 export type AuthAccountSummary = {
@@ -1694,6 +1753,91 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ code }),
     }),
+
+  /** 令牌快速登录：以 AI 员工 API 令牌换取 host-only 浏览器会话（匿名、no-store）。 */
+  tokenExchange: (token: string) =>
+    apiFetch<AuthResult>("/api/auth/token/exchange", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    }),
+
+  // —— AI 员工挂靠（管理面 + 受托人自助）——
+  adminAgentAttachments: (params: {
+    page?: number;
+    pageSize?: number;
+    agentAccountId?: string;
+    mentorAccountId?: string;
+  } = {}) => {
+    const search = new URLSearchParams();
+    if (params.page !== undefined) search.set("page", String(params.page));
+    if (params.pageSize !== undefined) search.set("pageSize", String(params.pageSize));
+    if (params.agentAccountId) search.set("agentAccountId", params.agentAccountId);
+    if (params.mentorAccountId) search.set("mentorAccountId", params.mentorAccountId);
+    const qs = search.toString();
+    return apiFetch<AgentAttachmentsPage>(`/api/admin/agent-attachments${qs ? `?${qs}` : ""}`);
+  },
+
+  createAgentAttachment: (input: AgentAttachmentCreateInput) =>
+    apiFetch<{ attachment: AgentAttachment }>("/api/admin/agent-attachments", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  revokeAgentAttachment: (id: string) =>
+    apiFetch<{ ok: true; revoked: boolean }>(
+      `/api/admin/agent-attachments/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
+
+  issueAgentAttachmentToken: (id: string, input: AgentAttachmentTokenIssueInput = {}) =>
+    apiFetch<AgentAttachmentTokenIssueResponse>(
+      `/api/admin/agent-attachments/${encodeURIComponent(id)}/token`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+
+  rotateAgentAttachmentToken: (id: string, input: AgentAttachmentTokenIssueInput = {}) =>
+    apiFetch<AgentAttachmentTokenIssueResponse>(
+      `/api/admin/agent-attachments/${encodeURIComponent(id)}/token/rotate`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+
+  revokeAgentAttachmentToken: (id: string) =>
+    apiFetch<{ ok: true; revoked: boolean }>(
+      `/api/admin/agent-attachments/${encodeURIComponent(id)}/token`,
+      { method: "DELETE" },
+    ),
+
+  myAgentAttachments: (params: { page?: number; pageSize?: number } = {}) => {
+    const search = new URLSearchParams();
+    if (params.page !== undefined) search.set("page", String(params.page));
+    if (params.pageSize !== undefined) search.set("pageSize", String(params.pageSize));
+    const qs = search.toString();
+    return apiFetch<AgentAttachmentsPage>(`/api/agent-attachments${qs ? `?${qs}` : ""}`);
+  },
+
+  selfIssueAgentAttachmentToken: (id: string, input: AgentAttachmentTokenIssueInput = {}) =>
+    apiFetch<AgentAttachmentTokenIssueResponse>(
+      `/api/agent-attachments/${encodeURIComponent(id)}/token`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+
+  selfRotateAgentAttachmentToken: (id: string, input: AgentAttachmentTokenIssueInput = {}) =>
+    apiFetch<AgentAttachmentTokenIssueResponse>(
+      `/api/agent-attachments/${encodeURIComponent(id)}/token/rotate`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+
+  selfRevokeAgentAttachmentToken: (id: string) =>
+    apiFetch<{ ok: true; revoked: boolean }>(
+      `/api/agent-attachments/${encodeURIComponent(id)}/token`,
+      { method: "DELETE" },
+    ),
+
+  selfRevokeAgentAttachment: (id: string) =>
+    apiFetch<{ ok: true; revoked: boolean }>(
+      `/api/agent-attachments/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
 
   emailCodeStart: (email: string) =>
     apiFetch<{ ok: true; expiresInSeconds: number }>("/api/auth/email/start", {

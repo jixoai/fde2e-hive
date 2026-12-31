@@ -21,6 +21,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
+import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { useMe } from "@/lib/hooks";
@@ -122,7 +123,7 @@ export function AppShell() {
       >
         {/* 角色语义的 isAdmin 传到底：AppSidebar 内部 visibleNavGroups 仍按 entry==="hive" 自门控，
             NavUser 侧栏页脚菜单在 accounts 域据此显示「Hive 管理端」入口。 */}
-        <AppSidebar account={account} isAdmin={isAdmin} />
+        <AppSidebar account={account} isAdmin={isAdmin} tokenLogin={me.data?.tokenLogin === true} />
         {/* 跳到主要内容的落点＝`<main>` 本体（tabIndex=-1 使其可被聚焦，读屏从内容区起读）。 */}
         <SidebarInset id="main" tabIndex={-1} className="min-w-0">
           <header className="glass-panel sticky top-0 z-10 flex h-(--header-height) shrink-0 items-center gap-2">
@@ -130,11 +131,16 @@ export function AppShell() {
               <SidebarTrigger className="-ml-1 max-md:size-11 pointer-coarse:size-11" aria-label="展开或收起侧栏" />
               <Separator orientation="vertical" className="mx-2 h-4 data-vertical:self-auto" />
               {entry === "hive" ? <ScopeSwitcher /> : null}
+              {me.data?.tokenLogin ? (
+                <Badge variant="outline" data-testid="token-login-badge" title="当前会话由 API 令牌快速登录建立">
+                  令牌登录
+                </Badge>
+              ) : null}
               <div className="ml-auto flex items-center gap-1.5">
                 <CommandPalette account={account} onShowShortcuts={openShortcuts} />
                 <NotificationMenu />
                 <ThemeToggle />
-                <AccountMenu account={account} isAdmin={isAdmin} />
+                <AccountMenu account={account} isAdmin={isAdmin} tokenLogin={me.data?.tokenLogin === true} />
               </div>
             </div>
           </header>

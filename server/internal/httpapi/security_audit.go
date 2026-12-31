@@ -353,6 +353,10 @@ var auditMetaReadAllowlist = map[string]bool{
 	"appId": true, "orderId": true, "merchantOrderNo": true, "closeReason": true,
 	// 账号头像上传事实（无凭据）：源图格式、源图尺寸与 256 档字节数。
 	"sourceFormat": true, "width": true, "height": true, "bytes": true,
+	// AI 员工挂靠与令牌快速登录事实（绝无令牌明文/哈希/前缀以外内容）：
+	// attachmentId/agentAccountId/mentorAccountId 与 host/audience。
+	"attachmentId": true, "agentAccountId": true, "mentorAccountId": true, "host": true,
+	"tokenPrefix": true, "tokenStatus": true, "attachmentStatus": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {

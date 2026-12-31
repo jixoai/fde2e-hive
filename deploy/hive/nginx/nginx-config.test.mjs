@@ -411,3 +411,75 @@ test("hive conf: 零存储通讯 /api/chat/ws 与 /api/chat/channel/ 长连接 l
   assert.match(channel, /limit_conn hive_chat_conn 32;/);
   assert.match(channel, /proxy_request_buffering off;/);
 });
+
+test("令牌快速登录：account/hive 两域访问日志对 token 脱敏（大小写/编码变体、无 Referer、SPA 无 query）并设 Referrer-Policy: no-referrer", () => {
+  for (const [label, file, prefix] of [
+    ["account", ACCOUNTS_CONF, "account"],
+    ["hive", HIVE_CONF, "hive"],
+  ]) {
+    const conf = read(file);
+    const ac = active(conf);
+    // map 匹配 $request_uri，大小写不敏感且覆盖百分号编码变体；命中整段脱敏
+    assert.match(
+      ac,
+      new RegExp(`map \\$request_uri \\$${prefix}_log_args \\{[^}]*~\\*token= "token=\\*\\*\\*";`, "s"),
+      `${label} conf 缺少对 request_uri 含 token=（~*）的脱敏 map`,
+    );
+    assert.match(ac, /~\*%74oken "token=\*\*\*";/, `${label} conf 未覆盖 %74oken 编码变体`);
+    assert.match(ac, /~\*%2574oken "token=\*\*\*";/, `${label} conf 未覆盖二次编码 %2574oken 变体`);
+    // 自定义 log_format 记录脱敏后的 args（不是 $request_uri / $args 原值），且不记录 Referer
+    assert.match(
+      ac,
+      new RegExp(`log_format ${prefix}_safe [^;]*args=\\$${prefix}_log_args`, "s"),
+      `${label} conf 的 log_format 必须使用脱敏后的 args`,
+    );
+    assert.doesNotMatch(
+      ac,
+      new RegExp(`log_format ${prefix}_safe [^;]*\\$args(?!_)`, "s"),
+      `${label} conf 的 log_format 不得直接记录原始 $args`,
+    );
+    assert.doesNotMatch(
+      ac,
+      new RegExp(`log_format ${prefix}_safe [^;]*\\$http_referer`, "s"),
+      `${label} conf 的 log_format 不得记录 Referer（首访 URL 可能带 token）`,
+    );
+    assert.match(ac, new RegExp(`log_format ${prefix}_safe [^;]*"-" "\\$http_user_agent"`, "s"), `${label} conf 日志需以 "-" 占位 referer`);
+    // SPA 页面 location 使用不含 args 的 log_format（页首访查询串完全不落盘）
+    assert.match(
+      ac,
+      new RegExp(`log_format ${prefix}_safe_spa [^;]*"\\$request_method \\$uri \\$server_protocol"[^;]*"-" "\\$http_user_agent"';`, "s"),
+      `${label} conf 缺少 SPA 无-query log_format`,
+    );
+    const spa = locationBlock(conf, "location / {");
+    assert.ok(spa, `${label} conf 缺少 SPA location /`);
+    assert.match(spa, new RegExp(`access_log [^;]+ ${prefix}_safe_spa;`), `${label} SPA location 未使用无-query log_format`);
+    assert.match(ac, new RegExp(`access_log [^;]+ ${prefix}_safe;`), `${label} conf 未使用脱敏 log_format`);
+    // 页面响应 Referrer-Policy 收紧为 no-referrer（令牌不入 Referer）
+    assert.match(ac, /add_header Referrer-Policy no-referrer always;/);
+    assert.doesNotMatch(ac, /Referrer-Policy strict-origin-when-cross-origin/);
+    // /api/auth/token/exchange 走既有 /api/ 反代
+    const api = locationBlock(conf, "location /api/");
+    assert.ok(api && /proxy_pass http:\/\/127\.0\.0\.1:8804;/.test(api), `${label} conf /api/ 反代 8804`);
+  }
+});
+
+test("令牌快速登录：反代统一携带可信 X-Forwarded-Host（$host），旧域 301 vhost 同口径脱敏", () => {
+  for (const [label, file] of [
+    ["account", ACCOUNTS_CONF],
+    ["hive", HIVE_CONF],
+  ]) {
+    const conf = read(file);
+    const ac = active(conf);
+    // 每个 proxy_set_header Host $host 后都有 X-Forwarded-Host $host（防客户端伪造 XFH 影响受众判定）
+    const hostHeaders = (ac.match(/proxy_set_header Host \$host;/g) ?? []).length;
+    const forwardedHosts = (ac.match(/proxy_set_header X-Forwarded-Host \$host;/g) ?? []).length;
+    assert.ok(hostHeaders > 0, `${label} conf 无 proxy_set_header Host`);
+    assert.equal(forwardedHosts, hostHeaders, `${label} conf X-Forwarded-Host 数量须与 Host 一致`);
+  }
+  const legacy = active(read(ACCOUNTS_LEGACY_CONF));
+  assert.match(legacy, /map \$request_uri \$accounts_legacy_log_args \{[^}]*~\*token= "token=\*\*\*";/, "旧域 vhost 缺脱敏 map");
+  assert.match(legacy, /~\*%74oken "token=\*\*\*";/, "旧域 vhost 未覆盖 %74oken");
+  assert.match(legacy, /log_format accounts_legacy_safe [^;]*"-" "\$http_user_agent" args=\$accounts_legacy_log_args/, "旧域 log_format 未脱敏/未去 referer");
+  assert.match(legacy, /access_log [^;]+ accounts_legacy_safe;/, "旧域 443 未使用脱敏 log_format");
+  assert.doesNotMatch(legacy, /log_format accounts_legacy_safe [^;]*\$http_referer/, "旧域 log_format 不得记录 referer");
+});

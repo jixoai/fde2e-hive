@@ -110,9 +110,9 @@ func (a *api) ssoConsent(ctx context.Context, in *ssoConsentInput) (*ssoConsentO
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	if snap.Machine() {
+	if snap.Scoped() {
 		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "API 令牌不能授权登录 Hive 管理端").
-			WithHint("请使用 accounts 浏览器会话")
+			WithHint("请使用 accounts 浏览器登录会话")
 	}
 	if snap.Audience != session.AudienceAccounts {
 		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "仅 accounts 会话可以授权登录 Hive 管理端").
@@ -179,9 +179,9 @@ func (a *api) ssoConsentDeny(ctx context.Context, in *ssoConsentInput) (*ssoCons
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	if snap.Machine() {
+	if snap.Scoped() {
 		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "API 令牌不能取消授权").
-			WithHint("请使用 accounts 浏览器会话")
+			WithHint("请使用 accounts 浏览器登录会话")
 	}
 	if snap.Audience != session.AudienceAccounts {
 		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "仅 accounts 会话可以取消授权").

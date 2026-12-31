@@ -33,8 +33,11 @@ var optionalSessionPaths = map[string]bool{
 // Every entry is an operation that is anonymous by contract (login, signup
 // discovery, invite registration/open registration).
 var publicAPIPaths = map[string]bool{
-	"/api/auth/login":                 true,
-	"/api/auth/sso/exchange":          true,
+	"/api/auth/login":        true,
+	"/api/auth/sso/exchange": true,
+	// Token quick-login exchange is anonymous by contract: the body carries the
+	// AI employee API token, the handler validates it and enforces rate limits.
+	"/api/auth/token/exchange":        true,
 	"/api/auth/registration-policy":   true,
 	"/api/auth/username-available":    true,
 	"/api/auth/register/open":         true,
@@ -150,6 +153,9 @@ type requestMeta struct {
 	// AccountsCookie is the raw hive_accounts cookie value (empty when absent):
 	// a comma-separated list of mounted accounts session tokens.
 	AccountsCookie string
+	// Host is the normalized request host (X-Forwarded-Host from the trusted
+	// edge when TrustProxy is on, else r.Host), lowercased, without port.
+	Host string
 }
 
 func withRequestMeta(ctx context.Context, meta requestMeta) context.Context {
@@ -174,6 +180,7 @@ func requestMetaMiddleware(trustProxy bool) func(http.Handler) http.Handler {
 				UserAgent:        userAgent(r),
 				RequestID:        middleware.GetReqID(r.Context()),
 				WebmailMailboxID: strings.TrimSpace(r.URL.Query().Get("mailboxId")),
+				Host:             requestHost(r, trustProxy),
 			}
 			if cookie, err := r.Cookie(session.CookieName); err == nil {
 				meta.SessionCookie = cookie.Value
@@ -372,7 +379,7 @@ func (a *api) sessionMiddleware(next http.Handler) http.Handler {
 		// consent). Every refusal writes an admin.access.denied failed audit
 		// fact with a readable reason before the handler gate runs, so a
 		// self-service PAT probing the console is always observable.
-		if required && snap.Machine() && strings.HasPrefix(r.URL.Path, "/api/admin/") {
+		if required && snap.Scoped() && strings.HasPrefix(r.URL.Path, "/api/admin/") {
 			reason := ""
 			switch {
 			case !isInternalAdminSnapshot(snap):
@@ -421,7 +428,7 @@ func mustChangeGate(next http.Handler) http.Handler {
 			return
 		}
 		snap, ok := SessionFromContext(r.Context())
-		if ok && snap.Account.MustChangePassword {
+		if ok && snap.Account.MustChangePassword && !snap.TokenSession() {
 			apierr.Write(w, apierr.New(http.StatusForbidden, apierr.CodePasswordChangeRequired,
 				"首次登录须先修改初始密码，之后才能使用其它功能").
 				WithAction("请先修改初始密码"))
@@ -461,6 +468,28 @@ func enforceSessionAudience(path string, snap session.Snapshot) *apierr.Error {
 			return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此操作需要管理员权限").
 				WithHint("当前账号不是内部管理员")
 		}
+		return nil
+	}
+	if snap.TokenSession() {
+		// Token-login sessions are browser sessions for audience purposes (hive
+		// or accounts per Host). /api/admin/* lands here: the token belongs to an
+		// AI employee account at most, never an internal human admin.
+		if strings.HasPrefix(path, "/api/admin/") {
+			return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此操作需要管理员权限").
+				WithHint("令牌登录会话不获得管理端权限")
+		}
+		if isAccountsAudiencePath(path) && snap.Audience != session.AudienceAccounts {
+			return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该接口只接受 accounts 用户端会话").
+				WithHint("当前会话属于 hive 管理端").
+				WithAction("请使用 account.fde2e.com 登录")
+		}
+		return nil
+	}
+	if isAgentAttachmentAdminPath(path) && snap.Account.Realm == "internal" {
+		// Admin-or-mentor attachment surface: the handler decides per operation
+		// (admin-only list/create, admin-or-mentor revoke/token ops) and both
+		// hosts reach it; the standard /api/admin/* audience/role gate would
+		// refuse the mentor before the handler runs.
 		return nil
 	}
 	if strings.HasPrefix(path, "/api/admin/") {
@@ -514,7 +543,14 @@ func isAccountsAudiencePath(path string) bool {
 		path == "/api/auth/login" || path == "/api/auth/register" || strings.HasPrefix(path, "/api/auth/register/") ||
 		strings.HasPrefix(path, "/api/auth/password") || strings.HasPrefix(path, "/api/auth/email/") ||
 		strings.HasPrefix(path, "/api/auth/webauthn/") || strings.HasPrefix(path, "/api/auth/username") ||
-		path == "/api/auth/registration-policy" || strings.HasPrefix(path, "/api/auth/invite") {
+		path == "/api/auth/registration-policy" || strings.HasPrefix(path, "/api/auth/invite") ||
+		// Token quick-login exchange is anonymous and host-driven (audience comes
+		// from the request Host, not from a session cookie).
+		path == "/api/auth/token/exchange" ||
+		// /api/agent-attachments is the dual-audience mentor self-service surface:
+		// reachable from both hosts (accounts or hive said), gated by the mentor
+		// relation itself. /api/admin/agent-attachments stays under /api/admin/*.
+		strings.HasPrefix(path, "/api/agent-attachments") {
 		return false
 	}
 	for _, prefix := range []string{
@@ -533,6 +569,51 @@ func isAccountsAudiencePath(path string) bool {
 		return true
 	}
 	return false
+}
+
+// requestHost plans the normalized request host used for host-based decisions
+// (token-exchange session audience). X-Forwarded-Host is only read when
+// TrustProxy is on (set by the trusted OpenResty edge); the first comma segment
+// wins, then port is stripped and the value lowercased + trailing dots removed.
+func requestHost(r *http.Request, trustProxy bool) string {
+	raw := ""
+	if trustProxy {
+		if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); forwarded != "" {
+			raw = strings.TrimSpace(strings.Split(forwarded, ",")[0])
+		}
+	}
+	if raw == "" {
+		raw = r.Host
+	}
+	host := strings.ToLower(strings.TrimSpace(raw))
+	if host == "" {
+		return ""
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	} else if strings.HasPrefix(host, "[") {
+		host = strings.Trim(host, "[]")
+	}
+	return strings.TrimRight(host, ".")
+}
+
+// audienceForHost maps a normalized request host to the session audience the
+// token quick-login must mint: account.fde2e.com / accounts.* (and alpha/local
+// prefixed variants) -> accounts; hive.fde2e.com and local/dev hosts -> hive.
+// This mirrors apps/web/src/lib/entry.ts resolveEntry so both sides agree.
+func audienceForHost(host string) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "" {
+		return session.AudienceHive
+	}
+	first := strings.Split(h, ".")[0]
+	switch {
+	case first == "account" || strings.HasSuffix(first, "-account"),
+		first == "accounts" || strings.HasSuffix(first, "-accounts"):
+		return session.AudienceAccounts
+	default:
+		return session.AudienceHive
+	}
 }
 
 func isInternalAdminSnapshot(snap session.Snapshot) bool {

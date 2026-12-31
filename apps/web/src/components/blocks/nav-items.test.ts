@@ -178,6 +178,17 @@ describe("hive 管理端导航分组", () => {
   });
 });
 
+describe("AI 员工挂靠导航入口（requiresInternal）", () => {
+  it("internal 非 admin 可见；非 internal 或未传 internal 时隐藏；admin 直通", () => {
+    const internal = visibleNavGroups({ isAdmin: false, internal: true, can: () => false });
+    expect(itemTitles(internal, "应用")).toContain("AI 员工挂靠");
+    const external = visibleNavGroups({ isAdmin: false, internal: false, can: () => true });
+    expect(itemTitles(external, "应用")).not.toContain("AI 员工挂靠");
+    const admin = visibleNavGroups({ isAdmin: true, can: () => false });
+    expect(itemTitles(admin, "应用")).toContain("AI 员工挂靠");
+  });
+});
+
 describe("域名管理入口（主分支 domains 功能 × 双入口）", () => {
   it("hive 管理端：admin 直通见域名管理/隧道/WebRTC/工作邮箱；非 admin 仅能力门命中时见自助条目", () => {
     const admin = visibleNavGroups({ isAdmin: true });
