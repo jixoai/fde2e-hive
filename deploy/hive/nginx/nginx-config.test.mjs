@@ -466,9 +466,27 @@ test("令牌快速登录：反代统一携带可信 X-Forwarded-Host（$host）�
   }
   const legacy = active(read(ACCOUNTS_LEGACY_CONF));
   assert.doesNotMatch(legacy, /map \$request_uri \$accounts_legacy_log_args/, "旧域 vhost 不应保留按编码枚举的 map");
+  // Exact whole-format pin (same shape as account/hive): the format is
+  // literally these two lines and nothing else, so appending $arg_token /
+  // $request / $args / $query_string / $http_referer fails the match.
+  assert.match(
+    legacy,
+    /log_format accounts_legacy_safe '\$remote_addr - \$remote_user \[\$time_local\] "\$request_method \$uri \$server_protocol" '\s+'\$status \$body_bytes_sent "-" "\$http_user_agent"';/,
+    "旧域 log_format 须精确 pin 为无 query/无 referer 的两行格式",
+  );
   const legacyLogFormat = legacy.match(/log_format accounts_legacy_safe [^;]+;/s)?.[0] ?? "";
   assert.ok(legacyLogFormat.length > 0, "旧域 vhost 缺少 log_format");
-  assert.doesNotMatch(legacyLogFormat, /\$request_uri|\$args(?!_)|\$query_string|args=|\$http_referer/, "旧域 log_format 不得记录查询串/Referer");
-  assert.match(legacyLogFormat, /"\$request_method \$uri \$server_protocol"/, "旧域 log_format 须用 $uri");
   assert.match(legacy, /access_log [^;]+ accounts_legacy_safe;/, "旧域 443 未使用无 query log_format");
+  // 变异自证：往格式里追加任意变量（$arg_token / $request / $args / $query_string /
+  // $http_referer）都必须被同一条精确正则拒绝，证明断言不是枚举 denylist。
+  const legacyPin =
+    /log_format accounts_legacy_safe '\$remote_addr - \$remote_user \[\$time_local\] "\$request_method \$uri \$server_protocol" '\s+'\$status \$body_bytes_sent "-" "\$http_user_agent"';/;
+  for (const injected of ["$arg_token", "$request", "$args", "$query_string", "$http_referer", "$request_uri"]) {
+    const mutated = legacyLogFormat.replace(
+      '"\$http_user_agent"\';',
+      `"\$http_user_agent" ${injected}';`,
+    );
+    assert.notEqual(mutated, legacyLogFormat, `变异构造失败：${injected}`);
+    assert.doesNotMatch(mutated, legacyPin, `精确正则必须拒绝追加 ${injected} 的 log_format`);
+  }
 });
