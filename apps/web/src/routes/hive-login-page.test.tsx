@@ -130,6 +130,21 @@ describe("HiveLoginPage", () => {
     );
   });
 
+  it("?auth=denied 显示「已取消授权，未授予访问」提示，主按钮仍可重新发起", async () => {
+    renderPage({ path: "/login?auth=denied" });
+    expect(await screen.findByText("已取消授权，未授予访问")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "使用 FDE2E 账户登录" }));
+    expect(externalNav.assign).toHaveBeenCalledWith(
+      "https://account.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F",
+    );
+  });
+
+  it("无 auth=denied 时不显示取消提示", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: "使用 FDE2E 账户登录" });
+    expect(screen.queryByText("已取消授权，未授予访问")).toBeNull();
+  });
+
   it("已登录访问登录页 → 重定向回首页，不显示登录按钮", async () => {
     renderPage({ me: ME });
     expect(await screen.findByText("home-page:/")).toBeInTheDocument();

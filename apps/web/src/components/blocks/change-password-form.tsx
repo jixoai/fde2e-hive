@@ -4,7 +4,7 @@
 //   FieldError/FieldDescription + Alert + Button + Spinner；无手写仿制组件。
 // 契约：POST /api/auth/password { oldPassword, newPassword }；成功后 mustChangePassword 清除、
 //   他端会话全吊销（design §3.4），本页展示成功态并跳转账户中心；带合法 hive redirectTo 时
-//   自动签发 sso_code 回跳 Hive 管理端（SsoRedirectGate）。
+//   去 /authorize 授权确认页（刚性确认：不自动签发 sso_code）。
 import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -12,7 +12,6 @@ import { useLocation, useNavigate } from "react-router";
 import { CircleCheckIcon } from "lucide-react";
 import { z } from "zod";
 
-import { SsoRedirectGate } from "@/routes/sso-redirect-gate";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -80,15 +79,15 @@ export function ChangePasswordForm({
         oldPassword: values.oldPassword,
         newPassword: values.newPassword,
       });
+      if (redirectTarget !== null) {
+        navigate(`/authorize?redirectTo=${encodeURIComponent(redirectTarget)}`, { replace: true });
+        return;
+      }
       setSucceeded(true);
     } catch (error) {
       setServerError(errorMessage(error));
     }
   });
-
-  if (succeeded && redirectTarget !== null) {
-    return <SsoRedirectGate target={redirectTarget} />;
-  }
 
   if (succeeded) {
     return (

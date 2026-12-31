@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 登录表单单测（统一登录不区分 realm；redirectTo + sso_code 回跳）
+// FDE2E Hive web —— 登录表单单测（统一登录不区分 realm；带 redirectTo 时去 /authorize 授权确认，不自动签发）
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -31,6 +31,7 @@ function renderForm(initialPath = "/login") {
           <Route path="/login" element={<LoginForm />} />
           <Route path="/" element={<div>home-page</div>} />
           <Route path="/change-password" element={<LocationStub label="change-password-page" />} />
+          <Route path="/authorize" element={<LocationStub label="authorize-page" />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -118,11 +119,8 @@ describe("LoginForm 统一登录（不区分 realm）", () => {
     expect(externalNav.assign).not.toHaveBeenCalled();
   });
 
-  it("相对 redirectTo=/users：ssoIssue 收绝对 hive URL，assign 回跳绝对 URL 附 sso_code", async () => {
-    fetchMock.mockImplementation(async (input) => {
-      if (String(input) === "/api/auth/sso/issue") return json({ ssoCode: "sso-rel" });
-      return okLoginResponse();
-    });
+  it("相对 redirectTo=/users：登录成功后去 /authorize?redirectTo=<绝对 hive URL>，不自动签发跳转", async () => {
+    fetchMock.mockResolvedValueOnce(okLoginResponse());
     vi.stubGlobal("fetch", fetchMock);
     renderForm("/login?redirectTo=%2Fusers");
 
@@ -130,21 +128,14 @@ describe("LoginForm 统一登录（不区分 realm）", () => {
     fireEvent.change(screen.getByLabelText("密码"), { target: { value: "admin-pass-123" } });
     fireEvent.click(screen.getByRole("button", { name: "登录" }));
 
-    await waitFor(() => expect(externalNav.assign).toHaveBeenCalledTimes(1));
-    expect(externalNav.assign).toHaveBeenCalledWith(
-      "https://hive.fde2e.com/users?sso_code=sso-rel",
-    );
-    const issueCall = fetchMock.mock.calls.find(([input]) => String(input) === "/api/auth/sso/issue");
-    expect(JSON.parse(String(issueCall?.[1]?.body))).toEqual({
-      redirectTo: "https://hive.fde2e.com/users",
-    });
+    const expected = `/authorize?redirectTo=${encodeURIComponent("https://hive.fde2e.com/users")}`;
+    await waitFor(() => expect(screen.getByText(`authorize-page:${expected}`)).toBeInTheDocument());
+    expect(externalNav.assign).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/auth/sso/"))).toBe(false);
   });
 
-  it("带合法 redirectTo：登录成功后签发 sso_code 并整页回跳 hive（附 sso_code）", async () => {
-    fetchMock.mockImplementation(async (input) => {
-      if (String(input) === "/api/auth/sso/issue") return json({ ssoCode: "sso-abc" });
-      return okLoginResponse();
-    });
+  it("带合法 redirectTo：登录成功后去 /authorize 授权确认页，不调用已删除的 sso 签发接口、不自动跳转", async () => {
+    fetchMock.mockResolvedValueOnce(okLoginResponse());
     vi.stubGlobal("fetch", fetchMock);
     const redirectTo = "https://hive.fde2e.com/users?search=alice";
     renderForm(`/login?redirectTo=${encodeURIComponent(redirectTo)}`);
@@ -155,12 +146,10 @@ describe("LoginForm 统一登录（不区分 realm）", () => {
     fireEvent.change(screen.getByLabelText("密码"), { target: { value: "admin-pass-123" } });
     fireEvent.click(screen.getByRole("button", { name: "登录" }));
 
-    await waitFor(() => expect(externalNav.assign).toHaveBeenCalledTimes(1));
-    expect(externalNav.assign).toHaveBeenCalledWith(
-      "https://hive.fde2e.com/users?search=alice&sso_code=sso-abc",
-    );
-    const issueCall = fetchMock.mock.calls.find(([input]) => String(input) === "/api/auth/sso/issue");
-    expect(JSON.parse(String(issueCall?.[1]?.body))).toEqual({ redirectTo });
+    const expected = `/authorize?redirectTo=${encodeURIComponent(redirectTo)}`;
+    await waitFor(() => expect(screen.getByText(`authorize-page:${expected}`)).toBeInTheDocument());
+    expect(externalNav.assign).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/auth/sso/"))).toBe(false);
   });
 
   it("非法 redirectTo（外部站点）被拒绝：不出现 hive 上下文、不回跳", async () => {
@@ -177,40 +166,4 @@ describe("LoginForm 统一登录（不区分 realm）", () => {
     expect(externalNav.assign).not.toHaveBeenCalled();
   });
 
-  it("sso 签发被拒（403 非 admin）→ 可读错误态，不回跳", async () => {
-    fetchMock.mockImplementation(async (input) => {
-      if (String(input) === "/api/auth/sso/issue") {
-        return json({ code: "E_FORBIDDEN", message: "仅内部管理员可进入管理端" }, 403);
-      }
-      return okLoginResponse();
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    renderForm(
-      `/login?redirectTo=${encodeURIComponent("https://hive.fde2e.com/users")}`,
-    );
-    fireEvent.change(screen.getByLabelText("用户名"), { target: { value: "user1" } });
-    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "pass-123456" } });
-    fireEvent.click(screen.getByRole("button", { name: "登录" }));
-
-    expect(await screen.findByText("当前账号不能进入 Hive 管理端")).toBeInTheDocument();
-    expect(externalNav.assign).not.toHaveBeenCalled();
-  });
-
-  it("sso 签发 400（回跳参数校验失败）→ 链接无效人话错误，不显示权限文案、不回跳", async () => {
-    fetchMock.mockImplementation(async (input) => {
-      if (String(input) === "/api/auth/sso/issue") {
-        return json({ code: "E_VALIDATION", message: "redirectTo 不合法" }, 400);
-      }
-      return okLoginResponse();
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    renderForm(`/login?redirectTo=${encodeURIComponent("https://hive.fde2e.com/users")}`);
-    fireEvent.change(screen.getByLabelText("用户名"), { target: { value: "admin" } });
-    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "admin-pass-123" } });
-    fireEvent.click(screen.getByRole("button", { name: "登录" }));
-
-    expect(await screen.findByText("登录链接无效或已过期，请重新登录")).toBeInTheDocument();
-    expect(screen.queryByText("当前账号不能进入 Hive 管理端")).toBeNull();
-    expect(externalNav.assign).not.toHaveBeenCalled();
-  });
 });

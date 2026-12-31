@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 路由守卫测（hive 未登录落本地 /login 带 redirectTo / accounts 未登录保留 redirectTo / 已登录 auto-sso / 强改密门 / 非 admin 权限态）
+// FDE2E Hive web —— 路由守卫测（hive 未登录落本地 /login 带 redirectTo / accounts 未登录保留 redirectTo / 已登录带 redirectTo → /authorize 授权确认（不自动签发）/ 强改密门 / 非 admin 权限态）
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
@@ -53,6 +53,11 @@ function ChangePasswordStub() {
   return <div>{`change-password-stub:${location.search}`}</div>;
 }
 
+function AuthorizeStub() {
+  const location = useLocation();
+  return <div>{`authorize-stub:${location.pathname}${location.search}`}</div>;
+}
+
 function renderGuarded(
   meBody: MeResponse | { code: string; message: string },
   status = 200,
@@ -90,6 +95,8 @@ function renderGuarded(
             />
             <Route path="/login" element={<LoginStub />} />
             <Route path="/change-password" element={<ChangePasswordStub />} />
+            <Route path="/authorize" element={<AuthorizeStub />} />
+            <Route path="/switch-account" element={<div>{`switch-account-stub`}</div>} />
           </Routes>
         </MemoryRouter>
       </EntryProvider>
@@ -142,11 +149,10 @@ describe("RequireAuth", () => {
     );
   });
 
-  it("accounts 入口已登录且带合法 redirectTo → 调 /api/auth/sso/issue 并整页回跳（附 sso_code）", async () => {
+  it("accounts 入口已登录且带合法 redirectTo → 导航到 /authorize?redirectTo=…（不自动签发、不整页跳转）", async () => {
     const target = "https://hive.fde2e.com/users?x=1";
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url === "/api/auth/sso/issue") return meResponse({ ssoCode: "sso-1" });
       if (url.startsWith("/api/auth/me")) return meResponse(ME);
       return meResponse({ code: "E_NOT_FOUND", message: "not found" }, 404);
     });
@@ -155,12 +161,47 @@ describe("RequireAuth", () => {
       path: `/secret?redirectTo=${encodeURIComponent(target)}`,
       fetchMock,
     });
-    expect(await screen.findByText("正在前往 Hive 管理端")).toBeInTheDocument();
-    expect(externalNav.assign).toHaveBeenCalledWith(
-      "https://hive.fde2e.com/users?x=1&sso_code=sso-1",
-    );
-    const call = fetchMock.mock.calls.find(([input]) => String(input) === "/api/auth/sso/issue");
-    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ redirectTo: target });
+    expect(
+      await screen.findByText(
+        `authorize-stub:/authorize?redirectTo=${encodeURIComponent(target)}`,
+      ),
+    ).toBeInTheDocument();
+    expect(externalNav.assign).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/auth/sso/"))).toBe(false);
+  });
+
+  it("accounts 入口已登录且相对 redirectTo=/users → /authorize 携带绝对 hive URL", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith("/api/auth/me")) return meResponse(ME);
+      return meResponse({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderGuarded(ME, 200, {
+      entry: "accounts",
+      path: `/secret?redirectTo=${encodeURIComponent("/users")}`,
+      fetchMock,
+    });
+    expect(
+      await screen.findByText(
+        `authorize-stub:/authorize?redirectTo=${encodeURIComponent("https://hive.fde2e.com/users")}`,
+      ),
+    ).toBeInTheDocument();
+    expect(externalNav.assign).not.toHaveBeenCalled();
+  });
+
+  it("accounts 入口 /switch-account?redirectTo=… 不被守卫弹回 /authorize（切换页可达）", async () => {
+    const target = "https://hive.fde2e.com/users";
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith("/api/auth/me")) return meResponse(ME);
+      return meResponse({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderGuarded(ME, 200, {
+      entry: "accounts",
+      path: `/switch-account?redirectTo=${encodeURIComponent(target)}`,
+      fetchMock,
+    });
+    expect(await screen.findByText("switch-account-stub")).toBeInTheDocument();
   });
 
   it("mustChangePassword=true → 重定向 /change-password（无 redirectTo 时不带 query）", async () => {
@@ -229,6 +270,7 @@ describe("RedirectIfAuthenticated", () => {
                 }
               />
               <Route path="/change-password" element={<ChangePasswordStub />} />
+              <Route path="/authorize" element={<AuthorizeStub />} />
               <Route path="/" element={<div>home-page</div>} />
             </Routes>
           </MemoryRouter>
@@ -251,23 +293,59 @@ describe("RedirectIfAuthenticated", () => {
     expect(await screen.findByText("change-password-stub:")).toBeInTheDocument();
   });
 
-  it("已登录且非强改密、带 redirectTo → 自动签发 sso_code 回跳", async () => {
+  it("已登录且从账户菜单「添加账号」（state.addAccount）进入 /login → 放行登录表单", async () => {
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url === "/api/auth/sso/issue") return meResponse({ ssoCode: "sso-redir" });
+      if (url.startsWith("/api/auth/me")) return meResponse(ME);
+      return meResponse({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EntryProvider entry="accounts">
+          <MemoryRouter
+            initialEntries={[{ pathname: "/login", state: { addAccount: true } }]}
+          >
+            <Routes>
+              <Route
+                path="/login"
+                element={
+                  <RedirectIfAuthenticated>
+                    <div>login-form</div>
+                  </RedirectIfAuthenticated>
+                }
+              />
+              <Route path="/" element={<div>home-page</div>} />
+            </Routes>
+          </MemoryRouter>
+        </EntryProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("login-form")).toBeInTheDocument();
+    expect(screen.queryByText("home-page")).toBeNull();
+  });
+
+  it("已登录且非强改密、带 redirectTo → 导航到 /authorize 授权确认（不自动签发、不整页跳转）", async () => {
+    const target = "https://hive.fde2e.com/users";
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.startsWith("/api/auth/me")) return meResponse(ME);
       return meResponse({ code: "E_NOT_FOUND", message: "not found" }, 404);
     });
     renderPublic({
-      path: `/login?redirectTo=${encodeURIComponent("https://hive.fde2e.com/users")}`,
+      path: `/login?redirectTo=${encodeURIComponent(target)}`,
       fetchMock,
     });
-    expect(await screen.findByText("正在前往 Hive 管理端")).toBeInTheDocument();
-    await vi.waitFor(() =>
-      expect(externalNav.assign).toHaveBeenCalledWith(
-        "https://hive.fde2e.com/users?sso_code=sso-redir",
+    expect(
+      await screen.findByText(
+        `authorize-stub:/authorize?redirectTo=${encodeURIComponent(target)}`,
       ),
-    );
+    ).toBeInTheDocument();
+    expect(externalNav.assign).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/auth/sso/"))).toBe(false);
   });
 });
 

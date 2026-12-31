@@ -2,12 +2,15 @@
 //
 // 登录仍由 accounts（account.fde2e.com）统一完成；本页只做品牌入口与回跳携带：
 // 点击主按钮整页前往 accounts 登录页，`redirectTo` 为目标 hive 地址（校验后绝对化），
-// 登录成功后 accounts 签发一次性 sso_code 并回跳 hive（SsoExchangeGate 换会话）。
+// 用户选账户并在授权确认页点「允许」后 accounts 签发一次性 sso_code 并回跳 hive
+// （SsoExchangeGate 换会话）。`?auth=denied` 显示「已取消授权，未授予访问」。
 // 已登录访问本页则直接归位（强改密优先 → /change-password）。
 import { useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
+import { TriangleAlertIcon } from "lucide-react";
 
 import { BrandMark } from "@/components/blocks/brand-mark";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { FullPageLoading } from "@/routes/guards";
@@ -27,11 +30,12 @@ export function HiveLoginPage() {
   const me = useMe();
   const resolved = resolveRedirectTo(location.search);
   const target = resolved !== null ? absoluteHiveRedirect(resolved) : `${hiveOrigin()}/`;
+  const denied = new URLSearchParams(location.search).get("auth") === "denied";
 
   useEffect(() => {
     if (!me.data) return;
     if (me.data.mustChangePassword) {
-      /* 强改密保留回跳目标（仅当显式带合法 redirectTo）：改密成功后 accounts 域自动签发 sso_code 回到 hive。 */
+      /* 强改密保留回跳目标（仅当显式带合法 redirectTo）：改密成功后 accounts 域经授权确认页回到 hive。 */
       const query =
         resolved !== null ? `?redirectTo=${encodeURIComponent(absoluteHiveRedirect(resolved))}` : "";
       navigate(`/change-password${query}`, { replace: true });
@@ -76,7 +80,13 @@ export function HiveLoginPage() {
             <h1 className="text-2xl font-semibold">登录 Hive 管理端</h1>
             <CardDescription>登录在 FDE2E 账号完成，成功后自动返回 Hive 管理端。</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex flex-col gap-4">
+            {denied ? (
+              <Alert>
+                <TriangleAlertIcon />
+                <AlertDescription>已取消授权，未授予访问</AlertDescription>
+              </Alert>
+            ) : null}
             <Button
               className="w-full"
               onClick={() => {

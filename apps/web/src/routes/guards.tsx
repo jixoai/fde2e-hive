@@ -4,7 +4,8 @@
 // - hive（内部管理端）：未登录 → 本地 /login（redirectTo=当前 hive URL，登录页再引导到
 //   accounts）；mustChangePassword → /change-password；非 admin → 就地权限不足态（归位到 FDE2E 账号）。
 // - accounts（统一登录中心与用户端）：未登录 → /login（保留 redirectTo / from）；已登录带
-//   redirectTo → SsoRedirectGate 自动签发 sso_code 回跳 hive；否则访问 /login 等 → 归位。
+//   redirectTo → /authorize 授权确认页（刚性确认：只有用户点「允许」才签发 sso_code）；
+//   否则访问 /login 等 → 归位。
 import type * as React from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { ShieldAlertIcon } from "lucide-react";
@@ -20,7 +21,6 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SsoRedirectGate } from "@/routes/sso-redirect-gate";
 import {
   absoluteHiveRedirect,
   accountsOrigin,
@@ -122,7 +122,12 @@ function ErrorScreen({ message }: { message: string }) {
   );
 }
 
-/** 强改密门目标：带合法 hive redirectTo 时保留到改密页查询，改密成功后自动签发 sso_code 回跳。 */
+/** 授权确认页目标（保留绝对 hive redirectTo）。 */
+function authorizeHref(target: string): string {
+  return `/authorize?redirectTo=${encodeURIComponent(absoluteHiveRedirect(target))}`;
+}
+
+/** 强改密门目标：带合法 hive redirectTo 时保留到改密页查询，改密成功后经授权确认页回跳 hive。 */
 function changePasswordHref(location: { search: string }): string {
   const redirectTo = resolveRedirectTo(location.search);
   return redirectTo !== null
@@ -130,7 +135,7 @@ function changePasswordHref(location: { search: string }): string {
     : "/change-password";
 }
 
-/** 已登录访问 /login、/register → 带合法 redirectTo 时自动签发 sso_code 回跳 hive；
+/** 已登录访问 /login、/register → 带合法 redirectTo 时去 /authorize 授权确认（不自动签发）；
  *  否则按 mustChangePassword 归位（强改密保留 redirectTo） */
 export function RedirectIfAuthenticated({ children }: { children: React.ReactNode }) {
   const me = useMe();
@@ -141,8 +146,12 @@ export function RedirectIfAuthenticated({ children }: { children: React.ReactNod
     if (me.data.mustChangePassword) {
       return <Navigate to={changePasswordHref(location)} replace />;
     }
+    /* 已登录的「添加账号」入口（账户菜单 → /login state.addAccount）：允许查看登录表单挂载新账户。 */
+    if ((location.state as { addAccount?: boolean } | null)?.addAccount === true) {
+      return <>{children}</>;
+    }
     const redirectTo = resolveRedirectTo(location.search);
-    if (redirectTo !== null) return <SsoRedirectGate target={redirectTo} />;
+    if (redirectTo !== null) return <Navigate to={authorizeHref(redirectTo)} replace />;
     return <Navigate to="/" replace />;
   }
   return <>{children}</>;
@@ -159,7 +168,7 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
       const target = currentAbsoluteUrl(location);
       return <Navigate to={`/login?redirectTo=${encodeURIComponent(target)}`} replace />;
     }
-    // 保留 redirectTo（accounts 域已登录后自动签发 sso_code 回跳 hive）优先；
+    // 保留 redirectTo（accounts 域已登录后经授权确认页回跳 hive）优先；
     // 其次保留 query（/cli/authorize?port&state&challenge… 等授权回跳参数登录后仍需在场）。
     const redirectTo = resolveRedirectTo(location.search);
     if (redirectTo !== null) {
@@ -170,9 +179,14 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
   if (me.data.mustChangePassword && location.pathname !== "/change-password") {
     return <Navigate to={changePasswordHref(location)} replace />;
   }
-  if (entry === "accounts" && location.pathname !== "/change-password") {
+  if (
+    entry === "accounts" &&
+    location.pathname !== "/change-password" &&
+    location.pathname !== "/authorize" &&
+    location.pathname !== "/switch-account"
+  ) {
     const redirectTo = resolveRedirectTo(location.search);
-    if (redirectTo !== null) return <SsoRedirectGate target={redirectTo} />;
+    if (redirectTo !== null) return <Navigate to={authorizeHref(redirectTo)} replace />;
   }
   return <>{children}</>;
 }

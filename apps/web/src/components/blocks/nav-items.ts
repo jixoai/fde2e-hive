@@ -355,6 +355,8 @@ export const ROUTE_META_BY_ENTRY: Partial<Record<Entry, Record<string, { title: 
     "/account": { title: "账号信息", group: "账号信息" },
     "/account/security": { title: "登录与安全", group: "登录与安全" },
     "/account/authorized-apps": { title: "关联的应用", group: "关联的应用" },
+    "/switch-account": { title: "切换账号", group: "账号信息" },
+    "/authorize": { title: "授权", group: "授权" },
     "/apps": { title: "我的应用", group: "我的应用" },
     "/apps/token-api": { title: "Token API", group: "我的应用" },
     "/apps/:key/stopped": { title: "停止服务", group: "我的应用" },
