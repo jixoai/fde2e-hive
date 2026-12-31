@@ -65,7 +65,7 @@ describe("accounts 用户端页面", () => {
     expect(screen.getByRole("button", { name: "查看状态" })).toBeInTheDocument();
   });
 
-  it("我的应用：按 accounts 入口解析（domains→/domains、tokenapi→/apps/token-api、非 admin 隐藏内部应用、未知 key 不出链接）", async () => {
+  it("我的应用：external 账号按 accounts 入口解析（tokenapi→/apps/token-api；domains 等 hive 控制台应用不出死链；非 admin 隐藏内部应用；未知 key 不出链接）", async () => {
     fetchMock.mockImplementation(async (input) => {
       if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "external" }));
       if (String(input) === "/api/me/apps") {
@@ -73,6 +73,7 @@ describe("accounts 用户端页面", () => {
           items: [
             { key: "chat", name: "Chat", state: "public_on", entryUrl: "/apps/chat" },
             { key: "domains", name: "域名", state: "public_on", entryUrl: "/domains" },
+            { key: "tunnels", name: "隧道", state: "public_on", entryUrl: "/tunnels" },
             { key: "tokenapi", name: "TokenAPI", state: "public_on", entryUrl: "/apps/token-api" },
             { key: "bugsink", name: "Bugsink", state: "internal_only", entryUrl: "/apps/bugsink" },
             { key: "mystery", name: "未知应用", state: "public_on", entryUrl: "/apps/mystery" },
@@ -87,19 +88,79 @@ describe("accounts 用户端页面", () => {
     expect(await screen.findByText("Chat")).toBeInTheDocument();
     const hrefs = Array.from(document.querySelectorAll("a")).map((a) => a.getAttribute("href"));
     expect(hrefs).toContain("https://chat.fde2e.com/");
-    expect(hrefs).toContain("/domains");
     expect(hrefs).toContain("/apps/token-api");
     expect(hrefs).not.toContain("/apps/chat");
     expect(hrefs).not.toContain("/apps/bugsink");
     expect(hrefs).not.toContain("/apps/mystery");
-    /* 未知应用卡片仍在，但无打开按钮死链 */
+    /* accounts 域已删除控制台路由：domains/tunnels 不产生 /domains、/tunnels 等死链，卡片仍在但无「打开」按钮 */
+    expect(hrefs).not.toContain("/domains");
+    expect(hrefs).not.toContain("/tunnels");
+    expect(screen.getByText("域名")).toBeInTheDocument();
+    expect(screen.getByText("隧道")).toBeInTheDocument();
     expect(screen.getByText("未知应用")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "打开" })).toHaveLength(3);
+    /* 打开按钮：chat（外链）+ tokenapi（accounts 路由）= 2；domains/tunnels/bugsink/mystery 无按钮 */
+    expect(screen.getAllByRole("button", { name: "打开" })).toHaveLength(2);
   });
 
-  it("我的应用：internal admin 的内部应用指向 hive origin", async () => {
+  it("我的应用：internal 账号（非 admin）聚合为单一 Hive 卡 + 外站产品卡，无控制台链接", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "internal" }));
+      if (String(input) === "/api/me/apps") {
+        return json({
+          items: [
+            { key: "hive", name: "Hive", category: "module", state: "public_on", entryUrl: "/" },
+            { key: "chat", name: "Chat", state: "public_on", entryUrl: "/apps/chat" },
+          ],
+        });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWith(<MyAppsPage />);
+
+    expect(await screen.findByText("Hive")).toBeInTheDocument();
+    expect(screen.getByText("Chat")).toBeInTheDocument();
+    const links = Array.from(document.querySelectorAll("a"));
+    const hrefs = links.map((a) => a.getAttribute("href"));
+    expect(hrefs).toContain("https://hive.fde2e.com/");
+    expect(hrefs).toContain("https://chat.fde2e.com/");
+    for (const dead of ["/pay", "/tunnels", "/domains", "/tokens", "/mail"]) {
+      expect(hrefs).not.toContain(dead);
+    }
+    expect(screen.getAllByRole("button", { name: "打开" })).toHaveLength(2);
+    /* Hive 无图标库母图：卡片内为 lucide 字形 svg，无 img；Chat 仍走母图。 */
+    const hiveCard = screen.getByText("Hive").closest("[data-slot='card']");
+    expect(hiveCard?.querySelector("img")).toBeNull();
+    expect(hiveCard?.querySelector("svg")).not.toBeNull();
+    expect(screen.getByText("Hive").closest("[data-slot='card']")?.textContent).not.toContain("/");
+  });
+
+  it("我的应用：internal admin 同样看到聚合后的 Hive 卡（单卡 + Chat）", async () => {
     fetchMock.mockImplementation(async (input) => {
       if (String(input).startsWith("/api/auth/me")) return json(makeMe({ role: "admin", realm: "internal" }));
+      if (String(input) === "/api/me/apps") {
+        return json({
+          items: [
+            { key: "hive", name: "Hive", category: "module", state: "public_on", entryUrl: "/" },
+            { key: "chat", name: "Chat", state: "public_on", entryUrl: "/apps/chat" },
+          ],
+        });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWith(<MyAppsPage />);
+
+    expect(await screen.findByText("Hive")).toBeInTheDocument();
+    const hrefs = Array.from(document.querySelectorAll("a")).map((a) => a.getAttribute("href"));
+    expect(hrefs).toContain("https://hive.fde2e.com/");
+    expect(hrefs).not.toContain("/pay");
+    expect(screen.getAllByRole("button", { name: "打开" })).toHaveLength(2);
+  });
+
+  it("我的应用：internal 兜底条目（未聚合）按 key 指向 hive origin；external 的 Hive key 不暴露", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "internal" }));
       if (String(input) === "/api/me/apps") {
         return json({
           items: [{ key: "bugsink", name: "Bugsink", state: "internal_only", entryUrl: "/apps/bugsink" }],
@@ -113,6 +174,25 @@ describe("accounts 用户端页面", () => {
     expect(await screen.findByText("Bugsink")).toBeInTheDocument();
     const hrefs = Array.from(document.querySelectorAll("a")).map((a) => a.getAttribute("href"));
     expect(hrefs).toContain("https://hive.fde2e.com/apps/bugsink");
+  });
+
+  it("我的应用：external 若服务端残留返回 hive key，不渲染 Hive 打开入口（unknown/unavailable 无死链）", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "external" }));
+      if (String(input) === "/api/me/apps") {
+        return json({
+          items: [{ key: "hive", name: "Hive", category: "module", state: "public_on", entryUrl: "/" }],
+        });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWith(<MyAppsPage />);
+
+    expect(await screen.findByText("Hive")).toBeInTheDocument();
+    const hrefs = Array.from(document.querySelectorAll("a")).map((a) => a.getAttribute("href"));
+    expect(hrefs).not.toContain("https://hive.fde2e.com/");
+    expect(screen.queryByRole("button", { name: "打开" })).toBeNull();
   });
 
   it("我的应用：接口失败 -> 可重试错误态", async () => {
@@ -291,7 +371,7 @@ describe("accounts 用户端页面", () => {
     expect(username.className).toContain("break-all");
   });
 
-  it("首页：我的应用快捷卡（图标 tile + 名称 + chevron）按 accounts 解析链接；不可用/未知不渲染", async () => {
+  it("首页：我的应用快捷卡（图标 tile + 名称 + chevron）按 accounts 解析链接；不可用/未知不渲染；external 无 /tunnels 死链", async () => {
     fetchMock.mockImplementation(async (input) => {
       if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "external" }));
       if (String(input).startsWith("/api/me/apps")) {
@@ -312,8 +392,10 @@ describe("accounts 用户端页面", () => {
     expect(await screen.findByText("Chat")).toBeInTheDocument();
     const links = Array.from(document.querySelectorAll("a")).map((a) => a.getAttribute("href"));
     expect(links).toContain("https://chat.fde2e.com/");
-    expect(links).toContain("/tunnels");
-    /* 非 internal admin 的内部应用不渲染死链；未知 key 也不渲染 */
+    /* accounts 域已删除 /tunnels 路由：external 不渲染死链快捷卡 */
+    expect(links).not.toContain("/tunnels");
+    expect(screen.queryByText("隧道")).toBeNull();
+    /* 非 internal 的内部应用不渲染死链；未知 key 也不渲染 */
     expect(links).not.toContain("/apps/bugsink");
     expect(links).not.toContain("/apps/mystery");
     expect(links.filter((href) => href === "/apps/chat")).toHaveLength(0);
@@ -325,6 +407,39 @@ describe("accounts 用户端页面", () => {
     expect(chatLink?.querySelector("img")?.getAttribute("src")).toBe(
       "https://center.fde2e.com/icons/chat/64.png",
     );
+  });
+
+  it("首页：internal 账号聚合 Hive 快捷卡（打开 https://hive.fde2e.com/，字形 tile）+ Chat", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "internal" }));
+      if (String(input).startsWith("/api/me/apps")) {
+        return json({
+          items: [
+            { key: "hive", name: "Hive", category: "module", state: "public_on", entryUrl: "/" },
+            { key: "chat", name: "Chat", state: "public_on", entryUrl: "/apps/chat" },
+          ],
+        });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWith(<AccountsHomePage />);
+
+    expect(await screen.findByText("Hive")).toBeInTheDocument();
+    const links = Array.from(document.querySelectorAll("a"));
+    const hrefs = links.map((a) => a.getAttribute("href"));
+    expect(hrefs).toContain("https://hive.fde2e.com/");
+    expect(hrefs).toContain("https://chat.fde2e.com/");
+    for (const dead of ["/pay", "/tunnels", "/domains", "/tokens", "/mail"]) {
+      expect(hrefs).not.toContain(dead);
+    }
+    const hiveLink = links.find((a) => a.getAttribute("href") === "https://hive.fde2e.com/");
+    expect(hiveLink?.textContent).toContain("Hive");
+    /* 聚合卡是消费级短标签：无状态徽标（public_on 不显示）。 */
+    expect(hiveLink?.textContent).not.toContain("可用");
+    /* Hive 无母图：无 img，有字形 svg。 */
+    expect(hiveLink?.querySelector("img")).toBeNull();
+    expect(hiveLink?.querySelector("svg")).not.toBeNull();
   });
 
   it("我的应用：图标 tile 按 key 渲染母图 img 或字形（chat→img，bugsink→svg 无 img）", async () => {

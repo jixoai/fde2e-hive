@@ -181,7 +181,7 @@ describe("AppShell 键盘与可访问性", () => {
 
   it("accounts 入口 admin：顶栏账户菜单与侧栏页脚菜单都含「Hive 管理端」", async () => {
     mountApi((url) => {
-      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin", realm: "internal" }));
       throw new Error(`unexpected request: ${url}`);
     });
     const queryClient = new QueryClient({
@@ -224,9 +224,51 @@ describe("AppShell 键盘与可访问性", () => {
     );
   });
 
-  it("accounts 入口非 admin：顶栏与侧栏页脚菜单都没有「Hive 管理端」", async () => {
+  it("accounts 入口 internal 非 admin：顶栏与侧栏页脚菜单都含「Hive 管理端」", async () => {
     mountApi((url) => {
-      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "user" }));
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "user", realm: "internal" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/"]}>
+          <EntryProvider entry="accounts">
+            <AppShell />
+          </EntryProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("main");
+
+    const href = `/?redirectTo=${encodeURIComponent("https://hive.fde2e.com/")}`;
+    fireEvent.pointerDown(screen.getByRole("button", { name: "账户菜单" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "账户菜单" }));
+    const topMenu = await screen.findByRole("menu");
+    expect(within(topMenu).getByRole("menuitem", { name: /Hive 管理端/ })).toHaveAttribute("href", href);
+    fireEvent.keyDown(topMenu, { key: "Escape" });
+
+    const sidebarTrigger = within(screen.getByRole("complementary", { name: "侧栏" })).getByRole(
+      "button",
+      { name: /Alice/ },
+    );
+    fireEvent.pointerDown(sidebarTrigger, { button: 0, ctrlKey: false });
+    fireEvent.click(sidebarTrigger);
+    const footerMenu = await screen.findByRole("menu");
+    expect(within(footerMenu).getByRole("menuitem", { name: /Hive 管理端/ })).toHaveAttribute(
+      "href",
+      href,
+    );
+  });
+
+  it("accounts 入口 external 账号：顶栏与侧栏页脚菜单都没有「Hive 管理端」", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "user", realm: "external" }));
       throw new Error(`unexpected request: ${url}`);
     });
     const queryClient = new QueryClient({

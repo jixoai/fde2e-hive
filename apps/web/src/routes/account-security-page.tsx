@@ -1,10 +1,11 @@
 // FDE2E Hive web —— accounts 用户端「登录与安全」/account/security（消费级扁平导航）
 //
 // 两栏（≥1024px 并排等宽；<1024px 单列且通行密钥列在前，DOM 顺序即视觉顺序）：
-//   通行密钥列＝PasskeyManager + 访问令牌卡（仅 tokens:read）；
-//   密码列＝密码状态卡（PasswordStatusCard）+ 工作邮箱卡（仅确有工作邮箱且 mail.basic）。
+//   通行密钥列＝PasskeyManager + 访问令牌卡（仅 tokens:read，入口为 hive 管理端 /tokens 外链）；
+//   密码列＝密码状态卡（PasswordStatusCard）+ 工作邮箱卡（仅确有工作邮箱且 mail.basic，
+//          入口为 hive 管理端 /mail 外链）。
+// accounts 域已不再保留 /tokens、/mail 等控制台路由，卡片入口一律指向 hive 管理端。
 // 无工作邮箱时不渲染工作邮箱卡片；无 tokens:read 时整块隐藏访问令牌（不渲染权限不足空态）。
-import { Link } from "react-router";
 import { KeyRoundIcon, MailIcon } from "lucide-react";
 
 import { PageHeader } from "@/components/blocks/page-header";
@@ -13,6 +14,7 @@ import { PasswordStatusCard } from "@/components/blocks/password-status-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useCapabilities } from "@/lib/capability-gate";
+import { hiveOrigin } from "@/lib/entry";
 import { useMe } from "@/lib/hooks";
 
 const TOUCH_BUTTON = "max-md:h-11 pointer-coarse:h-11";
@@ -40,7 +42,7 @@ export function AccountSecurityPage() {
                 <Button
                   variant="outline"
                   className={TOUCH_BUTTON}
-                  render={<Link to="/tokens" />}
+                  render={<a href={`${hiveOrigin()}/tokens`} />}
                   nativeButton={false}
                 >
                   <KeyRoundIcon data-icon="inline-start" />
@@ -66,7 +68,7 @@ export function AccountSecurityPage() {
                 <Button
                   variant="outline"
                   className={TOUCH_BUTTON}
-                  render={<Link to="/mail/settings" />}
+                  render={<a href={`${hiveOrigin()}/mail`} />}
                   nativeButton={false}
                 >
                   <MailIcon data-icon="inline-start" />

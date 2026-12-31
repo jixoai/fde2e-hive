@@ -11,6 +11,7 @@ import {
   KeyRoundIcon,
   KeySquareIcon,
   LayersIcon,
+  LayoutGridIcon,
   MailIcon,
   MessageSquareIcon,
   NetworkIcon,
@@ -45,8 +46,9 @@ export function appIconUrl(appKey: string, size: AppIconSize = 64): string {
   return `${centerOrigin()}/icons/${encodeURIComponent(appKey)}/${size}.png`;
 }
 
-/** 无母图应用的单色字形（lucide，视觉语言同源）。 */
+/** 无母图应用的单色字形（lucide，视觉语言同源）。`hive` 是聚合入口，无母图走字形兜底。 */
 export const APP_GLYPHS: Record<string, LucideIcon> = {
+  hive: LayoutGridIcon,
   chat: MessageSquareIcon,
   dive: SlidersHorizontalIcon,
   tokenapi: KeySquareIcon,

@@ -283,12 +283,16 @@ export function NotFoundPage() {
           <Empty className="border">
             <EmptyHeader>
               <EmptyTitle>页面不存在</EmptyTitle>
-              <EmptyDescription>你访问的路径不存在或已迁移。</EmptyDescription>
+              <EmptyDescription>
+                {entry === "accounts"
+                  ? "你访问的路径不存在或已迁移；原控制台页面已统一移到 Hive 管理端。"
+                  : "你访问的路径不存在或已迁移。"}
+              </EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
               <Button
                 variant="outline"
-                onClick={() => navigate(entry === "accounts" ? "/account" : "/users", { replace: true })}
+                onClick={() => navigate(entry === "accounts" ? "/" : "/users", { replace: true })}
               >
                 回到首页
               </Button>

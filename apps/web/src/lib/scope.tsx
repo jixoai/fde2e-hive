@@ -17,6 +17,8 @@ import {
   type ReactNode,
 } from "react";
 
+import type { Account } from "@/lib/api";
+
 export type Scope = "mine" | "all";
 
 const STORAGE_KEY = "hive.console.scope";
@@ -43,6 +45,15 @@ export function isAdminAccount(role: string | null | undefined): boolean {
     .split(",")
     .map((part) => part.trim())
     .includes("admin");
+}
+
+/**
+ * 能否进入 Hive 管理端：协议事实＝账号 realm 为 internal（所有 internal human 账号均可建立
+ * hive 会话；external 不能换取 hive 会话）。页面只调用此语义化 helper，不散落 realm 比较；
+ * realm 缺省（未知）保守返回 false。隐藏入口只是 UX，服务端强制。
+ */
+export function canAccessHive(account: Pick<Account, "realm"> | null | undefined): boolean {
+  return account?.realm === "internal";
 }
 
 /** 读取用户的**显式偏好**；从未选择（或存储不可用/值非法）返回 null，交给角色默认值。 */

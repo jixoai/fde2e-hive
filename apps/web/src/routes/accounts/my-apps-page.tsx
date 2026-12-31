@@ -1,8 +1,9 @@
 // FDE2E Hive web —— accounts 用户端「我的应用」/apps（消费级扁平导航）
 //
 // 只渲染当前账号可用的应用（GET /api/me/apps）；未授权/内部应用由服务端不返回，不出现卡片或
-// 「联系管理员开通」引导。入口按 app-entry 解析（产品 origin / accounts 路由 / hive 管理端），
-// 停止服务应用呈现可读状态，未知 key 不渲染死链。
+// 「联系管理员开通」引导。internal 账号的 hive 控制台应用由服务端聚合为单一「Hive」卡
+// （entryUrl "/" → 打开跳 hive 管理端首页）；入口按 app-entry 解析（产品 origin / accounts 路由 /
+// hive 管理端），停止服务应用呈现可读状态，未知 key 不渲染死链。
 // 卡片按设计原型：图标 tile（母图或 lucide 字形）+ 名称 + 状态行 + 打开/查看状态；不展示描述长句。
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -20,7 +21,7 @@ import { api, type AppState } from "@/lib/api";
 import { useEntry } from "@/lib/entry-context";
 import { errorMessage } from "@/lib/errors";
 import { useMe } from "@/lib/hooks";
-import { isAdminAccount } from "@/lib/scope";
+import { canAccessHive, isAdminAccount } from "@/lib/scope";
 import { AppEntryAction } from "@/routes/accounts/app-entry-action";
 
 const TOUCH_BUTTON = "max-md:h-11 pointer-coarse:h-11";
@@ -37,6 +38,7 @@ export function MyAppsPage() {
   const entry = useEntry();
   const me = useMe();
   const isInternalAdmin = Boolean(me.data?.account && isAdminAccount(me.data.account.role));
+  const isInternal = canAccessHive(me.data?.account);
   const apps = useQuery({
     queryKey: ["me", "apps"],
     queryFn: () => api.myApps(),
@@ -109,6 +111,7 @@ export function MyAppsPage() {
                     app={app}
                     entry={entry}
                     isInternalAdmin={isInternalAdmin}
+                    isInternal={isInternal}
                     touchClassName={TOUCH_BUTTON}
                   />
                 </div>
