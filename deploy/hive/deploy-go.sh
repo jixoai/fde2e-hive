@@ -97,8 +97,19 @@ rssh 'sudo -n docker ps --format "{{.Names}}" | grep -q fde2e-hive-pg' || { echo
 echo "== build (linux/amd64) =="
 if [ "$SKIP_BUILD" = 0 ]; then
   cd "$REPO_ROOT/server"
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=$TAG" -o /tmp/hive-linux ./cmd/hive
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/hive-worker-linux ./cmd/hive-worker
+  # -tags nodynamic is mandatory for the distroless (no libc) image: gen2brain/webp
+  # otherwise links the dynamic libwebp (purego) build, producing a glibc-needing
+  # binary that fails to exec ("no such file or directory") inside distroless/static.
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags nodynamic -ldflags="-s -w -X main.version=$TAG" -o /tmp/hive-linux ./cmd/hive
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags nodynamic -ldflags="-s -w" -o /tmp/hive-worker-linux ./cmd/hive-worker
+  # Fail the build early if either binary is not static: a dynamically linked
+  # binary cannot exec inside distroless/static ("no such file or directory").
+  for bin in /tmp/hive-linux /tmp/hive-worker-linux; do
+    if file "$bin" | grep -q 'dynamically linked'; then
+      echo "deploy-go: $bin is dynamically linked (missing -tags nodynamic?)" >&2
+      exit 1
+    fi
+  done
   mkdir -p /tmp/hive-image-ctx
   cp /tmp/hive-linux /tmp/hive-image-ctx/hive
   cp /tmp/hive-worker-linux /tmp/hive-image-ctx/hive-worker

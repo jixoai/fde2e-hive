@@ -19,8 +19,8 @@ COPY server/go.mod server/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY server/ ./
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    go build -trimpath -ldflags="-s -w" -o /out/hive ./cmd/hive && \
-    go build -trimpath -ldflags="-s -w" -o /out/hive-worker ./cmd/hive-worker
+    go build -trimpath -tags nodynamic -ldflags="-s -w" -o /out/hive ./cmd/hive && \
+    go build -trimpath -tags nodynamic -ldflags="-s -w" -o /out/hive-worker ./cmd/hive-worker
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/hive /usr/local/bin/hive
