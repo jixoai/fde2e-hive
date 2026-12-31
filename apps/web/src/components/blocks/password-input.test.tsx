@@ -30,6 +30,14 @@ describe("PasswordInput", () => {
     expect(screen.getByRole("button", { name: "显示密码" })).toBeDisabled();
   });
 
+  it("切换按钮带移动端 44px 热区类（max-md:size-11 / pointer-coarse:size-11）与 type=button", () => {
+    render(<PasswordInput id="pw" aria-label="密码" />);
+    const toggle = screen.getByRole("button", { name: "显示密码" });
+    expect(toggle).toHaveAttribute("type", "button");
+    expect(toggle.className).toContain("max-md:size-11");
+    expect(toggle.className).toContain("pointer-coarse:size-11");
+  });
+
   it("受控 onChange 照常触发（值由父级管理）", () => {
     const onChange = vi.fn();
     render(<PasswordInput id="pw" aria-label="新密码" value="abc" onChange={onChange} />);

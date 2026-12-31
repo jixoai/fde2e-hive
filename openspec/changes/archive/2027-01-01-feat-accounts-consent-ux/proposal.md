@@ -66,5 +66,5 @@ Owner 2026-12-31 三条新要求（原文）：
 
 - 不新增 OIDC 端点/不改服务端 consent 校验与 scope 白名单；不保留 `客户端 <clientId>` 技术行（Alpha 零兼容）。
 - 不改 hive 管理端品牌（hive 入口仍用 BrandMark / Hive 管理端）；不做 `authorize-page` 的授权流程改动。
-- 不新增应用图标库条目（`account` 图标入库属 center 管理 lane）与不提交图标二进制资产（设计 lane 产出）。
+- 不新增应用图标库条目（`account` 图标入库属 center 管理 lane）。
 - 不做「记住此设备 / 下次免确认」。

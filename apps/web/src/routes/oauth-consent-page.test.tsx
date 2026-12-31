@@ -139,8 +139,8 @@ describe("OAuthConsentPage 第三方授权", () => {
     expect(externalNav.assign).toHaveBeenCalledWith("https://chat.fde2e.com/?code=one-time&state=s1");
     const call = calls.find(({ url, init }) => url === "/api/oauth/consent/req-1" && init.method === "POST");
     expect(JSON.parse(String(call?.init.body))).toEqual({ decision: "approve" });
-    /* 成功回执（已允许，正在返回）。 */
-    expect(await screen.findByRole("status")).toHaveTextContent("已允许");
+    /* 成功回执（已允许，正在返回）：状态区先空后填，经 waitFor 等待填入。 */
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("已允许"));
   });
 
   it("点击「拒绝」→ POST {decision:deny} → 回跳带 access_denied 的地址 + 回执", async () => {
@@ -152,24 +152,62 @@ describe("OAuthConsentPage 第三方授权", () => {
     );
     const call = calls.find(({ url, init }) => url === "/api/oauth/consent/req-1" && init.method === "POST");
     expect(JSON.parse(String(call?.init.body))).toEqual({ decision: "deny" });
-    expect(await screen.findByRole("status")).toHaveTextContent("已拒绝");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("已拒绝"));
   });
 
-  it("决定失败（409）：就地可读错误，不跳转，按钮恢复可用", async () => {
+  it("决定失败终态（409 请求已处理/已过期）：转入「授权请求无效」态，不再允许重复点击", async () => {
     renderPage({
       decide: () => json({ code: "E_CONFLICT", message: "授权请求已处理或已过期" }, 409),
     });
     fireEvent.click(await screen.findByRole("button", { name: "允许" }));
-    expect(await screen.findByText("授权请求已处理或已过期")).toBeInTheDocument();
+    expect(await screen.findByText("授权请求无效")).toBeInTheDocument();
+    expect(screen.getByText("授权请求已处理或已过期")).toBeInTheDocument();
     expect(externalNav.assign).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "允许" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "允许" })).toBeNull();
+    expect(screen.getByText("返回我的账号").closest("a")).toHaveAttribute("href", "/");
   });
 
-  it("已允许过（alreadyApproved）：提示先前已允许，本次仍需确认", async () => {
+  it("决定失败终态（404 请求不存在）：同样转入「授权请求无效」态", async () => {
+    renderPage({
+      decide: () => json({ code: "E_NOT_FOUND", message: "授权请求不存在或已过期" }, 404),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "拒绝" }));
+    expect(await screen.findByText("授权请求无效")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "允许" })).toBeNull();
+    expect(externalNav.assign).not.toHaveBeenCalled();
+  });
+
+  it("决定失败可重试（5xx）：就地可读错误，不跳转，按钮恢复可用", async () => {
+    renderPage({
+      decide: () => json({ code: "E_UNAVAILABLE", message: "服务暂时不可用" }, 503),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "允许" }));
+    expect(await screen.findByText("授权失败")).toBeInTheDocument();
+    expect(externalNav.assign).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "允许" })).toBeEnabled();
+    expect(screen.queryByText("授权请求无效")).toBeNull();
+  });
+
+  it("已允许过（alreadyApproved）：提示先前已允许（非 alert，role=status 信息提示），本次仍需确认", async () => {
     renderPage({ view: { ...VIEW, alreadyApproved: true } });
     expect(await screen.findByText("你之前已允许过该应用")).toBeInTheDocument();
     expect(screen.getByText(/本次仍需你确认/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "允许" })).toBeEnabled();
+    const notice = screen.getByText("你之前已允许过该应用").closest("[role='status']");
+    expect(notice).not.toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("动作区视觉与 DOM/tab 顺序一致（拒绝在前、允许在后；无 flex-col-reverse）", async () => {
+    renderPage();
+    const deny = await screen.findByRole("button", { name: "拒绝" });
+    const allow = screen.getByRole("button", { name: "允许" });
+    /* DOM 顺序：拒绝在允许之前（与 tab 顺序一致）。 */
+    expect(deny.compareDocumentPosition(allow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    /* 容器不再反转视觉顺序，移动端与桌面端视觉顺序一致。 */
+    const row = deny.parentElement;
+    expect(row?.className).not.toContain("flex-col-reverse");
+    expect(row?.className).toContain("flex-col");
   });
 
   it("加载中：渲染同形骨架（含 aria-busy），动作区禁用等待", () => {
@@ -190,6 +228,7 @@ describe("OAuthConsentPage 第三方授权", () => {
       </QueryClientProvider>,
     );
     expect(screen.getByLabelText("正在读取授权请求")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "正在读取授权请求" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "允许" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "拒绝" })).toBeDisabled();
     expect(document.querySelector('[data-slot="app-icon"] img')).toBeNull();

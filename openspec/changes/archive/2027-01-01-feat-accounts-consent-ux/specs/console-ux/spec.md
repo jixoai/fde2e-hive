@@ -5,31 +5,30 @@
 ### Requirement: 品牌元信息
 
 控制台 MUST 提供品牌 favicon 与主题色：`favicon.svg`（与 BrandMark 同构、单色可辨识）、
-亮/暗两套 `theme-color`（与页面底色同源）。页面加载 MUST NOT 产生 favicon 404。accounts 入口
-（account.fde2e.com）的登录页、首页、守卫壳与账户壳品牌头 MUST 使用 `AccountBrandMark` 展示
-账号站点图标（`<img src="/account-icon/icon-256.png">`，资产位于 `apps/web/public/account-icon/`：
-`icon-256.png`、`icon-64.png`、`icon-32.png`、`apple-touch-icon.png`），加载失败 MUST 回退既有
-`BrandMark`（lucide ShapesIcon tile）；hive 入口（hive.fde2e.com）MUST 继续使用 `BrandMark`。
+亮/暗两套 `theme-color`（与页面底色同源）。页面加载 MUST NOT 产生 favicon 404。浏览器标签图标
+MUST 按入口切换：accounts 入口（account.fde2e.com）的 `link[rel=icon]` MUST 指向
+`/account-icon/icon-32.png` 并挂 `link[rel=apple-touch-icon]` 指向 `/account-icon/apple-touch-icon.png`；
+hive 入口（hive.fde2e.com）MUST 指向 `/favicon.svg` 且 MUST NOT 保留 `apple-touch-icon`。
 
 #### Scenario: 无 favicon 404
 
 - **WHEN** 加载任一控制台页面并记录网络请求
 - **THEN** 不存在 `/favicon.ico` 404，且存在 `theme-color` 元信息
 
-#### Scenario: accounts 入口显示账号站点图标
+#### Scenario: accounts 入口切换账号站点 favicon
 
-- **WHEN** 打开 account.fde2e.com 的 `/login`、首页、`/register`、`/forgot-password`、`/change-password`、`/authorize`、`/oauth/authorize/consent` 或守卫页
-- **THEN** 品牌位置渲染账号站点图标（`img[data-slot=account-brand-mark]`，`src="/account-icon/icon-256.png"`），而非 lucide ShapesIcon tile
+- **WHEN** 打开 account.fde2e.com 任一页面
+- **THEN** `link[rel=icon]` 的 href 为 `/account-icon/icon-32.png`（type=image/png），并存在 `link[rel=apple-touch-icon]` href 为 `/account-icon/apple-touch-icon.png`
 
-#### Scenario: 图标资源缺失回退 BrandMark
+#### Scenario: hive 入口保持 favicon.svg 且无 apple-touch-icon
 
-- **WHEN** `/account-icon/icon-256.png` 加载失败（`onError`）或资产尚未产出
-- **THEN** `AccountBrandMark` 回退渲染 `BrandMark`（ShapesIcon tile），不出现破图、不阻塞页面
+- **WHEN** 打开 hive.fde2e.com 任一页面
+- **THEN** `link[rel=icon]` 的 href 为 `/favicon.svg`（type=image/svg+xml），head 中不存在 `link[rel=apple-touch-icon]`
 
-#### Scenario: hive 入口保持 Hive 品牌
+#### Scenario: index.html 首帧按入口写图标
 
-- **WHEN** 打开 hive.fde2e.com 任一页面（含 Hive 登录页与管理台壳层）
-- **THEN** 品牌仍为 `BrandMark`，不加载 `/account-icon/*`
+- **WHEN** 查看 `apps/web/index.html` 源文件
+- **THEN** 无静态 `<link rel="icon">`（避免 accounts 入口先闪 favicon.svg / hive 入口预取 `/account-icon/*`），由内联脚本按 hostname（与 `resolveEntry` 同构，`VITE_ENTRY` 覆盖优先）写入对应 `link[rel=icon]` 与 accounts 的 `apple-touch-icon`
 
 ## ADDED Requirements
 
@@ -54,11 +53,13 @@ accounts 登录、注册、改密、找回密码与「登录与安全」密码�
 ### Requirement: 账号站点图标（AccountBrandMark）
 
 accounts 入口（account.fde2e.com）的登录页、首页、守卫壳与账户壳品牌头 MUST 通过
-`AccountBrandMark` 展示账号站点图标：`<img src="/account-icon/icon-256.png">`（资产落在
-`apps/web/public/account-icon/`：`icon-256.png` 主标、`icon-64.png`、`icon-32.png`、
-`apple-touch-icon.png`）；资产缺失或加载失败 MUST 回退 `BrandMark`（lucide ShapesIcon
-tile），不出现破图。hive 入口（hive.fde2e.com）MUST 继续使用 `BrandMark`。文档标题保持
-accounts＝「FDE2E 账号」、hive＝「Hive 管理端」。
+`AccountBrandMark` 展示账号站点图标：`<img src="/account-icon/icon-256.png">`，并以
+`srcset` 引用 `icon-64.png`（32px 逻辑 2x 档）与 `icon-256.png`；资产落在
+`apps/web/public/account-icon/`（`icon-256.png` 主标、`icon-64.png`、`icon-32.png`、
+`apple-touch-icon.png`）。资产缺失或加载失败 MUST 回退 `BrandMark`（lucide ShapesIcon
+tile），不出现破图。hive 入口（hive.fde2e.com）MUST 继续使用 `BrandMark` 且 MUST NOT 渲染
+`AccountBrandMark` 或请求 `/account-icon/*`。文档标题保持 accounts＝「FDE2E 账号」、
+hive＝「Hive 管理端」。
 
 #### Scenario: AccountBrandMark 渲染与回退
 
@@ -68,7 +69,12 @@ accounts＝「FDE2E 账号」、hive＝「Hive 管理端」。
 #### Scenario: accounts 登录与首页品牌
 
 - **WHEN** 打开 accounts `/login` 或登录后首页
-- **THEN** 登录页头部与首页品牌行显示账号站点图标（尺寸约 32–36px），不再显示 lucide ShapesIcon 通用品牌
+- **THEN** 登录页头部与首页品牌行显示账号站点图标（尺寸约 32–36px，含 64/256 两档 srcset），不再显示 lucide ShapesIcon 通用品牌
+
+#### Scenario: hive 入口不加载账号站点图标
+
+- **WHEN** 打开 hive 入口任一外部壳层页面（Hive 登录页、守卫页或管理台侧栏）
+- **THEN** 品牌为 `BrandMark`（`data-slot=brand-mark`），页面不出现 `img[data-slot=account-brand-mark]`，不请求 `/account-icon/*`
 
 ### Requirement: 第三方授权同意页企业级版式
 

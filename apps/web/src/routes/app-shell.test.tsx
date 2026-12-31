@@ -488,3 +488,44 @@ describe("AppShell 键盘与可访问性", () => {
     expect(region).toHaveAttribute("aria-relevant", "additions text");
   });
 });
+
+describe("AppShell 侧栏品牌标识按入口分流", () => {
+  function renderSidebar(entry: "accounts" | "hive") {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin", realm: "internal" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/"]}>
+          <EntryProvider entry={entry}>
+            <AppShell />
+          </EntryProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it("accounts 入口：侧栏品牌位用 AccountBrandMark（含 64/256 srcset）", async () => {
+    const { container } = renderSidebar("accounts");
+    await screen.findByRole("main");
+    const sidebar = container.querySelector('[role="complementary"]');
+    const img = sidebar?.querySelector('img[data-slot="account-brand-mark"]');
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute("src")).toBe("/account-icon/icon-256.png");
+    expect(img?.getAttribute("srcset")).toContain("/account-icon/icon-64.png");
+    expect(sidebar?.querySelector('[data-slot="brand-mark"]')).toBeNull();
+  });
+
+  it("hive 入口：侧栏品牌位保持 BrandMark，不渲染账号站点图标、不请求 /account-icon/*", async () => {
+    const { container } = renderSidebar("hive");
+    await screen.findByRole("main");
+    const sidebar = container.querySelector('[role="complementary"]');
+    expect(sidebar?.querySelector('[data-slot="brand-mark"]')).not.toBeNull();
+    expect(sidebar?.querySelector('[data-slot="account-brand-mark"]')).toBeNull();
+    expect(container.querySelector('img[src^="/account-icon/"]')).toBeNull();
+  });
+});

@@ -111,25 +111,27 @@ function InvalidRequest({ message }: { message: string }) {
 /** 加载态：与最终卡片同形（应用图标 + 标题 + 账号行 + 权限项），高度稳定不跳动。 */
 function ConsentSkeleton() {
   return (
-    <Card aria-busy="true" aria-label="正在读取授权请求">
-      <CardHeader>
-        <div className="flex items-start gap-4">
-          <Skeleton className="size-12 shrink-0 rounded-xl" />
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <Skeleton className="h-6 w-4/5" />
-            <Skeleton className="h-4 w-1/2" />
+    <div role="status" aria-live="polite" aria-label="正在读取授权请求">
+      <Card aria-busy="true">
+        <CardHeader>
+          <div className="flex items-start gap-4">
+            <Skeleton className="size-12 shrink-0 rounded-xl" />
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <Skeleton className="h-6 w-4/5" />
+              <Skeleton className="h-4 w-1/2" />
+            </div>
           </div>
-        </div>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        <Skeleton className="h-16 w-full rounded-lg" />
-        <div className="flex flex-col gap-2">
-          <Skeleton className="h-4 w-24" />
-          <Skeleton className="h-14 w-full rounded-lg" />
-          <Skeleton className="h-14 w-full rounded-lg" />
-        </div>
-      </CardContent>
-    </Card>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <Skeleton className="h-16 w-full rounded-lg" />
+          <div className="flex flex-col gap-2">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-14 w-full rounded-lg" />
+            <Skeleton className="h-14 w-full rounded-lg" />
+          </div>
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 
@@ -229,8 +231,17 @@ export function OAuthConsentPage() {
       setBusy(null);
       assignExternal(result.redirectUrl);
     } catch (error) {
-      setActionError(errorMessage(error));
       setBusy(null);
+      /* 请求已死（过期/被处理/不存在/属于其它账号）：不再允许重试，转入无效请求态。 */
+      if (isTerminalConsentError(error)) {
+        setLoadFailure({
+          message: errorMessage(error),
+          code: errorInfo(error).code,
+          retryable: false,
+        });
+        return;
+      }
+      setActionError(errorMessage(error));
     }
   };
 
@@ -316,7 +327,7 @@ export function OAuthConsentPage() {
                 </div>
 
                 {view.alreadyApproved ? (
-                  <Alert>
+                  <Alert role="status" aria-live="polite">
                     <InfoIcon />
                     <AlertTitle>你之前已允许过该应用</AlertTitle>
                     <AlertDescription>本次仍需你确认；确认后会记录一次新的授权。</AlertDescription>
@@ -331,28 +342,38 @@ export function OAuthConsentPage() {
                   </Alert>
                 ) : null}
 
-                {outcome !== null ? (
-                  <p role="status" className="flex flex-wrap items-center gap-1.5 text-sm text-success">
-                    <CircleCheckIcon className="size-4 shrink-0" aria-hidden="true" />
-                    <span>
-                      {outcome.decision === "approve" ? "已允许" : "已拒绝"}
-                      ，正在返回 {redirectHost}…
-                    </span>
-                    <a
-                      href={outcome.redirectUrl}
-                      className="text-foreground underline underline-offset-4 hover:text-primary"
-                    >
-                      未自动跳转？继续
-                    </a>
-                  </p>
-                ) : null}
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className={
+                    outcome !== null
+                      ? "flex flex-wrap items-center gap-1.5 text-sm text-success"
+                      : "sr-only"
+                  }
+                >
+                  {outcome !== null ? (
+                    <>
+                      <CircleCheckIcon className="size-4 shrink-0" aria-hidden="true" />
+                      <span>
+                        {outcome.decision === "approve" ? "已允许" : "已拒绝"}
+                        ，正在返回 {redirectHost}…
+                      </span>
+                      <a
+                        href={outcome.redirectUrl}
+                        className="text-foreground underline underline-offset-4 hover:text-primary"
+                      >
+                        未自动跳转？继续
+                      </a>
+                    </>
+                  ) : null}
+                </p>
               </CardContent>
             </Card>
           )}
 
           {loadFailure === null ? (
             <div className="sticky bottom-4 z-10 flex flex-col gap-3 rounded-xl border bg-surface-card p-4">
-              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
                 <Button
                   variant="outline"
                   className={TOUCH_BUTTON}

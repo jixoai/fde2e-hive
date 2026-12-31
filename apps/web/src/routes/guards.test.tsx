@@ -468,3 +468,24 @@ describe("RequireAdmin", () => {
     expect(screen.queryByText(/change-password-stub/)).toBeNull();
   });
 });
+
+describe("守卫壳品牌标识按入口分流", () => {
+  it("accounts 入口：GuardFrame 品牌位用 AccountBrandMark（/account-icon/icon-256.png），非 BrandMark", async () => {
+    renderGuarded({ ...ME, account: { ...ME.account, role: "user" } }, 200, { admin: true, entry: "accounts" });
+    expect(await screen.findByText("需要管理员权限")).toBeInTheDocument();
+    const header = document.querySelector("header");
+    const img = header?.querySelector('img[data-slot="account-brand-mark"]');
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute("src")).toBe("/account-icon/icon-256.png");
+    expect(header?.querySelector('[data-slot="brand-mark"]')).toBeNull();
+  });
+
+  it("hive 入口：GuardFrame 品牌位保持 BrandMark，不渲染账号站点图标、不请求 /account-icon/*", async () => {
+    renderGuarded({ ...ME, account: { ...ME.account, role: "user" } }, 200, { admin: true, entry: "hive" });
+    expect(await screen.findByText("需要管理员权限")).toBeInTheDocument();
+    const header = document.querySelector("header");
+    expect(header?.querySelector('[data-slot="brand-mark"]')).not.toBeNull();
+    expect(header?.querySelector('[data-slot="account-brand-mark"]')).toBeNull();
+    expect(document.querySelector('img[src^="/account-icon/"]')).toBeNull();
+  });
+});

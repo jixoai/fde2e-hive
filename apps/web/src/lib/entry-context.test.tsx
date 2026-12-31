@@ -1,4 +1,6 @@
 // FDE2E Hive web —— EntryProvider 的品牌元信息：标题与图标按入口切换
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { render, waitFor } from "@testing-library/react";
 
@@ -27,5 +29,18 @@ describe("EntryProvider 品牌元信息", () => {
     expect(icon?.getAttribute("href")).toBe("/favicon.svg");
     expect(icon?.getAttribute("type")).toBe("image/svg+xml");
     expect(document.head.querySelector('link[rel="apple-touch-icon"]')).toBeNull();
+  });
+});
+
+describe("index.html 首帧图标按入口写入（避免 accounts 先闪 favicon.svg / hive 预取 /account-icon/*）", () => {
+  const html = readFileSync(resolve(import.meta.dirname, "../../index.html"), "utf8");
+
+  it("不含静态 link[rel=icon]（由内联脚本按入口写入），且包含账号图标与 hive favicon 两分支", () => {
+    /* 静态 link[rel=icon] 会先闪 favicon.svg，因此只由内联脚本注入。 */
+    expect(html).not.toMatch(/<link[^>]+rel=["']icon["'][^>]*>/);
+    expect(html).toContain("/account-icon/icon-32.png");
+    expect(html).toContain("/account-icon/apple-touch-icon.png");
+    expect(html).toContain("/favicon.svg");
+    expect(html).toContain("VITE_ENTRY");
   });
 });

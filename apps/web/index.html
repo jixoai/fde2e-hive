@@ -3,10 +3,35 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- 品牌元信息（spec console-ux「品牌元信息」）：favicon.svg＝BrandMark 同构几何（单色可辨识）；
+    <!-- 品牌元信息（spec console-ux「品牌元信息」）：首帧按入口写入 `<link rel=icon>`，避免 accounts
+         入口先闪 favicon.svg / hive 入口预取 /account-icon/*。规则与 lib/entry.ts::resolveEntry 同构：
+         hostname 首段 account / accounts 或 *-account(s) → accounts（icon-32.png + apple-touch-icon），
+         其余（含 hive）→ favicon.svg（BrandMark 同构几何，单色可辨识）；VITE_ENTRY 覆盖优先。
          theme-color 亮/暗两套，与 vendor 页面底色同源（light oklch(0.925 0.007 265)≈#e4e6eb /
          dark oklch(0.16 0 0)≈#0d0d0d）。 -->
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      (function () {
+        var override = "%VITE_ENTRY%".replace(/^%(.*)%$/, "").trim().toLowerCase();
+        var host = location.hostname.trim().toLowerCase().replace(/\.+$/, "");
+        var first = host.split(".")[0] || "";
+        var isAccounts = first === "account" || first === "accounts" || /-(account|accounts)$/.test(first);
+        var entry = override === "accounts" || override === "hive" ? override : isAccounts ? "accounts" : "hive";
+        var icon = document.createElement("link");
+        icon.rel = "icon";
+        if (entry === "accounts") {
+          icon.type = "image/png";
+          icon.setAttribute("href", "/account-icon/icon-32.png");
+          var touch = document.createElement("link");
+          touch.rel = "apple-touch-icon";
+          touch.setAttribute("href", "/account-icon/apple-touch-icon.png");
+          document.head.appendChild(touch);
+        } else {
+          icon.type = "image/svg+xml";
+          icon.setAttribute("href", "/favicon.svg");
+        }
+        document.head.appendChild(icon);
+      })();
+    </script>
     <meta name="theme-color" content="#e4e6eb" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0d0d0d" media="(prefers-color-scheme: dark)" />
     <title>FDE2E Hive</title>

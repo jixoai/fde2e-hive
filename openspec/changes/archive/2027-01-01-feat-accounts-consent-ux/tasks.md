@@ -15,13 +15,13 @@
 
 - [x] L1 `components/blocks/password-input.tsx`：官方 `InputGroup` + `InputGroupInput` + `InputGroupAddon(inline-end)` + `InputGroupButton`，lucide `EyeIcon/EyeOffIcon`，`type` password/text 切换，`aria-label` 显示密码/隐藏密码、`aria-pressed`、`aria-controls`，移动端 `size-11` 热区；不透传 `type`。
 - [x] L2 接入：`LoginForm`（accounts `/login` 主目标）、`RegisterForm`（密码/确认密码，补 `autoComplete=new-password`）、`ChangePasswordForm`、`PasswordStatusCard`、`ForgotPasswordPage`（取代原文字按钮切换）。
-- [x] L3 测试：`password-input.test.tsx`（type 切换/属性透传/受控 onChange/43px 热区）；`login-form.test.tsx` 增「显示密码/隐藏密码」切换 + aria-pressed + 保留值。
+- [x] L3 测试：`password-input.test.tsx`（type 切换/属性透传/受控 onChange + `max-md:size-11`/`pointer-coarse:size-11` 44px 热区类断言）；`login-form.test.tsx` 增「显示密码/隐藏密码」切换 + aria-pressed + `aria-controls` + `max-md:size-11` 热区 + 保留值。
 
 ## A. AccountBrandMark 与接入（Owner 需求 4）
 
 - [x] A1 `components/blocks/account-brand-mark.tsx`：`ACCOUNT_ICON_SRC = "/account-icon/icon-256.png"`，`<img data-slot="account-brand-mark">`，`onError` 回退 `BrandMark`；测试 `account-brand-mark.test.tsx`（img/alt/回退）。
 - [x] A2 接入 accounts 入口：`LoginPage` 头部、`AccountsHomePage` 首页品牌行（size-9）、`GuardFrame`（accounts 分支）、`AppSidebar` 品牌头（accounts 分支）、`RegisterPage`、`ForgotPasswordPage`、`ChangePasswordPage`、`AuthorizePage`、`CliAuthorizePage`、`OAuthConsentPage` 品牌头；hive 入口保持 `BrandMark`。
-- [x] A3 设计 lane 产出已复制到 `apps/web/public/account-icon/{icon-256,icon-64,icon-32,apple-touch-icon}.png`（来源 design/accounts-domains/account-icon/web/，设计 PR #60 合 4727e8）；`EntryProvider` 按入口切换 favicon/apple-touch-icon（accounts → `/account-icon/icon-32.png` + `/account-icon/apple-touch-icon.png`；hive → `/favicon.svg`）+ `entry-context.test.tsx`
+- [x] A3 设计 lane 产出已复制到 `apps/web/public/account-icon/{icon-256,icon-64,icon-32,apple-touch-icon}.png`（来源 design/accounts-domains/account-icon/web/，设计 PR #60 合 4727e8）；`EntryProvider` 按入口切换 favicon/apple-touch-icon（accounts → `/account-icon/icon-32.png` + `/account-icon/apple-touch-icon.png`；hive → `/favicon.svg`）+ `index.html` 首帧内联脚本按 hostname/VITE_ENTRY 注入 icon（无静态 link[rel=icon]，避免首帧闪烁）+ `entry-context.test.tsx`；`AccountBrandMark` 以 `srcset`（icon-64/icon-256）引用小档；`apple-touch-icon.png` 转 8-bit sRGB（76.6KB → 25.8KB，像素一致）
 
 ## G. 门禁
 
@@ -34,4 +34,4 @@
 
 ## R. 复核
 
-- [ ] R1 独立子代理复核（P0/P1 清零；视觉 1440/390 深/浅截图；文案无内部术语）
+- [x] R1 独立子代理复核（VERDICT: MERGE @ faf47cb8，P0/P1 清零；P2 收尾项已修：a11y role/aria-live、终态 decide 转无效请求、移动端按钮顺序、spec favicon 场景与去重、icon-64 引用、apple-touch 8-bit）
