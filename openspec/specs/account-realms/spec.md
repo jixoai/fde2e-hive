@@ -47,7 +47,6 @@
 
 hive.fde2e.com 未登录 MUST 渲染 Hive 登录页并提供「使用 FDE2E 账户登录」跳转 `https://account.fde2e.com/login?redirectTo=<当前 hive URL 编码>`；nginx MUST NOT 强制 302 到 accounts；hive 域 MUST NOT 采集密码/通行密钥。accounts 登录成功或已登录访问带 `redirectTo` 地址时 MUST 按白名单校验并签发一次性 `sso_code` 回跳 `<redirectTo>?sso_code=<code>`；hive MUST 以 `POST /api/auth/sso/exchange` 换取 host-only 管理会话；code MUST 单次、短时、绑定账号与 redirect；active 且非 mustChangePassword 的 internal 账号（human 与 agent）MUST 可换取；external/banned/mustChangePassword MUST NOT（401/403 并写审计）。
 
-
 #### Scenario: Hive 登录跳转与一次性 code 换取会话
 
 - **WHEN** 未登录 internal admin 访问 hive.fde2e.com 任一页面
@@ -71,17 +70,32 @@ hive.fde2e.com 未登录 MUST 渲染 Hive 登录页并提供「使用 FDE2E 账�
 
 ### Requirement: 跨域会话与受众隔离
 
-两入口 SHALL 使用各自 host-only 会话 cookie，MUST NOT 在 `Domain=.fde2e.com` 下共享 cookie；会话记录 SHALL 带受众（`sessions.audience ∈ {accounts, hive}`）。accounts 专属用户 API（`/api/me/*`、`/api/mail/me*`、`/api/chat/*`、`/api/oauth/consent/*`、`/api/cli/*`、`/api/auth/*` 自助面）只接受 `accounts` 受众会话，hive 管理 API（`/api/admin/*`）只接受 `hive` 受众会话；同库复制会话 cookie 也不被接受。internal 与 external 会话 MUST 按 realm 可区分并可在吊销时传播；外部账号 MUST NOT 获得 internal API 的会话。
+两入口 SHALL 使用各自 host-only 会话 cookie，MUST NOT 在 `Domain=.fde2e.com` 下共享 cookie；会话记录 SHALL 带受众（`sessions.audience ∈ {accounts, hive}`）。accounts 专属用户 API 只接受 `accounts` 受众会话，hive 管理 API（`/api/admin/*`）只接受 `hive` 受众会话；同库复制会话 cookie 也不被接受。`GET /api/auth/me` SHALL 返回 `sessionAudience`（机器凭据为 `null`）；前端双入口守卫 MUST 将受众不匹配的浏览器会话视为未登录并跳对应入口登录页。internal 与 external 会话 MUST 按 realm 可区分并可在吊销时传播；外部账号 MUST NOT 获得 internal API 的会话。
 
 #### Scenario: cookie 不跨域
 
 - **WHEN** 用户在 account.fde2e.com 登录后请求 hive.fde2e.com 的管理 API
-- **THEN** accounts 会话 cookie 不被发送到 hive host；即使复制 accounts 会话 cookie 调 hive 管理 API 也因 `audience='accounts'` 被拒（401/403）
+- **THEN** accounts 会话 cookie 不被发送到 hive host；即使复制 accounts 会话 cookie 调 hive 管理 API 也因 `audience='accounts'` 被拒（401/403）；accounts 专属用户 API（`/api/me/*`、`/api/mail/me*`、`/api/chat/*`、`/api/oauth/consent/*`、`/api/cli/*`、`/api/auth/*` 自助面）同样拒绝 hive 受众会话
 
 #### Scenario: 封禁传播
 
 - **WHEN** 管理员封禁一个 external 账号
 - **THEN** 该账号在 accounts 域与所有应用（含 OIDC/chat/token-api）的会话与令牌失效，无法继续访问
+
+#### Scenario: 过期受众会话不再渲染控制台
+
+- **WHEN** 浏览器在 hive.fde2e.com 持有 audience=accounts 的 hive_session Cookie 并访问 hive 控制台任意页面
+- **THEN** `GET /api/auth/me` 返回 200 且 `sessionAudience="accounts"`（受众不匹配仍 200 供前端判定）；SPA 守卫视其为未登录并跳 `/login?redirectTo=<当前 hive URL>`（展示「使用 FDE2E 账户登录」，经 accounts 登录与授权确认换取 hive 受众会话），不渲染管理页面、不出现「管理接口只接受 hive 管理端会话」的满屏错误
+
+#### Scenario: 入口与受众匹配正常进入
+
+- **WHEN** 浏览器在 hive.fde2e.com 持 audience=hive 会话
+- **THEN** `sessionAudience="hive"`，守卫放行；在 account.fde2e.com 持 audience=accounts 会话则 `sessionAudience="accounts"`，用户端守卫放行；accounts 入口遇 hive 受众会话视为未登录跳 `/login`
+
+#### Scenario: 机器凭据 sessionAudience 为 null
+
+- **WHEN** 请求 `/api/auth/me` 以 API 令牌（Bearer）认证
+- **THEN** 响应含 `sessionAudience: null`，不参与浏览器入口受众判定
 
 ### Requirement: 双受众资源 API 端点强制
 

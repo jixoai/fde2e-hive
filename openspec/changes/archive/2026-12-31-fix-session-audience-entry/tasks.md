@@ -9,4 +9,4 @@
 - [x] 2.3 `hive-login-page.tsx`：受众不匹配不视为已登录，展示「使用 FDE2E 账户登录」登录卡（不归位首页、不循环弹跳）
 - [x] 2.4 前端测试：`guards.test.tsx`、`hive-login-page.test.tsx`、`session-audience.test.ts` 覆盖双入口 × 受众矩阵与生产症状（RequireAdmin 下不渲染 admin-content、不出现「加载失败」）
 - [x] 3.1 门禁：web `pnpm typecheck`；目标与全量 vitest；`vp lint --ignore-pattern 'attic/**'` 基线对比；`pnpm audit:contrast`；`pnpm build`；后端 `gofmt -l .`/`go vet ./...`/`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...`/临时库测试；`git diff --check`；`openspec validate fix-session-audience-entry --type change --strict --json` 0 issue
-- [ ] 3.2 独立子代理复核 → MERGE
+- [x] 3.2 独立子代理复核 → MERGE（VERDICT: MERGE，无 P0/P1；PR #55 squash f9f49e76；部署 go-202612312253）
