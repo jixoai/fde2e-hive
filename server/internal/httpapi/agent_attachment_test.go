@@ -1015,3 +1015,35 @@ func attachmentIDForToken(t *testing.T, pool *pgxpool.Pool, tokenID string) stri
 	}
 	return id
 }
+
+func TestTokenLoginSessionCannotAuthorizeCLIOrManageTokens(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	password := "token cli password 123"
+	agentID, _, _, plain, adminEnv, _ := seedAgentWithAttachment(t, pool, suffix, password, []string{"mail:read"}, true)
+	// Grant tokens:read/write to the agent and attach tokens:* scope? The
+	// issued scopes are mail:read only; verify tokens endpoints are denied by
+	// scope cap AND cli authorize is denied for token sessions.
+	_ = adminEnv
+	_ = agentID
+	loginEnv := newTestEnv(t, pool, nil)
+	res := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
+		mustJSON(t, map[string]any{"token": plain}), nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("exchange status = %d, body %s", res.status, res.body)
+	}
+	useSessionToken(t, loginEnv, sessionTokenFromSetCookie(t, res))
+	cli := loginEnv.do(t, http.MethodPost, "/api/cli/token",
+		mustJSON(t, map[string]any{
+			"state":         "st-1234567890",
+			"codeChallenge": strings.Repeat("a", 43),
+			"method":        "S256",
+			"redirectUri":   "http://127.0.0.1:53682/callback",
+		}), nil)
+	if cli.status != http.StatusForbidden {
+		t.Errorf("token-login session /api/cli/token issue status = %d, want 403 (body %s)", cli.status, cli.body)
+	}
+	if got := loginEnv.do(t, http.MethodGet, "/api/tokens", "", nil); got.status != http.StatusForbidden {
+		t.Errorf("token-login session /api/tokens status = %d, want 403 (missing tokens:read scope) (body %s)", got.status, got.body)
+	}
+}
