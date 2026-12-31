@@ -1,0 +1,34 @@
+$ vitro check account.icon --strict
+account.icon: no problems
+
+$ vitro info account.icon
+account.icon: iOS, macOS, 2 groups, 7 layers
+visible groups: default 2, dark 2, clear-light 2, clear-dark 2, tinted-light 2, tinted-dark 2
+group “Nodes”: individual lighting, specular outside, translucency 28%, chromatic shadow 50%, refraction 12% / 20%
+    layer “identity” image identity.svg, Solid
+    layer “node-account” image node-account.svg, Gradient
+    layer “node-cyan” image node-cyan.svg, Gradient
+    layer “node-violet” image node-violet.svg, Gradient
+    layer “node-green” image node-green.svg, Gradient
+    layer “node-red” image node-red.svg, Gradient
+group “Branches”: individual lighting, specular outside, translucency 15%, neutral shadow 45%
+    layer “branches” image branches.svg, Gradient
+
+$ vitro verify account.icon -o /tmp/...
+actool (ios): fails
+  error: unable to find utility "actool", not a developer tool or in PATH
+ictool not found (Xcode's Icon Composer): renders not compared
+
+$ vitro doctor
+✓ IconRendering (private framework): /System/Library/PrivateFrameworks/IconRendering.framework
+✓ Metal GPU: Apple M6
+· ictool (Icon Composer, in Xcode): not found; verify and patch compare with Vitro only
+· actool (Xcode): not found; export car and verify need Xcode
+✓ default: passes stack back: at most 0.02 levels
+✓ 8-bit measuring reads a render as its PNG: 0.04 levels mean (headroom 1.20)
+✓ dark: passes stack back: at most 0.00 levels
+✓ clear-light: passes stack back: at most 0.00 levels
+✓ vitro maps reads the glass maps at 1024 px: the disc's shape map: centre off by 0.00 px, area off by 0.12%
+✓ vitro maps reads the glass maps at 256 px: the disc's shape map: centre off by 0.00 px, area off by 0.15%
+· Pixelmator Pro (optional, passes --pixelmator): not installed
+All checks passed.
