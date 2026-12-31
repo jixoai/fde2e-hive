@@ -19,7 +19,7 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/blocks/password-input";
 import { Spinner } from "@/components/ui/spinner";
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
@@ -122,9 +122,8 @@ export function PasswordStatusCard() {
               )}
               <Field data-invalid={form.formState.errors.oldPassword ? true : undefined}>
                 <FieldLabel htmlFor="security-old-password">当前密码</FieldLabel>
-                <Input
+                <PasswordInput
                   id="security-old-password"
-                  type="password"
                   autoComplete="current-password"
                   required
                   aria-invalid={form.formState.errors.oldPassword ? true : undefined}
@@ -138,9 +137,8 @@ export function PasswordStatusCard() {
               </Field>
               <Field data-invalid={form.formState.errors.newPassword ? true : undefined}>
                 <FieldLabel htmlFor="security-new-password">新密码</FieldLabel>
-                <Input
+                <PasswordInput
                   id="security-new-password"
-                  type="password"
                   autoComplete="new-password"
                   required
                   aria-invalid={form.formState.errors.newPassword ? true : undefined}
@@ -154,9 +152,8 @@ export function PasswordStatusCard() {
               </Field>
               <Field data-invalid={form.formState.errors.confirmPassword ? true : undefined}>
                 <FieldLabel htmlFor="security-confirm-new-password">确认新密码</FieldLabel>
-                <Input
+                <PasswordInput
                   id="security-confirm-new-password"
-                  type="password"
                   autoComplete="new-password"
                   required
                   aria-invalid={form.formState.errors.confirmPassword ? true : undefined}

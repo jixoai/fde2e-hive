@@ -11,7 +11,7 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { LaptopIcon, ShieldCheckIcon, TerminalIcon, TriangleAlertIcon } from "lucide-react";
 
-import { BrandMark } from "@/components/blocks/brand-mark";
+import { AccountBrandMark } from "@/components/blocks/account-brand-mark";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -140,7 +140,7 @@ const SCOPE_ORDER = Object.keys(SCOPE_LABELS);
 function BrandHeader() {
   return (
     <Link to="/" className="flex items-center gap-2 self-center font-medium">
-      <BrandMark />
+      <AccountBrandMark />
       FDE2E
     </Link>
   );

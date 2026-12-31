@@ -75,6 +75,29 @@ describe("LoginForm 统一登录（不区分 realm）", () => {
     expect(screen.queryByText(/Hive 账号|Hive 密码|登录 Hive/)).toBeNull();
   });
 
+  it("密码输入框支持可见/隐藏切换：默认 password，点击切换 text 且保留已输入值", () => {
+    renderForm();
+    const password = screen.getByLabelText("密码");
+    expect(password).toHaveAttribute("type", "password");
+    fireEvent.change(password, { target: { value: "my-secret-pass" } });
+
+    const toggle = screen.getByRole("button", { name: "显示密码" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(toggle).toHaveAttribute("aria-controls", "password");
+    expect(toggle.className).toContain("max-md:size-11");
+
+    fireEvent.click(toggle);
+    expect(password).toHaveAttribute("type", "text");
+    expect(password).toHaveValue("my-secret-pass");
+    const hide = screen.getByRole("button", { name: "隐藏密码" });
+    expect(hide).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(hide);
+    expect(password).toHaveAttribute("type", "password");
+    expect(password).toHaveValue("my-secret-pass");
+    expect(screen.getByRole("button", { name: "显示密码" })).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("登录提交不携带 loginType，成功后归位首页", async () => {
     fetchMock.mockResolvedValueOnce(okLoginResponse());
     vi.stubGlobal("fetch", fetchMock);

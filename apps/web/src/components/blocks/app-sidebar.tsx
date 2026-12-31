@@ -7,6 +7,7 @@ import { Link, NavLink, useLocation } from "react-router";
 import { ChevronRightIcon } from "lucide-react";
 
 import { NavUser } from "@/components/blocks/account-menu";
+import { AccountBrandMark } from "@/components/blocks/account-brand-mark";
 import { BrandMark } from "@/components/blocks/brand-mark";
 import { matchNavItem, visibleNavGroups } from "@/components/blocks/nav-items";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -47,7 +48,7 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" render={<Link to="/" />}>
-              <BrandMark />
+              {entry === "accounts" ? <AccountBrandMark /> : <BrandMark />}
               <span className="grid flex-1 text-left text-sm leading-tight">
                 <span className="truncate font-medium">{brand}</span>
                 <span className="truncate text-xs text-muted-foreground">

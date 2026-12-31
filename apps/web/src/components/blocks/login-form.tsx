@@ -12,6 +12,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { z } from "zod";
 
 import { PasskeyLoginButton } from "@/components/blocks/passkey-login-button";
+import { PasswordInput } from "@/components/blocks/password-input";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -120,9 +121,8 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                     忘记密码？
                   </Link>
                 </div>
-                <Input
+                <PasswordInput
                   id="password"
-                  type="password"
                   placeholder="输入密码"
                   autoComplete="current-password"
                   required

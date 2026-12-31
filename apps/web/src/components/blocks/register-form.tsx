@@ -25,6 +25,7 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/blocks/password-input";
 import { Spinner } from "@/components/ui/spinner";
 import { ApiError, type RegistrationPolicy } from "@/lib/api";
 import { absoluteHiveRedirect, resolveRedirectTo } from "@/lib/entry";
@@ -239,11 +240,11 @@ export function RegisterForm({
               </Field>
               <Field data-invalid={form.formState.errors.password ? true : undefined}>
                 <FieldLabel htmlFor="password">密码</FieldLabel>
-                <Input
+                <PasswordInput
                   id="password"
-                  type="password"
                   placeholder="10–128 位"
                   className="bg-background"
+                  autoComplete="new-password"
                   required
                   aria-invalid={form.formState.errors.password ? true : undefined}
                   {...form.register("password")}
@@ -254,11 +255,11 @@ export function RegisterForm({
               </Field>
               <Field data-invalid={form.formState.errors.confirmPassword ? true : undefined}>
                 <FieldLabel htmlFor="confirm-password">确认密码</FieldLabel>
-                <Input
+                <PasswordInput
                   id="confirm-password"
-                  type="password"
                   placeholder="再次输入密码"
                   className="bg-background"
+                  autoComplete="new-password"
                   required
                   aria-invalid={form.formState.errors.confirmPassword ? true : undefined}
                   {...form.register("confirmPassword")}

@@ -7,7 +7,8 @@ import { Link, useNavigate } from "react-router";
 import { ArrowLeftIcon } from "lucide-react";
 import { toast } from "sonner";
 
-import { BrandMark } from "@/components/blocks/brand-mark";
+import { PasswordInput } from "@/components/blocks/password-input";
+import { AccountBrandMark } from "@/components/blocks/account-brand-mark";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,7 +37,6 @@ export function ForgotPasswordPage() {
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -88,7 +88,7 @@ export function ForgotPasswordPage() {
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted p-6">
       <div className="flex w-full max-w-sm flex-col gap-6">
         <Link to="/" className="flex items-center gap-2 self-center font-medium">
-          <BrandMark />
+          <AccountBrandMark />
           <span>FDE2E</span>
         </Link>
 
@@ -155,9 +155,8 @@ export function ForgotPasswordPage() {
                     </Field>
                     <Field data-invalid={errors.password ? true : undefined}>
                       <FieldLabel htmlFor="reset-password">新密码</FieldLabel>
-                      <Input
+                      <PasswordInput
                         id="reset-password"
-                        type={showPassword ? "text" : "password"}
                         autoComplete="new-password"
                         placeholder="10–128 位新密码"
                         value={password}
@@ -170,9 +169,8 @@ export function ForgotPasswordPage() {
                     </Field>
                     <Field data-invalid={errors.confirm ? true : undefined}>
                       <FieldLabel htmlFor="reset-confirm">确认新密码</FieldLabel>
-                      <Input
+                      <PasswordInput
                         id="reset-confirm"
-                        type={showPassword ? "text" : "password"}
                         autoComplete="new-password"
                         placeholder="再次输入新密码"
                         value={confirm}
@@ -183,15 +181,6 @@ export function ForgotPasswordPage() {
                         errors={errors.confirm ? [{ message: errors.confirm }] : undefined}
                       />
                     </Field>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="self-start"
-                      onClick={() => setShowPassword((value) => !value)}
-                    >
-                      {showPassword ? "隐藏密码" : "显示密码"}
-                    </Button>
                   </>
                 ) : null}
 

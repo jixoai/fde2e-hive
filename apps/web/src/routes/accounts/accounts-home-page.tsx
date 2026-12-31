@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 
+import { AccountBrandMark } from "@/components/blocks/account-brand-mark";
 import { AppIcon } from "@/components/blocks/app-icon";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
@@ -131,6 +132,10 @@ export function AccountsHomePage() {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex w-full max-w-full min-w-0 flex-col items-center gap-1.5 px-2 py-6 pb-2 text-center">
+        <div className="flex items-center gap-2 pb-2">
+          <AccountBrandMark className="size-9" />
+          <span className="text-sm font-medium">FDE2E 账号</span>
+        </div>
         <Avatar size="xl">
           {avatarSrc ? (
             <AvatarImage

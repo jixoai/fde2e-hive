@@ -9,7 +9,7 @@ import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { ArrowLeftIcon } from "lucide-react";
 
-import { BrandMark } from "@/components/blocks/brand-mark";
+import { AccountBrandMark } from "@/components/blocks/account-brand-mark";
 import { LoginForm } from "@/components/blocks/login-form";
 import { Button } from "@/components/ui/button";
 import {
@@ -73,7 +73,7 @@ export function LoginPage() {
     <div className="flex min-h-svh flex-col bg-muted">
       <header className="flex h-16 shrink-0 items-center px-4 lg:px-6">
         <Link to="/" className="flex items-center gap-2 font-medium">
-          <BrandMark />
+          <AccountBrandMark />
           <span>FDE2E</span>
         </Link>
       </header>
