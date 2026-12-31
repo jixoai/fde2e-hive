@@ -5,8 +5,6 @@ import { api, type PointsStatsQuery, type PointsTransactionReason } from "@/lib/
 
 export const pointsQueryKeys = {
   all: ["points"] as const,
-  /** 所有 stats 查询的前缀（可作失效入口）；具体 key 见 stats(params)。 */
-  statsRoot: ["points", "stats"] as const,
   stats: (params: PointsStatsQuery = {}) =>
     ["points", "stats", params.bucket ?? "", params.from ?? "", params.to ?? ""] as const,
   accounts: (query: { q?: string; page?: number; pageSize?: number }) =>

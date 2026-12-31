@@ -1338,7 +1338,7 @@ func TestPointsStatsDailySeries(t *testing.T) {
 	}
 	// Spread the two ledger rows onto two non-adjacent UTC days (12-20 and
 	// 12-22) so the series must split them and omit the empty 12-21 day.
-	rows, err := f.pool.Query(context.Background(), `SELECT id::text, delta_cents FROM points_ledger ORDER BY delta_cents ASC LIMIT 2`)
+	rows, err := f.pool.Query(context.Background(), `SELECT id::text, delta_cents FROM points_ledger WHERE memo = $1 ORDER BY delta_cents ASC LIMIT 2`, "stats-day")
 	if err != nil {
 		t.Fatalf("read ledger rows: %v", err)
 	}
@@ -1402,7 +1402,7 @@ func TestPointsStatsDailySeries(t *testing.T) {
 		t.Fatalf("series missing: %s", res.body)
 	}
 	if len(seriesRaw) != 2 {
-		t.Fatalf("series buckets = %d, want 2 (one row on 12-20, one today): %s", len(seriesRaw), res.body)
+		t.Fatalf("series buckets = %d, want 2 (one row on 2026-12-20, one on 2026-12-22): %s", len(seriesRaw), res.body)
 	}
 	days := []string{seriesRaw[0].(map[string]any)["day"].(string), seriesRaw[1].(map[string]any)["day"].(string)}
 	if days[0] != "2026-12-20" || days[1] != "2026-12-22" {

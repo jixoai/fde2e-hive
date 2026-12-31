@@ -55,9 +55,9 @@ Owner 2026-12-30 规则（`fde2e-frontend-standards/references/stats-cards.md`�
 ## Impact
 
 - 服务端：新增 `server/internal/pay/stats.go` 与 `server/internal/httpapi/pay_stats.go`；
-  修改 `server/internal/httpapi/trade_points_admin.go`；`server/api/openapi.json` 重新 emit。
+  修改 `server/internal/httpapi/apps_points_admin.go`（零存储通讯契约 §2 的积分管理 API 文件）；`server/api/openapi.json` 重新 emit。
 - CLI：`cli/internal/cmd/pay.go`（新 `stats` 子命令）、`cli/internal/cmd/points.go`（`stats` 参数与
-  DAY 行）、`cli/internal/httpapi/cli_operations.go`、`cli/internal/cmd/operations_generated.go`（gen）。
+  DAY 行）、`server/internal/httpapi/cli_operations.go`、`cli/internal/cmd/operations_generated.go`（gen）。
 - Web：`apps/web/src/components/blocks/stat-card-chart.tsx`（通用化）、`lib/pay-api.ts`、
   `routes/pay/pay-hooks.ts`、`routes/pay/overview-page.tsx`、`routes/pay/system-page.tsx`、
   `routes/pay/pay-test-fixtures.ts`、`routes/apps/points-manage-page.tsx`、`routes/apps/points/points-hooks.ts`、
@@ -73,5 +73,5 @@ Owner 2026-12-30 规则（`fde2e-frontend-standards/references/stats-cards.md`�
 - 不改 SMS 样板的行为/文案/aria 与既有 `series` 口径。
 - 不为没有统计卡的页面（审计/联系线索侧栏计数/邮箱配额/组织席位等）新造统计卡。
 - 不动价格/计费口径（统计只做条数/笔数/积分流水计量）。
-- 不处理 in-flight `feat/chat-zero-storage` 分支对积分页/后台 API 的重写；该分支合并/rebase 时须
-  保留本 change 的积分 `bucket=day` 序列与事实行/统计卡形态。
+- 不复活零存储通讯已删除的 trade 表/字段（`pendingIntents`/`ordersPaid`/`ordersDelivered` 等）；积分管理 API
+  沿用零存储契约（`apps_points_admin.go` 6 字段统计 + `points_ledger` 流水表），只在其上追加 `bucket=day` 序列。

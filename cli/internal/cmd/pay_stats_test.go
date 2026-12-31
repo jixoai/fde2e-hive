@@ -83,9 +83,6 @@ const pointsStatsFixture = `{
   "transferredInCents": 120,
   "transferredOutCents": 120,
   "transactionsTotal": 1,
-  "pendingIntents": 0,
-  "ordersPaid": 0,
-  "ordersDelivered": 0,
   "series": [
     {"day": "2026-12-20", "count": 1, "inflowCents": 120, "outflowCents": 0}
   ],
@@ -120,6 +117,9 @@ func TestPointsStatsDailyTableAndQuery(t *testing.T) {
 		}
 	}
 	mustContain(t, stdout, "ACCOUNTS-TOTAL", "points stats metric row")
+	for _, removed := range []string{"PENDING-INTENTS", "ORDERS-PAID", "ORDERS-DELIVERED"} {
+		mustNotContain(t, stdout, removed, "removed zero-storage trade metric must not be printed")
+	}
 	mustContain(t, stdout, "DAY", "points stats series header")
 	mustContain(t, stdout, "COUNT", "points stats series header")
 	mustContain(t, stdout, "INFLOW-CENTS", "points stats series header")
@@ -129,7 +129,7 @@ func TestPointsStatsDailyTableAndQuery(t *testing.T) {
 
 func TestPointsStatsWithoutSeriesKeepsLegacyTable(t *testing.T) {
 	app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
-		return http.StatusOK, `{"accountsTotal":2,"accountsBound":2,"totalPointsCents":380,"transferredInCents":120,"transferredOutCents":120,"transactionsTotal":1,"pendingIntents":0,"ordersPaid":0,"ordersDelivered":0}`
+		return http.StatusOK, `{"accountsTotal":2,"accountsBound":2,"totalPointsCents":380,"transferredInCents":120,"transferredOutCents":120,"transactionsTotal":1}`
 	})
 	code, stdout, stderr := runCLI(t, app, "", "points", "stats")
 	if code != 0 {

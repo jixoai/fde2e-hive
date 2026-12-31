@@ -1,6 +1,6 @@
 # Tasks
 
-- [x] 1.1 通用 `ChartStatCard`：`stat-card-chart.tsx` 泛化为 series/columns 驱动（`buildStatWindow` + 通用图表/迷你图/表），SMS 导出与行为保持不变；单测覆盖通用窗口/列/单序列与双堆叠。
+- [x] 1.1 通用 `ChartStatCard`：`stat-card-chart.tsx` 泛化为 series/columns 驱动（`buildStatWindow` + 通用图表/迷你图/表），SMS 导出与行为保持不变；单测覆盖通用窗口（undefined/空 series/窗口外桶）、单序列 spec 与列定义（含缺字段回 0）及 `USAGE_SPEC` 映射。
 - [x] 1.2 后端 `GET /api/pay/stats/orders`（`server/internal/pay/stats.go` + `httpapi/pay_stats.go`）：`bucket=day`+`from`/`to`，`summary`+`series{day,created,confirmed,unpaid,disputed}`（UTC 日、空桶省略、升序、求和一致、repeatable-read 单快照、可见范围同订单列表）；非法参数 400；HTTP 测试 + `cli_operations.go` + OpenAPI emit。
 - [x] 1.3 后端 `GET /api/apps/points/stats` 增 `bucket=day`+`from`/`to`：`series{day,count,inflowCents,outflowCents}`+`rangeSummary`（同快照、空桶省略、非法 400、仅管理员）；HTTP 测试。
 - [x] 1.4 CLI：`hive pay stats` 新命令（`--bucket/--from/--to`，table 汇总+DAY 行）；`hive points stats` 加 `--bucket/--from/--to`（DAY 行）；`hive gen`、`cli_operations.go`、CLI 单测、`hive spec lint-cli`。
