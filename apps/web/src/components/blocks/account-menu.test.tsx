@@ -193,6 +193,50 @@ describe("AccountMenu", () => {
     );
   });
 
+  it("有头像时顶栏与菜单身份区渲染 64 档头像图，无头像不渲染 img", async () => {
+    const withAvatar = makeMe({ avatarUrl: "/api/avatars/u-self" }).account;
+    const { unmount } = renderPage(
+      <EntryProvider entry="accounts">
+        <AccountMenu account={withAvatar} isAdmin={false} />
+      </EntryProvider>,
+      { route: "/account" },
+    );
+    const triggerImg = document.querySelector('[data-slot="avatar"] img[data-slot="avatar-image"]');
+    expect(triggerImg?.getAttribute("src")).toBe("/api/avatars/u-self/64");
+    openMenu();
+    await screen.findByRole("menu");
+    const images = Array.from(
+      document.querySelectorAll('img[data-slot="avatar-image"]'),
+    ).map((img) => img.getAttribute("src"));
+    expect(images.filter((src) => src === "/api/avatars/u-self/64").length).toBeGreaterThanOrEqual(2);
+    unmount();
+
+    renderPage(
+      <EntryProvider entry="accounts">
+        <AccountMenu account={account} isAdmin={false} />
+      </EntryProvider>,
+      { route: "/account" },
+    );
+    expect(document.querySelector('img[data-slot="avatar-image"]')).toBeNull();
+  });
+
+  it("有 avatarUpdatedAt 时头像 URL 带 ?v= 版本参数（替换后即时穿透缓存）", async () => {
+    const versioned = makeMe({
+      avatarUrl: "/api/avatars/u-self",
+      avatarUpdatedAt: "2026-12-31T10:00:00.000Z",
+    }).account;
+    renderPage(
+      <EntryProvider entry="accounts">
+        <AccountMenu account={versioned} isAdmin={false} />
+      </EntryProvider>,
+      { route: "/account" },
+    );
+    const triggerImg = document.querySelector('[data-slot="avatar"] img[data-slot="avatar-image"]');
+    expect(triggerImg?.getAttribute("src")).toBe(
+      "/api/avatars/u-self/64?v=2026-12-31T10%3A00%3A00.000Z",
+    );
+  });
+
   it("accounts 入口退出登录：回本地 /login，不跨域", async () => {
     hooks.logout.mockResolvedValue(undefined);
     const qc = new QueryClient({

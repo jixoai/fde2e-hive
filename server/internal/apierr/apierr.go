@@ -112,6 +112,9 @@ const (
 	// submit an org_creation_request reviewed by an internal admin
 	// (change hive-account-domains delta; reason org_creation_requires_review).
 	CodeOrgCreationRequiresReview Code = "E_ORG_CREATION_REQUIRES_REVIEW"
+	// Avatar upload body exceeds the 50 KiB (51200 bytes) hard limit
+	// (change feat-account-avatar-upload).
+	CodeAvatarTooLarge Code = "E_AVATAR_TOO_LARGE"
 )
 
 // AllCodes is the published catalog (order is the order shown in OpenAPI).
@@ -179,6 +182,7 @@ var AllCodes = []Code{
 	CodePayRateLimited,
 	CodePayInternal,
 	CodeOrgCreationRequiresReview,
+	CodeAvatarTooLarge,
 }
 
 // Detail is one machine-readable validation/structure detail.

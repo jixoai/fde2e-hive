@@ -41,7 +41,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -55,10 +55,29 @@ import {
 import { SidebarMenuButton } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { useLogout } from "@/lib/hooks";
+import { avatarImageUrl, initialsOf } from "@/lib/avatar";
 import type { Account } from "@/lib/api";
 
 function initialOf(account: Account): string {
-  return (account.displayName || account.username || "?").slice(0, 1).toUpperCase();
+  return initialsOf(account.displayName || account.username || "?");
+}
+
+/** 头像图（有 avatarUrl 才渲染；菜单/顶栏/侧栏统一用 64 档）。 */
+function AccountAvatar({ account, className }: { account: Account; className?: string }) {
+  const src = avatarImageUrl(account.avatarUrl, 64, account.avatarUpdatedAt);
+  return (
+    <Avatar className={className}>
+      {src ? (
+        <AvatarImage
+          src={src}
+          alt=""
+          keepMounted
+          className="absolute inset-0 data-error:hidden"
+        />
+      ) : null}
+      <AvatarFallback>{initialOf(account)}</AvatarFallback>
+    </Avatar>
+  );
 }
 
 function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
@@ -68,7 +87,6 @@ function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: b
   const entry = useEntry();
   const { can } = useCapabilities();
   const [logoutOpen, setLogoutOpen] = useState(false);
-  const initial = initialOf(account);
   const signOut = () => {
     const afterLogout = () => {
       if (entry === "accounts") {
@@ -86,9 +104,7 @@ function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: b
         <DropdownMenuGroup>
           <DropdownMenuLabel className="font-normal">
             <span className="flex items-center gap-2">
-              <Avatar className="size-7">
-                <AvatarFallback>{initial}</AvatarFallback>
-              </Avatar>
+              <AccountAvatar account={account} className="size-7" />
               <span className="flex min-w-0 flex-col">
                 <span className="truncate font-medium">{account.displayName}</span>
                 <span className="truncate text-xs text-muted-foreground">{account.username}</span>
@@ -200,15 +216,12 @@ function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: b
 
 /** 顶栏形态：头像 + 用户名（窄屏只留头像）。 */
 export function AccountMenu({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
-  const initial = initialOf(account);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
           <Button variant="ghost" aria-label="账户菜单" className="max-md:h-11 max-md:min-w-11 pointer-coarse:h-11 pointer-coarse:min-w-11">
-            <Avatar className="size-6">
-              <AvatarFallback>{initial}</AvatarFallback>
-            </Avatar>
+            <AccountAvatar account={account} className="size-6" />
             <span className="hidden sm:inline">{account.displayName || account.username}</span>
           </Button>
         }
@@ -220,15 +233,12 @@ export function AccountMenu({ account, isAdmin }: { account: Account; isAdmin: b
 
 /** 侧栏页脚形态（官方 sidebar-07 NavUser）。 */
 export function NavUser({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
-  const initial = initialOf(account);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={<SidebarMenuButton size="lg" className="aria-expanded:bg-muted" />}
       >
-        <Avatar>
-          <AvatarFallback>{initial}</AvatarFallback>
-        </Avatar>
+        <AccountAvatar account={account} />
         <span className="grid flex-1 text-left text-sm leading-tight">
           <span className="truncate font-medium">{account.displayName}</span>
           <span className="truncate text-xs text-muted-foreground">{account.username}</span>

@@ -361,6 +361,33 @@ export function useChangePassword() {
   });
 }
 
+/**
+ * 本人资料变更（头像）后刷新会话快照：只 invalidate 不 remove。
+ * 与 `invalidateAuth` 的 removeQueries 不同，invalidate 会通知已挂载的 useMe() 观察者
+ * 立即重取；否则 header/sidebar/菜单在缓存被删后不会自动更新。
+ */
+function invalidateMe(queryClient: QueryClient): Promise<void> {
+  return queryClient.invalidateQueries({ queryKey: queryKeys.me });
+}
+
+/** 上传头像（原始 WebP Blob）；成功后刷新 /me 缓存（账号页/菜单/首页头像即时更新）。 */
+export function useUploadAvatar() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (blob: Blob) => api.uploadAvatar(blob),
+    onSuccess: () => invalidateMe(queryClient),
+  });
+}
+
+/** 移除头像（幂等）；成功后刷新 /me 缓存，各处回退首字母占位。 */
+export function useRemoveAvatar() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.removeAvatar(),
+    onSuccess: () => invalidateMe(queryClient),
+  });
+}
+
 // —— 管理面 hooks ——
 
 export function useAdminAccounts(

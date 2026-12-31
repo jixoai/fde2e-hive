@@ -84,6 +84,39 @@ describe("apiFetch", () => {
       expect((error as ApiError).message).toContain("502");
     }
   });
+
+  it("uploadAvatar：PUT 原始 WebP Blob 且显式 Content-Type 不被 JSON 覆盖", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        ok: true,
+        avatarUrl: "/api/avatars/u-self",
+        avatarUpdatedAt: "2026-12-31T10:00:00.000Z",
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const blob = new Blob([new Uint8Array(1024)], { type: "image/webp" });
+    const result = await api.uploadAvatar(blob);
+    expect(result.avatarUrl).toBe("/api/avatars/u-self");
+    const [url, init] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+    expect(url).toBe("/api/me/avatar");
+    expect(init.method).toBe("PUT");
+    expect(init.body).toBe(blob);
+    const headers = new Headers(init.headers);
+    expect(headers.get("Content-Type")).toBe("image/webp");
+    expect(headers.get("Accept")).toBe("application/json");
+  });
+
+  it("removeAvatar：DELETE /api/me/avatar 返回 null 头像字段", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ ok: true, avatarUrl: null, avatarUpdatedAt: null }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await api.removeAvatar();
+    expect(result).toEqual({ ok: true, avatarUrl: null, avatarUpdatedAt: null });
+    const [url, init] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+    expect(url).toBe("/api/me/avatar");
+    expect(init.method).toBe("DELETE");
+  });
 });
 
 describe("accounts 多账户与授权端点", () => {

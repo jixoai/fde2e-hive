@@ -85,6 +85,21 @@
             "description": "主体类型人话",
             "type": "string"
           },
+          "avatarUpdatedAt": {
+            "description": "头像更新时间（无头像则 null；仅 /api/auth/me 填充）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "avatarUrl": {
+            "description": "头像基础路径（/api/avatars/{accountId}，无头像则 null；仅 /api/auth/me 填充）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "banned": {
             "description": "是否封禁（status 的布尔投影）",
             "type": "boolean"
@@ -226,6 +241,8 @@
           "createdViaLabel",
           "mustChangePassword",
           "passwordUpdatedAt",
+          "avatarUrl",
+          "avatarUpdatedAt",
           "createdAt",
           "orgCount",
           "orgRequestCount",
@@ -492,6 +509,21 @@
             "description": "主体类型人话",
             "type": "string"
           },
+          "avatarUpdatedAt": {
+            "description": "头像更新时间（无头像则 null；仅 /api/auth/me 填充）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "avatarUrl": {
+            "description": "头像基础路径（/api/avatars/{accountId}，无头像则 null；仅 /api/auth/me 填充）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "banExpires": {
             "description": "封禁到期时间（当前 schema 无该列，恒为 null）",
             "format": "date-time",
@@ -661,6 +693,8 @@
           "createdViaLabel",
           "mustChangePassword",
           "passwordUpdatedAt",
+          "avatarUrl",
+          "avatarUpdatedAt",
           "createdAt",
           "orgCount",
           "orgRequestCount",
@@ -4376,6 +4410,36 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "AvatarMutationBody": {
+        "additionalProperties": false,
+        "properties": {
+          "avatarUpdatedAt": {
+            "description": "头像更新时间（RFC3339）；移除后为 null",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "avatarUrl": {
+            "description": "头像基础路径 /api/avatars/{accountId}；移除后为 null",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ok": {
+            "description": "操作是否成功",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "avatarUrl",
+          "avatarUpdatedAt"
+        ],
         "type": "object"
       },
       "CapabilityAdminResponse": {
@@ -8314,7 +8378,8 @@
               "pay_delivery_already_succeeded",
               "pay_rate_limited",
               "pay_internal",
-              "E_ORG_CREATION_REQUIRES_REVIEW"
+              "E_ORG_CREATION_REQUIRES_REVIEW",
+              "E_AVATAR_TOO_LARGE"
             ],
             "type": "string"
           },
@@ -34339,6 +34404,127 @@
         "x-hive-reason": "浏览器安全面：Passkey 注册证明绑定浏览器源与认证器，CLI 不得代签"
       }
     },
+    "/api/avatars/{accountId}/{size}": {
+      "get": {
+        "description": "登录浏览器会话（accounts/hive 双受众）读取任意账号头像的 64/128/256 档 WebP。响应 Content-Type: image/webp、Cache-Control: private, max-age=300、ETag 与 X-Content-Type-Options: nosniff；If-None-Match 命中返回 304 无正文。未登录 401；非法 id/size、未设置头像或未知账号一律 404 E_NOT_FOUND。",
+        "operationId": "avatar-get",
+        "parameters": [
+          {
+            "description": "账号 id（UUID）",
+            "in": "path",
+            "name": "accountId",
+            "required": true,
+            "schema": {
+              "description": "账号 id（UUID）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "头像档位：64 / 128 / 256",
+            "in": "path",
+            "name": "size",
+            "required": true,
+            "schema": {
+              "description": "头像档位：64 / 128 / 256",
+              "type": "string"
+            }
+          },
+          {
+            "description": "上次响应的 ETag；命中返回 304 无正文",
+            "in": "header",
+            "name": "If-None-Match",
+            "schema": {
+              "description": "上次响应的 ETag；命中返回 304 无正文",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "头像 WebP 字节流"
+          },
+          "304": {
+            "description": "Not Modified"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取账号头像",
+        "tags": [
+          "avatar"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "头像读取是浏览器图像展示面：仅登录浏览器会话可读（机器凭据 403），返回二进制 WebP 与 ETag 缓存协商，CLI 无等价命令面"
+      }
+    },
     "/api/capabilities/catalog": {
       "get": {
         "description": "前端 PermissionPicker 的单源：groups 按分组排序，items 按分组 sort_order + 项 sort_order 排列，risk 为 read|write|danger。",
@@ -43414,6 +43600,204 @@
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
         "x-hive-reason": "账号属性是 account.fde2e.com 用户端个人数据面，含 chat 交易密码 verifier；CLI 机器凭据不得代持或读取交易密码校验材料"
+      }
+    },
+    "/api/me/avatar": {
+      "delete": {
+        "description": "幂等删除当前账号头像并写 avatar.remove 审计；成功返回 {ok:true,avatarUrl:null,avatarUpdatedAt:null}。仅浏览器会话（机器凭据 403），每账号限流。",
+        "operationId": "me-avatar-delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarMutationBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "本人头像写操作禁止缓存",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "移除本人头像",
+        "tags": [
+          "me",
+          "avatar"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "账号头像仅本人浏览器会话可修改且机器凭据被拒（403），CLI 不得代持网页登录态移除头像"
+      },
+      "put": {
+        "description": "原始二进制请求体（客户端裁剪后的 WebP/PNG/JPEG/GIF，≤50 KiB，宽高均 ≤256px）。服务端按内容嗅探格式与尺寸、中心裁正方形并派生 64/128/256 三档 WebP 存档；成功返回 avatarUrl 与 avatarUpdatedAt 并写 avatar.update 审计。仅浏览器会话（机器凭据 403），每账号 20 次/分。超 51200 字节返回 413 E_AVATAR_TOO_LARGE；尺寸超限/非图/坏图返回 400 E_VALIDATION。",
+        "operationId": "me-avatar-put",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarMutationBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "本人头像写操作禁止缓存",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "上传本人头像",
+        "tags": [
+          "me",
+          "avatar"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "账号头像是浏览器安全面：上传体是客户端遮罩裁剪后的 WebP 字节（≤50 KiB/256px），仅 accounts 浏览器会话可写，CLI 无裁剪交互与等价命令行面"
       }
     },
     "/api/me/orders": {

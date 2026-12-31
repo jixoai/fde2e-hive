@@ -344,6 +344,8 @@ var eventTypeLabels = map[string]string{
 	"pay.job.requested":                 "请求手动查账",
 	"pay.job.completed":                 "手动查账完成",
 	"pay.job.failed":                    "手动查账失败",
+	"avatar.update":                     "更新头像",
+	"avatar.remove":                     "移除头像",
 }
 
 // reasonLabels maps login/other audit reasons to Chinese.
