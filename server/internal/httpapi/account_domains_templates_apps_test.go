@@ -414,20 +414,32 @@ func TestAppCatalogAndRuntimeGates(t *testing.T) {
 	if visible["dive"] || visible["bugsink"] || visible["tokenapi"] {
 		t.Errorf("external sees internal_only apps: %v", visible)
 	}
-	// Internal user sees internal_only apps.
+	// Internal user sees the aggregated single Hive card + external product apps only;
+	// hive console keys are folded (not returned one by one) and entryUrl is "/".
 	intName := "appint" + suffix
 	intPass := "app internal password 123"
 	seedAccount(t, pool, accountSeed{Username: intName, Password: intPass, Realm: "internal"})
 	intEnv := newTestEnv(t, pool, nil)
 	loginOK(t, intEnv, intName, intPass)
 	intApps := assertStatus(t, intEnv.do(t, http.MethodGet, "/api/me/apps", "", nil), http.StatusOK)
-	intVisible := map[string]bool{}
+	intVisible := map[string]map[string]any{}
 	for _, raw := range arrayField(t, intApps, "items") {
-		intVisible[raw.(map[string]any)["key"].(string)] = true
+		item := raw.(map[string]any)
+		intVisible[item["key"].(string)] = item
 	}
-	for _, want := range []string{"dive", "bugsink", "skills", "magpie", "models", "contact", "tunnels", "webrtc", "chat", "tokenapi"} {
-		if !intVisible[want] {
-			t.Errorf("internal user does not see app %q: %v", want, intVisible)
+	if len(intVisible) != 2 {
+		t.Errorf("internal /api/me/apps = %v, want exactly hive + chat", intVisible)
+	}
+	hiveCard, hasHive := intVisible["hive"]
+	if !hasHive || hiveCard["name"] != "Hive" || hiveCard["category"] != "module" || hiveCard["state"] != "public_on" || hiveCard["entryUrl"] != "/" {
+		t.Errorf("internal /api/me/apps hive card = %v, want {key:hive,name:Hive,category:module,state:public_on,entryUrl:/}", hiveCard)
+	}
+	if _, hasChat := intVisible["chat"]; !hasChat {
+		t.Errorf("internal /api/me/apps missing chat: %v", intVisible)
+	}
+	for _, folded := range []string{"dive", "bugsink", "skills", "magpie", "models", "contact", "tunnels", "webrtc", "tokenapi", "domains", "pay"} {
+		if _, present := intVisible[folded]; present {
+			t.Errorf("internal /api/me/apps returned hive console app %q individually: %v", folded, intVisible)
 		}
 	}
 
@@ -591,4 +603,127 @@ func TestAppCatalogAndRuntimeGates(t *testing.T) {
 		t.Error("dive state change wrote no audit")
 	}
 	_ = session.AudienceAccounts
+}
+
+// TestMyAppsHiveAggregation pins the internal-account aggregation of /api/me/apps:
+// internal admin, non-admin and agent all receive exactly one "hive" card
+// (entryUrl "/") plus external product cards (Chat), while external accounts
+// never see hive. When no hive console app is usable, the hive card disappears.
+func TestMyAppsHiveAggregation(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	ctx := context.Background()
+
+	// Snapshot roles/visibility of the catalog and restore after the test.
+	type appSnapshot struct {
+		key          string
+		status       string
+		visibleRealm string
+	}
+	var saved []appSnapshot
+	rows, err := pool.Query(ctx, `SELECT key, status, array_to_string(visible_realms, ',') FROM applications`)
+	if err != nil {
+		t.Fatalf("snapshot applications: %v", err)
+	}
+	for rows.Next() {
+		var s appSnapshot
+		if err := rows.Scan(&s.key, &s.status, &s.visibleRealm); err != nil {
+			rows.Close()
+			t.Fatalf("scan applications snapshot: %v", err)
+		}
+		saved = append(saved, s)
+	}
+	rows.Close()
+	restoreApps := func() {
+		for _, s := range saved {
+			realms := strings.Split(s.visibleRealm, ",")
+			if _, err := pool.Exec(ctx, `UPDATE applications SET status=$2, visible_realms=$3::text[] WHERE key=$1`, s.key, s.status, realms); err != nil {
+				t.Errorf("restore application %s: %v", s.key, err)
+			}
+		}
+	}
+	restoreApps()
+	t.Cleanup(restoreApps)
+
+	keySet := func(env *testEnv, label string) map[string]map[string]any {
+		t.Helper()
+		body := assertStatus(t, env.do(t, http.MethodGet, "/api/me/apps", "", nil), http.StatusOK)
+		out := map[string]map[string]any{}
+		for _, raw := range arrayField(t, body, "items") {
+			item := raw.(map[string]any)
+			out[item["key"].(string)] = item
+		}
+		if len(out) != 2 {
+			t.Errorf("%s /api/me/apps = %v, want exactly hive + chat", label, out)
+		}
+		hive, ok := out["hive"]
+		if !ok {
+			t.Fatalf("%s /api/me/apps missing hive: %v", label, out)
+		}
+		if hive["name"] != "Hive" || hive["category"] != "module" || hive["state"] != "public_on" || hive["entryUrl"] != "/" {
+			t.Errorf("%s hive card = %v, want name=Hive category=module state=public_on entryUrl=/", label, hive)
+		}
+		if _, ok := out["chat"]; !ok {
+			t.Errorf("%s /api/me/apps missing chat: %v", label, out)
+		}
+		for key := range out {
+			if key != "hive" && key != "chat" {
+				t.Errorf("%s /api/me/apps returned non-aggregated key %q: %v", label, key, out)
+			}
+		}
+		return out
+	}
+
+	// internal admin (accounts-audience session: /api/me/apps is accounts-only)
+	adminName := "myadm" + suffix
+	adminPass := "me apps internal admin 123"
+	adminID := seedAccount(t, pool, accountSeed{Username: adminName, Password: adminPass, Realm: "internal"})
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET role='admin' WHERE id=$1::uuid`, adminID); err != nil {
+		t.Fatalf("promote me-apps admin: %v", err)
+	}
+	adminEnv := newTestEnv(t, pool, nil)
+	loginAccountsSession(t, adminEnv, adminName, adminPass)
+	keySet(adminEnv, "internal admin")
+
+	// internal non-admin human
+	userName := "myau" + suffix
+	userPass := "me apps internal user 123"
+	seedAccount(t, pool, accountSeed{Username: userName, Password: userPass, Realm: "internal"})
+	userEnv := newTestEnv(t, pool, nil)
+	loginOK(t, userEnv, userName, userPass)
+	keySet(userEnv, "internal user")
+
+	// internal agent (AI 员工，如 apple): realm=internal, actor_kind=agent
+	agentName := "myaa" + suffix
+	agentPass := "me apps internal agent 123"
+	seedAccount(t, pool, accountSeed{Username: agentName, Password: agentPass, Realm: "internal", ActorKind: "agent"})
+	agentEnv := newTestEnv(t, pool, nil)
+	loginOK(t, agentEnv, agentName, agentPass)
+	keySet(agentEnv, "internal agent")
+
+	// external: no hive card, never receives hive console apps.
+	extName := "myae" + suffix
+	extPass := "me apps external user 123"
+	seedExternalChatAccount(t, pool, accountSeed{Username: extName, Password: extPass})
+	extEnv := newTestEnv(t, pool, nil)
+	loginOK(t, extEnv, extName, extPass)
+	extApps := assertStatus(t, extEnv.do(t, http.MethodGet, "/api/me/apps", "", nil), http.StatusOK)
+	for _, raw := range arrayField(t, extApps, "items") {
+		if raw.(map[string]any)["key"] == "hive" {
+			t.Errorf("external /api/me/apps returned hive: %v", extApps)
+		}
+	}
+
+	// No usable hive console app -> no hive card at all (visibility knobs off).
+	if _, err := pool.Exec(ctx, `UPDATE applications SET visible_realms=ARRAY['external']::text[] WHERE key <> 'chat'`); err != nil {
+		t.Fatalf("hide hive apps from internal: %v", err)
+	}
+	noHive := assertStatus(t, userEnv.do(t, http.MethodGet, "/api/me/apps", "", nil), http.StatusOK)
+	for _, raw := range arrayField(t, noHive, "items") {
+		if raw.(map[string]any)["key"] == "hive" {
+			t.Errorf("hive card returned while no hive console app is usable: %v", noHive)
+		}
+	}
+	restoreApps()
+	keySet(userEnv, "internal user after restore")
 }

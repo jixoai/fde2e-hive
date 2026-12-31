@@ -121,7 +121,7 @@ func registerMeOrgs(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "me-apps-list", Method: http.MethodGet, Path: "/api/me/apps",
 		Summary:     "我的可用应用",
-		Description: "按应用发布状态×realm 矩阵、active 应用授权/组织授权与能力裁剪：仅返回当前账号可用应用。internal 账号（admin 与普通员工）的 hive 托管控制台应用聚合为单一 key=hive（entryUrl=/）条目，仅当至少一个 hive 应用可用时返回；外站产品（Chat 等）保留独立条目；external 响应不含 hive。",
+		Description: "按应用发布状态×realm 矩阵、active 应用授权/组织授权与能力裁剪：仅返回当前账号可用应用。internal 账号（human 与 agent、admin 与普通员工）的 hive 托管控制台应用聚合为单一 key=hive（entryUrl=/）条目，仅当至少一个 hive 应用可用时返回；外站产品（Chat 等）保留独立条目；external 响应不含 hive。",
 		Tags:        []string{"me", "apps"},
 		Errors:      []int{401, 403, 500, 503},
 	}, a.myAppsList)
