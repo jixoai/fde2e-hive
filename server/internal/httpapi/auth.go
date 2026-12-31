@@ -422,6 +422,15 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 	if credErr == nil {
 		account.PasswordUpdatedAt = timePtr(cred.UpdatedAt)
 	}
+	avatarUpdatedAt, avatarErr := a.queries.GetAccountAvatarUpdatedAt(ctx, snap.AccountID)
+	if avatarErr != nil && !errors.Is(avatarErr, pgx.ErrNoRows) {
+		return nil, internalError(a.logger, "load account avatar", avatarErr)
+	}
+	if avatarErr == nil {
+		avatarURL := avatarBasePath(snap.AccountID)
+		account.AvatarURL = &avatarURL
+		account.AvatarUpdatedAt = timePtr(avatarUpdatedAt)
+	}
 	account.WorkMailbox = nil
 	if snap.Account.Realm == "internal" && snap.Account.Status == "active" {
 		address, mailErr := a.queries.GetActiveWorkMailboxAddressForAccount(ctx, snap.AccountID)

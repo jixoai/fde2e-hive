@@ -35,7 +35,12 @@ type AccountDTO struct {
 	// PasswordUpdatedAt is the password credential's updated_at (null when the
 	// account has no password credential); filled only by GET /api/auth/me.
 	PasswordUpdatedAt *time.Time `json:"passwordUpdatedAt" nullable:"true" doc:"密码凭证最近更新时间（无密码凭证则 null）"`
-	CreatedAt         time.Time  `json:"createdAt" doc:"账号创建时间"`
+	// AvatarURL is the avatar base path ("/api/avatars/{accountId}", no avatar
+	// => null) and AvatarUpdatedAt the current avatar timestamp; both are
+	// nullable and filled only by GET /api/auth/me.
+	AvatarURL       *string    `json:"avatarUrl" nullable:"true" doc:"头像基础路径（/api/avatars/{accountId}，无头像则 null；仅 /api/auth/me 填充）"`
+	AvatarUpdatedAt *time.Time `json:"avatarUpdatedAt" nullable:"true" doc:"头像更新时间（无头像则 null；仅 /api/auth/me 填充）"`
+	CreatedAt       time.Time  `json:"createdAt" doc:"账号创建时间"`
 	// OrgCount is the caller's active membership count in non-dissolved orgs
 	// (accounts sidebar 我的组织 visibility).
 	OrgCount int `json:"orgCount" doc:"本人所属非 dissolved 组织数量（无则 0，仅 /api/auth/me 填充）"`

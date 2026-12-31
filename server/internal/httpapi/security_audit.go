@@ -351,6 +351,8 @@ var auditMetaReadAllowlist = map[string]bool{
 	"payableCents": true, "requestedAmountCents": true, "status": true,
 	// PAY 订单/应用事实（无凭据，读侧审计不再丢字）：订单/应用/商户单号/关闭原因。
 	"appId": true, "orderId": true, "merchantOrderNo": true, "closeReason": true,
+	// 账号头像上传事实（无凭据）：源图格式、源图尺寸与 256 档字节数。
+	"sourceFormat": true, "width": true, "height": true, "bytes": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {

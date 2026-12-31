@@ -73,6 +73,25 @@ func TestAuditReadAllowlistMeOrderCancelledKeys(t *testing.T) {
 	}
 }
 
+// Avatar upload/removal audit facts (no credentials): source format, source
+// dimensions and 256px byte count must survive read-side sanitization.
+func TestAuditReadAllowlistAvatarKeys(t *testing.T) {
+	for _, key := range []string{"sourceFormat", "width", "height", "bytes"} {
+		if !auditMetaReadAllowlist[key] {
+			t.Errorf("audit read allowlist missing avatar key %q", key)
+		}
+	}
+	meta := sanitizeAuditMeta(json.RawMessage(`{"sourceFormat":"png","width":200,"height":200,"bytes":12345,"token":"leak"}`))
+	for _, key := range []string{"sourceFormat", "width", "height", "bytes"} {
+		if _, ok := meta[key]; !ok {
+			t.Errorf("sanitizeAuditMeta dropped avatar key %q: %v", key, meta)
+		}
+	}
+	if _, ok := meta["token"]; ok {
+		t.Errorf("sanitizeAuditMeta leaked secret key: %v", meta)
+	}
+}
+
 // Chat recharge config/audit facts (no secrets): enabled flag + pay app id
 // written by chat.recharge.config.update must survive read-side sanitization.
 func TestAuditReadAllowlistChatRechargeKeys(t *testing.T) {

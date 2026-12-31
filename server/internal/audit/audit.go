@@ -143,6 +143,10 @@ func Summary(eventType, reason string) string {
 		return "拒绝授权登录 Hive 管理端"
 	case "session.switch":
 		return "切换账号"
+	case "avatar.update":
+		return "更新头像"
+	case "avatar.remove":
+		return "移除头像"
 	default:
 		return humanize.EventTypeLabel(eventType)
 	}

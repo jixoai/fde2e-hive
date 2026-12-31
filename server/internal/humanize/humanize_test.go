@@ -29,6 +29,8 @@ func TestEnumLabels(t *testing.T) {
 		{EventTypeLabel("points.transfer.confirm"), "确认积分转账并结算"},
 		{EventTypeLabel("points.transfer.cancel"), "取消积分转账"},
 		{EventTypeLabel("me.order.cancelled"), "取消订单"},
+		{EventTypeLabel("avatar.update"), "更新头像"},
+		{EventTypeLabel("avatar.remove"), "移除头像"},
 		{EventTypeLabel("never.seen"), "其他事件"},
 	}
 	for _, tc := range cases {

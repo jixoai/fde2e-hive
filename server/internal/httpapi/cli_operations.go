@@ -259,6 +259,12 @@ var cliOperations = map[string]cliOperation{
 	"admin-account-email-add":    browser(reasonAccountEmailBrowser),
 	"admin-account-email-update": browser(reasonAccountEmailBrowser),
 
+	// 账号头像（change feat-account-avatar-upload）：上传/移除是 accounts 浏览器
+	// 自服务面，读取是登录浏览器图像面；三者都不暴露 CLI。
+	"me-avatar-put":    browser(reasonAvatarUpload),
+	"me-avatar-delete": browser(reasonAvatarRemove),
+	"avatar-get":       browser(reasonAvatarGet),
+
 	// account domains: accounts host sees user self-service (me-*); hive host
 	// sees admin console; loginType/realm split removed, sessions are scoped by
 	// audience.

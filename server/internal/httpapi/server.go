@@ -277,6 +277,8 @@ type api struct {
 	ssoExchangeLimiter *oidcRateLimiter
 	// orgInviteLimiter bounds org invitation creation per account.
 	orgInviteLimiter *oidcRateLimiter
+	// avatarLimiter bounds avatar upload/removal per account (20/min, burst 10).
+	avatarLimiter *oidcRateLimiter
 
 	// chatExchangeLimiter bounds anonymous POST /api/chat/auth/oidc/exchange
 	// per IP (30/min, burst 10). Every failure writes a chat.login.fail audit
@@ -431,6 +433,7 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	a.contactSubmitLimiter = newContactSubmitLimiter()
 	a.webauthnLoginLimiter = newOIDCRateLimiter(30, 10)
 	a.chatExchangeLimiter = newOIDCRateLimiter(30, 10)
+	a.avatarLimiter = newOIDCRateLimiter(20, 10)
 	a.mailAdminWriteLimiter, a.mailAdminResetLimiter = newMailAdminRateLimiters()
 	if cfg.OIDC != nil {
 		a.oidcLimiters = newOIDCRateLimiters(cfg.OIDCRateLimits)
