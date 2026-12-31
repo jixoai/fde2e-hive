@@ -127,6 +127,12 @@ test("account conf: SPA 回退、WS/SSE 透传、CORS 由 API 处理、host-only
   assert.ok(sse, "缺少 SSE location");
   assert.match(sse, /proxy_buffering off;/);
 
+  const rechargeWs = locationBlock(conf, "location = /api/chat/recharge/ws");
+  assert.ok(rechargeWs, "缺少 Chat 充值队列 WS location");
+  assert.match(rechargeWs, /proxy_set_header Upgrade \$http_upgrade;/);
+  assert.match(rechargeWs, /proxy_set_header Connection \$accounts_connection_upgrade;/);
+  assert.match(rechargeWs, /proxy_read_timeout 3600s;/);
+
   const paySse = locationBlock(conf, "location = /api/pay/events/stream");
   assert.ok(paySse, "缺少交易 SSE location");
   assert.match(paySse, /proxy_buffering off;/);
@@ -210,6 +216,11 @@ test("hive conf: 保留 WS/SSE 特殊 location 与 host-only cookie（无 Domain
     assert.match(sse, /proxy_buffering off;/);
     assert.match(sse, /proxy_set_header Connection "";/);
   }
+  const rechargeWs = locationBlock(conf, "location = /api/chat/recharge/ws");
+  assert.ok(rechargeWs, "缺少 Chat 充值队列 WS location");
+  assert.match(rechargeWs, /proxy_set_header Upgrade \$http_upgrade;/);
+  assert.match(rechargeWs, /proxy_set_header Connection \$hive_connection_upgrade;/);
+  assert.match(rechargeWs, /proxy_read_timeout 3600s;/);
   const ha = active(conf);
   assert.doesNotMatch(ha, /proxy_cookie_domain/);
   assert.doesNotMatch(ha, /Domain=\.fde2e\.com/i);

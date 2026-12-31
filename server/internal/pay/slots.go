@@ -94,7 +94,7 @@ func (s *Store) allocatePreviewTx(ctx context.Context, tx pgx.Tx, channelID stri
 		 WHERE channel_id = $1::uuid
 		   AND payable_cents BETWEEN $2 AND $3
 		   AND (released_at IS NULL OR cooling_until > $4)`,
-		channelID, requestedCents+1, requestedCents+99, now)
+		channelID, requestedCents-int64(kitamount.MaxTailSlot), requestedCents+int64(kitamount.MaxTailSlot), now)
 	if err != nil {
 		return kitamount.Allocation{}, errInternal("读取金额槽位失败")
 	}
@@ -107,7 +107,7 @@ func (s *Store) allocatePreviewTx(ctx context.Context, tx pgx.Tx, channelID stri
 			return kitamount.Allocation{}, errInternal("读取金额槽位失败")
 		}
 		offset := payable - requestedCents
-		if offset < 1 || offset > 99 {
+		if offset < int64(kitamount.MinTailSlot) || offset > int64(kitamount.MaxTailSlot) {
 			continue
 		}
 		state := kitamount.SlotState{}
@@ -124,10 +124,11 @@ func (s *Store) allocatePreviewTx(ctx context.Context, tx pgx.Tx, channelID stri
 	}
 	rows.Close()
 	allocation, aerr := kitamount.AssignCandidate(kitamount.AssignInput{
-		BaseCents: requestedCents,
-		MaxOffset: kitamount.MaxTailSlot,
-		Occupied:  occupied,
-		Now:       now,
+		BaseCents:       requestedCents,
+		MaxOffset:       kitamount.MaxTailSlot,
+		AllowZeroOffset: true,
+		Occupied:        occupied,
+		Now:             now,
 	})
 	if aerr != nil {
 		var amtErr *kitamount.Error
@@ -143,4 +144,73 @@ func (s *Store) allocatePreviewTx(ctx context.Context, tx pgx.Tx, channelID stri
 		return kitamount.Allocation{}, errInvalid("金额无效")
 	}
 	return allocation, nil
+}
+
+// allocateExactSlotTx reserves one specific payable amount for orderID on
+// channelID. The caller must hold the channel FOR UPDATE lock. The amount must
+// be currently free: no active slot and no slot still cooling down within the
+// same channel. A busy amount returns 503 pay_slots_exhausted (no RetryAfter
+// because the caller (recharge queue) decides whether to wait in the queue).
+func (s *Store) allocateExactSlotTx(ctx context.Context, tx pgx.Tx, channelID string, payableCents int64, orderID string, now time.Time) (allocationResult, error) {
+	busy, err := s.slotBusyTx(ctx, tx, channelID, payableCents, now)
+	if err != nil {
+		return allocationResult{}, err
+	}
+	if busy {
+		return allocationResult{}, newError(CodeSlotsExhausted, 503, "应付金额正在被占用或冷却中")
+	}
+	var generation int
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(MAX(generation), 0) + 1
+		  FROM pay_payment_slots
+		 WHERE channel_id = $1::uuid AND payable_cents = $2`,
+		channelID, payableCents).Scan(&generation); err != nil {
+		return allocationResult{}, errInternal("计算槽位代数失败")
+	}
+	slotID, err := NewID()
+	if err != nil {
+		return allocationResult{}, errInternal("生成槽位 ID 失败")
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO pay_payment_slots (id, channel_id, payable_cents, order_id, generation, occupied_at)
+		VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5, $6)`,
+		slotID, channelID, payableCents, orderID, generation, now); err != nil {
+		if isUniqueViolation(err) {
+			return allocationResult{}, newError(CodeSlotsExhausted, 503, "应付金额正在被占用或冷却中")
+		}
+		return allocationResult{}, errInternal("占用金额槽位失败")
+	}
+	return allocationResult{PayableCents: payableCents, Generation: generation}, nil
+}
+
+// slotBusyTx reports whether payableCents is unavailable now: an active slot
+// exists (released_at IS NULL) or a released slot is still cooling down.
+func (s *Store) slotBusyTx(ctx context.Context, tx pgx.Tx, channelID string, payableCents int64, now time.Time) (bool, error) {
+	var busy bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM pay_payment_slots
+			 WHERE channel_id = $1::uuid AND payable_cents = $2
+			   AND (released_at IS NULL OR cooling_until > $3)
+		)`, channelID, payableCents, now).Scan(&busy)
+	if err != nil {
+		return false, errInternal("读取金额槽位失败")
+	}
+	return busy, nil
+}
+
+// releaseOrderSlotsZeroCooldownTx releases every active slot of orderID at
+// releasedAt with zero cooldown (cooling_until = released_at) so the amount is
+// immediately reusable (recharge queue recycle/cancel/expire).
+func (s *Store) releaseOrderSlotsZeroCooldownTx(ctx context.Context, tx pgx.Tx, orderID string, releasedAt time.Time) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE pay_payment_slots
+		   SET released_at = COALESCE(released_at, $2::timestamptz),
+		       cooling_until = $2::timestamptz
+		 WHERE order_id = $1::uuid
+		   AND (released_at IS NULL OR cooling_until > $2::timestamptz)`, orderID, releasedAt)
+	if err != nil {
+		return errInternal("释放金额槽位失败")
+	}
+	return nil
 }

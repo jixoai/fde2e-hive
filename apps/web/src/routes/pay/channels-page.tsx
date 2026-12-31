@@ -245,7 +245,7 @@ function CreateChannelDialog({
         <DialogHeader>
           <DialogTitle>新建交易渠道</DialogTitle>
           <DialogDescription>
-            支付宝个人收款码渠道：保存后经支付宝账务 API 查账并按应付金额尾数自动匹配订单。敏感字段（私钥）只写不回显。
+            支付宝个人收款码渠道：保存后经支付宝账务 API 查账，并按应付金额（原价 ±0.10 元的幸运红包/手续费）自动匹配订单。敏感字段（私钥）只写不回显。
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">
@@ -365,7 +365,7 @@ function CreateChannelDialog({
               onChange={(event) => setField("amountQrCodesText", event.target.value)}
             />
             {errors.amountQrCodesText ? <FieldError>{errors.amountQrCodesText}</FieldError> : (
-              <FieldDescription>每行「金额=二维码链接」；命中订单应付金额时收银台使用该码。</FieldDescription>
+              <FieldDescription>每行「金额=二维码链接」，按价格 ±0.10 元（幸运红包/手续费）为商品二维码池提供候选码。</FieldDescription>
             )}
           </Field>
 

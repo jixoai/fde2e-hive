@@ -85,6 +85,11 @@ type OrderCreateInput struct {
 	NotifyFormat     string
 	ChannelID        *string // optional explicit channel (must be bound + active)
 	ExpiresInSeconds *int
+	// ExactPayableCents, when non-nil, skips tail allocation and reserves this
+	// exact payable amount on ChannelID (which must be set). Product QR-pool
+	// orders use it: the caller already picked an amount mapped to a QR code.
+	// Valid range is RequestedCents ± MaxTailSlot cents and >= 1.
+	ExactPayableCents *int64
 }
 
 // OrderFilter filters ListOrders.
@@ -185,6 +190,10 @@ func computeOrderFingerprint(in OrderCreateInput, canonicalMeta string) string {
 	if key != nil {
 		idem = *key
 	}
+	exact := ""
+	if in.ExactPayableCents != nil {
+		exact = int64Text(*in.ExactPayableCents)
+	}
 	parts := []string{
 		in.AppRowID,
 		in.MerchantOrderNo,
@@ -196,6 +205,7 @@ func computeOrderFingerprint(in OrderCreateInput, canonicalMeta string) string {
 		derefString(in.ReturnURL),
 		canonicalMeta,
 		derefString(in.ChannelID),
+		exact,
 	}
 	h := sha256.New()
 	for _, p := range parts {
@@ -260,6 +270,15 @@ func (s *Store) CreateOrder(ctx context.Context, in OrderCreateInput, actor Acto
 	}
 	if err := kitamount.ValidateCents(in.RequestedCents); err != nil {
 		return OrderCreated{}, false, errInvalid("订单金额无效")
+	}
+	if in.ExactPayableCents != nil {
+		exact := *in.ExactPayableCents
+		if in.ChannelID == nil || strings.TrimSpace(*in.ChannelID) == "" {
+			return OrderCreated{}, false, errInvalid("指定应付金额时必须显式指定渠道")
+		}
+		if exact < 1 || exact < in.RequestedCents-int64(kitamount.MaxTailSlot) || exact > in.RequestedCents+int64(kitamount.MaxTailSlot) {
+			return OrderCreated{}, false, errInvalid("指定应付金额超出尾数范围")
+		}
 	}
 	canonicalMeta, err := canonicalJSON(in.Metadata)
 	if err != nil {
@@ -391,7 +410,6 @@ func (s *Store) CreateOrder(ctx context.Context, in OrderCreateInput, actor Acto
 		// pay_payment_slots_active_uq is the hard backstop.
 		tried := make(map[string]bool)
 		var chosenChannel, chosenKind string
-		var allocation allocationResult
 		var probeErr error
 		for len(tried) < len(candidates) && chosenChannel == "" {
 			remaining := make([]candidateBinding, 0, len(candidates))
@@ -418,13 +436,16 @@ func (s *Store) CreateOrder(ctx context.Context, in OrderCreateInput, actor Acto
 				}
 				return errInternal("读取渠道失败")
 			}
-			// Probe slot availability under the channel lock.
-			if perr := s.probeSlotTx(ctx, tx, selected.channelID, in.RequestedCents, now); perr != nil {
-				probeErr = perr
-				if IsCode(perr, CodeSlotsExhausted) {
-					continue
+			// Probe slot availability under the channel lock (exact-payable
+			// orders check their specific amount in allocateExactSlotTx).
+			if in.ExactPayableCents == nil {
+				if perr := s.probeSlotTx(ctx, tx, selected.channelID, in.RequestedCents, now); perr != nil {
+					probeErr = perr
+					if IsCode(perr, CodeSlotsExhausted) {
+						continue
+					}
+					return perr
 				}
-				return perr
 			}
 			chosenChannel, chosenKind = selected.channelID, kind
 		}
@@ -457,7 +478,13 @@ func (s *Store) CreateOrder(ctx context.Context, in OrderCreateInput, actor Acto
 			tokenHash, sealedToken, fp, canonicalMeta, notifyFormat); err != nil {
 			return err
 		}
-		allocation, allocErr := s.allocateSlotTx(ctx, tx, chosenChannel, in.RequestedCents, orderID, now)
+		var allocation allocationResult
+		var allocErr error
+		if in.ExactPayableCents != nil {
+			allocation, allocErr = s.allocateExactSlotTx(ctx, tx, chosenChannel, *in.ExactPayableCents, orderID, now)
+		} else {
+			allocation, allocErr = s.allocateSlotTx(ctx, tx, chosenChannel, in.RequestedCents, orderID, now)
+		}
 		if allocErr != nil {
 			return allocErr
 		}
@@ -848,6 +875,61 @@ func (s *Store) CloseOrder(ctx context.Context, id string, actor Actor) (Order, 
 		}
 		if err := s.auditTx(ctx, tx, actor, "pay.order.closed", "关闭订单", "pay_order", id, audit.SeverityInfo, map[string]any{
 			"orderId": id, "appId": order.AppID, "merchantOrderNo": order.MerchantOrderNo, "payableCents": order.PayableCents,
+		}); err != nil {
+			return err
+		}
+		out = updated
+		return nil
+	})
+	if txErr != nil {
+		if IsCode(txErr, CodeReconcileConflict) {
+			s.recordFailureAudit(ctx, actor, "pay.order.closed", "关单失败", "pay_order", id, map[string]any{"orderId": id, "reason": CodeReconcileConflict})
+		}
+		return Order{}, txErr
+	}
+	return out, nil
+}
+
+// CloseOrderImmediate closes an OPEN/UNPAID order and releases its slots with
+// zero cooldown so the payable amount is immediately reusable (recharge queue
+// cancel / recycle / expiry). It is idempotent for already closed or expired
+// orders (returns the order unchanged). CONFIRMED/DISPUTED orders conflict.
+func (s *Store) CloseOrderImmediate(ctx context.Context, id string, actor Actor, reason string) (Order, error) {
+	if !isUUID(id) {
+		return Order{}, errNotFound("订单")
+	}
+	var out Order
+	txErr := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		order, _, err := scanOrderWithFingerprint(tx.QueryRow(ctx, `SELECT `+orderSelectColumns+` FROM pay_orders WHERE id = $1::uuid FOR UPDATE`, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound("订单")
+		}
+		if err != nil {
+			return errInternal("读取订单失败")
+		}
+		if order.PaymentStatus != PaymentStatusUnpaid {
+			return errConflict(CodeReconcileConflict, "订单已确认或争议中，不可关闭")
+		}
+		now := s.now()
+		if order.CheckoutStatus != CheckoutStatusOpen {
+			// Already closed/expired: still clear any remaining cooldown so the
+			// amount is immediately reusable (recharge queue semantics).
+			if err := s.releaseOrderSlotsZeroCooldownTx(ctx, tx, id, now); err != nil {
+				return err
+			}
+			out = order
+			return nil
+		}
+		if err := s.releaseOrderSlotsZeroCooldownTx(ctx, tx, id, now); err != nil {
+			return err
+		}
+		row := tx.QueryRow(ctx, `UPDATE pay_orders SET checkout_status = 'CLOSED', closed_at = $2 WHERE id = $1::uuid RETURNING `+orderColumns, id, now)
+		updated, err := scanOrder(row)
+		if err != nil {
+			return errInternal("关闭订单失败")
+		}
+		if err := s.auditTx(ctx, tx, actor, "pay.order.closed", "立即关单并释放金额", "pay_order", id, audit.SeverityInfo, map[string]any{
+			"orderId": id, "appId": order.AppID, "merchantOrderNo": order.MerchantOrderNo, "payableCents": order.PayableCents, "closeReason": reason,
 		}); err != nil {
 			return err
 		}

@@ -1,6 +1,6 @@
 // FDE2E Hive web —— 交易模块子导航单测（fix-hive-pay-nav）
 //
-// 覆盖：子导航七个页签链接与深链 href、对账页签按 pay:reconcile/pay:admin 显示、
+// 覆盖：子导航页签链接与深链 href（含商品）、对账页签按 pay:reconcile/pay:admin 显示、
 // 详情页激活所属页签、总览指标卡可点击跳转对应列表/筛选列表。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
@@ -27,19 +27,20 @@ afterEach(() => {
 });
 
 describe("交易模块子导航", () => {
-  it("pay:read：七个页签中显示六个（不含对账中心），链接为深链", async () => {
+  it("pay:read：八个页签中显示七个（不含对账中心），链接为深链", async () => {
     mountPayApi({ capabilities: ["pay:read"] });
     renderPay("/pay");
 
     const nav = await screen.findByRole("tablist", { name: "交易模块视图" });
     const links = within(nav).getAllByRole("tab");
     const labels = links.map((node) => node.textContent?.trim());
-    expect(labels).toEqual(["总览", "应用", "渠道", "订单", "通知投递", "交易系统"]);
+    expect(labels).toEqual(["总览", "应用", "商品", "渠道", "订单", "通知投递", "交易系统"]);
     expect(within(nav).queryByRole("tab", { name: "对账中心" })).not.toBeInTheDocument();
     const hrefs = links.map((node) => node.getAttribute("href"));
     expect(hrefs).toEqual([
       "/pay",
       "/pay/apps",
+      "/pay/products",
       "/pay/channels",
       "/pay/orders",
       "/pay/notifications",

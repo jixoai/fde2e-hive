@@ -394,7 +394,7 @@ type chatRuntimeConfigDTO struct {
 	Models            []chatModelConfig      `json:"models" nullable:"false" doc:"可选模型列表（按登录用户分组解析；空＝网关全量）"`
 	SystemPrompt      string                 `json:"systemPrompt,omitempty" doc:"附加系统提示词"`
 	GroupKey          string                 `json:"groupKey" doc:"登录用户的 Magpie 分组标识（未绑定默认 normal）"`
-	Recharge          chatRechargeRuntimeDTO `json:"recharge" doc:"Chat 积分充值配置（是否启用 + 可购买积分包）"`
+	Recharge          chatRechargeRuntimeDTO `json:"recharge" doc:"Chat 积分充值是否启用（商品来自 /api/chat/products）"`
 }
 
 type chatConfigInput struct {
@@ -579,7 +579,6 @@ func (a *api) chatRuntimeConfig(ctx context.Context, _ *chatConfigInput) (*chatC
 	}
 	out.Body.Config.Recharge = chatRechargeRuntimeDTO{
 		Enabled: rechargeCfg.Enabled && rechargeCfg.PayAppID != "",
-		Packs:   chatRechargePacksDTO(rechargeCfg.Packs),
 	}
 	if cfg.Enabled {
 		// baseUrl is derived from the effective gateway service (configured

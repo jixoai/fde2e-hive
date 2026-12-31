@@ -57,6 +57,21 @@ describe("PAY 帮助 Modal", () => {
     expect(within(dialog).getByText("4. 支付回调与 ACK")).toBeInTheDocument();
   });
 
+  it("幸运红包口径与含义图标：不出现旧尾数口径、0.01..0.99 与 Sparkles 图标", async () => {
+    mountPayApi({ capabilities: ["pay:read"] });
+    renderPay("/pay");
+    fireEvent.click(await screen.findByTestId("pay-help-open"));
+    const dialog = await screen.findByTestId("pay-help-dialog");
+    expect(within(dialog).queryByText(/Sparkles/i)).toBeNull();
+    expect(BIND_CHANNEL_PROMPT).toContain("幸运红包");
+    expect(BIND_CHANNEL_PROMPT).toContain("手续费");
+    expect(BIND_CHANNEL_PROMPT).not.toContain("0.01..0.99");
+    expect(INTEGRATE_APP_PROMPT).toContain("幸运红包");
+    expect(INTEGRATE_APP_PROMPT).not.toContain("0.01–0.99");
+    fireEvent.click(within(dialog).getByTestId("pay-help-tab-app"));
+    expect(within(dialog).getByText("5. 备选：易支付 V1 / V2")).toBeInTheDocument();
+  });
+
   it("提示词覆盖关键信息：绑定渠道页含新建渠道/渠道绑定，应用对接页含签名头与 ACK 契约", () => {
     for (const keyword of ["新建渠道", "按金额收款码", "渠道绑定", "保存绑定", "测试连通性"]) {
       expect(BIND_CHANNEL_PROMPT).toContain(keyword);

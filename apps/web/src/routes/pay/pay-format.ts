@@ -13,6 +13,7 @@ import type {
   PayEventType,
   PayJobStatus,
   PayPaymentStatus,
+  PayProductStatus,
   PayRole,
 } from "@/lib/pay-api";
 import type { StatusTone } from "@/lib/status";
@@ -52,6 +53,11 @@ export const PAY_APP_STATUS: Record<PayAppStatus, PayStatusMeta> = {
 
 export const PAY_CHANNEL_STATUS = PAY_APP_STATUS;
 
+export const PAY_PRODUCT_STATUS: Record<PayProductStatus, PayStatusMeta> = {
+  listed: { tone: "success", label: "已上架", description: "用户可在支持的应用内购买。" },
+  unlisted: { tone: "neutral", label: "已下架", description: "不在用户端展示。" },
+};
+
 export const PAY_PAYMENT_STATUS: Record<PayPaymentStatus, PayStatusMeta> = {
   UNPAID: { tone: "warning", label: "待支付", description: "尚未确认收款。" },
   CONFIRMED: { tone: "success", label: "已确认", description: "收款已确认（自动匹配或人工认款）。" },
@@ -66,7 +72,7 @@ export const PAY_CHECKOUT_STATUS: Record<PayCheckoutStatus, PayStatusMeta> = {
 
 export const PAY_BASIS: Record<PayBasis, PayStatusMeta> = {
   NONE: { tone: "neutral", label: "无来源", description: "尚未确认收款。" },
-  INFERRED: { tone: "info", label: "自动匹配", description: "按渠道流水金额尾数与时间自动推断确认。" },
+  INFERRED: { tone: "info", label: "自动匹配", description: "按渠道流水金额（原价 ±0.10 元）与时间自动推断确认。" },
   MANUAL: { tone: "warning", label: "人工确认", description: "由管理员人工认款。" },
 };
 
@@ -79,7 +85,7 @@ export const PAY_BINDING_MODE: Record<PayBindingMode, { label: string; descripti
 export const PAY_CHANNEL_KIND: Record<PayChannelKind, { label: string; description: string }> = {
   static_qr_alipay: {
     label: "支付宝个人收款码",
-    description: "经支付宝账务 API 查账，按应付金额尾数匹配。",
+    description: "经支付宝账务 API 查账，按应付金额（原价 ±0.10 元的幸运红包/手续费）匹配。",
   },
   alipay_merchant: {
     label: "企业支付宝",

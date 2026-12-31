@@ -251,6 +251,9 @@ func newServeCmd() *cobra.Command {
 				}
 			}()
 
+			// Chat 充值队列 sweeper：每秒过期 5 分钟 pending、回收超过 2 分钟且有排队的
+			// 最早 pending，并为排队订单分配可用金额（迁移 0056 充值状态机）。
+			go srv.RunRechargeQueueSweeper(ctx)
 			logger.Info("http server starting", "addr", cfg.Address())
 			errCh := make(chan error, 1)
 			go func() { errCh <- srv.Start() }()

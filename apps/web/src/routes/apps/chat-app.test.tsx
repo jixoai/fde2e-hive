@@ -94,11 +94,6 @@ const BASE_CONFIG: ChatAppConfig = {
   updatedBy: "admin",
 };
 
-const DEFAULT_RECHARGE_PACKS = [
-  { id: "p100", title: "100 积分", creditsCents: 100, priceCents: 1000 },
-  { id: "p500", title: "500 积分", creditsCents: 500, priceCents: 5000 },
-];
-
 const fetchMock = vi.fn<typeof fetch>();
 
 function renderPage() {
@@ -178,7 +173,7 @@ function mountConfig(
     }
     if (url === "/api/apps/chat/recharge-config" && method === "GET") {
       return Promise.resolve(
-        json({ enabled: false, payAppId: "", packs: DEFAULT_RECHARGE_PACKS, updatedBy: "" }),
+        json({ enabled: false, payAppId: "", updatedBy: "" }),
       );
     }
     if (url === "/api/pay/apps" && method === "GET") {
@@ -246,7 +241,7 @@ describe("ChatApp", () => {
     renderPage();
 
     expect(
-      await screen.findByText(/FDE2E 默认（默认） · https:\/\/fde2e\.aiweb\.xin/),
+      await screen.findByText(/FDE2E 默认（默认） https:\/\/fde2e\.aiweb\.xin/),
     ).toBeInTheDocument();
     const baseInput = (await screen.findByLabelText("派生网关地址（只读）")) as HTMLInputElement;
     expect(baseInput.value).toBe("https://fde2e.aiweb.xin");
@@ -282,7 +277,7 @@ describe("ChatApp", () => {
     // Disabled services are not offered in the binding dropdown.
     expect(screen.queryByText(/已停用实例/)).toBeNull();
     // Group overrides start in inherit mode and hide their editors.
-    expect(screen.getByText(/继承父组：模型列表与默认模型原样沿用 normal/)).toBeInTheDocument();
+    expect(screen.getAllByText("沿用 normal 组").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByLabelText("VIP 组默认模型")).toBeNull();
   });
 
@@ -296,7 +291,7 @@ describe("ChatApp", () => {
 
     await screen.findByText(/FDE2E 默认（默认）/);
     expect(
-      screen.getAllByText(/尚未配置模型；留空表示使用网关/).length,
+      screen.getAllByText("尚未配置模型").length,
     ).toBeGreaterThanOrEqual(1);
     expect(screen.queryByLabelText("模型 1 ID")).toBeNull();
     fireEvent.click(screen.getByRole("switch", { name: "启用公开聊天配置" }));
@@ -418,7 +413,7 @@ describe("ChatApp", () => {
     await chooseOption(modeTrigger, "按 id 覆盖/追加（append）");
 
     expect(await screen.findByLabelText("VIP 组默认模型")).toBeInTheDocument();
-    expect(screen.queryByText(/继承父组：模型列表与默认模型原样沿用 normal/)).toBeNull();
+    expect(screen.queryByText("沿用 normal 组")).toBeNull();
     // Append mode keeps a compact group table (not seeded by the base list),
     // so add one appended model.
     fireEvent.click(screen.getAllByRole("button", { name: "添加模型" })[1]);

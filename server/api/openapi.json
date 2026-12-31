@@ -5499,19 +5499,160 @@
         ],
         "type": "object"
       },
+      "ChatProductCategoriesOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "categories": {
+            "description": "商品分类列表",
+            "items": {
+              "$ref": "#/components/schemas/ChatProductCategoryDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "categories"
+        ],
+        "type": "object"
+      },
+      "ChatProductCategoryDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "description": "商品分类",
+            "type": "string"
+          },
+          "count": {
+            "description": "该分类 listed 商品数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "category",
+          "count"
+        ],
+        "type": "object"
+      },
+      "ChatProductDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "description": "分类",
+            "type": "string"
+          },
+          "creditsCents": {
+            "description": "到账积分",
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "description": "描述",
+            "type": "string"
+          },
+          "id": {
+            "description": "商品 id",
+            "type": "string"
+          },
+          "maxPayableCents": {
+            "description": "可支付最大金额（原价 +0.10 元）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "minPayableCents": {
+            "description": "可支付最小金额（原价 -0.10 元，≥1 分）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "名称",
+            "type": "string"
+          },
+          "priceCents": {
+            "description": "原价（人民币分）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "qrPoolAvailable": {
+            "description": "二维码池：当前未被锁定的可用码数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "qrPoolCount": {
+            "description": "二维码池：价格 ±0.10 元区间内渠道已配按金额收款码数（动态，0 表示需手输金额）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sortOrder": {
+            "description": "排序",
+            "format": "int64",
+            "type": "integer"
+          },
+          "thumbnailUrl": {
+            "description": "缩略图 https URL",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "category",
+          "name",
+          "description",
+          "priceCents",
+          "minPayableCents",
+          "maxPayableCents",
+          "qrPoolCount",
+          "qrPoolAvailable",
+          "sortOrder"
+        ],
+        "type": "object"
+      },
+      "ChatProductListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "商品列表",
+            "items": {
+              "$ref": "#/components/schemas/ChatProductDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "每页条数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "偏移量",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "本页条数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "type": "object"
+      },
       "ChatRechargeConfigDTO": {
         "additionalProperties": false,
         "properties": {
           "enabled": {
             "description": "是否启用 Chat 积分充值",
             "type": "boolean"
-          },
-          "packs": {
-            "description": "积分包列表",
-            "items": {
-              "$ref": "#/components/schemas/ChatRechargePackDTO"
-            },
-            "type": "array"
           },
           "payAppId": {
             "description": "收款用交易应用行 id（/pay/apps 详情 URL 中的 id）",
@@ -5524,8 +5665,7 @@
         },
         "required": [
           "enabled",
-          "payAppId",
-          "packs"
+          "payAppId"
         ],
         "type": "object"
       },
@@ -5536,41 +5676,62 @@
             "description": "是否启用 Chat 积分充值",
             "type": "boolean"
           },
-          "packs": {
-            "description": "积分包列表（启用时至少 1 个）",
-            "items": {
-              "$ref": "#/components/schemas/ChatRechargePackInput"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
           "payAppId": {
             "description": "收款用交易应用行 id（启用时必填）",
             "type": "string"
           }
         },
         "required": [
-          "enabled",
-          "packs"
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "ChatRechargeCurrentOrderOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/ChatRechargeOrderDTO",
+            "description": "当前充值中（queued/pending）订单；无则为空"
+          }
+        },
+        "type": "object"
+      },
+      "ChatRechargeOrderCancelOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/ChatRechargeOrderDTO",
+            "description": "取消后的订单"
+          }
+        },
+        "required": [
+          "order"
         ],
         "type": "object"
       },
       "ChatRechargeOrderCreateInputBody": {
         "additionalProperties": false,
         "properties": {
+          "amountCents": {
+            "description": "手动金额（商品无二维码池时必填；范围 price±10 分）",
+            "format": "int64",
+            "type": "integer"
+          },
           "idempotencyKey": {
-            "description": "幂等键（1..128）；同一账号同键重复提交返回同一订单",
+            "description": "幂等键（1..128）；同账号同键重放返回同一订单",
             "type": "string"
           },
-          "packId": {
-            "description": "积分包 id",
+          "productId": {
+            "description": "商品 id（/api/chat/products 返回）",
             "type": "string"
+          },
+          "replace": {
+            "description": "已有充值中订单时：true=取消旧单并新建；false/缺省=409 E_CONFLICT（details.activeOrder 带旧单摘要）",
+            "type": "boolean"
           }
         },
         "required": [
-          "packId"
+          "productId"
         ],
         "type": "object"
       },
@@ -5590,8 +5751,22 @@
       "ChatRechargeOrderDTO": {
         "additionalProperties": false,
         "properties": {
+          "activatedAt": {
+            "description": "进入支付中的时间（2 分钟后可被回收）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "cancelledAt": {
+            "description": "取消时间",
+            "format": "date-time",
+            "type": "string"
+          },
           "checkoutUrl": {
-            "description": "PAY 收银台链接（买家打开付款）",
+            "description": "PAY 收银台链接（买家打开付款；queued 时为空）",
+            "type": "string"
+          },
+          "closedReason": {
+            "description": "关闭原因 user_cancelled|replaced|recycled|expired",
             "type": "string"
           },
           "createdAt": {
@@ -5610,7 +5785,7 @@
             "type": "integer"
           },
           "expiresAt": {
-            "description": "收银台/订单过期时间",
+            "description": "收银台/订单过期时间（activatedAt+5 分钟）",
             "format": "date-time",
             "type": "string"
           },
@@ -5622,104 +5797,87 @@
             "description": "PAY 商户订单号",
             "type": "string"
           },
-          "packId": {
-            "description": "积分包 id",
-            "type": "string"
-          },
-          "packTitle": {
-            "description": "积分包名称",
-            "type": "string"
-          },
           "payOrderId": {
-            "description": "PAY 订单 id",
+            "description": "PAY 订单 id（queued 时为空）",
             "type": "string"
+          },
+          "payableCents": {
+            "description": "锁定应付金额（人民币分；原价 ±0.10 元尾数）",
+            "format": "int64",
+            "type": "integer"
           },
           "priceCents": {
-            "description": "应付原价（人民币分；实付含唯一尾数）",
+            "description": "商品原价（人民币分）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "productCategory": {
+            "description": "商品分类（下单时快照）",
+            "type": "string"
+          },
+          "productId": {
+            "description": "商品 id",
+            "type": "string"
+          },
+          "productName": {
+            "description": "商品名称（下单时快照）",
+            "type": "string"
+          },
+          "recycleAt": {
+            "description": "可被回收时间点（activatedAt+2 分钟）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "requestedCents": {
+            "description": "PAY 下单原价（人民币分）",
             "format": "int64",
             "type": "integer"
           },
           "status": {
             "description": "订单状态",
             "enum": [
+              "queued",
               "pending",
-              "credited"
+              "credited",
+              "cancelled",
+              "expired"
             ],
             "type": "string"
+          },
+          "tailCents": {
+            "description": "尾数差（payable-requested 分；负=幸运红包，正=手续费）",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
           "id",
-          "packId",
-          "packTitle",
+          "productId",
+          "productName",
+          "productCategory",
           "creditsCents",
           "priceCents",
-          "payOrderId",
-          "merchantOrderNo",
-          "checkoutUrl",
           "status",
-          "expiresAt",
           "createdAt"
         ],
         "type": "object"
       },
-      "ChatRechargePackDTO": {
+      "ChatRechargeOrderListOutputBody": {
         "additionalProperties": false,
         "properties": {
-          "creditsCents": {
-            "description": "到账积分（balanceCents 增量）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "id": {
-            "description": "积分包 id",
-            "type": "string"
-          },
-          "priceCents": {
-            "description": "售价（人民币分）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "title": {
-            "description": "积分包名称",
-            "type": "string"
+          "items": {
+            "description": "最近充值订单（含已到账/已取消/已过期）",
+            "items": {
+              "$ref": "#/components/schemas/ChatRechargeOrderDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "required": [
-          "id",
-          "title",
-          "creditsCents",
-          "priceCents"
-        ],
-        "type": "object"
-      },
-      "ChatRechargePackInput": {
-        "additionalProperties": false,
-        "properties": {
-          "creditsCents": {
-            "description": "到账积分（1..100000000）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "id": {
-            "description": "积分包 id（2..32 位小写字母/数字/_/-）",
-            "type": "string"
-          },
-          "priceCents": {
-            "description": "售价（人民币分，1..9999999998）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "title": {
-            "description": "积分包名称（1..80 字）",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "title",
-          "creditsCents",
-          "priceCents"
+          "items"
         ],
         "type": "object"
       },
@@ -5727,20 +5885,12 @@
         "additionalProperties": false,
         "properties": {
           "enabled": {
-            "description": "是否启用积分充值",
+            "description": "是否启用积分充值（商品来自 /api/chat/products）",
             "type": "boolean"
-          },
-          "packs": {
-            "description": "可购买的积分包",
-            "items": {
-              "$ref": "#/components/schemas/ChatRechargePackDTO"
-            },
-            "type": "array"
           }
         },
         "required": [
-          "enabled",
-          "packs"
+          "enabled"
         ],
         "type": "object"
       },
@@ -5772,7 +5922,7 @@
           },
           "recharge": {
             "$ref": "#/components/schemas/ChatRechargeRuntimeDTO",
-            "description": "Chat 积分充值配置（是否启用 + 可购买积分包）"
+            "description": "Chat 积分充值是否启用（商品来自 /api/chat/products）"
           },
           "showModelSelector": {
             "description": "聊天页是否显示模型选择器",
@@ -12492,6 +12642,241 @@
         "required": [
           "result"
         ],
+        "type": "object"
+      },
+      "PayProductCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "appId": {
+            "description": "归属交易应用行 id",
+            "type": "string"
+          },
+          "category": {
+            "description": "分类（1..40 位小写字母/数字/_/-）",
+            "type": "string"
+          },
+          "creditsCents": {
+            "description": "到账积分（可选，1..100000000）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "description": "描述（≤500 字）",
+            "type": "string"
+          },
+          "name": {
+            "description": "商品名称（1..80 字）",
+            "type": "string"
+          },
+          "priceCents": {
+            "description": "原价（人民币分，11..9999999998）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sortOrder": {
+            "description": "排序（默认 0）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "description": "状态 listed|unlisted（默认 listed）",
+            "type": "string"
+          },
+          "thumbnailUrl": {
+            "description": "缩略图 https URL（8..500 字符）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "category",
+          "name",
+          "priceCents"
+        ],
+        "type": "object"
+      },
+      "PayProductDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "appId": {
+            "description": "归属交易应用行 id",
+            "type": "string"
+          },
+          "appName": {
+            "description": "归属交易应用名称",
+            "type": "string"
+          },
+          "appid": {
+            "description": "归属交易应用 appid",
+            "type": "string"
+          },
+          "category": {
+            "description": "商品分类（小写字母/数字/_/-）",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "creditsCents": {
+            "description": "到账积分（可选）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "description": "商品描述",
+            "type": "string"
+          },
+          "id": {
+            "description": "商品 id",
+            "type": "string"
+          },
+          "name": {
+            "description": "商品名称",
+            "type": "string"
+          },
+          "priceCents": {
+            "description": "原价（人民币分；实付为 price ± 0.10 元尾数）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "qrPoolAvailable": {
+            "description": "商品二维码池：当前未被锁定/冷却的可用码数（动态）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "qrPoolCount": {
+            "description": "商品二维码池：价格 ±0.10 元区间内渠道已配按金额收款码数（动态）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sortOrder": {
+            "description": "排序（降序）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "description": "上架状态",
+            "enum": [
+              "listed",
+              "unlisted"
+            ],
+            "type": "string"
+          },
+          "thumbnailUrl": {
+            "description": "缩略图 https URL",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "appId",
+          "category",
+          "name",
+          "description",
+          "priceCents",
+          "status",
+          "sortOrder",
+          "qrPoolCount",
+          "qrPoolAvailable",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "PayProductListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "商品列表",
+            "items": {
+              "$ref": "#/components/schemas/PayProductDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "每页条数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "偏移量",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "符合条件的商品总数（与分页无关）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "type": "object"
+      },
+      "PayProductOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "product": {
+            "$ref": "#/components/schemas/PayProductDTO",
+            "description": "商品"
+          }
+        },
+        "required": [
+          "product"
+        ],
+        "type": "object"
+      },
+      "PayProductUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "description": "分类",
+            "type": "string"
+          },
+          "creditsCents": {
+            "description": "到账积分；负数清除",
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "description": "描述",
+            "type": "string"
+          },
+          "name": {
+            "description": "商品名称",
+            "type": "string"
+          },
+          "priceCents": {
+            "description": "原价（分）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sortOrder": {
+            "description": "排序",
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "description": "状态 listed|unlisted",
+            "type": "string"
+          },
+          "thumbnailUrl": {
+            "description": "缩略图 https URL；空串清除",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "PaySecretOutputBody": {
@@ -28484,7 +28869,7 @@
     },
     "/api/apps/chat/recharge-config": {
       "get": {
-        "description": "返回 Chat 积分充值配置：是否启用、收款交易应用 id 与积分包列表（积分包定义到账积分 creditsCents 与售价 priceCents）。",
+        "description": "返回 Chat 积分充值配置：是否启用与收款交易应用 id。商品由 /pay/products（category=chat-points）上架。",
         "operationId": "apps-chat-recharge-config-get",
         "responses": {
           "200": {
@@ -28555,7 +28940,7 @@
         "x-hive-name": "hive chat recharge get"
       },
       "put": {
-        "description": "整体保存 Chat 积分充值配置；启用时校验：收款交易应用存在且 active、应用已配置通知回调域（与 Hive 同主机）与回跳域、应用绑定至少一个启用渠道、积分包列表至少 1 个（id 唯一、到账积分 1..100000000、售价 1..9999999998）。写入与审计同事务。",
+        "description": "整体保存 Chat 积分充值配置；启用时校验：收款交易应用存在且 active、应用已配置通知回调域（与 Hive 同主机）与回跳域、应用绑定至少一个启用渠道。写入与审计同事务。",
         "operationId": "apps-chat-recharge-config-put",
         "requestBody": {
           "content": {
@@ -34617,9 +35002,322 @@
         "x-hive-reason": "chat.fde2e.com 浏览器站点的积分账本（转账/确认/流水）：交易密码与本地确认口令只在浏览器持有，CLI 不得代持确认"
       }
     },
+    "/api/chat/products": {
+      "get": {
+        "description": "chat Bearer。按分类分页返回 listed 商品（category 必填；limit 默认 20 ≤50；offset）。每项含名称/描述/缩略图/价格/可选到账积分/财态二维码池计数（qrPoolCount/qrPoolAvailable：价格 ±0.10 元区间内渠道按金额收款码数）与可支付范围（minPayableCents/maxPayableCents）。category 为 required 查询参数，缺失由 schema 校验返回 422 E_VALIDATION。",
+        "operationId": "chat-products-list",
+        "parameters": [
+          {
+            "description": "商品分类（必填）",
+            "explode": false,
+            "in": "query",
+            "name": "category",
+            "required": true,
+            "schema": {
+              "description": "商品分类（必填）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "每页条数（默认 20，≤50）",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "description": "每页条数（默认 20，≤50）",
+              "format": "int64",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "偏移量",
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "description": "偏移量",
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProductListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Chat 充值商品列表",
+        "tags": [
+          "chat",
+          "recharge"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器的充值商品面：商品列表与二维码池计数供站点选品，登录者会话绑定 chat Bearer，CLI 管理商品走 hive pay products"
+      }
+    },
+    "/api/chat/products/categories": {
+      "get": {
+        "description": "chat Bearer。返回当前收款交易应用中 listed 商品的分类列表（含每个分类的商品数）。未启用积分充值返回 503 E_APP_NOT_CONFIGURED。",
+        "operationId": "chat-products-categories",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProductCategoriesOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Chat 充值商品分类列表",
+        "tags": [
+          "chat",
+          "recharge"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器的充值商品面：商品列表与二维码池计数供站点选品，登录者会话绑定 chat Bearer，CLI 管理商品走 hive pay products"
+      }
+    },
     "/api/chat/recharge/orders": {
+      "get": {
+        "description": "chat Bearer。按创建时间倒序返回登录者最近充值订单（含已到账/已取消/已过期；limit 默认 20 ≤50）。",
+        "operationId": "chat-recharge-orders-list",
+        "parameters": [
+          {
+            "description": "返回条数（默认 20，≤50）",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "description": "返回条数（默认 20，≤50）",
+              "format": "int64",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatRechargeOrderListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Chat 最近充值订单列表",
+        "tags": [
+          "chat",
+          "recharge"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分充值订单面（查询/取消/队列）：订单归属绑定 chat Bearer 会话与收银台二维码，CLI 不得代持站点会话"
+      },
       "post": {
-        "description": "chat Bearer。请求 {packId, idempotencyKey?}：按当前积分充值配置为登录者创建 PAY 订单（金额=积分包售价；通知回调 Hive 的 PAY webhook；回跳 chat 站点），返回 {order} 含 checkoutUrl（PAY 收银台链接）与过期时间。同账号 + 同 idempotencyKey 重复提交幂等返回同一订单（200）。未启用/未配置返回 503 E_APP_NOT_CONFIGURED；积分包不存在 400 E_VALIDATION。",
+        "description": "chat Bearer。请求 {productId, amountCents?, idempotencyKey?, replace?}：按商品创建充值订单并锁定应付金额（价格 ±0.10 元尾数，优先负尾数「幸运红包」）；二维码池可用时直接创建 5 分钟有效期的 PAY 订单（status=pending，返回 checkoutUrl，2 分钟后可被回收）；池耗尽/金额被锁时进入排队（status=queued，无 checkoutUrl）。同账号同幂等键重放返回原单 200；已有充值中订单时未带 replace → 409 E_CONFLICT 且 details.activeOrder 带旧单摘要；replace=true 先取消旧单再新建。商品无二维码池时 amountCents 必填（缺省 400 且 details 带 minPayableCents/maxPayableCents）。未启用返回 503 E_APP_NOT_CONFIGURED；商品不存在 404。",
         "operationId": "chat-recharge-order-create",
         "requestBody": {
           "content": {
@@ -34679,6 +35377,16 @@
             },
             "description": "Forbidden"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
           "409": {
             "content": {
               "application/json": {
@@ -34720,7 +35428,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "创建 Chat 积分充值订单",
+        "summary": "创建 Chat 充值订单",
         "tags": [
           "chat",
           "recharge"
@@ -34728,6 +35436,194 @@
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
         "x-hive-reason": "chat.fde2e.com 浏览器站点的积分充值下单面：订单归属与 PAY 收银台跳转绑定 chat Bearer 会话，CLI 不得代持站点会话或代替用户付款"
+      }
+    },
+    "/api/chat/recharge/orders/current": {
+      "get": {
+        "description": "chat Bearer。返回当前充值中（queued/pending）订单（含锁定应付金额与收银台链接/回收倒计时）；没有则 order 为空。",
+        "operationId": "chat-recharge-order-current",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatRechargeCurrentOrderOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Chat 当前充值中订单",
+        "tags": [
+          "chat",
+          "recharge"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分充值订单面（查询/取消/队列）：订单归属绑定 chat Bearer 会话与收银台二维码，CLI 不得代持站点会话"
+      }
+    },
+    "/api/chat/recharge/orders/{id}/cancel": {
+      "post": {
+        "description": "chat Bearer。取消登录者自己的充值中订单：queued 直接置 cancelled；pending 关闭 PAY 订单并立即释放锁定金额（冷却归零），再按队列顺序为队首分配；已到账/已关闭订单 409 E_CONFLICT。",
+        "operationId": "chat-recharge-order-cancel",
+        "parameters": [
+          {
+            "description": "充值订单 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "充值订单 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatRechargeOrderCancelOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "取消 Chat 充值中订单",
+        "tags": [
+          "chat",
+          "recharge"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分充值订单面（查询/取消/队列）：订单归属绑定 chat Bearer 会话与收银台二维码，CLI 不得代持站点会话"
       }
     },
     "/api/chat/users": {
@@ -49408,6 +50304,618 @@
         "x-hive-audience": "user",
         "x-hive-destructive": true,
         "x-hive-name": "hive pay orders reverse"
+      }
+    },
+    "/api/pay/products": {
+      "get": {
+        "description": "admin/pay:admin 可见全部；其他账号限 owner/分配应用范围；支持 appId/category/status/limit/offset；每项含动态商品二维码池计数（qrPoolCount/qrPoolAvailable）。",
+        "operationId": "pay-products-list",
+        "parameters": [
+          {
+            "description": "应用 id 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "appId",
+            "schema": {
+              "description": "应用 id 过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "分类过滤",
+            "explode": false,
+            "in": "query",
+            "name": "category",
+            "schema": {
+              "description": "分类过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "状态过滤：listed|unlisted",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "状态过滤：listed|unlisted",
+              "type": "string"
+            }
+          },
+          {
+            "description": "每页条数（默认 50，≤200）",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "每页条数（默认 50，≤200）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "偏移量",
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "description": "偏移量",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayProductListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出商品",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay products list"
+      },
+      "post": {
+        "description": "需要 pay:operate 与归属应用的 manage 角色；写 pay.product.created 审计。商品无二维码池字段（池按价格 ±0.10 元从渠道按金额收款码动态过滤）；请求体含未知字段（如 qrPool）返回 400。",
+        "operationId": "pay-products-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayProductCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayProductOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建商品",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay products create"
+      }
+    },
+    "/api/pay/products/{id}": {
+      "delete": {
+        "description": "需要商品所属应用的 manage 角色；被充值订单引用时返回 409（可改为 unlisted 下架）；写 pay.product.deleted 审计。",
+        "operationId": "pay-products-delete",
+        "parameters": [
+          {
+            "description": "商品 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "商品 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsOKOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除商品",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay products delete"
+      },
+      "get": {
+        "description": "需要商品所属应用的 read+ 角色。",
+        "operationId": "pay-products-get",
+        "parameters": [
+          {
+            "description": "商品 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "商品 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayProductOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取商品详情",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive pay products get"
+      },
+      "put": {
+        "description": "需要商品所属应用的 manage 角色；写 pay.product.updated 审计。",
+        "operationId": "pay-products-update",
+        "parameters": [
+          {
+            "description": "商品 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "商品 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayProductUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayProductOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "更新商品",
+        "tags": [
+          "pay"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive pay products update"
       }
     },
     "/api/pay/reconciliation/candidates": {

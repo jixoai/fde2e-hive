@@ -82,6 +82,14 @@ func Summary(eventType, reason string) string {
 		return "取消积分转账"
 	case "chat.recharge.order.created":
 		return "创建 Chat 积分充值订单"
+	case "chat.recharge.order.cancelled":
+		return "取消 Chat 充值订单"
+	case "chat.recharge.order.expired":
+		return "Chat 充值订单过期"
+	case "chat.recharge.order.recycled":
+		return "回收 Chat 充值订单（队列重分配）"
+	case "chat.recharge.queue.assigned":
+		return "排队充值订单分配支付金额"
 	case "chat.recharge.credited":
 		return "Chat 积分充值到账"
 	case "chat.recharge.failed":

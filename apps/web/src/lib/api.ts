@@ -290,24 +290,15 @@ export type ChatAppConfigInput = {
   groupOverrides?: Record<string, ChatGroupOverride>;
 };
 
-export type ChatRechargePack = {
-  id: string;
-  title: string;
-  creditsCents: number;
-  priceCents: number;
-};
-
 export type ChatRechargeConfig = {
   enabled: boolean;
   payAppId: string;
-  packs: ChatRechargePack[];
   updatedBy?: string;
 };
 
 export type ChatRechargeConfigInput = {
   enabled: boolean;
   payAppId?: string;
-  packs: ChatRechargePack[];
 };
 
 export type ChatGatewayModel = { id: string; displayName: string };

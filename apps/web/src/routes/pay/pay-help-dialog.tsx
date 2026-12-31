@@ -10,7 +10,7 @@
 // 契约：只读展示 + CopyButton 复制；不改后端。文案中的接口路径/字段名以
 // server/internal/paygateway/API.md 与 server/internal/pay/webhooks.go 为准。
 import { useState } from "react";
-import { BookOpenIcon, CopyCheckIcon, SparklesIcon } from "lucide-react";
+import { BookOpenIcon, CircleHelpIcon, CopyCheckIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { CopyButton } from "@/components/blocks/copy-button";
@@ -37,7 +37,7 @@ export const BIND_CHANNEL_PROMPT = `你在帮我配置 FDE2E Hive 的 PAY 交易
    - 应用私钥（RSA ≥2048 位 PEM，-----BEGIN PRIVATE KEY----- 开头；来自支付宝开放平台「接口加签方式」的应用私钥）
    - 支付宝公钥（-----BEGIN PUBLIC KEY----- 开头；支付宝开放平台「接口加签方式」里的支付宝公钥，不是应用公钥）
    - 收款码内容（payload）：支付宝收款码二维码的链接文本（https://qr.alipay.com/… 或 alipays://…），不是图片文件
-   - 按金额收款码（可选）：每行「金额元=二维码链接」，如 10.03=https://qr.alipay.com/…；给需要唯一应付金额的订单用（每笔订单下单金额=原价，实付=原价+0.01..0.99 元尾数，收款码库按实付金额命中）
+   - 按金额收款码（可选）：每行「金额元=二维码链接」，如 9.99=https://qr.alipay.com/…；给需要唯一应付金额的订单用（每笔订单下单金额=原价，实付=原价-0.01..-0.10 元「幸运红包」或 +0.01..+0.10 元「手续费」；商品二维码池由渠道按金额收款码按价格±0.10 动态过滤）
    - 其余：查账间隔（秒，1–3600，默认 60）、冷却（毫秒，默认 300000）、支付时间窗（秒，默认 600）保持默认即可
 3. 点击「创建渠道」；成功后在渠道列表找到该渠道，进入详情页，点「测试连通性」（「测试连通性」需渠道归属账号或有操作能力）确认支付宝账务 API 查账正常。
 4. 如需修改渠道配置（例如只补录按金额收款码）：进入渠道详情页 →「渠道配置」→ 点「编辑配置」，只填要修改的字段并保存；留空的字段保持已存值不变（「按金额收款码」要清空时勾选「清空现有按金额收款码」再保存）。
@@ -59,7 +59,7 @@ export const INTEGRATE_APP_PROMPT = `请在项目中接入 FDE2E PAY 支付（�
    - 签名原文 8 行（LF 连接、末尾无换行）：PERPAY-HMAC-SHA256 / v1 / 大写 HTTP 方法 / 规范化 target（path + 排序后的 query，如 /api/v1/orders）/ Unix 秒时间戳 / base64url nonce / appid / 原始请求体字节的小写 sha256（空 body 为 e3b0c442…b855）
    - HMAC 的 key 是 API 密钥去掉 pp_api_ 前缀后的 base64url 解码出的 32 字节原始密钥（不是把 pp_api_… 字符串直接当 key）。
    - 请求体（仅接受这些字段，其余 422）：{ merchant_order_no（1–128 字，唯一）, idempotency_key（可选，同 app+key 同载荷重放返回原订单 200，不同载荷 409）, amount_cents（原价，单位分；别名 requested_cents）, currency:"CNY", product_name, note, notify_url（必须与应用的 notification_origin 同 host 且 https）, return_url（必须与 return_origin 同 host 且 https）, metadata（JSON 对象，禁止塞买家 PII） }
-   - 响应 data 含 order_id、merchant_order_no、requested_amount_cents、payable_amount_cents（实际应付，含唯一尾数 0.01–0.99 元）、received_amount_cents、currency、checkout.checkout_url、checkout.status、payment.status、expires_at。
+   - 响应 data 含 order_id、merchant_order_no、requested_amount_cents、payable_amount_cents（实际应付：原价 −0.01..−0.10 元「幸运红包」或 +0.01..+0.10 元「手续费」）、received_amount_cents、currency、checkout.checkout_url、checkout.status、payment.status、expires_at。
    - 用户扫码支付：把 checkout_url（https://pay.fde2e.com/checkout/<token>）交给买家，页面轮询支付状态并展示收款码；到期后订单自动过期，需要重新下单。
 2. 查询/关单：GET /api/v1/orders/{order_id}（或 /api/v1/orders/by-merchant-no/{merchant_order_no}）、POST /api/v1/orders/{order_id}/actions/close（同样需要上述五个签名头）。
 3. 接收支付回调（PAYMENT_CONFIRMED）：
@@ -107,7 +107,8 @@ const DOC_SECTIONS: Array<{ title: string; body: ReactNode }> = [
         <Code>requested_cents</Code>）、<Code>currency</Code>（仅 CNY）、<Code>product_name</Code>、
         <Code>note</Code>、<Code>notify_url</Code>、<Code>return_url</Code>、<Code>metadata</Code>；其它字段 422，
         请求体 ≤16 KiB。返回 <Code>data.checkout.checkout_url</Code>（买家收款台链接）、
-        <Code>payable_amount_cents</Code>（实际应付，含 0.01–0.99 元唯一尾数）、<Code>expires_at</Code>。
+        <Code>payable_amount_cents</Code>（实际应付：原价 −0.01..−0.10 元「幸运红包」或 +0.01..+0.10 元「手续费」）、
+        <Code>expires_at</Code>。
       </>
     ),
   },
@@ -158,7 +159,7 @@ const DOC_SECTIONS: Array<{ title: string; body: ReactNode }> = [
         下单的 <Code>notify_url</Code> 必须与应用的 <Code>通知回调域</Code> 同主机、<Code>return_url</Code> 必须与{" "}
         <Code>回跳域</Code> 同主机，均须 https（开发环境允许 localhost）；应用未配置回跳域/回调域时下单返回 422{" "}
         <Code>webhook_target_invalid</Code>。未绑定启用渠道返回 422 <Code>pay_channel_unavailable</Code>；
-        金额尾数槽位耗尽返回 503 <Code>pay_slots_exhausted</Code>（带 Retry-After）。
+        金额槽位（原价 ±0.10 元，优先幸运红包）耗尽返回 503 <Code>pay_slots_exhausted</Code>（带 Retry-After）。
       </>
     ),
   },
@@ -177,7 +178,7 @@ function PromptBlock({
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
-          <SparklesIcon className="size-4 text-muted-foreground" />
+          <CircleHelpIcon className="size-4 text-muted-foreground" />
           {label}
         </div>
         <CopyButton value={value} label={`复制${label}`} showLabel size="sm" className={PAY_TOUCH_BUTTON} />
@@ -224,7 +225,7 @@ const CHANNEL_STEPS: Array<{ title: string; detail: string }> = [
   {
     title: "按金额收款码（可选）",
     detail:
-      "如需按实付金额命中不同收款码：准备多张个人收款码，每张对应金额为「原价 + 0.01..0.99 元」的某一个尾数，在渠道表单「按金额收款码」按「10.03=https://qr.alipay.com/…」每行一条录入（最多 1000 条，金额不可重复）。",
+      "如需按实付金额命中不同收款码：准备多张个人收款码，金额覆盖原价 −0.10..+0.10 元区间（优先原价 −0.01..−0.10 元的「幸运红包」，正向为「手续费」；商品二维码池按价格±0.10 从这些码动态过滤），在渠道表单「按金额收款码」按「9.99=https://qr.alipay.com/…」每行一条录入（最多 1000 条，金额不可重复）。",
   },
   {
     title: "在 Hive 新建渠道",
@@ -253,8 +254,8 @@ export function PayHelpDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             <BookOpenIcon className="size-4 text-muted-foreground" />
             PAY 使用帮助
           </DialogTitle>
-          <DialogDescription>
-            优先提供可直接复制的 AI 提示词（操控浏览器 / 编码助手），其次给出人工步骤与协议文档。
+          <DialogDescription className="sr-only">
+            优先提供可直接复制的 AI 提示词，其次给出人工步骤与协议文档。
           </DialogDescription>
         </DialogHeader>
 

@@ -201,6 +201,10 @@ type api struct {
 	// pay is the PAY domain store (nil when AUTH_SECRET is unset, e.g. spec
 	// emission; PAY control-plane handlers then answer 503 pay_not_configured).
 	pay *payStore
+	// recharge is the in-process WebSocket hub for chat recharge queue state.
+	recharge *rechargeWSHub
+	// rechargeMu serialises chat recharge create/cancel per account in-process.
+	rechargeMu keyedMutex
 
 	// smsProviderFactory is a test hook replacing sms.New for upstream
 	// signature/template selector operations (nil in production).
@@ -405,6 +409,7 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	a.pointsIntents = newPointsIntentStore()
 	a.pointsAuditHook = cfg.PointsAuditTestHook
 	relayPerMinute, relayBurst := cfg.CommRelayRateLimitPerMinute, cfg.CommRelayRateLimitBurst
+	a.recharge = newRechargeWSHub()
 	if relayPerMinute <= 0 {
 		relayPerMinute = commMaxRatePerMinute
 	}
@@ -514,6 +519,9 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	// Chat 零存储通讯 WebSocket（hello 帧 Bearer 认证；不是 huma 操作，不进入
 	// OpenAPI/会话门，同 token-api ws 的 mount-before-huma 规则）。
 	router.HandleFunc("/api/chat/ws", a.chatWebSocket)
+	// Chat 充值队列 WebSocket：首帧 hello 自带 chat Bearer 鉴权，不走 Hive cookie 会话；
+	// 不是 huma 操作（OpenAPI 不可描述），mount-before-huma。
+	router.Get("/api/chat/recharge/ws", a.chatRechargeWS)
 
 	// huma derives the OpenAPI document from the real registrations, so the
 	// committed spec cannot describe endpoints that do not exist.
@@ -655,8 +663,38 @@ func (s *Server) Start() error {
 
 // Shutdown gracefully stops the server.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s.api != nil && s.api.recharge != nil {
+		s.api.recharge.shutdown()
+	}
 	if s.payEvents != nil {
 		s.payEvents.shutdown()
 	}
 	return s.srv.Shutdown(ctx)
+}
+
+// Handler exposes the server's root handler (tests that need both HTTP and
+// server-owned sweeps).
+func (s *Server) Handler() http.Handler {
+	if s == nil || s.srv == nil {
+		return nil
+	}
+	return s.srv.Handler
+}
+
+// RunRechargeQueueSweeper runs the chat recharge queue maintenance loop on
+// the serve process (default 1s; tests call RunRechargeQueueSweep directly).
+func (s *Server) RunRechargeQueueSweeper(ctx context.Context) {
+	if s == nil || s.api == nil || s.api.pay == nil {
+		return
+	}
+	s.api.StartRechargeSweeper(ctx)
+}
+
+// RunRechargeQueueSweepOnce runs one queue maintenance round (used by tests
+// and operations that need a synchronous catch-up).
+func (s *Server) RunRechargeQueueSweepOnce(ctx context.Context, now time.Time) {
+	if s == nil || s.api == nil {
+		return
+	}
+	s.api.RunRechargeQueueSweep(ctx, now)
 }

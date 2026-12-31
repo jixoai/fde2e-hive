@@ -1,6 +1,6 @@
 // FDE2E Hive web —— 交易模块子导航（fix-hive-pay-nav）
 //
-// 常驻在 PayApp 容器顶部，覆盖七个一级页签（总览/应用/渠道/订单/对账中心/通知投递/交易系统）；
+// 常驻在 PayApp 容器顶部，覆盖八个一级页签（总览/应用/商品/渠道/订单/对账中心/通知投递/交易系统）；
 // 链接走 NavLink 深链，详情页（apps/:id、channels/:id、orders/:id）保持所属页签激活。
 // 对账中心仅对 pay:reconcile 或 pay:admin 显示（与页面能力口径一致），无能力时直接访问仍由页面兜底。
 // 右侧「使用帮助」按钮打开帮助 Modal（feat-pay-help-dialog）：绑定渠道与创建应用后对接的提示词优先教程。
@@ -25,6 +25,7 @@ type PayTab = {
 const PAY_TABS: PayTab[] = [
   { key: "overview", label: "总览", to: "/pay", match: "/pay" },
   { key: "apps", label: "应用", to: "/pay/apps", match: "/pay/apps" },
+  { key: "products", label: "商品", to: "/pay/products", match: "/pay/products" },
   { key: "channels", label: "渠道", to: "/pay/channels", match: "/pay/channels" },
   { key: "orders", label: "订单", to: "/pay/orders", match: "/pay/orders" },
   { key: "reconciliation", label: "对账中心", to: "/pay/reconciliation", match: "/pay/reconciliation" },

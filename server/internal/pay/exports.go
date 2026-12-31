@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -343,4 +344,137 @@ func (s *Store) WebhookSigningSecret(ctx context.Context, keyID string) ([]byte,
 		return nil, "", oerr
 	}
 	return secret, appID, nil
+}
+
+// ChannelAmountQRCodes returns the channel's unified per-amount collection
+// code library (payable cents → validated payload). It never returns private
+// key material; an empty map means no per-amount codes configured.
+func (s *Store) ChannelAmountQRCodes(ctx context.Context, channelID string) (map[int64]string, error) {
+	cfg, err := s.channelConfig(ctx, channelID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]string, len(cfg.AmountQRCodes))
+	for key, payload := range cfg.AmountQRCodes {
+		cents, perr := strconv.ParseInt(strings.TrimSpace(key), 10, 64)
+		if perr != nil || cents < 1 {
+			continue
+		}
+		if v := strings.TrimSpace(payload); v != "" {
+			out[cents] = v
+		}
+	}
+	return out, nil
+}
+
+// AppEnabledChannelIDs lists the app's bound channels that are bound enabled
+// and currently active, ordered deterministically.
+func (s *Store) AppEnabledChannelIDs(ctx context.Context, appID string) ([]string, error) {
+	if !isUUID(appID) {
+		return nil, errNotFound("应用")
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT ac.channel_id::text
+		  FROM pay_app_channels ac
+		  JOIN pay_channels c ON c.id = ac.channel_id
+		 WHERE ac.app_id = $1::uuid AND ac.enabled = true AND c.status = 'active'
+		 ORDER BY ac.created_at, ac.channel_id`, appID)
+	if err != nil {
+		return nil, errInternal("读取渠道绑定失败")
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, errInternal("读取渠道绑定失败")
+		}
+		out = append(out, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, errInternal("读取渠道绑定失败")
+	}
+	return out, nil
+}
+
+// ChannelAmountBusy reports whether payableCents is unavailable now on the
+// channel: an active slot exists or a released slot is still cooling down.
+func (s *Store) ChannelAmountBusy(ctx context.Context, channelID string, payableCents int64, now time.Time) (bool, error) {
+	if now.IsZero() {
+		now = s.now()
+	}
+	var busy bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM pay_payment_slots
+			 WHERE channel_id = $1::uuid AND payable_cents = $2
+			   AND (released_at IS NULL OR cooling_until > $3)
+		)`, channelID, payableCents, now).Scan(&busy)
+	if err != nil {
+		return false, errInternal("读取金额槽位失败")
+	}
+	return busy, nil
+}
+
+// ChannelSlotForAmount reports the current occupancy of one payable amount on
+// a channel: the active order holding it (if any) or the cooling-until time of
+// its most recent release. busy is true when active or still cooling.
+func (s *Store) ChannelSlotForAmount(ctx context.Context, channelID string, payableCents int64, now time.Time) (activeOrderID string, cooldownUntil time.Time, busy bool, err error) {
+	if now.IsZero() {
+		now = s.now()
+	}
+	var orderID string
+	var releasedAt, cooling pgtype.Timestamptz
+	qerr := s.pool.QueryRow(ctx, `
+		SELECT order_id::text, released_at, cooling_until
+		  FROM pay_payment_slots
+		 WHERE channel_id = $1::uuid AND payable_cents = $2
+		   AND (released_at IS NULL OR cooling_until > $3)
+		 ORDER BY (released_at IS NULL) DESC, occupied_at DESC
+		 LIMIT 1`, channelID, payableCents, now).Scan(&orderID, &releasedAt, &cooling)
+	if errors.Is(qerr, pgx.ErrNoRows) {
+		return "", time.Time{}, false, nil
+	}
+	if qerr != nil {
+		return "", time.Time{}, false, errInternal("读取金额槽位失败")
+	}
+	if !releasedAt.Valid {
+		return orderID, time.Time{}, true, nil
+	}
+	if cooling.Valid && cooling.Time.After(now) {
+		return "", cooling.Time, true, nil
+	}
+	return "", time.Time{}, false, nil
+}
+
+// ReleaseOrderSlotsImmediate clears the reuse cooldown on every released slot
+// of orderID so the payable amount becomes immediately reusable (recharge
+// queue: after a credit the amount's QR code returns to the pool right away).
+func (s *Store) ReleaseOrderSlotsImmediate(ctx context.Context, orderID string) error {
+	if !isUUID(orderID) {
+		return nil
+	}
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE pay_payment_slots
+		   SET cooling_until = released_at
+		 WHERE order_id = $1::uuid AND released_at IS NOT NULL AND cooling_until > released_at`, orderID); err != nil {
+		return errInternal("释放金额槽位冷却失败")
+	}
+	return nil
+}
+
+// PayOrderExpiresAt returns the expires_at of a pay order (used by the
+// recharge queue to estimate when a busy amount becomes free).
+func (s *Store) PayOrderExpiresAt(ctx context.Context, orderID string) (time.Time, error) {
+	if !isUUID(orderID) {
+		return time.Time{}, errNotFound("订单")
+	}
+	var expires time.Time
+	if err := s.pool.QueryRow(ctx, `SELECT expires_at FROM pay_orders WHERE id = $1::uuid`, orderID).Scan(&expires); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return time.Time{}, errNotFound("订单")
+		}
+		return time.Time{}, errInternal("读取订单失败")
+	}
+	return expires, nil
 }
