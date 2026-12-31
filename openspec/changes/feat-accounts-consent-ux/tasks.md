@@ -21,7 +21,7 @@
 
 - [x] A1 `components/blocks/account-brand-mark.tsx`：`ACCOUNT_ICON_SRC = "/account-icon/icon-256.png"`，`<img data-slot="account-brand-mark">`，`onError` 回退 `BrandMark`；测试 `account-brand-mark.test.tsx`（img/alt/回退）。
 - [x] A2 接入 accounts 入口：`LoginPage` 头部、`AccountsHomePage` 首页品牌行（size-9）、`GuardFrame`（accounts 分支）、`AppSidebar` 品牌头（accounts 分支）、`RegisterPage`、`ForgotPasswordPage`、`ChangePasswordPage`、`AuthorizePage`、`CliAuthorizePage`、`OAuthConsentPage` 品牌头；hive 入口保持 `BrandMark`。
-- [ ] A3 设计 lane 产出 `apps/web/public/account-icon/{icon-256,icon-64,icon-32,apple-touch-icon}.png` 后确认页面实际显示图标（缺失时 onError 回退 BrandMark）；`apps/web/index.html` favicon/apple-touch-icon 由设计 lane 按约定接入。
+- [x] A3 设计 lane 产出已复制到 `apps/web/public/account-icon/{icon-256,icon-64,icon-32,apple-touch-icon}.png`（来源 design/accounts-domains/account-icon/web/，设计 PR #60 合 4727e8）；`EntryProvider` 按入口切换 favicon/apple-touch-icon（accounts → `/account-icon/icon-32.png` + `/account-icon/apple-touch-icon.png`；hive → `/favicon.svg`）+ `entry-context.test.tsx`
 
 ## G. 门禁
 
