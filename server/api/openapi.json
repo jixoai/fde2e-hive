@@ -10122,6 +10122,17 @@
               "string",
               "null"
             ]
+          },
+          "sessionAudience": {
+            "description": "会话受众：accounts＝账号中心/用户端；hive＝Hive 管理端；机器凭据（令牌）为 null",
+            "enum": [
+              "accounts",
+              "hive"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -10129,7 +10140,8 @@
           "capabilities",
           "mustChangePassword",
           "primaryEmail",
-          "emails"
+          "emails",
+          "sessionAudience"
         ],
         "type": "object"
       },

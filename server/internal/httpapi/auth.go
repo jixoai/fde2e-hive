@@ -45,6 +45,21 @@ type meResponse struct {
 	// email; emails carries every active identity (mailbox/username/manual).
 	PrimaryEmail *string            `json:"primaryEmail" nullable:"true"`
 	Emails       []EmailIdentityDTO `json:"emails"`
+	// SessionAudience tells the SPA which host audience this session belongs
+	// to so the hive/accounts entry guards can detect a stale cookie from the
+	// other audience. Machine credentials (PAT/CLI/chat bearer) carry no host
+	// audience and return null.
+	SessionAudience *string `json:"sessionAudience" nullable:"true" enum:"accounts,hive" doc:"会话受众：accounts＝账号中心/用户端；hive＝Hive 管理端；机器凭据（令牌）为 null"`
+}
+
+// sessionAudienceValue returns a pointer copy of snap.Audience, or nil when
+// the session has no host audience (machine credentials).
+func sessionAudienceValue(snap session.Snapshot) *string {
+	if snap.Audience == "" {
+		return nil
+	}
+	v := snap.Audience
+	return &v
 }
 
 // EmailIdentityDTO is one active account email.
@@ -447,6 +462,7 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		MustChangePassword: snap.Account.MustChangePassword,
 		PrimaryEmail:       primaryEmail,
 		Emails:             emails,
+		SessionAudience:    sessionAudienceValue(snap),
 	}}, nil
 }
 
