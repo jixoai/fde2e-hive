@@ -21,24 +21,52 @@ MUST 返回 503 `E_APP_NOT_CONFIGURED`。
 
 ### Requirement: 应用中心图标母图登记与七档发布
 
-Hive 管理端 SHALL 支持应用图标母图登记与发布：上传 PNG 母图（正方形 512..1024 px、≤8 MiB）后
-服务端 MUST 校验 PNG 与尺寸并派生 16..1024 七档 PNG 与图标集哈希，保存母图与 128px 预览；发布
-SHALL 写入 `CENTER_PUBLISH_DIR/icons/<key>/<size>.png` 与 `icons/<sha256>/<size>.png` 并合并
-`icons/index.json`（不丢弃既有条目）。登记与发布 MUST 写审计；未配置发布目录时 503。
+Hive 管理端 SHALL 支持图标母图登记与发布：上传 `image/png` 母图（正方形 512..1536 px、≤8 MiB）后
+校验并派生 16..1024 七档与 Hive 命名空间图标集哈希（`hive-local-v1`），保存母图与 128px 预览；发布写
+`icons/<key>/<size>.png`、`icons/<sha256>/<size>.png` 并合并 `icons/index.json`。登记与发布写审计；
+未配置发布目录 503。
 
 #### Scenario: 上传图标母图并发布七档阶梯
 
 - **WHEN** 管理员上传 1024×1024 PNG 母图到 `POST /api/admin/center/icons/account` 后点击「发布图标」
 - **THEN** 上传校验 PNG 与尺寸，派生七档并计算图标集哈希，保存母图与 128px 预览
-  （`GET /api/admin/center/icons/account/preview` 返回 `image/png`、no-store）；发布写出
+  （`GET /api/admin/center/icons/account/preview` 返回 `image/png`、no-store、nosniff）；发布写出
   `icons/account/<size>.png` 与 `icons/<sha256>/<size>.png`（名称路由与哈希路由字节一致），并在
-  `icons/index.json` 中合并 `account` 条目（保留既有 `chat` 等条目）
+  `icons/index.json` 中合并 `account` 条目（带 `namespace:hive-local-v1`；保留既有 `chat` 等 CI 条目）
+
+### Requirement: 图标管线内存门禁与上传边界
+
+图标派生 MUST 以 capacity-1 门串行化：占用中 429 `E_RATE_LIMITED` + Retry-After；上传/发布按管理员
+限流。上传体 MUST 在 huma 读体前限长：超 8 MiB 413 `E_CENTER_ICON_TOO_LARGE`，Content-Type 非
+`image/png` 400。
+
+#### Scenario: 图标管线并发与上传限制
+
+- **WHEN** 第一个图标派生占用 capacity-1 门时第二个上传到达；或同一管理员超过上传预算；
+  或上传体超过 8 MiB；或 Content-Type 不是 image/png
+- **THEN** 并发第二请求与超预算 429 `E_RATE_LIMITED`（带 Retry-After）；超 8 MiB 413
+  `E_CENTER_ICON_TOO_LARGE`；非 image/png 400 `E_VALIDATION`
+
+### Requirement: 拒绝覆盖中心 CI 生成的图标
+
+中心 `/icons/index.json` 中已有 CI 生成条目（无 Hive namespace）的 key，其发布 MUST 返回 409
+`E_CENTER_ICON_OWNED_BY_CI` 且不改动 index/名称路由文件；`icons/index.json` 已存在但不可解析时
+发布 MUST fail-closed 不覆盖。
+
+#### Scenario: 拒绝覆盖中心 CI 生成的图标
+
+- **WHEN** 管理员对中心 `/icons/index.json` 已有 CI 条目（无 namespace，如 `chat`）的 key 点击「发布图标」
+- **THEN** 返回 409 `E_CENTER_ICON_OWNED_BY_CI`，`icons/index.json` 与 `icons/<key>/` 不被改动；
+  页面显示「中心 CI 生成」并禁用上传/发布按钮，提示在主仓 `apps-catalog/icons/<key>/master.png` 更新
 
 ### Requirement: 应用中心管理面合并读取与权限边界
 
-Hive 管理端列表 SHALL 合并 center manifest、`/icons/index.json` 与 Hive 本地登记；center 读取
-失败 MUST 以 `degraded` 体现并仍返回本地登记，不返回 500。管理面端点 MUST 仅 internal admin 可用
-（非 admin 403、未登录 401）；非法输入与未登记对象 MUST 分别返回 400 `E_VALIDATION` 与 404。
+Hive 管理端列表 SHALL 合并 center manifest、`/icons/index.json` 与 Hive 本地登记，并在管理页
+提供「登记新应用」入口（输入 key → `PUT /api/admin/center/apps/{key}` 建初始登记行，随后可编辑/发布）；
+center 读取失败 MUST 以 `degraded` 体现并仍返回本地登记，不返回 500。管理面端点 MUST 仅 internal
+admin 可用（非 admin 403、未登录 401；self-service PAT 403）；非法输入与未登记对象 MUST 分别返回
+400 `E_VALIDATION` 与 404；写入的文本含 NUL/非 UTF-8、关键词为空数组或空白项、publisherId 非
+`fde2e`、名称/简介/描述/关键词超长 MUST 400。
 
 #### Scenario: 非法输入与权限边界
 

@@ -158,11 +158,14 @@ func TestAuditReadAllowlistAgentAttachmentKeys(t *testing.T) {
 	for _, key := range []string{"token", "tokenHash", "plaintext"} {
 		if _, ok := meta[key]; ok {
 			t.Errorf("sanitizeAuditMeta leaked sensitive key %q: %v", key, meta)
+		}
+	}
+}
 
 // Center registry facts (change feat-hive-center-management): icon hashes,
 // sizes and publish path survive the read-side allowlist; no credential key bends.
 func TestAuditReadAllowlistCenterKeys(t *testing.T) {
-	for _, key := range []string{"appKey", "iconSha256", "masterSha256", "publishPath", "bytes", "pixelWidth", "pixelHeight"} {
+	for _, key := range []string{"appKey", "iconSha256", "masterSha256", "publishPath", "bytes", "pixelWidth", "pixelHeight", "healed"} {
 		if !auditMetaReadAllowlist[key] {
 			t.Errorf("audit read allowlist missing center key %q", key)
 		}

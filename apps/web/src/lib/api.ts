@@ -1480,6 +1480,7 @@ export type CenterApp = {
   keywords: string[];
   inCenter: boolean;
   inIconLibrary: boolean;
+  iconOwnedByCi: boolean;
   latestVersion: string;
   availability: string;
   iconSha256: string;
@@ -1509,6 +1510,7 @@ export type CenterIcon = {
   masterSha256: string;
   sizes: number[];
   inCenter: boolean;
+  iconOwnedByCi: boolean;
   hasLocal: boolean;
   localSha256: string;
   localMasterSha256: string;

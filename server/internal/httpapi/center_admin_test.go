@@ -189,6 +189,46 @@ func TestCenterAdminContract(t *testing.T) {
 		if res.status != http.StatusForbidden {
 			t.Fatalf("non-admin status = %d, body %s", res.status, res.body)
 		}
+		// Every write/preview operation must be admin-gated too (removing
+		// requireAdminConsole in any of them turns this red).
+		nonAdminChecks := []struct {
+			method string
+			path   string
+			body   string
+			ct     string
+		}{
+			{http.MethodGet, "/api/admin/center/icons", "", ""},
+			{http.MethodPut, "/api/admin/center/apps/account", `{"name":"n","summary":"s","description":"d","category":"hub","keywords":["k"]}`, ""},
+			{http.MethodPost, "/api/admin/center/apps/account/publish", "", ""},
+			{http.MethodPost, "/api/admin/center/icons/account", "\x89PNG\r\n\x1a\n", "image/png"},
+			{http.MethodPost, "/api/admin/center/icons/account/publish", "", ""},
+			{http.MethodGet, "/api/admin/center/icons/account/preview", "", ""},
+		}
+		for _, check := range nonAdminChecks {
+			var r httpResult
+			if check.ct == "" {
+				r = nonAdmin.do(t, check.method, check.path, check.body, nil)
+			} else {
+				r = nonAdmin.doRaw(t, check.method, check.path, []byte(check.body), map[string]string{"Content-Type": check.ct})
+			}
+			if r.status != http.StatusForbidden {
+				t.Fatalf("non-admin %s %s status = %d, body %s", check.method, check.path, r.status, r.body)
+			}
+		}
+		// A self-service PAT (issued_via=self_service, even for an admin) must be
+		// refused on upload by the middleware and the handler's requireAdminConsole.
+		patToken := "hive_centerpat_" + randomSuffix(t)
+		seedPATWithIssuedVia(t, pool, adminID, patToken, "{account:read}", "self_service")
+		machineEnv := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.CenterOrigin = fc.URL; cfg.CenterPublishDir = publishRoot })
+		r := machineEnv.doRaw(t, http.MethodPost, "/api/admin/center/icons/account", centerTestPNG(t, 512, 512),
+			map[string]string{"Content-Type": "image/png", "Authorization": "Bearer " + patToken})
+		if r.status != http.StatusForbidden {
+			t.Fatalf("self-service PAT upload status = %d, body %s", r.status, r.body)
+		}
+		r = machineEnv.do(t, http.MethodGet, "/api/admin/center/apps", "", map[string]string{"Authorization": "Bearer " + patToken})
+		if r.status != http.StatusForbidden {
+			t.Fatalf("self-service PAT list status = %d, body %s", r.status, r.body)
+		}
 	})
 
 	t.Run("apps list merges center manifest, icon library and local registry", func(t *testing.T) {
@@ -238,7 +278,10 @@ func TestCenterAdminContract(t *testing.T) {
 		fc.manifestFail = true
 		fc.iconsFail = true
 		defer func() { fc.manifestFail = false; fc.iconsFail = false }()
-		res := env.do(t, http.MethodGet, "/api/admin/center/apps", "", nil)
+		// Fresh env: the 5s manifest/icons memo belongs to the first env.
+		downEnv := centerEnv(fc.URL, publishRoot)
+		loginOK(t, downEnv, seededAdminUsername, adminPassword)
+		res := downEnv.do(t, http.MethodGet, "/api/admin/center/apps", "", nil)
 		if res.status != http.StatusOK {
 			t.Fatalf("status = %d, body %s", res.status, res.body)
 		}
@@ -259,14 +302,28 @@ func TestCenterAdminContract(t *testing.T) {
 			{"/api/admin/center/apps/account", `{"name":"n","summary":"s","description":"d","category":"nope"}`},
 			{"/api/admin/center/apps/Bad_Key", `{"name":"n","summary":"s","description":"d","category":"hub"}`},
 			{"/api/admin/center/apps/account", `{"name":"n","summary":"s","description":"d","category":"hub","kind":"nope"}`},
+			{"/api/admin/center/apps/account", `{"name":"n","summary":"s","description":"d","category":"hub","keywords":[]}`},
+			{"/api/admin/center/apps/account", `{"name":"n","summary":"s","description":"d","category":"hub","keywords":["ok"],"publisherId":"other"}`},
+			{"/api/admin/center/apps/account", `{"name":"n","summary":"s","description":"d","category":"hub","keywords":["ok","  "]}`},
+			{"/api/admin/center/apps/account", `{"name":"n\u0000x","summary":"s","description":"d","category":"hub","keywords":["ok"]}`},
+			{"/api/admin/center/apps/account", `{"name":"n","summary":"` + strings.Repeat("s", 41) + `","description":"d","category":"hub","keywords":["ok"]}`},
+			{"/api/admin/center/apps/account", `{"name":"n","summary":"s","description":"` + strings.Repeat("d", 801) + `","category":"hub","keywords":["ok"]}`},
 		}
 		for i, tc := range cases {
 			res := env.do(t, http.MethodPut, tc.path, tc.body, nil)
 			if res.status != http.StatusBadRequest {
 				t.Fatalf("case %d status = %d, body %s", i, res.status, res.body)
 			}
-			if code := centerJSON(t, res)["code"]; code != "E_VALIDATION" {
+			payload := centerJSON(t, res)
+			if code := payload["code"]; code != "E_VALIDATION" {
 				t.Fatalf("case %d code = %v", i, code)
+			}
+			if i == 3 {
+				// Bad key path error must point at path.key, not body.key.
+				loc := payload["technical"].(map[string]any)["details"].([]any)[0].(map[string]any)["location"]
+				if loc != "path.key" {
+					t.Fatalf("bad key location = %v, want path.key", loc)
+				}
 			}
 		}
 	})
@@ -351,7 +408,7 @@ func TestCenterAdminContract(t *testing.T) {
 		}
 
 		// Editing after publish marks the row stale until re-published.
-		body := `{"name":"FDE2E 账号","summary":"统一登录中心与用户端","description":"账号站描述已更新。","category":"hub"}`
+		body := `{"name":"FDE2E 账号","summary":"统一登录中心与用户端","description":"账号站描述已更新。","category":"hub","keywords":["账号"]}`
 		res = env.do(t, http.MethodPut, "/api/admin/center/apps/account", body, nil)
 		if res.status != http.StatusOK {
 			t.Fatalf("update status = %d, body %s", res.status, res.body)
@@ -391,6 +448,31 @@ func TestCenterAdminContract(t *testing.T) {
 		res = env.doRaw(t, http.MethodPost, "/api/admin/center/icons/Bad_Key", centerTestPNG(t, 512, 512), map[string]string{"Content-Type": "image/png"})
 		if res.status != http.StatusBadRequest {
 			t.Fatalf("bad key status = %d, body %s", res.status, res.body)
+		}
+		// Content-Type must be exactly image/png (octet-stream rejected 400).
+		res = env.doRaw(t, http.MethodPost, "/api/admin/center/icons/account", centerTestPNG(t, 512, 512), map[string]string{"Content-Type": "application/octet-stream"})
+		if res.status != http.StatusBadRequest {
+			t.Fatalf("octet-stream status = %d, body %s", res.status, res.body)
+		}
+		// Body >1 MiB (still <= 8 MiB) must not be rejected by huma's 1 MiB
+		// default; a 1024px noise-ish PNG plus padding (~1.5 MiB) must reach
+		// the handler's validation (400 for non-PNG payload, not 413/422).
+		big := append(bytes.Repeat([]byte{0x41}, 1<<20), centerTestPNG(t, 512, 512)...)
+		res = env.doRaw(t, http.MethodPost, "/api/admin/center/icons/account", big, map[string]string{"Content-Type": "image/png"})
+		if res.status == http.StatusRequestEntityTooLarge || res.status == http.StatusUnprocessableEntity {
+			t.Fatalf("1MiB+ body status = %d, body %s", res.status, res.body)
+		}
+		if res.status != http.StatusBadRequest {
+			t.Fatalf("1MiB+ non-png body status = %d, body %s", res.status, res.body)
+		}
+		// Over 8 MiB: typed 413 E_CENTER_ICON_TOO_LARGE from the upload middleware.
+		tooBig := bytes.Repeat([]byte{0x89}, 8*1024*1024+16)
+		res = env.doRaw(t, http.MethodPost, "/api/admin/center/icons/account", tooBig, map[string]string{"Content-Type": "image/png"})
+		if res.status != http.StatusRequestEntityTooLarge {
+			t.Fatalf("8MiB+ status = %d, body %s", res.status, res.body)
+		}
+		if code := centerJSON(t, res)["code"]; code != "E_CENTER_ICON_TOO_LARGE" {
+			t.Fatalf("8MiB+ code = %v", code)
 		}
 	})
 
@@ -434,6 +516,9 @@ func TestCenterAdminContract(t *testing.T) {
 		}
 		if got := res.header.Get("Cache-Control"); got != "no-store" {
 			t.Fatalf("preview cache-control = %q", got)
+		}
+		if got := res.header.Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Fatalf("preview nosniff = %q", got)
 		}
 		if !bytes.HasPrefix(res.body, []byte("\x89PNG\r\n\x1a\n")) {
 			t.Fatal("preview is not a PNG")
@@ -536,6 +621,66 @@ func TestCenterAdminContract(t *testing.T) {
 		}
 	})
 
+	t.Run("publish icon heals drifted hash inside the tx", func(t *testing.T) {
+		// Corrupt the stored row hash to simulate a drifted derivation; publish
+		// must re-derive, heal the row in the same tx, and write the audit.
+		if _, err := pool.Exec(context.Background(),
+			`UPDATE center_icons SET icon_sha256 = repeat('f', 64) WHERE key = 'account'`); err != nil {
+			t.Fatalf("corrupt icon hash: %v", err)
+		}
+		res := env.do(t, http.MethodPost, "/api/admin/center/icons/account/publish", "", nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("heal publish status = %d, body %s", res.status, res.body)
+		}
+		var healedSha, publishedSha string
+		if err := pool.QueryRow(context.Background(),
+			`SELECT icon_sha256, published_sha256 FROM center_icons WHERE key = 'account'`).Scan(&healedSha, &publishedSha); err != nil {
+			t.Fatalf("read healed row: %v", err)
+		}
+		if healedSha == strings.Repeat("f", 64) || healedSha != publishedSha {
+			t.Fatalf("row not healed/published: sha=%s pub=%s", healedSha, publishedSha)
+		}
+		var healedMeta int
+		if err := pool.QueryRow(context.Background(),
+			`SELECT count(*) FROM audit_events WHERE event_type = 'center.icon.publish' AND meta->>'healed' = 'true'`).Scan(&healedMeta); err != nil {
+			t.Fatalf("read heal audit: %v", err)
+		}
+		if healedMeta == 0 {
+			t.Fatal("heal publish did not record healed=true in audit meta")
+		}
+	})
+
+	t.Run("publish icon over CI-generated key returns 409", func(t *testing.T) {
+		// chat is a CI-generated entry in the fake center icons/index.json and
+		// the seeded publish root icons/index.json (no namespace).
+		master := centerTestPNG(t, 512, 512)
+		res := env.doRaw(t, http.MethodPost, "/api/admin/center/icons/chat", master, map[string]string{"Content-Type": "image/png"})
+		if res.status != http.StatusOK {
+			t.Fatalf("upload chat status = %d, body %s", res.status, res.body)
+		}
+		before, err := os.ReadFile(publishRoot + "/icons/index.json")
+		if err != nil {
+			t.Fatalf("read index before: %v", err)
+		}
+		res = env.do(t, http.MethodPost, "/api/admin/center/icons/chat/publish", "", nil)
+		if res.status != http.StatusConflict {
+			t.Fatalf("publish chat status = %d, body %s", res.status, res.body)
+		}
+		if code := centerJSON(t, res)["code"]; code != "E_CENTER_ICON_OWNED_BY_CI" {
+			t.Fatalf("code = %v", code)
+		}
+		after, err := os.ReadFile(publishRoot + "/icons/index.json")
+		if err != nil {
+			t.Fatalf("read index after: %v", err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Fatal("CI-owned index entry was modified by a refused publish")
+		}
+		if _, err := os.Stat(publishRoot + "/icons/chat/16.png"); err == nil {
+			t.Fatal("name route files were written for a refused CI key")
+		}
+	})
+
 	t.Run("publish icon without local icon row returns 404", func(t *testing.T) {
 		res := env.do(t, http.MethodPost, "/api/admin/center/icons/nope-not-registered/publish", "", nil)
 		if res.status != http.StatusNotFound {
@@ -579,4 +724,93 @@ func TestCenterAdminContract(t *testing.T) {
 			t.Fatalf("non-admin status = %d", res.status)
 		}
 	})
+}
+
+// TestCenterIconGateAndRateLimit proves P1-1: the capacity-1 icon gate makes a
+// concurrent second derivation answer 429 E_RATE_LIMITED with Retry-After, and
+// the per-admin upload budget answers 429 E_RATE_LIMITED.
+func TestCenterIconGateAndRateLimit(t *testing.T) {
+	pool := centerTempDB(t)
+	fc := newFakeCenter(t)
+	adminPassword := "center gate admin password 123"
+	adminID := seedAdminAccount(t, pool, "gadmin"+randomSuffix(t), adminPassword)
+	var username string
+	if err := pool.QueryRow(context.Background(), `SELECT username FROM accounts WHERE id = $1::text::uuid`, adminID).Scan(&username); err != nil {
+		t.Fatalf("lookup admin username: %v", err)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	hook := func(ctx context.Context) error {
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil
+	}
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.CenterOrigin = fc.URL
+		cfg.CenterPublishDir = t.TempDir()
+		cfg.CenterIconProcessHook = hook
+		cfg.CenterIconGateTimeout = 50 * time.Millisecond
+	})
+	loginOK(t, env, username, adminPassword)
+	master := centerTestPNG(t, 512, 512)
+
+	// First upload acquires the gate and parks inside the hook.
+	firstDone := make(chan httpResult, 1)
+	go func() {
+		firstDone <- env.doRaw(t, http.MethodPost, "/api/admin/center/icons/first", master, map[string]string{"Content-Type": "image/png"})
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first upload never reached the process hook")
+	}
+
+	// Second upload while the gate is held: 429 with Retry-After: 1.
+	second := env.doRaw(t, http.MethodPost, "/api/admin/center/icons/second", master, map[string]string{"Content-Type": "image/png"})
+	if second.status != http.StatusTooManyRequests {
+		t.Fatalf("concurrent upload status = %d, body %s", second.status, second.body)
+	}
+	if code := centerJSON(t, second)["code"]; code != "E_RATE_LIMITED" {
+		t.Fatalf("concurrent upload code = %v", code)
+	}
+	if got := second.header.Get("Retry-After"); got != "1" {
+		t.Fatalf("concurrent upload Retry-After = %q, want 1", got)
+	}
+	close(release)
+	first := <-firstDone
+	if first.status != http.StatusOK {
+		t.Fatalf("first upload status = %d, body %s", first.status, first.body)
+	}
+
+	// Per-admin upload rate limit (20/min, burst 10): keep uploading until the
+	// budget is exhausted; the first refused upload must be 429 E_RATE_LIMITED
+	// with a Retry-After header.
+	var limited httpResult
+	for i := 0; i < 20; i++ {
+		res := env.doRaw(t, http.MethodPost, "/api/admin/center/icons/rate-"+string(rune('a'+i)), master, map[string]string{"Content-Type": "image/png"})
+		if res.status == http.StatusTooManyRequests {
+			limited = res
+			break
+		}
+		if res.status != http.StatusOK {
+			t.Fatalf("rate upload %d status = %d, body %s", i, res.status, res.body)
+		}
+	}
+	if limited.status != http.StatusTooManyRequests {
+		t.Fatal("upload budget never refused a request")
+	}
+	if code := centerJSON(t, limited)["code"]; code != "E_RATE_LIMITED" {
+		t.Fatalf("rate-limited code = %v", code)
+	}
+	if got := limited.header.Get("Retry-After"); got == "" {
+		t.Fatalf("rate-limited Retry-After missing")
+	}
 }

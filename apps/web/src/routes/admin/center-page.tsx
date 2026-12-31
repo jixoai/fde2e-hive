@@ -16,6 +16,7 @@ import {
   CloudUploadIcon,
   ImageUpIcon,
   PackageIcon,
+  PlusIcon,
   RefreshCcwIcon,
   SendIcon,
   StoreIcon,
@@ -60,10 +61,10 @@ import {
   type CenterIcon,
   type CenterPublishState,
 } from "@/lib/api";
+import { centerOrigin } from "@/lib/entry";
 import { errorMessage } from "@/lib/errors";
 import type { StatusTone } from "@/lib/status";
 
-const CENTER_ORIGIN = "https://center.fde2e.com";
 const MAX_ICON_BYTES = 8 * 1024 * 1024;
 
 const CATEGORY_LABEL: Record<CenterAppCategory, string> = {
@@ -130,11 +131,18 @@ function publishTone(value: CenterPublishState): StatusTone {
   return PUBLISH_TONE[value] ?? "neutral";
 }
 
-/** 预览地址：本地登记图标走 Hive 预览；中心图标库走 center 名称路由 64px。 */
+/** 预览地址：本地登记图标走 Hive 预览（需图标条目确认原地有预览）；中心图标库走 center 名称路由 64px。 */
 function iconSource(app: CenterApp, icon?: CenterIcon): string | null {
-  if (icon?.hasLocal) return icon.previewUrl;
-  if (app.hasLocal) return `/api/admin/center/icons/${encodeURIComponent(app.key)}/preview`;
-  if (app.inIconLibrary) return `${CENTER_ORIGIN}/icons/${encodeURIComponent(app.key)}/64.png`;
+  if (icon?.hasLocal && icon.previewUrl) return icon.previewUrl;
+  if (icon?.inCenter) return `${centerOrigin()}/icons/${encodeURIComponent(app.key)}/64.png`;
+  if (app.inIconLibrary) return `${centerOrigin()}/icons/${encodeURIComponent(app.key)}/64.png`;
+  return null;
+}
+
+/** 图标库卡片图片来源：本地登记走预览；否则 center 名称路由 64px（仅 inCenter 时才发起请求）。 */
+function iconLibrarySource(icon: CenterIcon): string | null {
+  if (icon.hasLocal && icon.previewUrl) return icon.previewUrl;
+  if (icon.inCenter) return `${centerOrigin()}/icons/${encodeURIComponent(icon.key)}/64.png`;
   return null;
 }
 
@@ -183,6 +191,7 @@ export function AdminCenterPage() {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<"apps" | "icons">("apps");
   const [editing, setEditing] = useState<CenterApp | null>(null);
+  const [creating, setCreating] = useState(false);
   const [uploading, setUploading] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -247,7 +256,9 @@ export function AdminCenterPage() {
 
   const apps = appsQuery.data?.items ?? [];
   const icons = iconsQuery.data?.items ?? [];
-  const degraded = appsQuery.data?.degraded ?? [];
+  const degraded = Array.from(
+    new Set([...(appsQuery.data?.degraded ?? []), ...(iconsQuery.data?.degraded ?? [])]),
+  );
   const publishConfigured = appsQuery.data?.publishConfigured ?? false;
   const iconByKey = new Map(icons.map((icon) => [icon.key, icon]));
 
@@ -270,22 +281,31 @@ export function AdminCenterPage() {
       <PageHeader
         title="应用中心"
         actions={
-          <Button
-            variant="outline"
-            className="max-md:h-11 pointer-coarse:h-11"
-            onClick={() => {
-              void appsQuery.refetch();
-              void iconsQuery.refetch();
-            }}
-            disabled={appsQuery.isFetching || iconsQuery.isFetching}
-          >
-            <RefreshCcwIcon data-icon="inline-start" />
-            刷新
-          </Button>
+          <>
+            <Button
+              className="max-md:h-11 pointer-coarse:h-11"
+              onClick={() => setCreating(true)}
+            >
+              <PlusIcon data-icon="inline-start" />
+              登记新应用
+            </Button>
+            <Button
+              variant="outline"
+              className="max-md:h-11 pointer-coarse:h-11"
+              onClick={() => {
+                void appsQuery.refetch();
+                void iconsQuery.refetch();
+              }}
+              disabled={appsQuery.isFetching || iconsQuery.isFetching}
+            >
+              <RefreshCcwIcon data-icon="inline-start" />
+              刷新
+            </Button>
+          </>
         }
       />
 
-      {!publishConfigured && !appsQuery.isPending ? (
+      {!publishConfigured && !appsQuery.isPending && !appsQuery.isError ? (
         <Alert>
           <AlertTitle>当前部署只读：未挂载应用中心发布目录</AlertTitle>
           <AlertDescription>
@@ -344,6 +364,16 @@ export function AdminCenterPage() {
               action={
                 <Button
                   className="max-md:h-11 pointer-coarse:h-11"
+                  onClick={() => setCreating(true)}
+                >
+                  <PlusIcon data-icon="inline-start" />
+                  登记新应用
+                </Button>
+              }
+              secondaryAction={
+                <Button
+                  variant="outline"
+                  className="max-md:h-11 pointer-coarse:h-11"
                   onClick={() => void appsQuery.refetch()}
                 >
                   重新检查
@@ -399,6 +429,7 @@ export function AdminCenterPage() {
                         {app.inCenter ? "已在中心目录" : "未在中心目录"}
                         {" · "}
                         {app.inIconLibrary ? "已在图标库" : "未在图标库"}
+                        {app.iconOwnedByCi ? "（图标由中心 CI 生成）" : ""}
                         {app.latestVersion ? ` · 最新版本 ${app.latestVersion}` : ""}
                       </p>
                     </CardContent>
@@ -414,7 +445,7 @@ export function AdminCenterPage() {
                       <Button
                         variant="outline"
                         className="max-md:h-11 pointer-coarse:h-11"
-                        disabled={!app.hasLocal || publishApp.isPending}
+                        disabled={!publishConfigured || !app.hasLocal || publishApp.isPending}
                         onClick={() => publishApp.mutate(app.key)}
                       >
                         <SendIcon data-icon="inline-start" />
@@ -423,13 +454,19 @@ export function AdminCenterPage() {
                       <IconUploadButton
                         label={`上传「${app.name || app.key}」图标`}
                         uploading={uploading === app.key}
-                        disabled={uploadIcon.isPending}
+                        disabled={uploadIcon.isPending || app.iconOwnedByCi}
                         onFile={(file, input) => handleUpload(app.key, file, input)}
                       />
                       <Button
                         variant="outline"
                         className="max-md:h-11 pointer-coarse:h-11"
-                        disabled={!icon?.hasLocal || publishIcon.isPending}
+                        disabled={
+                          !publishConfigured ||
+                          !icon?.hasLocal ||
+                          icon?.iconOwnedByCi ||
+                          publishIcon.isPending
+                        }
+                        title={icon?.iconOwnedByCi ? "该应用图标由中心 CI 生成，请在主仓 apps-catalog 更新" : undefined}
                         onClick={() => publishIcon.mutate(app.key)}
                       >
                         <SendIcon data-icon="inline-start" />
@@ -480,14 +517,18 @@ export function AdminCenterPage() {
                         aria-hidden="true"
                         className="glass-control flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-(--glass-control)"
                       >
-                        <img
-                          src={icon.hasLocal ? icon.previewUrl : `${CENTER_ORIGIN}/icons/${encodeURIComponent(icon.key)}/64.png`}
-                          alt=""
-                          aria-hidden="true"
-                          loading="lazy"
-                          decoding="async"
-                          className="size-full rounded-xl object-cover"
-                        />
+                        {iconLibrarySource(icon) ? (
+                          <img
+                            src={iconLibrarySource(icon) ?? undefined}
+                            alt=""
+                            aria-hidden="true"
+                            loading="lazy"
+                            decoding="async"
+                            className="size-full rounded-xl object-cover"
+                          />
+                        ) : (
+                          <AppIcon appKey={icon.key} />
+                        )}
                       </span>
                       <div className="flex min-w-0 flex-col gap-1">
                         <CardTitle className="truncate">{icon.name || icon.key}</CardTitle>
@@ -506,6 +547,13 @@ export function AdminCenterPage() {
                         tone={icon.inCenter ? "success" : "neutral"}
                         label={icon.inCenter ? "中心已收录" : "中心未收录"}
                       />
+                      {icon.iconOwnedByCi ? (
+                        <StatusBadge
+                          tone="info"
+                          label="中心 CI 生成"
+                          description="该图标由主仓 apps-catalog CI 生成；Hive 不在本地覆盖，更新请改主仓母图"
+                        />
+                      ) : null}
                     </div>
                     <p className="text-xs text-muted-foreground">
                       尺寸档：{icon.sizes.map((size) => `${size}`).join(" / ")}
@@ -519,7 +567,7 @@ export function AdminCenterPage() {
                       <Button
                         variant="outline"
                         className="max-md:h-11 pointer-coarse:h-11"
-                        disabled={publishIcon.isPending}
+                        disabled={!publishConfigured || icon.iconOwnedByCi || publishIcon.isPending}
                         onClick={() => publishIcon.mutate(icon.key)}
                       >
                         <SendIcon data-icon="inline-start" />
@@ -545,7 +593,139 @@ export function AdminCenterPage() {
           }}
         />
       ) : null}
+
+      {creating ? (
+        <CenterAppCreateDialog
+          existingKeys={new Set(apps.map((app) => app.key))}
+          onClose={() => setCreating(false)}
+          onSaved={(key) => {
+            setCreating(false);
+            setActionError(null);
+            refresh();
+            // Open the editor for the freshly registered row so "登记 → 编辑 →
+            // 发布" is one continuous path; find the row in the refreshed list
+            // by key (query invalidation is async, so open with a minimal row).
+            setEditing({
+              key,
+              name: "",
+              summary: "",
+              description: "",
+              category: "hub",
+              kind: "app",
+              publisherId: "fde2e",
+              keywords: [],
+              inCenter: false,
+              inIconLibrary: false,
+              iconOwnedByCi: false,
+              latestVersion: "",
+              availability: "",
+              iconSha256: "",
+              iconMasterSha256: "",
+              iconSizes: [],
+              hasLocal: true,
+              localUpdatedBy: "",
+              publishState: "unpublished",
+            });
+          }}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/** 登记新应用：输入 key（slug）→ PUT /api/admin/center/apps/{key} 保存初始公开信息行。 */
+function CenterAppCreateDialog({
+  existingKeys,
+  onClose,
+  onSaved,
+}: {
+  existingKeys: Set<string>;
+  onClose: () => void;
+  onSaved: (key: string) => void;
+}) {
+  const [key, setKey] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const create = useMutation({
+    mutationFn: (appKey: string) =>
+      api.adminCenterPutApp(appKey, {
+        name: appKey,
+        summary: "待补充简介",
+        description: "待补充描述",
+        category: "hub",
+        kind: "app",
+        publisherId: "fde2e",
+        keywords: ["待补充"],
+      }),
+    onSuccess: (_result, appKey) => {
+      toast.success(`已登记「${appKey}」，请继续编辑公开信息`);
+      onSaved(appKey);
+    },
+    onError: (err) => setError(errorMessage(err)),
+  });
+
+  const normalized = key.trim().toLowerCase();
+  const keyInvalid = normalized !== "" && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(normalized);
+
+  const submit = () => {
+    if (!normalized) return setError("请填写应用标识");
+    if (keyInvalid) return setError("应用标识须为小写字母/数字/连字符（1-64 位）");
+    if (existingKeys.has(normalized)) return setError("该应用已存在，请直接编辑或在列表中查找");
+    setError(null);
+    create.mutate(normalized);
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && create.isPending) return;
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>登记新应用</DialogTitle>
+          <DialogDescription>
+            输入应用标识（slug，如 account / hive），随后在编辑里补全公开信息并发布到 center.fde2e.com。
+          </DialogDescription>
+        </DialogHeader>
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="center-new-key">应用标识（key）</FieldLabel>
+            <Input
+              id="center-new-key"
+              value={key}
+              placeholder="account"
+              maxLength={64}
+              onChange={(event) => {
+                setKey(event.target.value);
+                setError(null);
+              }}
+            />
+            {keyInvalid ? <FieldError>须为小写字母/数字/连字符（1-64 位）</FieldError> : null}
+          </Field>
+          {error ? <FieldError>{error}</FieldError> : null}
+        </FieldGroup>
+        <DialogFooter>
+          <Button
+            variant="outline"
+            className="max-md:h-11 pointer-coarse:h-11"
+            onClick={onClose}
+            disabled={create.isPending}
+          >
+            取消
+          </Button>
+          <Button
+            className="max-md:h-11 pointer-coarse:h-11"
+            onClick={submit}
+            disabled={create.isPending}
+          >
+            {create.isPending ? "登记中…" : "登记并编辑"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

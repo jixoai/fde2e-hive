@@ -25,12 +25,17 @@ import (
 // Canonical icon ladder (identical to the main-repo catalog pipeline).
 var Sizes = []int{16, 32, 64, 128, 256, 512, 1024}
 
-// Icon master limits. Masters are square PNGs between 512 and 1024 px.
+// Icon master limits. Masters are square PNGs between 512 and 1536 px (the
+// main-repo masters are 1024 or 1536 px) and at most 8 MiB on the wire.
 const (
 	MaxIconBytes = 8 << 20
 	MinMasterPx  = 512
-	MaxMasterPx  = 1024
+	MaxMasterPx  = 1536
 )
+
+// PublisherID is the only publisher the Hive registry accepts (the official
+// FDE2E publisher; center catalog publishers[0].id).
+const PublisherID = "fde2e"
 
 // Catalog enums mirrored from the main-repo catalog validator.
 var (
@@ -44,7 +49,6 @@ var (
 var (
 	appKeyPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 	appKeyHexCollision = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	publisherPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 )
 
 // ValidationError is a user-readable field validation failure.
@@ -57,8 +61,17 @@ func (e *ValidationError) Error() string { return e.Field + ": " + e.Message }
 
 // ValidateAppKey checks the catalog slug rule (no path tricks, no hash collision).
 func ValidateAppKey(key string) *ValidationError {
-	if key == "" || !appKeyPattern.MatchString(key) || appKeyHexCollision.MatchString(key) {
+	if key == "" || strings.ContainsRune(key, 0) || !appKeyPattern.MatchString(key) || appKeyHexCollision.MatchString(key) {
 		return &ValidationError{Field: "key", Message: "应用标识须为小写字母/数字/连字符（1-64 位），且不能是 64 位十六进制哈希"}
+	}
+	return nil
+}
+
+// checkText rejects NUL bytes and invalid UTF-8 (PostgreSQL text cannot store
+// either; failing here keeps validation a 400 instead of a 500).
+func checkText(field, value string) *ValidationError {
+	if strings.ContainsRune(value, 0) || !utf8.ValidString(value) {
+		return &ValidationError{Field: field, Message: "包含非法字符（NUL 或非 UTF-8）"}
 	}
 	return nil
 }
@@ -85,14 +98,23 @@ func ValidatePublicInfo(info *PublicInfo) *ValidationError {
 		return err
 	}
 	info.Name = strings.TrimSpace(info.Name)
+	if vErr := checkText("name", info.Name); vErr != nil {
+		return vErr
+	}
 	if n := utf8.RuneCountInString(info.Name); n < 1 || n > 64 {
 		return &ValidationError{Field: "name", Message: "名称必填且不超过 64 字"}
 	}
 	info.Summary = strings.TrimSpace(info.Summary)
+	if vErr := checkText("summary", info.Summary); vErr != nil {
+		return vErr
+	}
 	if n := utf8.RuneCountInString(info.Summary); n < 1 || n > 40 {
 		return &ValidationError{Field: "summary", Message: "简介必填且不超过 40 字"}
 	}
 	info.Description = strings.TrimSpace(info.Description)
+	if vErr := checkText("description", info.Description); vErr != nil {
+		return vErr
+	}
 	if n := utf8.RuneCountInString(info.Description); n < 1 || n > 800 {
 		return &ValidationError{Field: "description", Message: "描述必填且不超过 800 字"}
 	}
@@ -107,10 +129,13 @@ func ValidatePublicInfo(info *PublicInfo) *ValidationError {
 	}
 	info.PublisherID = strings.TrimSpace(info.PublisherID)
 	if info.PublisherID == "" {
-		info.PublisherID = "fde2e"
+		info.PublisherID = PublisherID
 	}
-	if !publisherPattern.MatchString(info.PublisherID) {
-		return &ValidationError{Field: "publisherId", Message: "发布者标识须为小写字母/数字/连字符（1-64 位）"}
+	if vErr := checkText("publisherId", info.PublisherID); vErr != nil {
+		return vErr
+	}
+	if info.PublisherID != PublisherID {
+		return &ValidationError{Field: "publisherId", Message: "发布者仅支持 fde2e（官方发布者）"}
 	}
 	if len(info.Keywords) > 16 {
 		return &ValidationError{Field: "keywords", Message: "关键词最多 16 个"}
@@ -118,13 +143,19 @@ func ValidatePublicInfo(info *PublicInfo) *ValidationError {
 	clean := make([]string, 0, len(info.Keywords))
 	for _, raw := range info.Keywords {
 		kw := strings.TrimSpace(raw)
+		if vErr := checkText("keywords", kw); vErr != nil {
+			return vErr
+		}
 		if kw == "" {
-			continue
+			return &ValidationError{Field: "keywords", Message: "关键词不能为空（存在空白项）"}
 		}
 		if n := utf8.RuneCountInString(kw); n < 1 || n > 32 {
 			return &ValidationError{Field: "keywords", Message: "每个关键词 1-32 字"}
 		}
 		clean = append(clean, kw)
+	}
+	if len(clean) == 0 {
+		return &ValidationError{Field: "keywords", Message: "关键词至少 1 个"}
 	}
 	info.Keywords = clean
 	return nil
@@ -132,7 +163,11 @@ func ValidatePublicInfo(info *PublicInfo) *ValidationError {
 
 // ValidateIconName checks the display name carried by an icon entry.
 func ValidateIconName(name string) *ValidationError {
-	if n := utf8.RuneCountInString(strings.TrimSpace(name)); n < 1 || n > 64 {
+	trimmed := strings.TrimSpace(name)
+	if vErr := checkText("name", trimmed); vErr != nil {
+		return vErr
+	}
+	if n := utf8.RuneCountInString(trimmed); n < 1 || n > 64 {
 		return &ValidationError{Field: "name", Message: "图标名称必填且不超过 64 字"}
 	}
 	return nil

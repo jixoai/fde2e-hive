@@ -326,6 +326,35 @@ accounts 用户自助面；`hive.fde2e.com` 企业管理端不暴露该面。
 - CLI 元数据：4 个 OperationID 均为 browser-only（reason：账号属性是 account.fde2e.com 用户端
   个人数据面，含 chat 交易密码 verifier；CLI 机器凭据不得代持或读取交易密码校验材料）。
 
+
+## 5.3 应用中心管理面（`/api/admin/center/*`，change feat-hive-center-management）
+
+- center.fde2e.com 仍是主仓 `apps-catalog` 的 CI 静态产物；Hive 只做管理面 BFF 并写**增量静态包**
+  （`api/v1/app-public/<key>.json` + `index.json`、`icons/<key>/<size>.png` +
+  `icons/<sha256>/<size>.png`、合并 `icons/index.json`），由 center 既有 nginx `/api/` 与 `/icons/`
+  名称/哈希路由直接服务。
+- 配置：`CENTER_ORIGIN`（默认 `https://center.fde2e.com`，bare origin，非 development 必须 https）；
+  `CENTER_PUBLISH_DIR`（可选，已存在且可写的绝对路径目录；为空 = 只读管理，发布 503
+  `E_CENTER_PUBLISH_UNCONFIGURED`；不可写时列表 `publishConfigured:false`）。
+- 7 个端点（全部 `requireAdminConsole`，browser-only CLI 投影）：
+  `GET /api/admin/center/apps`、`GET /api/admin/center/icons`、`PUT /api/admin/center/apps/{key}`、
+  `POST /api/admin/center/apps/{key}/publish`、`POST /api/admin/center/icons/{key}`、
+  `POST /api/admin/center/icons/{key}/publish`、`GET /api/admin/center/icons/{key}/preview`。
+- 图标管线预算（48 MiB api 容器，change 复核 P1-1）：`ProcessIcon` 用 8-bit 直接采样（16-bit/1536px
+  母图峰值 ~20–30 MiB heap、~0.2s CPU），并以 **capacity-1 门**（`api.centerIconGate`）串行化上传与
+  发布重派生，占用时 429 `E_RATE_LIMITED` + `Retry-After: 1`（等待上限 2s）。上传中间件在 huma 读体
+  前完成：管理员浏览器会话门（self-service PAT 403）、每管理员 20 次/分（burst 10）限流、仅
+  `Content-Type: image/png`、8 MiB 硬上限 → 413 `E_CENTER_ICON_TOO_LARGE`、60s 读截止。发布动作
+  每管理员 30 次/分（burst 10）。校验在 handler 用 400 `E_VALIDATION`（含 NUL/非 UTF-8）。
+- **图标哈希命名空间**（复核 P1-2）：Go 派生（box 降采样 + Go PNG 编码）与主仓 CI（sips +
+  canonicalizePng）字节不同，`sha256` 为 **Hive 命名空间**（`hive-local-v1`，`icons/index.json` 条目
+  带 `"namespace":"hive-local-v1"`）；已在中心 CI 生成图标的 key（`icons/index.json` 无 namespace 或
+  在 manifest catalog 中）拒绝覆盖 → 409 `E_CENTER_ICON_OWNED_BY_CI`，须到主仓 apps-catalog 更新。
+  `icons/index.json` 已存在但不可解析时 fail-closed（不覆盖），进程内 mutex 串行化读-改-写。
+- 迁移 `0060_center_registry.sql`：`center_apps` / `center_icons`（母图 512..1536 正方形 CHECK）。
+- 审计：`center.app.update` / `center.app.publish` / `center.icon.update` / `center.icon.publish`
+  （写操作与审计同事务；静态包先写、DB 标与审计后写，审计失败 rolled-back 无「已发布」标）。
+
 ## 6. 契约单源与漂移门
 
 - **单一信源＝Go 代码**（huma 注册 + struct 标签）；`server/api/openapi.json` 是**导出产物**（committed）。

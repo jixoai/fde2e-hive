@@ -20,6 +20,7 @@ const APP: CenterApp = {
   keywords: ["账号", "登录"],
   inCenter: false,
   inIconLibrary: false,
+  iconOwnedByCi: false,
   latestVersion: "",
   availability: "",
   iconSha256: "",
@@ -50,6 +51,7 @@ const CENTER_APP: CenterApp = {
   category: "hub",
   inCenter: true,
   inIconLibrary: true,
+  iconOwnedByCi: true,
   latestVersion: "0.1.17",
   iconSha256: "1".repeat(64),
   hasLocal: false,
@@ -64,6 +66,7 @@ const ICON: CenterIcon = {
   masterSha256: "",
   sizes: [16, 32, 64, 128, 256, 512, 1024],
   inCenter: false,
+  iconOwnedByCi: false,
   hasLocal: true,
   localSha256: "a".repeat(64),
   localMasterSha256: "b".repeat(64),
@@ -81,6 +84,7 @@ const CENTER_ICON: CenterIcon = {
   masterSha256: "d".repeat(64),
   sizes: [16, 32, 64, 128, 256, 512, 1024],
   inCenter: true,
+  iconOwnedByCi: true,
   hasLocal: false,
   localSha256: "",
   localMasterSha256: "",
@@ -135,9 +139,21 @@ function mockApi(overrides: {
           }),
       );
     }
-    if (url === "/api/admin/center/apps/account" && method === "PUT") {
+    if (url.startsWith("/api/admin/center/apps/") && method === "PUT") {
+      const key = url.split("/").pop() ?? "account";
       return Promise.resolve(
-        overrides.putApp?.() ?? json({ ok: true, app: { ...APP.local } }),
+        overrides.putApp?.() ??
+          json({
+            ok: true,
+            app: {
+              ...APP.local,
+              key,
+              name: key === "account" ? APP.local!.name : key,
+              summary: key === "account" ? APP.local!.summary : "待补充简介",
+              description: key === "account" ? APP.local!.description : "待补充描述",
+              keywords: key === "account" ? APP.local!.keywords : ["待补充"],
+            },
+          }),
       );
     }
     if (url === "/api/admin/center/apps/account/publish" && method === "POST") {
@@ -152,12 +168,6 @@ function mockApi(overrides: {
           }),
       );
     }
-    if (url.startsWith("/api/admin/center/icons/account") && method === "POST") {
-      return Promise.resolve(
-        overrides.uploadIcon?.() ??
-          json({ ok: true, key: "account", icon: ICON }),
-      );
-    }
     if (url === "/api/admin/center/icons/account/publish" && method === "POST") {
       return Promise.resolve(
         overrides.publishIcon?.() ??
@@ -168,6 +178,12 @@ function mockApi(overrides: {
             bytes: 1000,
             publishedAt: "2026-12-31T00:00:00.000Z",
           }),
+      );
+    }
+    if (url.startsWith("/api/admin/center/icons/account") && method === "POST") {
+      return Promise.resolve(
+        overrides.uploadIcon?.() ??
+          json({ ok: true, key: "account", icon: ICON }),
       );
     }
     return Promise.resolve(json({ code: "E_NOT_FOUND", message: "not found" }, 404));
@@ -285,7 +301,7 @@ describe("AdminCenterPage", () => {
     expect(screen.getByText("FDE2E 账号")).toBeInTheDocument();
   });
 
-  it("未配置发布目录：展示只读提示，发布按钮对未登记应用禁用", async () => {
+  it("未配置发布目录：展示只读提示，全部发布按钮禁用（编辑/上传仍可用）", async () => {
     mockApi({
       apps: () =>
         json({
@@ -299,9 +315,15 @@ describe("AdminCenterPage", () => {
     });
     renderPage();
     expect(await screen.findByText("当前部署只读：未挂载应用中心发布目录")).toBeInTheDocument();
-    // center 应用没有本地登记 → 发布信息/发布图标按钮禁用
-    const publishInfoButtons = screen.getAllByRole("button", { name: /发布信息/ });
-    expect(publishInfoButtons.some((button) => (button as HTMLButtonElement).disabled)).toBe(true);
+    // Read-only: every publish button (even for locally registered rows) is disabled.
+    for (const button of screen.getAllByRole("button", { name: /发布信息/ })) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
+    for (const button of screen.getAllByRole("button", { name: /发布图标/ })) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
+    // Editing local rows remains possible.
+    expect(screen.getAllByRole("button", { name: /编辑信息/ }).some((b) => !(b as HTMLButtonElement).disabled)).toBe(true);
   });
 
   it("编辑公开信息：保存 PUT body 字段并刷新", async () => {
@@ -427,6 +449,107 @@ describe("AdminCenterPage", () => {
     expect(await screen.findByText("Chat")).toBeInTheDocument();
     expect(screen.getAllByText(/尺寸档：16 \/ 32 \/ 64/).length).toBeGreaterThan(0);
     expect(screen.getByText("中心已收录")).toBeInTheDocument();
+    // CI-owned entry shows the CI badge and its publish button is disabled.
+    expect(screen.getByText("中心 CI 生成")).toBeInTheDocument();
+  });
+
+  it("登记新应用：输入 key 保存 PUT /apps/{key}，随后可编辑", async () => {
+    let putKey = "";
+    mockApi({
+      putApp: () => {
+        // The request URL carries the key; bodyOf only matches exact URL, so
+        // capture via fetchMock calls in the test below.
+        return json({ ok: true, app: { ...APP.local, key: "account" } });
+      },
+    });
+    renderPage();
+    expect(await screen.findByText("FDE2E 账号")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /登记新应用/ }));
+    const dialog = await screen.findByRole("dialog", { name: "登记新应用" });
+    const keyInput = withinDialog(dialog).getByLabelText("应用标识（key）");
+    // Invalid key rejected locally without request.
+    fireEvent.change(keyInput, { target: { value: "Bad_Key" } });
+    fireEvent.click(withinDialog(dialog).getByRole("button", { name: "登记并编辑" }));
+    expect(await withinDialog(dialog).findByText("应用标识须为小写字母/数字/连字符（1-64 位）")).toBeInTheDocument();
+    // Existing key rejected locally.
+    fireEvent.change(keyInput, { target: { value: "account" } });
+    fireEvent.click(withinDialog(dialog).getByRole("button", { name: "登记并编辑" }));
+    expect(await withinDialog(dialog).findByText("该应用已存在，请直接编辑或在列表中查找")).toBeInTheDocument();
+    // Valid new key → PUT /api/admin/center/apps/hive, then edit dialog opens.
+    putKey = "hive";
+    fireEvent.change(keyInput, { target: { value: putKey } });
+    fireEvent.click(withinDialog(dialog).getByRole("button", { name: "登记并编辑" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([input, init]) =>
+            String(input) === "/api/admin/center/apps/hive" &&
+            (init as RequestInit | undefined)?.method === "PUT",
+        ),
+      ).toBe(true),
+    );
+    const putCall = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        String(input) === "/api/admin/center/apps/hive" &&
+        (init as RequestInit | undefined)?.method === "PUT",
+    );
+    expect(putCall).toBeTruthy();
+    const putBody = JSON.parse(String((putCall as [string, RequestInit])[1].body));
+    expect(putBody.name).toBe("hive");
+    expect(putBody.category).toBe("hub");
+    // Continue-to-edit dialog opens for the new key.
+    const editDialog = await screen.findByRole("dialog", { name: /编辑「hive」公开信息/ });
+    expect(withinDialog(editDialog).getByLabelText("应用名称")).toBeInTheDocument();
+  });
+
+  it("空态主 CTA 打开登记新应用", async () => {
+    mockApi({
+      apps: () =>
+        json({
+          items: [],
+          degraded: [],
+          centerOrigin: "https://center.fde2e.com",
+          publishConfigured: true,
+          revision: "",
+          generatedAt: "",
+        }),
+      icons: () =>
+        json({
+          items: [],
+          degraded: [],
+          centerOrigin: "https://center.fde2e.com",
+          publishConfigured: true,
+        }),
+    });
+    renderPage();
+    expect(await screen.findByText("应用中心还没有应用")).toBeInTheDocument();
+    const createButtons = screen.getAllByRole("button", { name: /登记新应用/ });
+    fireEvent.click(createButtons[createButtons.length - 1]);
+    expect(await screen.findByRole("dialog", { name: "登记新应用" })).toBeInTheDocument();
+  });
+
+  it("中心 CI 生成图标：发布/上传按钮禁用并提示在主仓更新", async () => {
+    mockApi();
+    renderPage();
+    expect(await screen.findByText("FDE2E Center")).toBeInTheDocument();
+    // CENTER_APP has iconOwnedByCi=true and no local registration.
+    const centerCard = screen.getByText("FDE2E Center").closest('[data-glass="flat"]') as HTMLElement;
+    expect(within(centerCard).getByText(/图标由中心 CI 生成/)).toBeInTheDocument();
+    expect((within(centerCard).getByLabelText('上传「FDE2E Center」图标') as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it("图标库降级：icons 查询 degraded 也显示提示", async () => {
+    mockApi({
+      icons: () =>
+        json({
+          items: [ICON],
+          degraded: ["icons"],
+          centerOrigin: "https://center.fde2e.com",
+          publishConfigured: true,
+        }),
+    });
+    renderPage();
+    expect(await screen.findByText("部分中心数据读取失败")).toBeInTheDocument();
   });
 });
 
@@ -435,6 +558,6 @@ function withinDialog(dialog: HTMLElement) {
     getByLabelText: (label: string) => within(dialog).getByLabelText(label),
     getByRole: (role: string, options?: { name?: RegExp | string }) =>
       within(dialog).getByRole(role as never, options),
-    findByText: (text: string) => within(dialog).findByText(text),
+    findByText: (text: string | RegExp) => within(dialog).findByText(text),
   };
 }

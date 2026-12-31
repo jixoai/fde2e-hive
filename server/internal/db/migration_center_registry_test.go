@@ -2,7 +2,12 @@ package db_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
+
+	"github.com/pressly/goose/v3"
+
+	"github.com/jixoai/fde2e-hive/server/db/migrations"
 )
 
 // TestMigration0060CenterRegistry pins migration 0060: it creates the
@@ -100,13 +105,32 @@ func TestMigration0060CenterRegistry(t *testing.T) {
 		t.Error("bad hash icon accepted")
 	}
 
-	// Down drops both tables.
-	if _, err := pool.Exec(ctx, `DROP TABLE IF EXISTS center_icons; DROP TABLE IF EXISTS center_apps;`); err != nil {
-		t.Fatalf("drop tables: %v", err)
+	// Down 0060 (goose Down section, not a manual DROP) removes both tables;
+	// re-applying Up restores them.
+	conn, err := sql.Open("pgx", dbURL)
+	if err != nil {
+		t.Fatalf("open isolated db: %v", err)
+	}
+	defer conn.Close()
+	provider, err := goose.NewProvider(goose.DialectPostgres, conn, migrations.FS,
+		goose.WithTableName("hive_schema_migrations"), goose.WithAllowOutofOrder(true))
+	if err != nil {
+		t.Fatalf("build goose provider: %v", err)
+	}
+	if _, err := provider.DownTo(ctx, 58); err != nil {
+		t.Fatalf("down to 58: %v", err)
 	}
 	for _, table := range []string{"center_apps", "center_icons"} {
 		if tableExists(t, pool, table) {
-			t.Fatalf("%s still exists after drop", table)
+			t.Fatalf("%s still exists after Down 0060", table)
+		}
+	}
+	if _, err := provider.UpTo(ctx, 60); err != nil {
+		t.Fatalf("re-apply 0060: %v", err)
+	}
+	for _, table := range []string{"center_apps", "center_icons"} {
+		if !tableExists(t, pool, table) {
+			t.Fatalf("%s missing after re-apply 0060", table)
 		}
 	}
 }

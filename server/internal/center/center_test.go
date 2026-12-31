@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -13,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -98,7 +100,7 @@ func TestProcessIconRejectsBadInputs(t *testing.T) {
 }
 
 func TestValidatePublicInfo(t *testing.T) {
-	ok := PublicInfo{Key: "account", Name: "FDE2E 账号", Summary: "统一登录中心与用户端", Description: "账号站是 FDE2E 的统一登录中心与用户端。", Category: "hub", Keywords: []string{" 账号 ", "登录", ""}}
+	ok := PublicInfo{Key: "account", Name: "FDE2E 账号", Summary: "统一登录中心与用户端", Description: "账号站是 FDE2E 的统一登录中心与用户端。", Category: "hub", Keywords: []string{" 账号 ", "登录"}}
 	if err := ValidatePublicInfo(&ok); err != nil {
 		t.Fatalf("valid info rejected: %v", err)
 	}
@@ -109,14 +111,26 @@ func TestValidatePublicInfo(t *testing.T) {
 		t.Fatalf("keywords not trimmed: %v", ok.Keywords)
 	}
 	bad := []PublicInfo{
-		{Key: "Bad_Key", Name: "x", Summary: "y", Description: "z", Category: "hub"},
-		{Key: "bad-path/..", Name: "x", Summary: "y", Description: "z", Category: "hub"},
-		{Key: "account", Name: "", Summary: "y", Description: "z", Category: "hub"},
-		{Key: "account", Name: "x", Summary: "", Description: "z", Category: "hub"},
-		{Key: "account", Name: "x", Summary: "y", Description: "", Category: "hub"},
-		{Key: "account", Name: "x", Summary: "y", Description: "z", Category: "nope"},
-		{Key: "account", Name: "x", Summary: "y", Description: "z", Category: "hub", Kind: "nope"},
-		{Key: "account", Name: "x", Summary: "y", Description: "z", Category: "hub", PublisherID: "Bad Publisher"},
+		{Key: "Bad_Key", Name: "x", Summary: "y", Description: "z", Category: "hub", Keywords: []string{"k"}},
+		{Key: "bad-path/..", Name: "x", Summary: "y", Description: "z", Category: "hub", Keywords: []string{"k"}},
+		{Key: "account", Name: "", Summary: "y", Description: "z", Category: "hub", Keywords: []string{"k"}},
+		{Key: "account", Name: "x", Summary: "", Description: "z", Category: "hub", Keywords: []string{"k"}},
+		{Key: "account", Name: "x", Summary: "y", Description: "", Category: "hub", Keywords: []string{"k"}},
+		{Key: "account", Name: "x", Summary: "y", Description: "z", Category: "nope", Keywords: []string{"k"}},
+		{Key: "account", Name: "x", Summary: "y", Description: "z", Category: "hub", Kind: "nope", Keywords: []string{"k"}},
+		{Key: "account", Name: "x", Summary: "y", Description: "z", Category: "hub", PublisherID: "other", Keywords: []string{"k"}},
+		// Empty keyword list rejected (catalog requires keywords array, but empty
+		// list is meaningless for the storefront; whitespace entry is rejected).
+		{Key: "account", Name: "x", Summary: "y", Description: "z", Category: "hub", Keywords: nil},
+		{Key: "account", Name: "x", Summary: "y", Description: "z", Category: "hub", Keywords: []string{"k", "  "}},
+		// 17 keywords rejected.
+		{Key: "account", Name: "x", Summary: "y", Description: "z", Category: "hub", Keywords: make17()},
+		// NUL byte rejected at validation (PostgreSQL text cannot store NUL).
+		{Key: "account", Name: "x\x00", Summary: "y", Description: "z", Category: "hub", Keywords: []string{"k"}},
+		{Key: "account", Name: "x", Summary: "y", Description: "z", Category: "hub", Keywords: []string{"k\x00"}},
+		// summary > 40 and description > 800 rejected.
+		{Key: "account", Name: "x", Summary: strings.Repeat("y", 41), Description: "z", Category: "hub", Keywords: []string{"k"}},
+		{Key: "account", Name: "x", Summary: "y", Description: strings.Repeat("z", 801), Category: "hub", Keywords: []string{"k"}},
 	}
 	for i, info := range bad {
 		if err := ValidatePublicInfo(&info); err == nil {
@@ -126,6 +140,14 @@ func TestValidatePublicInfo(t *testing.T) {
 	if err := ValidateAppKey("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"); err == nil {
 		t.Fatal("64-hex key must be rejected (collides with hash dir)")
 	}
+}
+
+func make17() []string {
+	out := make([]string, 17)
+	for i := range out {
+		out[i] = "k"
+	}
+	return out
 }
 
 func TestPublisherWritesAdditiveBundle(t *testing.T) {
@@ -207,8 +229,125 @@ func TestPublisherWritesAdditiveBundle(t *testing.T) {
 	if acct.Sha256 != gen.IconSha256 || acct.MasterSha256 != gen.MasterSha256 || acct.Name != "FDE2E 账号" || len(acct.Sizes) != 7 {
 		t.Fatalf("account index entry = %+v", acct)
 	}
+	if acct.Namespace != HiveIconHashNamespace {
+		t.Fatalf("account namespace = %q, want %q", acct.Namespace, HiveIconHashNamespace)
+	}
 	if len(iconIndex.Sizes) != 7 {
 		t.Fatalf("index sizes = %v", iconIndex.Sizes)
+	}
+	// A CI-generated key (chat, no namespace) must NOT be overwritten by Hive.
+	if _, err := pub.PublishIcon("chat", "Chat", gen); !errors.Is(err, ErrIconOwnedByCI) {
+		t.Fatalf("publish over CI key err = %v, want ErrIconOwnedByCI", err)
+	}
+	// CI entry untouched after refusal.
+	idxRaw, _ = os.ReadFile(filepath.Join(root, "icons", "index.json"))
+	if err := json.Unmarshal(idxRaw, &iconIndex); err != nil {
+		t.Fatalf("decode icons index after refusal: %v", err)
+	}
+	if chat := iconIndex.Apps["chat"]; chat.Sha256 != repeat64("a") || chat.Namespace != "" {
+		t.Fatalf("chat entry changed after refusal: %+v", chat)
+	}
+}
+
+func TestPublisherFailClosedAndConcurrency(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "icons"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	corrupt := "{not json"
+	if err := os.WriteFile(filepath.Join(root, "icons", "index.json"), []byte(corrupt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pub := NewPublisher(root)
+	gen, err := ProcessIcon(fixturePNG(t, 512, 512))
+	if err != nil {
+		t.Fatalf("ProcessIcon: %v", err)
+	}
+	if _, err := pub.PublishIcon("account", "FDE2E 账号", gen); err == nil || !errors.Is(err, ErrCorruptPublishState) {
+		t.Fatalf("corrupt index err = %v, want ErrCorruptPublishState", err)
+	}
+	// Corrupt file must be left untouched (fail closed).
+	raw, _ := os.ReadFile(filepath.Join(root, "icons", "index.json"))
+	if string(raw) != corrupt {
+		t.Fatalf("corrupt index was rewritten: %q", raw)
+	}
+
+	// Concurrency: parallel publishes for distinct keys must all land in index.
+	root2 := t.TempDir()
+	pub2 := NewPublisher(root2)
+	type result struct {
+		key string
+		err error
+	}
+	results := make(chan result, 8)
+	for i := 0; i < 8; i++ {
+		key := "app-" + itoa(i)
+		go func() {
+			_, err := pub2.PublishIcon(key, "App "+key, gen)
+			results <- result{key: key, err: err}
+		}()
+	}
+	for i := 0; i < 8; i++ {
+		r := <-results
+		if r.err != nil {
+			t.Fatalf("parallel publish %s: %v", r.key, r.err)
+		}
+	}
+	var index IconIndex
+	idxRaw, err := os.ReadFile(filepath.Join(root2, "icons", "index.json"))
+	if err != nil {
+		t.Fatalf("read index: %v", err)
+	}
+	if err := json.Unmarshal(idxRaw, &index); err != nil {
+		t.Fatalf("decode index: %v", err)
+	}
+	if len(index.Apps) != 8 {
+		t.Fatalf("parallel publish lost entries: %d, want 8", len(index.Apps))
+	}
+}
+
+// TestPNGChunkFilterGoldenVector pins FilterPNGForHash: only IHDR/PLTE/IDAT/
+// IEND are kept (ancillary iCCP/tEXt/eXIf chunks are dropped), so the hash
+// input is stable across encoders that attach different metadata.
+func TestPNGChunkFilterGoldenVector(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 0x10, G: 0x20, B: 0x30, A: 0xff})
+	img.SetNRGBA(1, 0, color.NRGBA{R: 0x40, G: 0x50, B: 0x60, A: 0xff})
+	img.SetNRGBA(0, 1, color.NRGBA{R: 0x70, G: 0x80, B: 0x90, A: 0xff})
+	img.SetNRGBA(1, 1, color.NRGBA{R: 0xa0, G: 0xb0, B: 0xc0, A: 0x80})
+	var buf bytes.Buffer
+	enc := png.Encoder{CompressionLevel: png.DefaultCompression}
+	if err := enc.Encode(&buf, img); err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	raw := buf.Bytes()
+	const wantRaw = "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001f49444154789c001200edff04102030ff30303000046060600030303081030025210429d669854a0000000049454e44ae426082"
+	if hex.EncodeToString(raw) != wantRaw {
+		t.Fatalf("fixture PNG bytes changed; update golden vectors")
+	}
+	filtered := FilterPNGForHash(raw)
+	const wantFilteredLen = 88
+	const wantFilteredSha = "b049be39253e62e327142a12c13412302f02a67b3d4a69739040d39085ce41a4"
+	if len(filtered) != wantFilteredLen {
+		t.Fatalf("filtered len = %d, want %d", len(filtered), wantFilteredLen)
+	}
+	sum := sha256.Sum256(filtered)
+	if hex.EncodeToString(sum[:]) != wantFilteredSha {
+		t.Fatalf("filtered sha = %s, want %s", hex.EncodeToString(sum[:]), wantFilteredSha)
+	}
+
+	// Inserting an ancillary tEXt chunk must not change the hash input.
+	textChunk := make([]byte, 0, 64)
+	data := []byte("Comment\x00hello")
+	textChunk = append(textChunk, 0, 0, 0, uint8(len(data)))
+	textChunk = append(textChunk, 't', 'E', 'X', 't')
+	textChunk = append(textChunk, data...)
+	textChunk = append(textChunk, 0, 0, 0, 0) // placeholder CRC (filter drops the chunk anyway)
+	withText := append([]byte{}, raw[:33]...)
+	withText = append(withText, textChunk...)
+	withText = append(withText, raw[33:]...)
+	if !bytes.Equal(FilterPNGForHash(withText), filtered) {
+		t.Fatal("ancillary tEXt chunk leaked into the hash input")
 	}
 }
 

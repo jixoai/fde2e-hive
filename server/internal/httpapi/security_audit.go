@@ -360,7 +360,7 @@ var auditMetaReadAllowlist = map[string]bool{
 
 	// 应用中心登记事实（无凭据）：应用 key、图标哈希、尺寸与发布路径。
 	"iconSha256": true, "masterSha256": true, "publishPath": true,
-	"pixelWidth": true, "pixelHeight": true, "iconMasterSha256": true,
+	"pixelWidth": true, "pixelHeight": true, "iconMasterSha256": true, "healed": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {

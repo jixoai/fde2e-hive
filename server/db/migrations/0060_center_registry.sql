@@ -13,7 +13,8 @@
 --   * key 约束与主仓 gen-api.mjs 一致：^[a-z0-9][a-z0-9-]{0,63}$ 且不得为 64 位 hex
 --     （避免与内容寻址哈希目录冲突）。keywords 逐项长度/数量由写入端校验，SQL 层兜底
 --     数组上限 16 与类别/类型枚举。
---   * 图标母图尺寸限制 512..1024 正方形（写入端同校验）：容器 mem_limit 48m，解码峰值可控。
+--   * 图标母图尺寸限制 512..1536 正方形（写入端同校验；主仓现有母图为 1024/1536）：
+--     容器 mem_limit 48m；写入端以 capacity-1 门串行化派生并用 8-bit 直接采样控制峰值。
 --
 -- Down：删除两张表；登记数据不保留（Alpha 零兼容）。
 
@@ -46,8 +47,8 @@ CREATE TABLE center_icons (
   preview_png     bytea NOT NULL CHECK (octet_length(preview_png) BETWEEN 1 AND 262144),
   master_sha256   text NOT NULL CHECK (master_sha256 ~ '^[0-9a-f]{64}$'),
   icon_sha256     text NOT NULL CHECK (icon_sha256 ~ '^[0-9a-f]{64}$'),
-  width           integer NOT NULL CHECK (width BETWEEN 512 AND 1024),
-  height          integer NOT NULL CHECK (height BETWEEN 512 AND 1024),
+  width           integer NOT NULL CHECK (width BETWEEN 512 AND 1536),
+  height          integer NOT NULL CHECK (height BETWEEN 512 AND 1536),
   CONSTRAINT center_icons_square_check CHECK (width = height),
   sizes           integer[] NOT NULL DEFAULT '{16,32,64,128,256,512,1024}'
                   CHECK (sizes = '{16,32,64,128,256,512,1024}'::integer[]),

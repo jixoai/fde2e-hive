@@ -178,6 +178,13 @@ type Config struct {
 	// center management). Existing directory mounted from the center site root
 	// that the publish adapter writes the additive public-info/icon bundle to.
 	CenterPublishDir string
+	// CenterIconProcessHook is a test-only hook invoked while the capacity-1
+	// icon gate is held (nil in production). Tests use it to prove a concurrent
+	// second upload answers 429.
+	CenterIconProcessHook func(ctx context.Context) error
+	// CenterIconGateTimeout overrides how long an upload waits for the
+	// capacity-1 icon gate before answering 429 (default 2s; tests shorten it).
+	CenterIconGateTimeout time.Duration
 
 	// WebAuthN configures the Relying Party for Passkeys. WebAuthNRPID empty
 	// (or an unusable config, or an empty AuthSecret) disables the passkey
@@ -290,6 +297,17 @@ type api struct {
 	orgInviteLimiter *oidcRateLimiter
 	// avatarLimiter bounds avatar upload/removal per account (20/min, burst 10).
 	avatarLimiter *oidcRateLimiter
+	// centerIconGate is the capacity-1 gate serialising icon ladder derivation
+	// (upload + publish re-derive): a single 1536px PNG derivation peaks at
+	// ~20-30 MiB heap, so two concurrent runs would exceed the 48 MiB api
+	// container cap. Occupied slot answers 429 E_RATE_LIMITED with Retry-After.
+	centerIconGate chan struct{}
+	// centerIconLimiter bounds center icon uploads per admin account
+	// (10/min, burst 4).
+	centerIconLimiter *oidcRateLimiter
+	// centerPublishLimiter bounds center publish actions per admin account
+	// (20/min, burst 8).
+	centerPublishLimiter *oidcRateLimiter
 
 	// chatExchangeLimiter bounds anonymous POST /api/chat/auth/oidc/exchange
 	// per IP (30/min, burst 10). Every failure writes a chat.login.fail audit
@@ -408,6 +426,7 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 		dns:            dns.NewStore(pool),
 		pay:            payDomain,
 		passwordVerify: make(chan struct{}, 1),
+		centerIconGate: make(chan struct{}, 1),
 		mailDomain:     cfg.MailDomain,
 		systemMailer:   cfg.SystemMailer,
 		oidc:           cfg.OIDC,
@@ -445,6 +464,10 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	a.webauthnLoginLimiter = newOIDCRateLimiter(30, 10)
 	a.chatExchangeLimiter = newOIDCRateLimiter(30, 10)
 	a.avatarLimiter = newOIDCRateLimiter(20, 10)
+	// Center icon uploads are buttery heavy (600ms-1s CPU each): budget 20/min
+	// burst 10, matching avatar; publish actions 30/min burst 10.
+	a.centerIconLimiter = newOIDCRateLimiter(20, 10)
+	a.centerPublishLimiter = newOIDCRateLimiter(30, 10)
 	a.mailAdminWriteLimiter, a.mailAdminResetLimiter = newMailAdminRateLimiters()
 	if cfg.OIDC != nil {
 		a.oidcLimiters = newOIDCRateLimiters(cfg.OIDCRateLimits)

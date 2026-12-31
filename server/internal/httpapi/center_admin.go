@@ -6,7 +6,7 @@
 //	GET  /api/admin/center/icons                  图标库索引 ∪ Hive 本地登记
 //	PUT  /api/admin/center/apps/{key}             登记/修改应用公开信息（Hive DB）
 //	POST /api/admin/center/apps/{key}/publish     发布公开信息到 center 静态根（CENTER_PUBLISH_DIR）
-//	POST /api/admin/center/icons/{key}            上传图标母图（PNG 512..1024 正方形，原始二进制）
+//	POST /api/admin/center/icons/{key}            上传图标母图（PNG 512..1536 正方形，原始二进制）
 //	POST /api/admin/center/icons/{key}/publish    发布图标七档阶梯到 center 静态根
 //	GET  /api/admin/center/icons/{key}/preview    读取本地登记图标的 128px 预览 PNG
 //
@@ -20,14 +20,22 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
+	"io"
+	"mime/multipart"
 	"net/http"
+	"net/url"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -36,25 +44,189 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/center"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
-const centerMaxIconRequestBytes = center.MaxIconBytes + 1024
+const (
+	centerMaxIconRequestBytes = center.MaxIconBytes + 1024
+	// centerIconBodyReadTimeout bounds how long a client may take to send the
+	// icon upload body (production http.Server sets ReadHeaderTimeout only).
+	centerIconBodyReadTimeout = 60 * time.Second
+)
+
+// centerIconBodyContext replaces the consumed request body with the bytes read
+// by centerIconUploadMiddleware so huma's RawBody binding sees them (same shape
+// as avatarBodyContext; the huma.Context interface is forwarded explicitly
+// because the embedded field would shadow Context()).
+type centerIconBodyContext struct {
+	inner huma.Context
+	body  []byte
+}
+
+func (c *centerIconBodyContext) Operation() *huma.Operation         { return c.inner.Operation() }
+func (c *centerIconBodyContext) Context() context.Context           { return c.inner.Context() }
+func (c *centerIconBodyContext) TLS() *tls.ConnectionState          { return c.inner.TLS() }
+func (c *centerIconBodyContext) Version() huma.ProtoVersion         { return c.inner.Version() }
+func (c *centerIconBodyContext) Method() string                     { return c.inner.Method() }
+func (c *centerIconBodyContext) Host() string                       { return c.inner.Host() }
+func (c *centerIconBodyContext) RemoteAddr() string                 { return c.inner.RemoteAddr() }
+func (c *centerIconBodyContext) URL() url.URL                       { return c.inner.URL() }
+func (c *centerIconBodyContext) Param(name string) string           { return c.inner.Param(name) }
+func (c *centerIconBodyContext) Query(name string) string           { return c.inner.Query(name) }
+func (c *centerIconBodyContext) Header(name string) string          { return c.inner.Header(name) }
+func (c *centerIconBodyContext) EachHeader(cb func(name, v string)) { c.inner.EachHeader(cb) }
+func (c *centerIconBodyContext) BodyReader() io.Reader              { return bytes.NewReader(c.body) }
+func (c *centerIconBodyContext) GetMultipartForm() (*multipart.Form, error) {
+	return c.inner.GetMultipartForm()
+}
+func (c *centerIconBodyContext) SetReadDeadline(deadline time.Time) error {
+	return c.inner.SetReadDeadline(deadline)
+}
+func (c *centerIconBodyContext) SetStatus(code int)              { c.inner.SetStatus(code) }
+func (c *centerIconBodyContext) Status() int                     { return c.inner.Status() }
+func (c *centerIconBodyContext) SetHeader(name, value string)    { c.inner.SetHeader(name, value) }
+func (c *centerIconBodyContext) AppendHeader(name, value string) { c.inner.AppendHeader(name, value) }
+func (c *centerIconBodyContext) BodyWriter() io.Writer           { return c.inner.BodyWriter() }
 
 type centerAPI struct {
-	api       *api
-	client    *center.Client
-	publisher *center.Publisher
+	api         *api
+	client      *center.Client
+	publisher   *center.Publisher
+	processHook func(ctx context.Context) error
+	gateTimeout time.Duration
+
+	// cacheMu guards the short-TTL memo for center manifest/icon index: both
+	// the apps and icons tabs read the same two upstream documents; a 5s memo
+	// avoids doubling upstream calls per page open without hiding CI changes
+	// for long.
+	cacheMu       sync.Mutex
+	cacheAt       time.Time
+	cacheManifest *center.Manifest
+	cacheIcons    *center.IconIndex
+	cacheDegraded []string
 }
+
+const centerFetchCacheTTL = 5 * time.Second
 
 func init() { registerAPISlice("center-admin", registerCenterAdmin) }
 
 func registerCenterAdmin(humaAPI huma.API, a *api) {
+	gateTimeout := a.cfg.CenterIconGateTimeout
+	if gateTimeout <= 0 {
+		gateTimeout = 2 * time.Second
+	}
 	svc := &centerAPI{
-		api:       a,
-		client:    center.NewClient(a.cfg.CenterOrigin),
-		publisher: center.NewPublisher(a.cfg.CenterPublishDir),
+		api:         a,
+		client:      center.NewClient(a.cfg.CenterOrigin),
+		publisher:   center.NewPublisher(a.cfg.CenterPublishDir),
+		processHook: a.cfg.CenterIconProcessHook,
+		gateTimeout: gateTimeout,
 	}
 	registerCenterOperations(humaAPI, svc)
+}
+
+// centerIconUploadMiddleware runs before huma reads the upload body: it
+// enforces the admin browser-session boundary, the per-admin upload budget,
+// the 8 MiB hard limit (typed 413 E_CENTER_ICON_TOO_LARGE), Content-Type:
+// image/png, and a 60s read deadline. Accepted bytes are handed to huma via a
+// replaced BodyReader so huma's own 5s/limit defaults do not race the upload.
+func (s *centerAPI) centerIconUploadMiddleware(ctx huma.Context, next func(huma.Context)) {
+	_, w := humachi.Unwrap(ctx)
+	ctx2 := ctx.Context()
+	snap, ok := SessionFromContext(ctx2)
+	if !ok {
+		apierr.Write(w, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated, "请先登录").WithAction("请重新登录"))
+		return
+	}
+	if snap.Machine() && snap.TokenIssuedVia != session.IssuedViaCLI {
+		apierr.Write(w, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "管理员操作不支持 API 令牌"))
+		return
+	}
+	if !isInternalAdminSnapshot(snap) {
+		apierr.Write(w, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此操作需要管理员权限"))
+		return
+	}
+	if apiErr, wait := s.centerRateLimit(ctx2, s.api.centerIconLimiter, "上传图标"); apiErr != nil {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
+		apierr.Write(w, apiErr)
+		return
+	}
+	if ct := strings.ToLower(strings.TrimSpace(strings.SplitN(ctx.Header("Content-Type"), ";", 2)[0])); ct != "image/png" {
+		apierr.Write(w, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "图标上传仅接受 image/png").
+			WithHint("请求 Content-Type 须为 image/png").
+			WithAction("请以 PNG 原始字节上传母图"))
+		return
+	}
+	reader := ctx.BodyReader()
+	if reader == nil {
+		reader = bytes.NewReader(nil)
+	}
+	if rc := http.NewResponseController(w); rc != nil {
+		_ = rc.SetReadDeadline(time.Now().Add(centerIconBodyReadTimeout))
+		defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, centerMaxIconRequestBytes))
+	if err != nil {
+		apierr.Write(w, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "读取上传内容失败").
+			WithHint("请求体在读取过程中中断或超时（60 秒）").WithAction("请重试上传"))
+		return
+	}
+	if len(data) > center.MaxIconBytes {
+		apierr.Write(w, centerIconTooLargeError())
+		return
+	}
+	next(&centerIconBodyContext{inner: ctx, body: data})
+}
+
+// centerRateLimit applies a per-admin-account budget; returns the typed 429
+// with the wait duration so callers can set Retry-After.
+func (s *centerAPI) centerRateLimit(ctx context.Context, limiter *oidcRateLimiter, action string) (*apierr.Error, time.Duration) {
+	if limiter == nil {
+		return nil, 0
+	}
+	snap, ok := SessionFromContext(ctx)
+	if !ok {
+		return nil, 0
+	}
+	allowed, wait := limiter.allow(snap.AccountID)
+	if allowed {
+		return nil, 0
+	}
+	seconds := int(wait.Round(time.Second) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	return apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, action+"过于频繁，请稍后再试").
+		WithHint("管理员图标/发布操作已触发保护阈值；请等待 " + strconv.Itoa(seconds) + " 秒").
+		WithAction("请稍后重试"), time.Duration(seconds) * time.Second
+}
+
+// acquireIconGate takes the single icon-derivation slot (capacity 1). When
+// occupied it answers 429 E_RATE_LIMITED with Retry-After: 1s (a derivation
+// takes ~0.2-0.5s, so a short interactive hint). Returns a release function.
+func (s *centerAPI) acquireIconGate(ctx context.Context) (func(), error) {
+	gate := s.api.centerIconGate
+	if gate == nil {
+		// Spec emission / tests without NewHandler: no gate configured.
+		return func() {}, nil
+	}
+	timer := time.NewTimer(s.gateTimeout)
+	defer timer.Stop()
+	select {
+	case gate <- struct{}{}:
+		return func() { <-gate }, nil
+	case <-ctx.Done():
+		return nil, centerIconBusyError()
+	case <-timer.C:
+		return nil, centerIconBusyError()
+	}
+}
+
+func centerIconBusyError() error {
+	apiErr := apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "图标处理繁忙，请稍后再试").
+		WithHint("同一时间只处理一个图标（内存保护）；稍等片刻再试").
+		WithAction("请稍后重试")
+	return withNoStore(huma.ErrorWithHeaders(apiErr, http.Header{"Retry-After": {"1"}}))
 }
 
 // ---------------------------------------------------------------------------
@@ -87,6 +259,7 @@ type centerAppDTO struct {
 
 	InCenter      bool   `json:"inCenter"`
 	InIconLibrary bool   `json:"inIconLibrary"`
+	IconOwnedByCI bool   `json:"iconOwnedByCi"`
 	LatestVersion string `json:"latestVersion"`
 	Availability  string `json:"availability"`
 	IconSha256    string `json:"iconSha256"`
@@ -116,22 +289,23 @@ type centerAppsOutput struct {
 }
 
 type centerIconDTO struct {
-	Key          string     `json:"key"`
-	Name         string     `json:"name"`
-	Sha256       string     `json:"sha256"`
-	MasterSha    string     `json:"masterSha256"`
-	Sizes        []int      `json:"sizes"`
-	InCenter     bool       `json:"inCenter"`
-	HasLocal     bool       `json:"hasLocal"`
-	LocalSha256  string     `json:"localSha256"`
-	LocalMaster  string     `json:"localMasterSha256"`
-	Width        int        `json:"width"`
-	Height       int        `json:"height"`
-	UpdatedAt    *time.Time `json:"localUpdatedAt,omitempty"`
-	PublishedAt  *string    `json:"localPublishedAt,omitempty"`
-	UpdatedBy    string     `json:"localUpdatedBy"`
-	PublishState string     `json:"publishState" enum:"none,unpublished,published,stale"`
-	PreviewURL   string     `json:"previewUrl"`
+	Key           string     `json:"key"`
+	Name          string     `json:"name"`
+	Sha256        string     `json:"sha256"`
+	MasterSha     string     `json:"masterSha256"`
+	Sizes         []int      `json:"sizes"`
+	InCenter      bool       `json:"inCenter"`
+	IconOwnedByCI bool       `json:"iconOwnedByCi"`
+	HasLocal      bool       `json:"hasLocal"`
+	LocalSha256   string     `json:"localSha256"`
+	LocalMaster   string     `json:"localMasterSha256"`
+	Width         int        `json:"width"`
+	Height        int        `json:"height"`
+	UpdatedAt     *time.Time `json:"localUpdatedAt,omitempty"`
+	PublishedAt   *string    `json:"localPublishedAt,omitempty"`
+	UpdatedBy     string     `json:"localUpdatedBy"`
+	PublishState  string     `json:"publishState" enum:"none,unpublished,published,stale"`
+	PreviewURL    string     `json:"previewUrl"`
 }
 
 type centerIconsResponse struct {
@@ -184,7 +358,7 @@ type centerAppPublishOutput struct {
 type centerIconUploadInput struct {
 	Key     string `path:"key" doc:"应用标识（slug）"`
 	Name    string `query:"name" doc:"图标显示名（缺省取应用名）"`
-	RawBody []byte `contentType:"image/png" doc:"PNG 母图（正方形 512..1024 px，≤8 MiB）"`
+	RawBody []byte `contentType:"image/png" doc:"PNG 母图（正方形 512..1536 px，≤8 MiB）"`
 }
 
 type centerIconUploadOutput struct {
@@ -255,14 +429,16 @@ func registerCenterOperations(humaAPI huma.API, svc *centerAPI) {
 
 	// hive-cli:ignore: 应用中心管理面是控制台图像与表单交互：图标为 PNG 原始上传与预览、公开信息为控制台编辑表单，CLI 无等价图像处理与预览面
 	huma.Register(humaAPI, huma.Operation{
-		OperationID:  "admin-center-icon-upload",
-		Method:       http.MethodPost,
-		Path:         "/api/admin/center/icons/{key}",
-		MaxBodyBytes: centerMaxIconRequestBytes,
-		Summary:      "上传应用图标母图（管理员）",
-		Description:  "原始二进制 PNG（正方形 512..1024 px，≤8 MiB）。服务端校验 PNG 签名与尺寸，派生 16/32/64/128/256/512/1024 七档 PNG 并计算图标集哈希（主仓 gen-api 同规则），保存母图与 128px 预览到 Hive DB 并写 center.icon.update 审计。非法图/尺寸 400 E_VALIDATION；超限 413 E_VALIDATION；不直接改 center 静态站（发布走 POST .../publish）。",
-		Tags:         []string{"admin", "center"},
-		Errors:       []int{400, 401, 403, 413, 500, 503},
+		OperationID:     "admin-center-icon-upload",
+		Method:          http.MethodPost,
+		Path:            "/api/admin/center/icons/{key}",
+		MaxBodyBytes:    centerMaxIconRequestBytes + 1,
+		BodyReadTimeout: centerIconBodyReadTimeout,
+		Middlewares:     huma.Middlewares{svc.centerIconUploadMiddleware},
+		Summary:         "上传应用图标母图（管理员）",
+		Description:     "原始二进制 PNG（Content-Type: image/png；正方形 512..1536 px，≤8 MiB；60 秒读超时）。服务端校验 PNG 签名与尺寸，派生 16/32/64/128/256/512/1024 七档 PNG 并计算 Hive 命名空间图标集哈希，保存母图与 128px 预览到 Hive DB 并写 center.icon.update 审计。非法图/尺寸/Content-Type 400 E_VALIDATION；超限 413 E_CENTER_ICON_TOO_LARGE；图标管线同一时间只跑一个，占用中 429 E_RATE_LIMITED；不直接改 center 静态站（发布走 POST .../publish）。",
+		Tags:            []string{"admin", "center"},
+		Errors:          []int{400, 401, 403, 413, 429, 500, 503},
 	}, svc.uploadIcon)
 
 	// hive-cli:ignore: 应用中心管理面是控制台图像与表单交互：图标为 PNG 原始上传与预览、公开信息为控制台编辑表单，CLI 无等价图像处理与预览面
@@ -271,9 +447,9 @@ func registerCenterOperations(humaAPI huma.API, svc *centerAPI) {
 		Method:      http.MethodPost,
 		Path:        "/api/admin/center/icons/{key}/publish",
 		Summary:     "发布应用图标到应用中心（管理员）",
-		Description: "从 Hive 登记的母图重新派生七档阶梯，写入 CENTER_PUBLISH_DIR 的 icons/<key>/<size>.png 与 icons/<sha256>/<size>.png，并合并 icons/index.json；回写 published_at/published_sha256 并写 center.icon.publish 审计。未配置 CENTER_PUBLISH_DIR 返回 503 E_CENTER_PUBLISH_UNCONFIGURED；未登记图标返回 404。",
+		Description: "从 Hive 登记的母图重新派生七档阶梯，写入 CENTER_PUBLISH_DIR 的 icons/<key>/<size>.png 与 icons/<sha256>/<size>.png，并合并 icons/index.json（已存在但不可解析的 index 按 fail-closed 拒绝覆盖；中心 CI 已生成图标的 key 拒绝覆盖）；回写 published_at/published_sha256 并写 center.icon.publish 审计。未配置 CENTER_PUBLISH_DIR 返回 503 E_CENTER_PUBLISH_UNCONFIGURED；未登记图标返回 404；中心 CI 已生成图标 409 E_CENTER_ICON_OWNED_BY_CI；管线占用中 429 E_RATE_LIMITED。",
 		Tags:        []string{"admin", "center"},
-		Errors:      []int{400, 401, 403, 404, 500, 503},
+		Errors:      []int{400, 401, 403, 404, 409, 429, 500, 503},
 	}, svc.publishIcon)
 
 	// hive-cli:ignore: 应用中心管理面是控制台图像与表单交互：图标为 PNG 原始上传与预览、公开信息为控制台编辑表单，CLI 无等价图像处理与预览面
@@ -308,10 +484,18 @@ func (s *centerAPI) centerUnconfigured() error {
 }
 
 func (s *centerAPI) fetchCenter(ctx context.Context) (manifest *center.Manifest, iconIndex *center.IconIndex, degraded []string) {
-	degraded = []string{}
 	if s.client == nil {
-		return nil, nil, degraded
+		return nil, nil, []string{}
 	}
+	s.cacheMu.Lock()
+	if !s.cacheAt.IsZero() && time.Since(s.cacheAt) < centerFetchCacheTTL {
+		m, idx := s.cacheManifest, s.cacheIcons
+		s.cacheMu.Unlock()
+		return m, idx, []string{}
+	}
+	s.cacheMu.Unlock()
+
+	degraded = []string{}
 	if m, err := s.client.Manifest(ctx); err != nil {
 		s.api.logger.Warn("center manifest read failed", "kind", err.Kind, "status", err.StatusCode, "summary", err.Summary)
 		degraded = append(degraded, "manifest")
@@ -324,7 +508,25 @@ func (s *centerAPI) fetchCenter(ctx context.Context) (manifest *center.Manifest,
 	} else {
 		iconIndex = idx
 	}
+	if len(degraded) == 0 {
+		// Only memoise complete reads: a degraded read is retried on the next
+		// request so recovery is immediate.
+		s.cacheMu.Lock()
+		s.cacheAt = time.Now()
+		s.cacheManifest = manifest
+		s.cacheIcons = iconIndex
+		s.cacheDegraded = nil
+		s.cacheMu.Unlock()
+	}
 	return manifest, iconIndex, degraded
+}
+
+// invalidateCenterCache clears the short-TTL memo after a write (publish) so
+// the next read sees the fresh upstream state.
+func (s *centerAPI) invalidateCenterCache() {
+	s.cacheMu.Lock()
+	s.cacheAt = time.Time{}
+	s.cacheMu.Unlock()
 }
 
 func (s *centerAPI) listApps(ctx context.Context, _ *struct{}) (*centerAppsOutput, error) {
@@ -405,6 +607,7 @@ func (s *centerAPI) listApps(ctx context.Context, _ *struct{}) (*centerAppsOutpu
 		}
 		if entry, ok := iconEntries[key]; ok {
 			dto.InIconLibrary = true
+			dto.IconOwnedByCI = entry.Namespace == ""
 			if dto.Name == "" {
 				dto.Name = entry.Name
 			}
@@ -440,7 +643,7 @@ func (s *centerAPI) listApps(ctx context.Context, _ *struct{}) (*centerAppsOutpu
 		Items:             items,
 		Degraded:          degraded,
 		CenterOrigin:      s.client.Origin(),
-		PublishConfigured: s.publisher.Configured(),
+		PublishConfigured: s.publisher.Usable(),
 	}
 	if manifest != nil {
 		resp.Revision = manifest.Revision
@@ -487,6 +690,7 @@ func (s *centerAPI) listIcons(ctx context.Context, _ *struct{}) (*centerIconsOut
 		dto := centerIconDTO{Key: key, Sizes: []int{}, PublishState: "none"}
 		if entry, ok := centerEntries[key]; ok {
 			dto.InCenter = true
+			dto.IconOwnedByCI = entry.Namespace == ""
 			dto.Name = entry.Name
 			dto.Sha256 = entry.Sha256
 			dto.MasterSha = entry.MasterSha256
@@ -520,7 +724,7 @@ func (s *centerAPI) listIcons(ctx context.Context, _ *struct{}) (*centerIconsOut
 		Items:             items,
 		Degraded:          degraded,
 		CenterOrigin:      s.client.Origin(),
-		PublishConfigured: s.publisher.Configured(),
+		PublishConfigured: s.publisher.Usable(),
 	}}, nil
 }
 
@@ -585,7 +789,7 @@ func (s *centerAPI) putApp(ctx context.Context, in *centerAppUpsertInput) (*cent
 		return nil, apiErr
 	}
 	if vErr := center.ValidateAppKey(in.Key); vErr != nil {
-		return nil, centerValidationError(vErr)
+		return nil, centerValidationError(&center.ValidationError{Field: "key", Message: vErr.Message})
 	}
 	info := center.PublicInfo{
 		Key:         in.Key,
@@ -660,6 +864,9 @@ func (s *centerAPI) publishApp(ctx context.Context, in *centerAppPublishInput) (
 	if !s.publisher.Configured() {
 		return nil, s.publishUnconfigured()
 	}
+	if apiErr, wait := s.centerRateLimit(ctx, s.api.centerPublishLimiter, "发布应用中心内容"); apiErr != nil {
+		return nil, huma.ErrorWithHeaders(withNoStore(apiErr), http.Header{"Retry-After": {strconv.Itoa(int(wait.Seconds()))}})
+	}
 	row, err := s.api.queries.GetCenterApp(ctx, in.Key)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "该应用尚未在 Hive 登记公开信息").
@@ -681,6 +888,10 @@ func (s *centerAPI) publishApp(ctx context.Context, in *centerAppPublishInput) (
 		Keywords:    nonNilStrings(row.Keywords),
 		UpdatedAt:   row.UpdatedAt.Time.UTC(),
 	}
+	// Order: write the static bundle first, then the DB tx (published_at +
+	// audit). The bundle is idempotent and carries the same registry row, so a
+	// failed audit rolls the tx back without a "published" mark; a retry
+	// rewrites the same bytes.
 	published, pubErr := s.publisher.PublishApp(doc)
 	if pubErr != nil {
 		return nil, s.publishFailure(ctx, "publish center app", pubErr)
@@ -714,6 +925,7 @@ func (s *centerAPI) publishApp(ctx context.Context, in *centerAppPublishInput) (
 		}
 		return nil, internalError(s.api.logger, "record center app publish", txErr)
 	}
+	s.invalidateCenterCache()
 	out := &centerAppPublishOutput{CacheControl: "no-store"}
 	out.Body.OK = true
 	out.Body.Key = row.Key
@@ -742,7 +954,22 @@ func (s *centerAPI) uploadIcon(ctx context.Context, in *centerIconUploadInput) (
 	if len(in.RawBody) > center.MaxIconBytes {
 		return nil, centerIconTooLarge()
 	}
+	// Rate budget is enforced once in centerIconUploadMiddleware (before the
+	// body is read), so the handler does not consume a second token.
+	// Capacity-1 gate: a 1536px derivation peaks at ~20-30 MiB heap; two
+	// concurrent runs exceed the 48 MiB api container cap.
+	release, gateErr := s.acquireIconGate(ctx)
+	if gateErr != nil {
+		return nil, gateErr
+	}
+	if s.processHook != nil {
+		if hookErr := s.processHook(ctx); hookErr != nil {
+			release()
+			return nil, internalError(s.api.logger, "center icon process hook", hookErr)
+		}
+	}
 	generated, genErr := center.ProcessIcon(in.RawBody)
+	release()
 	if genErr != nil {
 		return nil, centerIconProcessError(genErr)
 	}
@@ -824,6 +1051,9 @@ func (s *centerAPI) publishIcon(ctx context.Context, in *centerIconPublishInput)
 	if !s.publisher.Configured() {
 		return nil, s.publishUnconfigured()
 	}
+	if apiErr, wait := s.centerRateLimit(ctx, s.api.centerPublishLimiter, "发布应用中心内容"); apiErr != nil {
+		return nil, huma.ErrorWithHeaders(withNoStore(apiErr), http.Header{"Retry-After": {strconv.Itoa(int(wait.Seconds()))}})
+	}
 	row, err := s.api.queries.GetCenterIconMaster(ctx, in.Key)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "该应用尚未在 Hive 登记图标").
@@ -833,27 +1063,46 @@ func (s *centerAPI) publishIcon(ctx context.Context, in *centerIconPublishInput)
 	if err != nil {
 		return nil, internalError(s.api.logger, "load center icon", err)
 	}
+	// Refuse before running the expensive pipeline: if center already has a CI-
+	// generated icon for this key (icons/index.json or catalog manifest), Hive
+	// must not overwrite it (different hash namespace; update apps-catalog).
+	if apiErr := s.ensureIconNotCIFlag(ctx, row.Key); apiErr != nil {
+		return nil, apiErr
+	}
+	// Capacity-1 gate around the re-derivation (memory protection; see upload).
+	release, gateErr := s.acquireIconGate(ctx)
+	if gateErr != nil {
+		return nil, gateErr
+	}
+	if s.processHook != nil {
+		_ = s.processHook(ctx)
+	}
 	generated, genErr := center.ProcessIcon(row.MasterPng)
+	release()
 	if genErr != nil {
 		return nil, s.publishFailure(ctx, "regenerate center icon", genErr)
 	}
-	if generated.IconSha256 != row.IconSha256 {
-		// Should not happen: the master and hash were persisted together. Heal
-		// the row so the published state matches the bytes actually written.
-		if _, updErr := s.api.queries.UpsertCenterIcon(ctx, sqlcgen.UpsertCenterIconParams{
-			Key: row.Key, Name: row.Name, MasterPng: row.MasterPng, PreviewPng: row.PreviewPng,
-			MasterSha256: generated.MasterSha256, IconSha256: generated.IconSha256,
-			Width: int32(generated.Width), Height: int32(generated.Height), UpdatedBy: snap.Account.Username,
-		}); updErr != nil {
-			return nil, internalError(s.api.logger, "heal center icon hash", updErr)
-		}
-	}
+	// Order: write the static bundle first, then one DB tx (heal if the hash
+	// drifted + published_at/published_sha256 + audit). Audit failure rolls
+	// back the published mark; the bundle bytes are identical on retry.
 	published, pubErr := s.publisher.PublishIcon(row.Key, row.Name, generated)
 	if pubErr != nil {
 		return nil, s.publishFailure(ctx, "publish center icon", pubErr)
 	}
 	meta := requestMetaFrom(ctx)
 	txErr := db.WithTx(ctx, s.api.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
+		if generated.IconSha256 != row.IconSha256 || generated.MasterSha256 != row.MasterSha256 {
+			// Heal path: the master and hash were persisted together, so a
+			// mismatch means the derivation changed (code upgrade). Keep the
+			// row in the same tx as the audit so no partial state survives.
+			if _, updErr := q.UpsertCenterIcon(ctx, sqlcgen.UpsertCenterIconParams{
+				Key: row.Key, Name: row.Name, MasterPng: row.MasterPng, PreviewPng: row.PreviewPng,
+				MasterSha256: generated.MasterSha256, IconSha256: generated.IconSha256,
+				Width: int32(generated.Width), Height: int32(generated.Height), UpdatedBy: snap.Account.Username,
+			}); updErr != nil {
+				return updErr
+			}
+		}
 		if _, err := q.SetCenterIconPublished(ctx, sqlcgen.SetCenterIconPublishedParams{
 			IconSha256: generated.IconSha256, Key: row.Key,
 		}); err != nil {
@@ -875,6 +1124,7 @@ func (s *centerAPI) publishIcon(ctx context.Context, in *centerIconPublishInput)
 				"masterSha256": generated.MasterSha256,
 				"bytes":        published.Bytes,
 				"publishPath":  published.Path,
+				"healed":       generated.IconSha256 != row.IconSha256,
 			},
 		})
 	})
@@ -885,6 +1135,7 @@ func (s *centerAPI) publishIcon(ctx context.Context, in *centerIconPublishInput)
 		}
 		return nil, internalError(s.api.logger, "record center icon publish", txErr)
 	}
+	s.invalidateCenterCache()
 	out := &centerAppPublishOutput{CacheControl: "no-store"}
 	out.Body.OK = true
 	out.Body.Key = row.Key
@@ -892,6 +1143,20 @@ func (s *centerAPI) publishIcon(ctx context.Context, in *centerIconPublishInput)
 	out.Body.Bytes = published.Bytes
 	out.Body.PublishedAt = published.UpdatedAt
 	return out, nil
+}
+
+// ensureIconNotCIFlag checks center's icon index (and manifest) for a CI-
+// generated icon entry for key; a CI key must be updated in the main repo
+// apps-catalog, not overwritten by Hive. When center is unreachable the check
+// is skipped (the publish adapter itself refuses any index entry without the
+// Hive namespace, so the write path is still safe).
+func (s *centerAPI) ensureIconNotCIFlag(ctx context.Context, key string) error {
+	if _, iconIndex, _ := s.fetchCenter(ctx); iconIndex != nil {
+		if entry, ok := iconIndex.Apps[key]; ok && entry.Namespace == "" {
+			return centerIconOwnedByCIError(key)
+		}
+	}
+	return nil
 }
 
 func (s *centerAPI) getIconPreview(ctx context.Context, in *centerIconPreviewInput) (*huma.StreamResponse, error) {
@@ -978,26 +1243,32 @@ func centerIconDTOFromRow(key, name, sha, masterSha string, width, height int, s
 // ---------------------------------------------------------------------------
 
 func centerValidationError(vErr *center.ValidationError) error {
+	loc := "body." + vErr.Field
+	if vErr.Field == "key" || vErr.Field == "path" {
+		loc = "path.key"
+	}
 	return apierr.New(http.StatusBadRequest, apierr.CodeValidation, vErr.Message).
-		WithDetails(apierr.Detail{Message: vErr.Message, Location: "body." + vErr.Field})
+		WithDetails(apierr.Detail{Message: vErr.Message, Location: loc})
 }
 
-func centerIconTooLarge() error {
-	return apierr.New(http.StatusRequestEntityTooLarge, apierr.CodeValidation, "图标母图超过 8 MiB").
-		WithHint("母图须为正方形 512..1024 px 的 PNG，且不超过 8 MiB").
+func centerIconTooLargeError() *apierr.Error {
+	return apierr.New(http.StatusRequestEntityTooLarge, apierr.CodeCenterIconTooLarge, "图标母图超过 8 MiB").
+		WithHint("母图须为正方形 512..1536 px 的 PNG，且不超过 8 MiB").
 		WithAction("请压缩或缩小母图后重新上传")
 }
+
+func centerIconTooLarge() error { return centerIconTooLargeError() }
 
 func centerIconProcessError(err error) error {
 	switch {
 	case errors.Is(err, center.ErrIconEmpty):
 		return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "上传内容为空").
-			WithHint("请选择正方形 512..1024 px 的 PNG 母图")
+			WithHint("请选择正方形 512..1536 px 的 PNG 母图")
 	case errors.Is(err, center.ErrIconTooLarge):
 		return centerIconTooLarge()
 	case errors.Is(err, center.ErrIconDimensions):
 		return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "图标尺寸不符合要求").
-			WithHint("母图须为正方形，宽高 512..1024 px").
+			WithHint("母图须为正方形，宽高 512..1536 px").
 			WithAction("请上传 1024×1024 的 PNG 母图")
 	case errors.Is(err, center.ErrIconNotPNG):
 		return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "无法识别的 PNG 图片").
@@ -1017,9 +1288,30 @@ func (s *centerAPI) publishUnconfigured() error {
 }
 
 func (s *centerAPI) publishFailure(ctx context.Context, op string, err error) error {
+	switch {
+	case errors.Is(err, center.ErrIconOwnedByCI):
+		return centerIconOwnedByCIError("")
+	case errors.Is(err, center.ErrCorruptPublishState):
+		s.api.logger.Error("center publish state corrupt", "op", op, "error", err, "request_id", requestMetaFrom(ctx).RequestID)
+		apiErr := apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "应用中心发布目录中的索引文件损坏，已拒绝覆盖").
+			WithHint("icons/index.json 存在但无法解析；为避免丢条目未做覆盖，中心线上内容未改变").
+			WithAction("请联系运维检查/修复该文件后重试")
+		return withNoStore(apiErr)
+	}
 	s.api.logger.Error("center publish failed", "op", op, "error", err, "request_id", requestMetaFrom(ctx).RequestID)
 	apiErr := apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "写入应用中心静态目录失败").
 		WithHint("CENTER_PUBLISH_DIR 不可写或目录结构异常；中心线上内容未改变").
 		WithAction("请检查部署侧目录权限后重试；联系运维处理残留临时文件")
+	return withNoStore(apiErr)
+}
+
+func centerIconOwnedByCIError(key string) error {
+	msg := "该应用图标已由中心 CI 生成，请在主仓 apps-catalog 更新"
+	if key != "" {
+		msg = "应用「" + key + "」的图标已由中心 CI 生成，请在主仓 apps-catalog 更新"
+	}
+	apiErr := apierr.New(http.StatusConflict, apierr.CodeCenterIconOwnedByCI, msg).
+		WithHint("中心已有该 key 的 CI 图标条目（icons/index.json）；Hive 本地图标是独立哈希命名空间，覆盖会让名称路由与哈希路由字节不同源").
+		WithAction("请在主仓 apps-catalog/icons/<key>/master.png 更新母图并运行 gen-api 重新生成")
 	return withNoStore(apiErr)
 }

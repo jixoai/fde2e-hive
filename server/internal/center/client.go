@@ -160,11 +160,15 @@ type IconIndex struct {
 }
 
 // IconEntry is one icon set in /icons/index.json.
+// Namespace is only present on entries written by Hive (HiveIconHashNamespace):
+// CI-generated entries have no namespace and their sha256 is the CI IconSet
+// hash; Hive entries carry a Hive-namespace hash and must not overwrite CI keys.
 type IconEntry struct {
 	Name         string `json:"name"`
 	Sha256       string `json:"sha256"`
 	MasterSha256 string `json:"masterSha256"`
 	Sizes        []int  `json:"sizes"`
+	Namespace    string `json:"namespace,omitempty"`
 }
 
 // Manifest fetches GET {origin}/api/v1/manifest.
