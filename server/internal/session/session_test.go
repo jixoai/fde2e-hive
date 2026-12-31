@@ -110,3 +110,42 @@ func TestDefaultTTL(t *testing.T) {
 		t.Errorf("default TTL = %v, want 168h", got)
 	}
 }
+
+func TestTokenSessionScopeCap(t *testing.T) {
+	// Ordinary browser session: not scoped, every scope passes.
+	browser := Snapshot{AuthSource: AuthSourceSession}
+	if browser.Scoped() || browser.TokenSession() || !browser.HasScope("mail:read") {
+		t.Errorf("ordinary browser session should be unscoped: %+v", browser)
+	}
+	// Machine credential: scoped.
+	machine := Snapshot{AuthSource: AuthSourceToken, TokenScopes: []string{"mail:read"}}
+	if !machine.Scoped() || machine.TokenSession() || !machine.HasScope("mail:read") || machine.HasScope("mail:send") {
+		t.Errorf("machine credential scope cap wrong: %+v", machine)
+	}
+	// Token-login browser session: scoped (browser path but token-capped).
+	tokenSession := Snapshot{AuthSource: AuthSourceSession, OriginTokenID: "tok-1", TokenScopes: []string{"mail:read", "mail:write"}}
+	if !tokenSession.Scoped() || !tokenSession.TokenSession() {
+		t.Errorf("token session should be scoped/token session: %+v", tokenSession)
+	}
+	if tokenSession.Machine() {
+		t.Errorf("token session must not report Machine()=true")
+	}
+	if !tokenSession.HasScope("mail:read") || !tokenSession.HasScope("mail:write") || tokenSession.HasScope("mail:send") {
+		t.Errorf("token session HasScope wrong: %+v", tokenSession)
+	}
+}
+
+func TestInsertParamsForTokenLogin(t *testing.T) {
+	prepared := PreparedSession{Hash: "h", ExpiresAt: time.Now().Add(time.Hour)}
+	plain := InsertParamsWithAudience(prepared, "acc", nil, nil, AudienceHive)
+	if plain.OriginTokenID != nil {
+		t.Errorf("ordinary session must not set origin_token_id: %+v", plain.OriginTokenID)
+	}
+	withToken := InsertParamsForTokenLogin(prepared, "acc", nil, nil, AudienceHive, "tok-1")
+	if withToken.OriginTokenID == nil || *withToken.OriginTokenID != "tok-1" {
+		t.Errorf("token login params missing origin_token_id: %+v", withToken)
+	}
+	if withToken.Audience != AudienceHive {
+		t.Errorf("token login audience = %q, want hive", withToken.Audience)
+	}
+}
