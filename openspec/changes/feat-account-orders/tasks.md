@@ -6,7 +6,7 @@
 
 ## D. 设计（design skill + fde2e-frontend-standards）
 
-- [ ] D1 用 design skill 产出 `/orders` 用户订单页交互原型（自包含 HTML，`<html data-zcode-design>`，深/浅色 + 1440/390 两视口 + 五态 + 空态 + 取消确认对话框 + 支付中卡片含「继续支付」「取消订单」），放 `design/accounts-domains/orders/`（`orders.html` + `README.md` + `screens/` 截图），风格沿用 `design/accounts-domains/accounts-portal` 的令牌/版式与消费级白话；按 `fde2e-frontend-standards`（shadcn 官方件语义、无说明文字、删除测试、lucide 单色）；读图审查用 vision 子代理；评审通过后进入实现
+- [x] D1 用 design skill 产出 `/orders` 用户订单页交互原型（自包含 HTML，`<html data-zcode-design>`，深/浅色 + 1440/390 两视口 + 五态 + 空态 + 取消确认对话框 + 支付中卡片含「继续支付」「取消订单」），放 `design/accounts-domains/orders/`（`orders.html` + `README.md` + `screens/` 截图），风格沿用 `design/accounts-domains/accounts-portal` 的令牌/版式与消费级白话；按 `fde2e-frontend-standards`（shadcn 官方件语义、无说明文字、删除测试、lucide 单色）；读图审查用 vision 子代理；评审通过后进入实现
 
 ## B. 后端：用户订单接口（依赖在飞 feat-pay-products-recharge-queue 的模型）
 
