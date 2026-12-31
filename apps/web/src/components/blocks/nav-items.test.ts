@@ -273,8 +273,13 @@ describe("ROUTE_META 与最长前缀匹配", () => {
     expect(matchNavItem("/pay/orders/abc", "hive")?.url).toBe("/pay");
     expect(ROUTE_META["/pay/apps"]).toEqual({ title: "交易应用", group: "应用" });
     expect(ROUTE_META["/pay/orders/:id"]).toEqual({ title: "订单详情", group: "应用" });
+    expect(ROUTE_META["/pay/products"]).toEqual({ title: "商品", group: "应用" });
+    expect(ROUTE_META["/pay/products/:id"]).toEqual({ title: "商品详情", group: "应用" });
     expect(routeMetaFor("/pay", "hive")).toEqual({ title: "交易", group: "应用" });
     expect(routeMetaFor("/pay/apps", "hive")).toEqual({ title: "交易应用", group: "应用" });
+    expect(routeMetaFor("/pay/products", "hive")).toEqual({ title: "商品", group: "应用" });
+    expect(routeMetaFor("/pay/products/abc", "hive")).toEqual({ title: "商品详情", group: "应用" });
+    expect(routeMetaFor("/pay/products", "accounts")).toEqual({ title: "商品", group: "我的应用" });
     expect(routeMetaFor("/pay/apps/11111111-1111-1111-1111-111111111111", "hive")).toEqual({ title: "应用详情", group: "应用" });
     expect(routeMetaFor("/pay/orders/abc", "hive")).toEqual({ title: "订单详情", group: "应用" });
     expect(routeMetaFor("/pay/channels/abc", "hive")).toEqual({ title: "渠道详情", group: "应用" });

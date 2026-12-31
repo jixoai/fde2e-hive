@@ -33,13 +33,11 @@ import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
 import {
   Field,
-  FieldDescription,
   FieldError,
   FieldLabel,
 } from "@/components/ui/field";
@@ -84,8 +82,6 @@ import {
 import { ChatRechargeCard } from "@/routes/apps/chat/chat-recharge-card";
 
 const PAGE_TITLE = "Chat 应用";
-const PAGE_DESC =
-  "配置 chat.fde2e.com（纯前端聊天站）绑定的 Magpie 服务、默认模型与模型元数据、VIP/SVIP 分组覆盖、模型选择器开关与系统提示词；登录用户由 Hive 下发其本人专属的 Magpie Key，不再公开共享 API Key。";
 
 const THINKING_EFFORTS: ThinkingEffort[] = ["low", "medium", "high", "xhigh", "max"];
 const UN_SET = "unset";
@@ -397,7 +393,7 @@ function checkOverrideModel(
 
 function serviceLabel(service: MagpieService): string {
   const suffix = service.isDefault ? "（默认）" : "";
-  return `${service.name}${suffix} · ${service.baseUrl}`;
+  return `${service.name}${suffix} ${service.baseUrl}`;
 }
 
 type ModelTableProps = {
@@ -422,7 +418,7 @@ function ModelTable({ scope, rows, onChange }: ModelTableProps) {
     <div className="flex flex-col gap-2">
       {rows.length === 0 ? (
         <div className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
-          尚未配置模型；留空表示使用网关 <code>/v1/models</code> 返回的全部模型。
+          尚未配置模型
         </div>
       ) : (
         <div className="rounded-lg border">
@@ -676,7 +672,7 @@ export function ChatApp() {
   if (config.isPending) {
     return (
       <>
-        <PageHeader title={PAGE_TITLE} description={PAGE_DESC} />
+        <PageHeader title={PAGE_TITLE} />
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="flex flex-col gap-4">
             <Skeleton className="h-48 w-full rounded-xl" />
@@ -692,7 +688,7 @@ export function ChatApp() {
     const info = errorInfo(config.error);
     return (
       <>
-        <PageHeader title={PAGE_TITLE} description={PAGE_DESC} />
+        <PageHeader title={PAGE_TITLE} />
         <ErrorState
           title="Chat 应用配置暂时无法加载"
           message={info.message}
@@ -796,7 +792,6 @@ export function ChatApp() {
     <>
       <PageHeader
         title={PAGE_TITLE}
-        description={PAGE_DESC}
         actions={<Badge variant="outline">仅管理员可见</Badge>}
       />
 
@@ -806,9 +801,6 @@ export function ChatApp() {
           <Card>
             <CardHeader>
               <CardTitle>公开运行时配置</CardTitle>
-              <CardDescription>
-                chat.fde2e.com 启动时读取 <code>/api/chat/public-config</code>；启用后只下发由所选 Magpie 服务派生的网关地址、模型选择器开关、normal 组模型与提示词，不下发任何共享 API Key。
-              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
@@ -823,17 +815,10 @@ export function ChatApp() {
                     启用公开聊天配置
                   </FieldLabel>
                 </Field>
-                <FieldDescription>
-                  关闭时 public-config 返回 {"{enabled:false}"}，聊天页提示先登录 FDE2E 账号或在设置中填写本地 Key。
-                </FieldDescription>
               </div>
 
               <Alert>
                 <AlertTitle>Key 按登录用户下发</AlertTitle>
-                <AlertDescription>
-                  用户登录 chat.fde2e.com 后，Hive 首次使用时会为其创建专属 Magpie Key（绑定到下方所选的服务，未选时回退默认启用服务）；
-                  公开配置接口绝不返回任何共享 Key。登录用户的模型列表按其 Magpie 分组（normal/vip/svip）解析。
-                </AlertDescription>
               </Alert>
             </CardContent>
           </Card>
@@ -841,9 +826,6 @@ export function ChatApp() {
           <Card>
             <CardHeader>
               <CardTitle>默认网关（Magpie 服务）</CardTitle>
-              <CardDescription>
-                chat 运行时网关地址不再手填，而是绑定到已启用的 Magpie 服务；派生 baseUrl 来自该服务。
-              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               {services.isError ? (
@@ -890,9 +872,6 @@ export function ChatApp() {
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-                <FieldDescription>
-                  保存时校验服务存在且已启用；绑定中的服务被停用或删除会被服务端拒绝，避免留下悬空配置。
-                </FieldDescription>
                 <FieldError>{magpieServiceId && !selectedService ? serviceError : null}</FieldError>
               </Field>
 
@@ -906,9 +885,6 @@ export function ChatApp() {
                   aria-readonly="true"
                   className="font-mono text-xs"
                 />
-                <FieldDescription>
-                  只读派生值：来自所选服务的 baseUrl（未绑定时回退默认启用服务）。不再支持自定义网关地址。
-                </FieldDescription>
               </Field>
 
               <Field>
@@ -921,7 +897,6 @@ export function ChatApp() {
                   placeholder="点击测试连接时临时使用的网关 Key（不会保存或回显）"
                   onChange={(event) => setTestApiKey(event.target.value)}
                 />
-                <FieldDescription>仅用于测试连接与拉取模型列表，不写入配置、不进入审计。</FieldDescription>
               </Field>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -938,9 +913,6 @@ export function ChatApp() {
                   )}
                   测试连接并获取模型
                 </Button>
-                <span className="text-xs text-muted-foreground">
-                  使用所选服务的 baseUrl 与上方临时 Key 测试；不会保存任何修改。
-                </span>
               </div>
 
               {testResult ? (
@@ -977,9 +949,6 @@ export function ChatApp() {
           <Card>
             <CardHeader>
               <CardTitle>模型与提示词（normal 基础组）</CardTitle>
-              <CardDescription>
-                控制聊天页模型选择器、默认模型、模型元数据（展示名 / 推理强度 / 最大上下文）与附加系统提示词；顶层配置即 normal 组，VIP/SVIP 可在下方覆盖。
-              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
@@ -994,9 +963,6 @@ export function ChatApp() {
                     显示模型选择器
                   </FieldLabel>
                 </Field>
-                <FieldDescription>
-                  关闭后聊天页隐藏模型选择器（固定使用默认模型）。
-                </FieldDescription>
               </div>
 
               <Field data-invalid={modelError ? true : undefined}>
@@ -1020,9 +986,6 @@ export function ChatApp() {
                     <option key={id} value={id} />
                   ))}
                 </datalist>
-                <FieldDescription>
-                  访客仍可在聊天页手动切换模型（模型选择器显示时）；此处是 normal 组的默认值，必须属于下方可选模型列表（列表为空时不限制）。
-                </FieldDescription>
                 <FieldError>{modelError}</FieldError>
               </Field>
 
@@ -1031,9 +994,6 @@ export function ChatApp() {
                 <div id="chat-models">
                   <ModelTable scope="" rows={modelRows} onChange={setModelRows} />
                 </div>
-                <FieldDescription>
-                  可配置模型 ID、展示名、推理强度（low/medium/high/xhigh/max）与最大上下文 token（1..10000000）；留空列表时聊天页展示网关 <code>/v1/models</code> 返回的全部模型。
-                </FieldDescription>
                 <FieldError>{baseModelsResult.error}</FieldError>
               </Field>
 
@@ -1046,7 +1006,6 @@ export function ChatApp() {
                   aria-label="附加系统提示词"
                   onChange={(event) => setSystemPrompt(event.target.value)}
                 />
-                <FieldDescription>上限 8000 字；留空使用聊天页内置默认提示词。</FieldDescription>
               </Field>
             </CardContent>
           </Card>
@@ -1054,9 +1013,6 @@ export function ChatApp() {
           <Card>
             <CardHeader>
               <CardTitle>VIP / SVIP 分组模型覆盖</CardTitle>
-              <CardDescription>
-                继承链：normal ← vip ← svip。append 按 id 覆盖/追加（已有 id 整条替换，新 id 追加末尾）；overwrite 用本组列表完全替代父组；inherit 直接沿用父组解析结果。
-              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-5">
               {OVERRIDE_GROUPS.map((group) => {
@@ -1065,12 +1021,7 @@ export function ChatApp() {
                 return (
                   <div key={group.key} className="flex flex-col gap-3 rounded-lg border p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-col">
-                        <span className="text-sm font-medium">{group.label}</span>
-                        <span className="text-xs text-muted-foreground">
-                          父组：{group.parent === "normal" ? "normal（普通组基础配置）" : "vip（VIP 组解析结果）"}
-                        </span>
-                      </div>
+                      <span className="text-sm font-medium">{group.label}</span>
                       <Select
                         value={row.mode}
                         onValueChange={(value) => {
@@ -1099,9 +1050,7 @@ export function ChatApp() {
                     </div>
 
                     {row.mode === "inherit" ? (
-                      <p className="text-sm text-muted-foreground">
-                        继承父组：模型列表与默认模型原样沿用 {group.parent} 的解析结果，本组不发送覆盖内容。
-                      </p>
+                      <p className="text-sm text-muted-foreground">沿用 {group.parent} 组</p>
                     ) : (
                       <>
                         <Field>
@@ -1122,9 +1071,6 @@ export function ChatApp() {
                               setOverride(group.key, { ...row, model: event.target.value })
                             }
                           />
-                          <FieldDescription>
-                            显式填写时必须是本组最终解析模型列表中的 id（列表为空时不限制）。
-                          </FieldDescription>
                         </Field>
                         <div className="flex flex-col gap-2">
                           <span className="text-sm font-medium">
@@ -1137,11 +1083,6 @@ export function ChatApp() {
                             rows={row.models}
                             onChange={(rows) => setOverride(group.key, { ...row, models: rows })}
                           />
-                          <FieldDescription>
-                            {row.mode === "append"
-                              ? "按 id 覆盖/追加：id 与父组结果相同时整条替换为这里提供的对象（需填写完整对象），新 id 追加到末尾。"
-                              : "完全覆盖：本组模型列表必须非空，将完全替代父组列表。"}
-                          </FieldDescription>
                         </div>
                       </>
                     )}
@@ -1162,7 +1103,6 @@ export function ChatApp() {
         <Card className="xl:sticky xl:top-[calc(var(--header-height)+1rem)]">
           <CardHeader>
             <CardTitle>生效方式与状态</CardTitle>
-            <CardDescription>保存后立即对 chat.fde2e.com 生效（前端刷新配置）。</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3 text-sm">
             <div className="flex flex-col gap-1">
@@ -1179,15 +1119,18 @@ export function ChatApp() {
               <span className="text-xs text-muted-foreground">
                 默认网关：{saved.magpieServiceName || saved.magpieServiceId || "未绑定"}（{saved.baseUrl || "无派生地址"}）
               </span>
+              <span className="text-xs text-muted-foreground">默认模型：{saved.model}</span>
               <span className="text-xs text-muted-foreground">
-                默认模型：{saved.model}
                 {saved.updatedAt
-                  ? ` · 最近保存：${new Date(saved.updatedAt).toLocaleString("zh-CN")}`
-                  : " · 尚未保存过"}
+                  ? `最近保存：${new Date(saved.updatedAt).toLocaleString("zh-CN")}`
+                  : "尚未保存过"}
                 {saved.updatedBy ? `（${saved.updatedBy}）` : ""}
               </span>
               <span className="text-xs text-muted-foreground">
-                normal 模型数：{(saved.models ?? []).length} · 分组覆盖：
+                normal 模型数：{(saved.models ?? []).length}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                分组覆盖：
                 {OVERRIDE_GROUPS.map((group) => {
                   const override = saved.groupOverrides?.[group.key];
                   return `${group.key}:${override?.mode ?? "inherit"}`;
@@ -1200,16 +1143,11 @@ export function ChatApp() {
               <code className="block text-xs leading-relaxed whitespace-pre-line">
                 {"GET https://hive.fde2e.com\n/api/chat/public-config"}
               </code>
-              <span className="text-xs text-muted-foreground">
-                匿名只读，CORS 仅放行白名单来源（chat.fde2e.com 等）；只含派生网关地址/模型选择器开关/normal 组模型/提示词/groupKey=normal，不含任何 Key；关闭时返回 {"{enabled:false}"}。
-              </span>
             </div>
             <Separator />
             <div className="flex flex-col gap-1">
               <span className="text-muted-foreground">保存影响</span>
-              <span className="text-xs text-muted-foreground">
-                每次保存都会写入审计日志。用户专属 Key 与余额管理请前往「Magpie 服务」页。
-              </span>
+              <span className="text-xs text-muted-foreground">每次保存写入审计日志</span>
             </div>
           </CardContent>
         </Card>
@@ -1218,14 +1156,7 @@ export function ChatApp() {
       <div className="sticky bottom-4 z-10 flex flex-wrap items-center gap-3 rounded-xl border bg-surface-card p-3">
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="text-sm font-medium" aria-live="polite">
-            {dirty ? "有未保存的修改" : "所有修改已保存"}
-          </span>
-          <span className="text-xs text-muted-foreground">
-            {dirty
-              ? invalid
-                ? "请先修正表单中的错误再保存。"
-                : "保存后 chat.fde2e.com 刷新即可使用新配置。"
-              : "当前表单与已生效配置一致。"}
+            {dirty ? (invalid ? "有未保存的修改，请先修正错误" : "有未保存的修改") : "所有修改已保存"}
           </span>
         </div>
         <div className="ml-auto flex items-center gap-2">

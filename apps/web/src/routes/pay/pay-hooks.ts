@@ -16,6 +16,9 @@ import {
   type PayChannelCreateInput,
   type PayChannelUpdateInput,
   type PayOrderQuery,
+  type PayProductQuery,
+  type PayProductCreateInput,
+  type PayProductUpdateInput,
   type PayDeliveryStatus,
   type PayEntryState,
   type PaySecretKind,
@@ -47,6 +50,17 @@ export const payQueryKeys = {
   app: (id: string) => ["pay", "apps", id] as const,
   appChannels: (id: string) => ["pay", "apps", id, "channels"] as const,
   appAssignments: (id: string) => ["pay", "apps", id, "assignments"] as const,
+  products: (query: PayProductQuery) =>
+    [
+      "pay",
+      "products",
+      query.appId ?? "",
+      query.category ?? "",
+      query.status ?? "",
+      query.limit ?? 0,
+      query.offset ?? 0,
+    ] as const,
+  product: (id: string) => ["pay", "products", id] as const,
   channels: ["pay", "channels"] as const,
   channel: (id: string) => ["pay", "channels", id] as const,
   orders: (query: PayOrderQuery) =>
@@ -162,6 +176,41 @@ export function usePutPayAppAssignments() {
   return usePayMutation((input: { id: string; assignments: PayAssignmentPutItem[] }) =>
     payApi.putAppAssignments(input.id, input.assignments),
   );
+}
+
+// —— 商品 ——
+
+export function usePayProducts(query: PayProductQuery) {
+  const fallback = usePayFallbackInterval();
+  return useQuery({
+    refetchInterval: fallback,
+    queryKey: payQueryKeys.products(query),
+    queryFn: () => payApi.listProducts(query),
+  });
+}
+
+export function usePayProduct(id: string | null) {
+  const fallback = usePayFallbackInterval();
+  return useQuery({
+    refetchInterval: fallback,
+    queryKey: payQueryKeys.product(id ?? ""),
+    queryFn: () => payApi.getProduct(id ?? ""),
+    enabled: Boolean(id),
+  });
+}
+
+export function useCreatePayProduct() {
+  return usePayMutation((input: PayProductCreateInput) => payApi.createProduct(input));
+}
+
+export function useUpdatePayProduct() {
+  return usePayMutation((input: { id: string; patch: PayProductUpdateInput }) =>
+    payApi.updateProduct(input.id, input.patch),
+  );
+}
+
+export function useDeletePayProduct() {
+  return usePayMutation((id: string) => payApi.deleteProduct(id));
 }
 
 // —— 渠道 ——

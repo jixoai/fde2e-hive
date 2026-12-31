@@ -2,7 +2,7 @@
 //
 // 所有 `/pay` 页面测试共用：`/api/auth/me` 固定给能力集，其余按 URL 分派到固定夹具；
 // 未匹配的 URL 直接抛错，防止页面发出后端没有的接口（契约漂移会被测试抓住）。
-import type { PayApp, PayAssignment, PayChannel, PayChannelEntry, PayDelivery, PayOrder } from "@/lib/pay-api";
+import type { PayApp, PayAssignment, PayChannel, PayChannelEntry, PayDelivery, PayOrder, PayProduct } from "@/lib/pay-api";
 import { json, makeMe, mountApi } from "@/test/list-harness";
 
 export const PAY_APP: PayApp = {
@@ -119,6 +119,25 @@ export const PAY_ASSIGNMENT: PayAssignment = {
   createdAt: "2026-12-20T09:00:00.000Z",
 };
 
+export const PAY_PRODUCT: PayProduct = {
+  id: "88888888-8888-8888-8888-888888888888",
+  appId: PAY_APP.id,
+  appName: PAY_APP.name,
+  appid: PAY_APP.appid,
+  category: "chat-points",
+  name: "100 积分",
+  description: "100 积分充值",
+  thumbnailUrl: "https://example.com/thumb.png",
+  priceCents: 1000,
+  creditsCents: 100,
+  status: "listed",
+  sortOrder: 0,
+  qrPoolCount: 2,
+  qrPoolAvailable: 1,
+  createdAt: "2026-12-20T08:20:00.000Z",
+  updatedAt: "2026-12-21T09:40:00.000Z",
+};
+
 type Cap = { capability: string; source: string; expiresAt: string | null };
 
 export function cap(name: string): Cap {
@@ -127,6 +146,7 @@ export function cap(name: string): Cap {
 
 export type PayFixtures = {
   apps?: PayApp[];
+  products?: PayProduct[];
   channels?: PayChannel[];
   orders?: PayOrder[];
   events?: Array<{ id: string; appId: string; orderId: string; eventType: string; orderVersion: number; payload: unknown; occurredAt: string; revoked: boolean }>;
@@ -180,6 +200,7 @@ export function mountPayApi(options: {
     }
 
     const apps = fixtures.apps ?? [PAY_APP];
+    const products = fixtures.products ?? [PAY_PRODUCT];
     const channels = fixtures.channels ?? [PAY_CHANNEL];
     const orders = fixtures.orders ?? [PAY_ORDER];
     const entries = fixtures.entries ?? [];
@@ -253,6 +274,60 @@ export function mountPayApi(options: {
         });
       }
       return json({ items: fixtures.assignments ?? [] });
+    }
+
+    if (url.pathname === "/api/pay/products" && method === "GET") {
+      let filtered = products;
+      const appId = url.searchParams.get("appId");
+      const category = url.searchParams.get("category");
+      const status = url.searchParams.get("status");
+      if (appId) filtered = filtered.filter((product) => product.appId === appId);
+      if (category) filtered = filtered.filter((product) => product.category === category);
+      if (status) filtered = filtered.filter((product) => product.status === status);
+      const limit = Number(url.searchParams.get("limit") ?? 50);
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      return json({ items: filtered.slice(offset, offset + limit), total: filtered.length, limit, offset });
+    }
+    if (url.pathname === "/api/pay/products" && method === "POST") {
+      const payload = (body ?? {}) as Partial<PayProduct>;
+      return json(
+        {
+          product: {
+            ...PAY_PRODUCT,
+            ...payload,
+            id: "new-product-id",
+            appName: apps.find((app) => app.id === payload.appId)?.name ?? PAY_PRODUCT.appName,
+            appid: apps.find((app) => app.id === payload.appId)?.appid ?? PAY_PRODUCT.appid,
+            description: payload.description ?? "",
+            status: payload.status ?? "listed",
+            sortOrder: payload.sortOrder ?? 0,
+            qrPoolCount: 0,
+            qrPoolAvailable: 0,
+          },
+        },
+        201,
+      );
+    }
+    const productDetail = /^\/api\/pay\/products\/([^/]+)$/.exec(url.pathname);
+    if (productDetail && method === "GET") {
+      const found = products.find((product) => product.id === productDetail[1]) ?? products[0];
+      if (!found) return json({ code: "E_NOT_FOUND", message: "商品不存在" }, 404);
+      return json({ product: found });
+    }
+    if (productDetail && method === "PUT") {
+      const current = products.find((product) => product.id === productDetail[1]) ?? products[0] ?? PAY_PRODUCT;
+      const patch = (body ?? {}) as Partial<PayProduct>;
+      return json({
+        product: {
+          ...current,
+          ...patch,
+          thumbnailUrl: patch.thumbnailUrl === "" ? null : patch.thumbnailUrl,
+          creditsCents: patch.creditsCents === -1 ? null : patch.creditsCents,
+        },
+      });
+    }
+    if (productDetail && method === "DELETE") {
+      return json({ ok: true });
     }
 
     if (url.pathname === "/api/pay/channels" && method === "GET") {

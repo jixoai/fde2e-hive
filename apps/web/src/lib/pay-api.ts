@@ -17,6 +17,68 @@ export type PayEntryState = "unassigned" | "candidate" | "allocated" | "conflict
 export type PayDeliveryStatus = "queued" | "leased" | "succeeded" | "dead";
 export type PayJobStatus = "queued" | "running" | "done" | "failed";
 export type PayEventType = "PAYMENT_CONFIRMED" | "PAYMENT_DISPUTED" | "REFUND_UPDATED";
+export type PayProductStatus = "listed" | "unlisted";
+
+/** `GET /api/pay/products` 的行（对齐 payProductDTO；二维码池计数为动态投影，不可写）。 */
+export type PayProduct = {
+  id: string;
+  appId: string;
+  appName?: string;
+  appid?: string;
+  category: string;
+  name: string;
+  description: string;
+  thumbnailUrl?: string | null;
+  priceCents: number;
+  creditsCents?: number | null;
+  status: PayProductStatus;
+  sortOrder: number;
+  qrPoolCount: number;
+  qrPoolAvailable: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PayProductQuery = {
+  appId?: string;
+  category?: string;
+  status?: PayProductStatus | "";
+  limit?: number;
+  offset?: number;
+};
+
+export type PayProductList = {
+  items: PayProduct[];
+  /** 后端返回本页条数（不是全局总数）；分页据此推断是否有下一页。 */
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type PayProductCreateInput = {
+  appId: string;
+  category: string;
+  name: string;
+  description?: string;
+  thumbnailUrl?: string;
+  priceCents: number;
+  creditsCents?: number;
+  status?: PayProductStatus;
+  sortOrder?: number;
+};
+
+export type PayProductUpdateInput = {
+  category?: string;
+  name?: string;
+  description?: string;
+  /** 空串清空缩略图。 */
+  thumbnailUrl?: string;
+  priceCents?: number;
+  /** 负数清空到账积分。 */
+  creditsCents?: number;
+  status?: PayProductStatus;
+  sortOrder?: number;
+};
 
 /** `GET /api/pay/apps` 的行（对齐 payAppDTO）。 */
 export type PayApp = {
@@ -371,6 +433,34 @@ export const payApi = {
       `/api/pay/apps/${encodeURIComponent(id)}/assignments`,
       { method: "PUT", body: JSON.stringify({ assignments }) },
     ),
+
+  // —— 商品 ——
+  listProducts: (query: PayProductQuery = {}) =>
+    apiFetch<PayProductList>(
+      `/api/pay/products${joinQuery({
+        appId: query.appId,
+        category: query.category,
+        status: query.status,
+        limit: query.limit,
+        offset: query.offset,
+      })}`,
+    ),
+  getProduct: (id: string) =>
+    apiFetch<{ product: PayProduct }>(`/api/pay/products/${encodeURIComponent(id)}`),
+  createProduct: (input: PayProductCreateInput) =>
+    apiFetch<{ product: PayProduct }>("/api/pay/products", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateProduct: (id: string, input: PayProductUpdateInput) =>
+    apiFetch<{ product: PayProduct }>(`/api/pay/products/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  deleteProduct: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/pay/products/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
 
   // —— 渠道 ——
   listChannels: () => apiFetch<PayChannelList>("/api/pay/channels"),
