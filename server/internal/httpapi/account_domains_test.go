@@ -33,14 +33,14 @@ func loginAccountsSession(t *testing.T, env *testEnv, username, password string)
 }
 
 // exchangeHiveSession swaps the current accounts session for a hive-audience
-// session via POST /api/auth/sso/issue -> /api/auth/sso/exchange (the real
-// accounts-login -> hive handoff).
+// session via POST /api/auth/sso/consent -> /api/auth/sso/exchange (the real
+// accounts-login -> hive handoff after the user clicks 允许).
 func exchangeHiveSession(t *testing.T, env *testEnv, redirectTo string) string {
 	t.Helper()
-	issue := env.do(t, http.MethodPost, "/api/auth/sso/issue",
+	consent := env.do(t, http.MethodPost, "/api/auth/sso/consent",
 		mustJSON(t, map[string]any{"redirectTo": redirectTo}), nil)
-	assertStatus(t, issue, http.StatusOK)
-	code := stringField(t, decode(t, issue.body), "ssoCode")
+	assertStatus(t, consent, http.StatusOK)
+	code := stringField(t, decode(t, consent.body), "ssoCode")
 	if len(code) < 32 {
 		t.Fatalf("ssoCode length = %d, want >= 32 random chars", len(code))
 	}
@@ -69,10 +69,10 @@ func orgPublicID(t *testing.T, pool *pgxpool.Pool, start time.Time) string {
 }
 
 // ---------------------------------------------------------------------------
-// SSO issue / exchange
+// SSO consent / deny / exchange
 // ---------------------------------------------------------------------------
 
-func TestSSOIssueAndExchange(t *testing.T) {
+func TestSSOConsentAndExchange(t *testing.T) {
 	pool := requireDatabase(t)
 	env := newTestEnv(t, pool, nil)
 	suffix := randomSuffix(t)
@@ -84,9 +84,25 @@ func TestSSOIssueAndExchange(t *testing.T) {
 		t.Fatalf("promote sso admin: %v", err)
 	}
 	userName := "ssou" + suffix
-	seedAccount(t, pool, accountSeed{Username: userName, Password: password})
+	userID := seedAccount(t, pool, accountSeed{Username: userName, Password: password})
+	agentName := "ssoag" + suffix
+	agentID := seedAccount(t, pool, accountSeed{Username: agentName, Password: password, Realm: "internal", ActorKind: "agent"})
 	extName := "ssoe" + suffix
 	seedAccount(t, pool, accountSeed{Username: extName, Password: password, Realm: "external"})
+	mustChangeName := "ssomc" + suffix
+	seedAccount(t, pool, accountSeed{Username: mustChangeName, Password: password, MustChangePassword: true})
+
+	// The legacy /api/auth/sso/issue endpoint is gone (Alpha zero-compat).
+	if gone := env.do(t, http.MethodPost, "/api/auth/sso/issue", mustJSON(t, map[string]any{"redirectTo": "/users"}), nil); gone.status != http.StatusNotFound && gone.status != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /api/auth/sso/issue status = %d, want 404/405 (body %s)", gone.status, gone.body)
+	}
+	// Anonymous consent/deny are 401 (protected by default).
+	if anon := env.doAnon(t, http.MethodPost, "/api/auth/sso/consent", mustJSON(t, map[string]any{"redirectTo": "/users"}), nil); anon.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous consent status = %d, want 401 (body %s)", anon.status, anon.body)
+	}
+	if anon := env.doAnon(t, http.MethodPost, "/api/auth/sso/consent/deny", mustJSON(t, map[string]any{"redirectTo": "/users"}), nil); anon.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous deny status = %d, want 401 (body %s)", anon.status, anon.body)
+	}
 
 	// Anonymous exchange with a bogus code is 401 and audited, no session.
 	bad := env.doAnon(t, http.MethodPost, "/api/auth/sso/exchange", mustJSON(t, map[string]any{"code": strings.Repeat("x", 40)}), nil)
@@ -100,18 +116,29 @@ func TestSSOIssueAndExchange(t *testing.T) {
 		t.Error("bogus exchange wrote no failed audit")
 	}
 
-	// Non-admin internal and external accounts cannot issue a code.
-	for _, ident := range []string{userName, extName} {
-		loginAccountsSession(t, env, ident, password)
-		res := env.do(t, http.MethodPost, "/api/auth/sso/issue", mustJSON(t, map[string]any{"redirectTo": "/users"}), nil)
-		if res.status != http.StatusForbidden {
-			t.Fatalf("%s issue status = %d, want 403 (body %s)", ident, res.status, res.body)
-		}
-		if n := countRows(t, pool,
-			`SELECT count(*) FROM audit_events WHERE event_type = 'sso.issue.fail' AND account_id = (SELECT id FROM accounts WHERE username = $1) AND result = 'failed'`,
-			ident); n == 0 {
-			t.Errorf("%s issue denial wrote no failed audit", ident)
-		}
+	// External account cannot consent: 403 + sso.issue.fail audit.
+	loginAccountsSession(t, env, extName, password)
+	res := env.do(t, http.MethodPost, "/api/auth/sso/consent", mustJSON(t, map[string]any{"redirectTo": "/users"}), nil)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("external consent status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'sso.issue.fail' AND account_id = (SELECT id FROM accounts WHERE username = $1) AND result = 'failed' AND meta->>'reason' = 'not_internal_human'`,
+		extName); n == 0 {
+		t.Errorf("external consent denial wrote no failed audit with reason not_internal_human")
+	}
+	// External cannot deny either (validation + audit) — deny is only about the
+	// redirect allowlist and session audience; external denial is audited too.
+	// mustChange internal cannot consent: 403 + password_change_required.
+	loginAccountsSession(t, env, mustChangeName, password)
+	mcRes := env.do(t, http.MethodPost, "/api/auth/sso/consent", mustJSON(t, map[string]any{"redirectTo": "/users"}), nil)
+	if mcRes.status != http.StatusForbidden {
+		t.Fatalf("mustChange consent status = %d, want 403 (body %s)", mcRes.status, mcRes.body)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'sso.issue.fail' AND account_id = (SELECT id FROM accounts WHERE username = $1) AND meta->>'reason' = 'password_change_required'`,
+		mustChangeName); n == 0 {
+		t.Error("mustChange consent denial wrote no failed audit with reason password_change_required")
 	}
 
 	// Admin accounts session: redirectTo whitelist rejects external / protocol-relative.
@@ -124,20 +151,20 @@ func TestSSOIssueAndExchange(t *testing.T) {
 		"/%2f%2fevil.example/x",
 		"/users\nevil", "/users evil",
 	} {
-		res := env.do(t, http.MethodPost, "/api/auth/sso/issue",
+		res := env.do(t, http.MethodPost, "/api/auth/sso/consent",
 			mustJSON(t, map[string]any{"redirectTo": badRedirect}), nil)
 		if res.status != http.StatusBadRequest {
 			t.Errorf("redirectTo %q status = %d, want 400 (body %s)", badRedirect, res.status, res.body)
 		}
 	}
 
-	// Issue + exchange gives a hive host-only session usable on /api/admin/*.
+	// Consent + exchange gives a hive host-only session usable on /api/admin/*.
 	before := time.Now()
 	code := func() string {
-		res := env.do(t, http.MethodPost, "/api/auth/sso/issue", mustJSON(t, map[string]any{"redirectTo": "https://hive.fde2e.com/users?tab=1"}), nil)
+		res := env.do(t, http.MethodPost, "/api/auth/sso/consent", mustJSON(t, map[string]any{"redirectTo": "https://hive.fde2e.com/users?tab=1"}), nil)
 		body := assertStatus(t, res, http.StatusOK)
 		if res.header.Get("Cache-Control") != "no-store" {
-			t.Errorf("issue Cache-Control = %q, want no-store", res.header.Get("Cache-Control"))
+			t.Errorf("consent Cache-Control = %q, want no-store", res.header.Get("Cache-Control"))
 		}
 		return stringField(t, body, "ssoCode")
 	}()
@@ -152,10 +179,15 @@ func TestSSOIssueAndExchange(t *testing.T) {
 	if storedRedirect != "/users?tab=1" || storedTarget != "hive" || storedAccount != adminID {
 		t.Errorf("stored sso code = redirect %q target %q account %q", storedRedirect, storedTarget, storedAccount)
 	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'sso.consent.approve' AND account_id = $1::uuid AND meta->>'redirectTo' = '/users?tab=1' AND meta->>'target' = 'hive' AND meta->>'audience' = 'hive'`,
+		adminID); n == 0 {
+		t.Error("consent wrote no sso.consent.approve audit")
+	}
 	// Relative redirectTo is accepted and normalized before storage.
-	rel := env.do(t, http.MethodPost, "/api/auth/sso/issue", mustJSON(t, map[string]any{"redirectTo": "/users?tab=2"}), nil)
+	rel := env.do(t, http.MethodPost, "/api/auth/sso/consent", mustJSON(t, map[string]any{"redirectTo": "/users?tab=2"}), nil)
 	if rel.status != http.StatusOK {
-		t.Fatalf("relative redirectTo issue status = %d body %s", rel.status, rel.body)
+		t.Fatalf("relative redirectTo consent status = %d body %s", rel.status, rel.body)
 	}
 	relCode := stringField(t, decode(t, rel.body), "ssoCode")
 	var relStored string
@@ -169,6 +201,17 @@ func TestSSOIssueAndExchange(t *testing.T) {
 		t.Errorf("sso code TTL = %v, want ~60s", time.Until(expiresAt))
 	}
 	_ = before
+	// Capture the user's mounted accounts cookie before the exchange; the
+	// hive-audience exchange must not touch hive_accounts.
+	preExchangeAccountsCookie := ""
+	for _, c := range env.client.Jar.Cookies(serverURL(t, env)) {
+		if c.Name == session.AccountsCookieName {
+			preExchangeAccountsCookie = c.Value
+		}
+	}
+	if preExchangeAccountsCookie == "" {
+		t.Fatal("accounts login did not set the hive_accounts cookie")
+	}
 	ex := env.doAnon(t, http.MethodPost, "/api/auth/sso/exchange", mustJSON(t, map[string]any{"code": code}), nil)
 	body := assertStatus(t, ex, http.StatusOK)
 	if ex.header.Get("Cache-Control") != "no-store" {
@@ -177,9 +220,16 @@ func TestSSOIssueAndExchange(t *testing.T) {
 	if got := body["account"].(map[string]any)["role"]; got != "admin" {
 		t.Errorf("exchange account role = %v, want admin", got)
 	}
-	m := setCookieValuePattern.FindStringSubmatch(ex.header.Get("Set-Cookie"))
+	exchangeCookies := ex.header.Values("Set-Cookie")
+	if len(exchangeCookies) != 1 {
+		t.Fatalf("exchange Set-Cookie headers = %v, want exactly one hive_session cookie (no hive_accounts)", exchangeCookies)
+	}
+	m := setCookieValuePattern.FindStringSubmatch(exchangeCookies[0])
 	if len(m) != 2 {
-		t.Fatalf("exchange Set-Cookie missing hive_session: %q", ex.header.Get("Set-Cookie"))
+		t.Fatalf("exchange Set-Cookie missing hive_session: %q", exchangeCookies[0])
+	}
+	if strings.Contains(strings.Join(exchangeCookies, ";"), session.AccountsCookieName) {
+		t.Fatalf("exchange Set-Cookie must not set hive_accounts: %v", exchangeCookies)
 	}
 	env.client.Jar.SetCookies(serverURL(t, env), []*http.Cookie{{Name: session.CookieName, Value: m[1], Path: "/"}})
 	var audience string
@@ -199,6 +249,23 @@ func TestSSOIssueAndExchange(t *testing.T) {
 	if me := env.do(t, http.MethodGet, "/api/me/orgs", "", nil); me.status != http.StatusForbidden {
 		t.Errorf("hive session /api/me/orgs status = %d, want 403", me.status)
 	}
+	// A hive-audience session cannot consent or deny (accounts-only surface).
+	if hiveConsent := env.do(t, http.MethodPost, "/api/auth/sso/consent", mustJSON(t, map[string]any{"redirectTo": "/users"}), nil); hiveConsent.status != http.StatusForbidden {
+		t.Errorf("hive session consent status = %d, want 403 (body %s)", hiveConsent.status, hiveConsent.body)
+	}
+	if hiveDeny := env.do(t, http.MethodPost, "/api/auth/sso/consent/deny", mustJSON(t, map[string]any{"redirectTo": "/users"}), nil); hiveDeny.status != http.StatusForbidden {
+		t.Errorf("hive session consent/deny status = %d, want 403 (body %s)", hiveDeny.status, hiveDeny.body)
+	}
+	// The mounted accounts cookie was left untouched by the exchange path.
+	postExchangeAccountsCookie := ""
+	for _, c := range env.client.Jar.Cookies(serverURL(t, env)) {
+		if c.Name == session.AccountsCookieName {
+			postExchangeAccountsCookie = c.Value
+		}
+	}
+	if postExchangeAccountsCookie != preExchangeAccountsCookie {
+		t.Errorf("hive exchange changed hive_accounts: before %q after %q", preExchangeAccountsCookie, postExchangeAccountsCookie)
+	}
 
 	// Replay is rejected 401 and audited.
 	replay := env.doAnon(t, http.MethodPost, "/api/auth/sso/exchange", mustJSON(t, map[string]any{"code": code}), nil)
@@ -206,36 +273,89 @@ func TestSSOIssueAndExchange(t *testing.T) {
 		t.Fatalf("replay status = %d, want 401 (body %s)", replay.status, replay.body)
 	}
 
-	// Expired code is rejected 401.
-	expiredRes := env.do(t, http.MethodPost, "/api/auth/sso/issue", mustJSON(t, map[string]any{"redirectTo": "/users"}), nil)
-	// Note: env now has a hive session; /api/auth/sso/issue requires accounts audience.
-	if expiredRes.status != http.StatusForbidden {
-		t.Errorf("hive session sso issue status = %d, want 403", expiredRes.status)
+	// Machine credentials cannot consent or deny (403).
+	machineToken := "hive_pat_ssoconsent_" + suffix
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO api_tokens (account_id, name, prefix, token_hash, scopes)
+		VALUES ($1::uuid, 'sso-consent-machine', $2, $3, '{auth:read}')`,
+		adminID, "hive_pat_"+suffix[:8], session.HashToken(machineToken)); err != nil {
+		t.Fatalf("seed machine token: %v", err)
+	}
+	if mach := env.doToken(t, http.MethodPost, "/api/auth/sso/consent", mustJSON(t, map[string]any{"redirectTo": "/users"}), machineToken); mach.status != http.StatusForbidden {
+		t.Errorf("machine credential consent status = %d, want 403 (body %s)", mach.status, mach.body)
+	}
+	if mach := env.doToken(t, http.MethodPost, "/api/auth/sso/consent/deny", mustJSON(t, map[string]any{"redirectTo": "/users"}), machineToken); mach.status != http.StatusForbidden {
+		t.Errorf("machine credential consent/deny status = %d, want 403 (body %s)", mach.status, mach.body)
 	}
 
-	// accounts admin session: external account cannot exchange even with a
-	// forged valid row; non-admin cannot exchange.
-	loginAccountsSession(t, env, extName, password)
-	issueExt := env.do(t, http.MethodPost, "/api/auth/sso/issue", mustJSON(t, map[string]any{"redirectTo": "/users"}), nil)
-	if issueExt.status != http.StatusForbidden {
-		t.Fatalf("external issue status = %d, want 403", issueExt.status)
+	// Non-admin internal human (ordinary employee) may consent and exchange;
+	// internal agent may too (both are internal active non-mustChange).
+	for _, tc := range []struct {
+		name   string
+		id     string
+		expect string
+	}{
+		{userName, userID, "user"},
+		{agentName, agentID, "user"},
+	} {
+		loginAccountsSession(t, env, tc.name, password)
+		consent := env.do(t, http.MethodPost, "/api/auth/sso/consent", mustJSON(t, map[string]any{"redirectTo": "/users"}), nil)
+		consentBody := assertStatus(t, consent, http.StatusOK)
+		code := stringField(t, consentBody, "ssoCode")
+		var storedAccount string
+		if err := pool.QueryRow(context.Background(), `SELECT account_id::text FROM sso_codes WHERE code_hash = $1`, sha256HexOf(code)).Scan(&storedAccount); err != nil {
+			t.Fatalf("%s: load stored sso code: %v", tc.name, err)
+		}
+		if storedAccount != tc.id {
+			t.Errorf("%s: code bound to %s, want %s", tc.name, storedAccount, tc.id)
+		}
+		ex := env.doAnon(t, http.MethodPost, "/api/auth/sso/exchange", mustJSON(t, map[string]any{"code": code}), nil)
+		exBody := assertStatus(t, ex, http.StatusOK)
+		if got := exBody["account"].(map[string]any)["id"]; got != tc.id {
+			t.Errorf("%s: exchange account id = %v, want %s", tc.name, got, tc.id)
+		}
+		var aud string
+		m := setCookieValuePattern.FindStringSubmatch(ex.header.Get("Set-Cookie"))
+		if len(m) != 2 {
+			t.Fatalf("%s: exchange missing hive_session cookie", tc.name)
+		}
+		if err := pool.QueryRow(context.Background(), `SELECT audience FROM sessions WHERE token_hash = $1`, session.HashToken(m[1])).Scan(&aud); err != nil {
+			t.Fatalf("%s: load hive session audience: %v", tc.name, err)
+		}
+		if aud != session.AudienceHive {
+			t.Errorf("%s: exchanged session audience = %q, want hive", tc.name, aud)
+		}
 	}
+
+	// Deny: internal session, valid redirect -> 200 {ok:true}, audit row with
+	// result=failed + reason user_denied, and no new sso_codes row.
 	loginAccountsSession(t, env, adminName, password)
-	nonAdminCode := "non-admin-code-" + suffix + "-0123456789abcdef"
-	if _, err := pool.Exec(context.Background(), `
-		INSERT INTO sso_codes (code_hash, account_id, redirect_to, target, expires_at)
-		VALUES ($1, (SELECT id FROM accounts WHERE username = $2), '/users', 'hive', now() + interval '60 seconds')`,
-		sha256HexOf(nonAdminCode), userName); err != nil {
-		t.Fatalf("seed non-admin sso code: %v", err)
+	codesBefore := countRows(t, pool, `SELECT count(*) FROM sso_codes`)
+	deny := env.do(t, http.MethodPost, "/api/auth/sso/consent/deny", mustJSON(t, map[string]any{"redirectTo": "/users"}), nil)
+	denyBody := assertStatus(t, deny, http.StatusOK)
+	if ok, _ := denyBody["ok"].(bool); !ok {
+		t.Errorf("deny body = %s, want ok true", deny.body)
 	}
-	nonAdminEx := env.doAnon(t, http.MethodPost, "/api/auth/sso/exchange", mustJSON(t, map[string]any{"code": nonAdminCode}), nil)
-	if nonAdminEx.status != http.StatusUnauthorized {
-		t.Fatalf("non-admin exchange status = %d, want 401 (body %s)", nonAdminEx.status, nonAdminEx.body)
+	if deny.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("deny Cache-Control = %q, want no-store", deny.header.Get("Cache-Control"))
 	}
-	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'sso.exchange.fail' AND meta->>'reason' = 'not_admin' AND result = 'failed'`); n == 0 {
-		t.Error("non-admin exchange wrote no failed audit with reason not_admin")
+	if codesAfter := countRows(t, pool, `SELECT count(*) FROM sso_codes`); codesAfter != codesBefore {
+		t.Errorf("deny inserted sso_codes rows: before %d after %d", codesBefore, codesAfter)
 	}
-	// Expired admin code rejected.
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'sso.consent.deny' AND account_id = $1::uuid AND result = 'failed' AND meta->>'reason' = 'user_denied' AND meta->>'redirectTo' = '/users'`,
+		adminID); n == 0 {
+		t.Error("deny wrote no sso.consent.deny failed audit with reason user_denied")
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'sso.consent.approve' AND account_id = $1::uuid`, adminID); n == 0 {
+		t.Error("approve audit missing for admin")
+	}
+	// Deny validates the redirect allowlist too.
+	if badDeny := env.do(t, http.MethodPost, "/api/auth/sso/consent/deny", mustJSON(t, map[string]any{"redirectTo": "https://evil.example"}), nil); badDeny.status != http.StatusBadRequest {
+		t.Errorf("deny bad redirect status = %d, want 400", badDeny.status)
+	}
+
+	// Expired code rejected.
 	expiredCode := "expired-admin-code-" + suffix + "-0123456789abcdef"
 	if _, err := pool.Exec(context.Background(), `
 		INSERT INTO sso_codes (code_hash, account_id, redirect_to, target, expires_at)
@@ -259,10 +379,94 @@ func TestSSOIssueAndExchange(t *testing.T) {
 	if extEx.status != http.StatusUnauthorized {
 		t.Fatalf("external exchange status = %d, want 401 (body %s)", extEx.status, extEx.body)
 	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'sso.exchange.fail' AND meta->>'reason' = 'not_internal_human' AND result = 'failed'`); n == 0 {
+		t.Error("external exchange wrote no failed audit with reason not_internal_human")
+	}
 	// Forged accounts session calling /api/admin/* is 403 (audience boundary).
 	loginAccountsSession(t, env, adminName, password)
 	if res := env.do(t, http.MethodGet, "/api/admin/accounts", "", nil); res.status != http.StatusForbidden {
 		t.Fatalf("accounts admin session /api/admin status = %d, want 403", res.status)
+	}
+}
+
+// P2-1: the exchange boundary must reject banned and mustChangePassword
+// accounts with a uniform 401 + sso.exchange.fail audit (reason
+// account_inactive / password_change_required) and mint no session. The
+// consent handler's mustChange 403 + sso.issue.fail audit is covered in
+// TestSSOConsentAndExchange; banned accounts sessions are refused by the
+// global session gate (401 E_ACCOUNT_BANNED) before reaching any handler.
+func TestSSOExchangeRejectsBannedAndMustChangeAccounts(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newTestEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	password := "sso reject password 123"
+
+	bannedName := "ssob" + suffix
+	bannedID := seedAccount(t, pool, accountSeed{Username: bannedName, Password: password})
+	bannedCode := "banned-code-" + suffix + "-0123456789abcdef"
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO sso_codes (code_hash, account_id, redirect_to, target, expires_at)
+		VALUES ($1, $2::uuid, '/users', 'hive', now() + interval '60 seconds')`,
+		sha256HexOf(bannedCode), bannedID); err != nil {
+		t.Fatalf("seed banned sso code: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET status = 'banned' WHERE id = $1::uuid`, bannedID); err != nil {
+		t.Fatalf("ban sso account: %v", err)
+	}
+	bannedEx := env.doAnon(t, http.MethodPost, "/api/auth/sso/exchange", mustJSON(t, map[string]any{"code": bannedCode}), nil)
+	if bannedEx.status != http.StatusUnauthorized {
+		t.Fatalf("banned exchange status = %d, want 401 (body %s)", bannedEx.status, bannedEx.body)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'sso.exchange.fail' AND account_id = $1::uuid AND result = 'failed' AND meta->>'reason' = 'account_inactive'`,
+		bannedID); n == 0 {
+		t.Error("banned exchange wrote no failed audit with reason account_inactive")
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id = $1::uuid`, bannedID); n != 0 {
+		t.Errorf("banned exchange minted %d sessions, want 0", n)
+	}
+
+	mustChangeName := "ssomc2" + suffix
+	mustChangeID := seedAccount(t, pool, accountSeed{Username: mustChangeName, Password: password, MustChangePassword: true})
+	mustChangeCode := "mustchange-code-" + suffix + "-0123456789abcdef"
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO sso_codes (code_hash, account_id, redirect_to, target, expires_at)
+		VALUES ($1, $2::uuid, '/users', 'hive', now() + interval '60 seconds')`,
+		sha256HexOf(mustChangeCode), mustChangeID); err != nil {
+		t.Fatalf("seed mustChange sso code: %v", err)
+	}
+	mcEx := env.doAnon(t, http.MethodPost, "/api/auth/sso/exchange", mustJSON(t, map[string]any{"code": mustChangeCode}), nil)
+	if mcEx.status != http.StatusUnauthorized {
+		t.Fatalf("mustChange exchange status = %d, want 401 (body %s)", mcEx.status, mcEx.body)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'sso.exchange.fail' AND account_id = $1::uuid AND result = 'failed' AND meta->>'reason' = 'password_change_required'`,
+		mustChangeID); n == 0 {
+		t.Error("mustChange exchange wrote no failed audit with reason password_change_required")
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id = $1::uuid`, mustChangeID); n != 0 {
+		t.Errorf("mustChange exchange minted %d sessions, want 0", n)
+	}
+
+	// Banned accounts session: the global session gate rejects every protected
+	// path (including consent) with 401 E_ACCOUNT_BANNED; the consent handler
+	// is never reached and no sso.issue.fail audit is written.
+	gateName := "ssog" + suffix
+	gateID := seedAccount(t, pool, accountSeed{Username: gateName, Password: password})
+	loginAccountsSession(t, env, gateName, password)
+	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET status = 'banned' WHERE id = $1::uuid`, gateID); err != nil {
+		t.Fatalf("ban gate account: %v", err)
+	}
+	consent := env.do(t, http.MethodPost, "/api/auth/sso/consent", mustJSON(t, map[string]any{"redirectTo": "/users"}), nil)
+	if consent.status != http.StatusUnauthorized {
+		t.Fatalf("banned session consent status = %d, want 401 (body %s)", consent.status, consent.body)
+	}
+	if code := decode(t, consent.body)["code"]; code != "E_ACCOUNT_BANNED" {
+		t.Errorf("banned session consent code = %v, want E_ACCOUNT_BANNED", code)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'sso.issue.fail' AND account_id = $1::uuid`, gateID); n != 0 {
+		t.Errorf("banned session consent wrote %d sso.issue.fail audits, want 0 (blocked by session gate)", n)
 	}
 }
 

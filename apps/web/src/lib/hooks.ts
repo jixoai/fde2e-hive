@@ -17,6 +17,7 @@ import {
   type AuditPage,
   type AuditQuery,
   type AuthSettings,
+  type AuthAccountSummary,
   type AuthResult,
   type CapabilityAdminResponse,
   type CreateSubAccountResponse,
@@ -55,6 +56,7 @@ import {
 
 export const queryKeys = {
   auth: ["auth"] as const,
+  accounts: ["auth", "accounts"] as const,
   policy: ["auth", "registration-policy"] as const,
   me: ["auth", "me"] as const,
   usernameAvailable: (username: string) => ["auth", "username-available", username] as const,
@@ -289,10 +291,39 @@ export function useWebAuthnCredentialRemove() {
   });
 }
 
-/** accounts 域登录后签发一次性 sso_code（回跳 hive 管理端）。 */
-export function useSsoIssue() {
+/** 已挂载的 accounts 账户（GET /api/auth/accounts）。属于 ["auth"] 命名空间：登录/登出/切换后统一失效。 */
+export function useMyAccounts() {
+  return useQuery<{ items: AuthAccountSummary[] }>({
+    queryKey: queryKeys.accounts,
+    queryFn: () => api.myAccounts(),
+    staleTime: 0,
+    retry: false,
+  });
+}
+
+/** 切换活跃账户：成功后清除 me 快照并重取，保证 /api/auth/me 反映新账户。 */
+export function useSwitchAccount() {
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (redirectTo: string) => api.ssoIssue(redirectTo),
+    mutationFn: (accountId: string) => api.switchAccount(accountId),
+    onSuccess: () => {
+      queryClient.removeQueries({ queryKey: queryKeys.me });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.auth });
+    },
+  });
+}
+
+/** 用户显式「允许」后签发一次性 sso_code（仅在授权确认页按钮点击时调用）。 */
+export function useSsoConsent() {
+  return useMutation({
+    mutationFn: (redirectTo: string) => api.ssoConsent(redirectTo),
+  });
+}
+
+/** 用户「取消」授权（写拒绝审计、不签发 sso_code）。 */
+export function useSsoConsentDeny() {
+  return useMutation({
+    mutationFn: (redirectTo: string) => api.ssoConsentDeny(redirectTo),
   });
 }
 

@@ -72,3 +72,25 @@ func TestAuditReadAllowlistChatRechargeKeys(t *testing.T) {
 		t.Errorf("sanitizeAuditMeta leaked secret key: %v", meta)
 	}
 }
+
+// Multi-account switch + SSO consent facts: fromAccountId/toAccountId and the
+// consent context keys stay readable; credential material stays dropped.
+func TestAuditReadAllowlistSessionSwitchAndConsentKeys(t *testing.T) {
+	for _, key := range []string{"fromAccountId", "toAccountId", "redirectTo", "ttlSeconds", "audience", "target", "accountId"} {
+		if !auditMetaReadAllowlist[key] {
+			t.Errorf("audit read allowlist missing switch/consent key %q", key)
+		}
+	}
+	raw := json.RawMessage(`{"fromAccountId":"a1","toAccountId":"a2","redirectTo":"/users","ttlSeconds":60,"target":"hive","audience":"hive","token":"leak","password":"leak"}`)
+	meta := sanitizeAuditMeta(raw)
+	for _, key := range []string{"fromAccountId", "toAccountId", "redirectTo", "ttlSeconds", "target", "audience"} {
+		if _, ok := meta[key]; !ok {
+			t.Errorf("sanitizeAuditMeta dropped readable key %q: %v", key, meta)
+		}
+	}
+	for _, key := range []string{"token", "password"} {
+		if _, ok := meta[key]; ok {
+			t.Errorf("sanitizeAuditMeta leaked sensitive key %q: %v", key, meta)
+		}
+	}
+}

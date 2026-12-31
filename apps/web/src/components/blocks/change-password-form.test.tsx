@@ -1,8 +1,8 @@
-// FDE2E Hive web —— 改密表单单测（强改密保留 redirectTo → 改密成功签发 sso_code 回跳 hive）
+// FDE2E Hive web —— 改密表单单测（强改密保留 redirectTo → 改密成功去 /authorize 授权确认，不自动签发）
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 
 const externalNav = vi.hoisted(() => ({ replace: vi.fn(), assign: vi.fn() }));
 vi.mock("@/lib/external-nav", () => ({
@@ -21,6 +21,11 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+function LocationStub({ label }: { label: string }) {
+  const location = useLocation();
+  return <div>{`${label}:${location.pathname}${location.search}`}</div>;
+}
+
 function renderForm(initialPath = "/change-password", forced = true) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -31,6 +36,7 @@ function renderForm(initialPath = "/change-password", forced = true) {
         <Routes>
           <Route path="/change-password" element={<ChangePasswordForm forced={forced} />} />
           <Route path="/" element={<div>home-page</div>} />
+          <Route path="/authorize" element={<LocationStub label="authorize-page" />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -51,10 +57,9 @@ afterEach(() => {
 });
 
 describe("ChangePasswordForm", () => {
-  it("带合法 hive redirectTo：改密成功后签发 sso_code 并整页回跳（绝对 URL 附 sso_code）", async () => {
+  it("带合法 hive redirectTo：改密成功后去 /authorize?redirectTo=<编码的绝对 hive URL>，不自动签发", async () => {
     fetchMock.mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url === "/api/auth/sso/issue") return json({ ssoCode: "sso-cpw" });
       if (url === "/api/auth/password") return json({ ok: true, mustChangePassword: false });
       return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
     });
@@ -64,18 +69,18 @@ describe("ChangePasswordForm", () => {
 
     fillAndSubmit();
 
-    await waitFor(() => expect(externalNav.assign).toHaveBeenCalledTimes(1));
-    expect(externalNav.assign).toHaveBeenCalledWith(
-      "https://hive.fde2e.com/users?x=1&sso_code=sso-cpw",
+    await waitFor(() =>
+      expect(
+        screen.getByText(`authorize-page:/authorize?redirectTo=${encodeURIComponent(target)}`),
+      ).toBeInTheDocument(),
     );
-    const issueCall = fetchMock.mock.calls.find(([input]) => String(input) === "/api/auth/sso/issue");
-    expect(JSON.parse(String(issueCall?.[1]?.body))).toEqual({ redirectTo: target });
+    expect(externalNav.assign).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/auth/sso/"))).toBe(false);
   });
 
-  it("相对 redirectTo=/users：绝对化为 hive URL 后签发并回跳", async () => {
+  it("相对 redirectTo=/users：绝对化为 hive URL 后去 /authorize", async () => {
     fetchMock.mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url === "/api/auth/sso/issue") return json({ ssoCode: "sso-rel" });
       if (url === "/api/auth/password") return json({ ok: true, mustChangePassword: false });
       return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
     });
@@ -84,14 +89,11 @@ describe("ChangePasswordForm", () => {
 
     fillAndSubmit();
 
-    await waitFor(() => expect(externalNav.assign).toHaveBeenCalledTimes(1));
-    const issueCall = fetchMock.mock.calls.find(([input]) => String(input) === "/api/auth/sso/issue");
-    expect(JSON.parse(String(issueCall?.[1]?.body))).toEqual({
-      redirectTo: "https://hive.fde2e.com/users",
-    });
-    expect(externalNav.assign).toHaveBeenCalledWith(
-      "https://hive.fde2e.com/users?sso_code=sso-rel",
+    const expected = `/authorize?redirectTo=${encodeURIComponent("https://hive.fde2e.com/users")}`;
+    await waitFor(() =>
+      expect(screen.getByText(`authorize-page:${expected}`)).toBeInTheDocument(),
     );
+    expect(externalNav.assign).not.toHaveBeenCalled();
   });
 
   it("无 redirectTo：改密成功展示成功态与「进入我的账号」，不签发 sso_code", async () => {
@@ -109,7 +111,7 @@ describe("ChangePasswordForm", () => {
     expect(screen.getByRole("button", { name: /进入我的账号/ })).toBeInTheDocument();
     expect(externalNav.assign).not.toHaveBeenCalled();
     expect(
-      fetchMock.mock.calls.some(([input]) => String(input) === "/api/auth/sso/issue"),
+      fetchMock.mock.calls.some(([input]) => String(input).includes("/api/auth/sso/")),
     ).toBe(false);
   });
 

@@ -125,8 +125,8 @@ type emailVerifyInput struct {
 }
 
 type emailVerifyOutput struct {
-	SetCookie string `header:"Set-Cookie" doc:"hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）"`
-	Body      loginResponse
+	SetCookies []string `header:"Set-Cookie" doc:"hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）及多账户 hive_accounts Cookie"`
+	Body       loginResponse
 }
 
 type passwordEmailStartInput struct {
@@ -421,7 +421,7 @@ func (a *api) authEmailVerify(ctx context.Context, in *emailVerifyInput) (*email
 
 	account := accountFromGetRow(snapshot)
 	return &emailVerifyOutput{
-		SetCookie: a.sessions.Cookie(prepared.Token, prepared.ExpiresAt),
+		SetCookies: a.accountsLoginCookies(ctx, meta, prepared, current.AccountID),
 		Body: loginResponse{
 			Account:            accountDTO(account),
 			MustChangePassword: account.MustChangePassword,

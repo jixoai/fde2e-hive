@@ -5,7 +5,7 @@
 import { useMemo, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { CheckIcon } from "lucide-react";
 import { z } from "zod";
 
@@ -27,6 +27,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { ApiError, type RegistrationPolicy } from "@/lib/api";
+import { absoluteHiveRedirect, resolveRedirectTo } from "@/lib/entry";
 import { errorMessage } from "@/lib/errors";
 import { useRegisterInviteRegistration, useRegisterOpen, useUsernameAvailability } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
@@ -82,6 +83,7 @@ export function RegisterForm({
 } & React.ComponentProps<"div">) {
   const inviteRegistrationMode = mode === "invite";
   const navigate = useNavigate();
+  const location = useLocation();
   const registerOpen = useRegisterOpen();
   const registerInviteRegistration = useRegisterInviteRegistration();
   const [serverError, setServerError] = useState<string | null>(null);
@@ -119,7 +121,22 @@ export function RegisterForm({
             inviteCode: values.inviteCode.trim(),
           })
         : await registerOpen.mutateAsync(payload);
-      navigate(result.mustChangePassword ? "/change-password" : "/", { replace: true });
+      const redirectRaw = resolveRedirectTo(location.search);
+      const redirectTarget = redirectRaw === null ? null : absoluteHiveRedirect(redirectRaw);
+      if (result.mustChangePassword) {
+        navigate(
+          redirectTarget !== null
+            ? `/change-password?redirectTo=${encodeURIComponent(redirectTarget)}`
+            : "/change-password",
+          { replace: true },
+        );
+        return;
+      }
+      if (redirectTarget !== null) {
+        navigate(`/authorize?redirectTo=${encodeURIComponent(redirectTarget)}`, { replace: true });
+        return;
+      }
+      navigate("/", { replace: true });
     } catch (error) {
       if (error instanceof ApiError) {
         if (error.code === "E_USERNAME_TAKEN") {

@@ -97,6 +97,7 @@ describe("accounts 用户端路由", () => {
       "webrtc",
       "mail",
       "tokens",
+      "switch-account",
     ]) {
       expect(shell).toContain(path);
     }
@@ -116,6 +117,7 @@ describe("accounts 用户端路由", () => {
       "/register",
       "/forgot-password",
       "/change-password",
+      "/authorize",
       "/oauth/authorize/consent",
       "/cli/authorize",
     ]) {

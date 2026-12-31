@@ -32,19 +32,26 @@ const (
 	ssoTargetHive      = "hive"
 )
 
-type ssoIssueInput struct {
+type ssoConsentInput struct {
 	Body struct {
 		RedirectTo string `json:"redirectTo" minLength:"1" maxLength:"2048" doc:"hive 管理端回跳地址（仅 hive origin 下的路径）"`
 	}
 }
 
-type ssoIssueResponse struct {
+type ssoConsentResponse struct {
 	SSOCode string `json:"ssoCode" doc:"一次性 sso_code（明文只在本响应出现一次）"`
 }
 
-type ssoIssueOutput struct {
-	CacheControl string `header:"Cache-Control"`
-	Body         ssoIssueResponse
+type ssoConsentOutput struct {
+	CacheControl string `header:"Cache-Control" doc:"no-store"`
+	Body         ssoConsentResponse
+}
+
+type ssoConsentDenyOutput struct {
+	CacheControl string `header:"Cache-Control" doc:"no-store"`
+	Body         struct {
+		OK bool `json:"ok" doc:"已记录拒绝授权"`
+	}
 }
 
 type ssoExchangeInput struct {
@@ -54,51 +61,70 @@ type ssoExchangeInput struct {
 }
 
 type ssoExchangeOutput struct {
-	CacheControl string `header:"Cache-Control" doc:"no-store"`
-	SetCookie    string `header:"Set-Cookie" doc:"hive host-only 会话 Cookie（audience=hive）"`
+	CacheControl string   `header:"Cache-Control" doc:"no-store"`
+	SetCookies   []string `header:"Set-Cookie" doc:"hive host-only 会话 Cookie（audience=hive）；不写 hive_accounts"`
 	Body         loginResponse
 }
 
 func init() { registerAPISlice("auth-sso", registerAuthSSO) }
 
 func registerAuthSSO(humaAPI huma.API, a *api) {
+	// hive-cli:ignore: 授权确认是用户在浏览器中的显式安全决定（选择账户并点击允许后才签发一次性 sso_code），CLI 机器凭据不得代签用户授权
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "auth-sso-issue",
+		OperationID: "auth-sso-consent",
 		Method:      http.MethodPost,
-		Path:        "/api/auth/sso/issue",
-		Summary:     "签发一次性 sso_code（accounts 登录后回跳 hive）",
-		Description: "仅 accounts 域且 internal admin 会话可用：校验 redirectTo 白名单，签发 ≥32B 随机 code（库内只存 sha256、TTL 60s、绑定 accountId+redirectTo+target=hive）。",
+		Path:        "/api/auth/sso/consent",
+		Summary:     "用户显式允许后签发一次性 sso_code（accounts 授权确认页）",
+		Description: "仅 accounts 浏览器会话可用（hive 管理端会话与机器凭据一律 403）：校验 redirectTo 白名单与账号 internal（human 与 agent）active 非 mustChangePassword（否则 403 + sso.issue.fail 审计），写 sso.consent.approve 审计并在同一事务签发 ≥32B 随机 code（库内只存 sha256、TTL 60s、绑定 accountId+redirectTo+target=hive）。",
 		Tags:        []string{"auth"},
 		Middlewares: noStore,
-		Errors:      []int{400, 401, 403, 429, 500, 503},
-	}, a.ssoIssue)
+		Errors:      []int{400, 401, 403, 422, 500, 503},
+	}, a.ssoConsent)
+
+	// hive-cli:ignore: 授权确认页的取消动作是用户在浏览器中的显式拒绝（写 sso.consent.deny 审计、不签发 sso_code），CLI 不得代持网页授权流程
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "auth-sso-consent-deny",
+		Method:      http.MethodPost,
+		Path:        "/api/auth/sso/consent/deny",
+		Summary:     "用户取消授权（写拒绝审计，不签发 sso_code）",
+		Description: "仅 accounts 浏览器会话可用（hive 管理端会话与机器凭据一律 403）：校验 redirectTo 白名单后写 sso.consent.deny 审计（result=failed, reason=user_denied），不签发 code。",
+		Tags:        []string{"auth"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 422, 500, 503},
+	}, a.ssoConsentDeny)
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "auth-sso-exchange",
 		Method:      http.MethodPost,
 		Path:        "/api/auth/sso/exchange",
 		Summary:     "用一次性 sso_code 换取 hive host-only 管理会话",
-		Description: "匿名白名单端点（限流、no-store）：单次消费 code，校验账号 realm=internal、active、role=admin、human 且非 mustChangePassword 后建立 audience=hive 会话；重放/过期/非 admin 一律 401 并写审计。",
+		Description: "匿名白名单端点（限流、no-store）：单次消费 code，校验账号 realm=internal、active 且非 mustChangePassword（human 与 agent 均可，不要求 role=admin）后建立 audience=hive 会话；重放/过期/external/banned/mustChange 一律 401 并写审计。",
 		Tags:        []string{"auth"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 429, 500, 503},
 	}, a.ssoExchange)
 }
 
-func (a *api) ssoIssue(ctx context.Context, in *ssoIssueInput) (*ssoIssueOutput, error) {
+func (a *api) ssoConsent(ctx context.Context, in *ssoConsentInput) (*ssoConsentOutput, error) {
 	snap, apiErr := requireSession(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
 	if snap.Machine() {
-		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "API 令牌不能签发 SSO code").
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "API 令牌不能授权登录 Hive 管理端").
 			WithHint("请使用 accounts 浏览器会话")
 	}
 	if snap.Audience != session.AudienceAccounts {
-		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "仅 accounts 会话可以签发 sso_code")
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "仅 accounts 会话可以授权登录 Hive 管理端").
+			WithHint("请使用 account.fde2e.com 的浏览器会话")
 	}
-	if !isInternalAdminSnapshot(snap) || snap.Account.Banned() || snap.Account.MustChangePassword {
-		return nil, a.ssoIssueFailure(ctx, snap, "not_internal_admin")
+	switch {
+	case snap.Account.Realm != "internal":
+		return nil, a.ssoIssueFailure(ctx, snap, "not_internal_human")
+	case snap.Account.Status != "active" || snap.Account.Banned():
+		return nil, a.ssoIssueFailure(ctx, snap, "account_inactive")
+	case snap.Account.MustChangePassword:
+		return nil, a.ssoIssueFailure(ctx, snap, "password_change_required")
 	}
 	redirectTo, apiErr := a.validateSSORedirectTo(in.Body.RedirectTo)
 	if apiErr != nil {
@@ -126,20 +152,74 @@ func (a *api) ssoIssue(ctx context.Context, in *ssoIssueInput) (*ssoIssueOutput,
 		return audit.Insert(ctx, q, audit.Event{
 			AccountID:  &snap.AccountID,
 			ActorName:  snap.Account.Username,
-			EventType:  "sso.issue",
-			Summary:    audit.Summary("sso.issue", ""),
+			EventType:  "sso.consent.approve",
+			Summary:    audit.Summary("sso.consent.approve", ""),
 			Severity:   audit.SeverityInfo,
 			IP:         meta.IP,
 			UserAgent:  meta.UserAgent,
 			TargetKind: "account",
 			TargetID:   &snap.AccountID,
-			Meta:       map[string]any{"redirectTo": redirectTo, "target": ssoTargetHive, "ttlSeconds": int(ssoCodeTTL.Seconds())},
+			Meta: map[string]any{
+				"redirectTo": redirectTo,
+				"target":     ssoTargetHive,
+				"audience":   session.AudienceHive,
+				"accountId":  snap.AccountID,
+				"ttlSeconds": int(ssoCodeTTL.Seconds()),
+			},
 		})
 	})
 	if err != nil {
 		return nil, internalError(a.logger, "store sso code", err)
 	}
-	return &ssoIssueOutput{CacheControl: "no-store", Body: ssoIssueResponse{SSOCode: code}}, nil
+	return &ssoConsentOutput{
+		CacheControl: "no-store",
+		Body:         ssoConsentResponse{SSOCode: code},
+	}, nil
+}
+
+func (a *api) ssoConsentDeny(ctx context.Context, in *ssoConsentInput) (*ssoConsentDenyOutput, error) {
+	snap, apiErr := requireSession(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if snap.Machine() {
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "API 令牌不能取消授权").
+			WithHint("请使用 accounts 浏览器会话")
+	}
+	if snap.Audience != session.AudienceAccounts {
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "仅 accounts 会话可以取消授权").
+			WithHint("请使用 account.fde2e.com 的浏览器会话")
+	}
+	redirectTo, apiErr := a.validateSSORedirectTo(in.Body.RedirectTo)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	meta := requestMetaFrom(ctx)
+	if err := audit.Insert(ctx, a.queries, audit.Event{
+		AccountID:  &snap.AccountID,
+		ActorName:  snap.Account.Username,
+		EventType:  "sso.consent.deny",
+		Summary:    audit.Summary("sso.consent.deny", ""),
+		Severity:   audit.SeverityInfo,
+		IP:         meta.IP,
+		UserAgent:  meta.UserAgent,
+		TargetKind: "account",
+		TargetID:   &snap.AccountID,
+		Result:     audit.ResultFailed,
+		Meta: map[string]any{
+			"reason":     "user_denied",
+			"redirectTo": redirectTo,
+			"target":     ssoTargetHive,
+			"audience":   session.AudienceHive,
+			"accountId":  snap.AccountID,
+		},
+	}); err != nil {
+		return nil, internalError(a.logger, "write sso.consent.deny audit", err)
+	}
+	var out ssoConsentDenyOutput
+	out.CacheControl = "no-store"
+	out.Body.OK = true
+	return &out, nil
 }
 
 func (a *api) ssoIssueFailure(ctx context.Context, snap session.Snapshot, reason string) *apierr.Error {
@@ -150,8 +230,8 @@ func (a *api) ssoIssueFailure(ctx context.Context, snap session.Snapshot, reason
 		IP: meta.IP, UserAgent: meta.UserAgent, Result: audit.ResultFailed,
 		Meta: map[string]any{"reason": reason},
 	})
-	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "当前账号不能签发 sso_code").
-		WithHint("仅 internal admin 可在 accounts 域签发")
+	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "当前账号不能进入 Hive 管理端").
+		WithHint("仅内部账号（internal）可授权登录 Hive 管理端")
 }
 
 func (a *api) validateSSORedirectTo(raw string) (string, *apierr.Error) {
@@ -308,12 +388,13 @@ func (a *api) ssoExchange(ctx context.Context, in *ssoExchangeInput) (*ssoExchan
 	if accountErr != nil {
 		return nil, internalError(a.logger, "load sso account", accountErr)
 	}
+	// All internal accounts (human and agent) active and not mustChangePassword
+	// may exchange; role is not part of this boundary (same scope as the
+	// in-flight feat-accounts-hive-app change: internal active non-mustChange).
 	reason := ""
 	switch {
-	case account.Realm != "internal" || account.ActorKind != "human":
+	case account.Realm != "internal":
 		reason = "not_internal_human"
-	case account.Role != "admin":
-		reason = "not_admin"
 	case account.Status != "active":
 		reason = "account_inactive"
 	case account.MustChangePassword:
@@ -351,9 +432,13 @@ func (a *api) ssoExchange(ctx context.Context, in *ssoExchangeInput) (*ssoExchan
 		InitialPasswordExpiresAt: timePtr(account.InitialPasswordExpiresAt),
 		CreatedVia:               account.CreatedVia, CreatedAt: account.UpdatedAt.Time,
 	}
-	out := &ssoExchangeOutput{CacheControl: "no-store"}
-	out.SetCookie = a.sessions.Cookie(prepared.Token, prepared.ExpiresAt)
-	out.Body = loginResponse{Account: accountDTO(acct), MustChangePassword: false}
+	// hive audience session only: never touched hive_accounts (the mounted
+	// accounts cookie belongs to the accounts host).
+	out := &ssoExchangeOutput{
+		CacheControl: "no-store",
+		SetCookies:   []string{a.sessions.Cookie(prepared.Token, prepared.ExpiresAt)},
+		Body:         loginResponse{Account: accountDTO(acct), MustChangePassword: false},
+	}
 	return out, nil
 }
 

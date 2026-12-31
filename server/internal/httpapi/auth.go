@@ -30,10 +30,11 @@ type loginResponse struct {
 }
 
 type loginOutput struct {
-	// A string header keeps the OpenAPI header schema trivial; the value is
-	// exactly http.Cookie.String() output.
-	SetCookie string `header:"Set-Cookie" doc:"hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）"`
-	Body      loginResponse
+	// SetCookies carries one or two Set-Cookie headers: hive_session always,
+	// plus hive_accounts on accounts logins (multi-account mount). A slice
+	// header makes huma append one header per entry.
+	SetCookies []string `header:"Set-Cookie" doc:"hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）及 accounts 登录时的多账户 hive_accounts Cookie"`
+	Body       loginResponse
 }
 
 type meResponse struct {
@@ -65,8 +66,8 @@ type logoutResponse struct {
 }
 
 type logoutOutput struct {
-	SetCookie string `header:"Set-Cookie" doc:"清除 hive_session 的 Cookie"`
-	Body      logoutResponse
+	SetCookies []string `header:"Set-Cookie" doc:"清除 hive_session / hive_accounts 的 Cookie；仍有其它挂载账户时改为下一个有效账户的 hive_session 与重排后的 hive_accounts"`
+	Body       logoutResponse
 }
 
 func registerAuth(humaAPI huma.API, a *api) {
@@ -202,7 +203,7 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 
 	account := accountFromIdentifierRow(row)
 	return &loginOutput{
-		SetCookie: a.sessions.Cookie(prepared.Token, prepared.ExpiresAt),
+		SetCookies: a.accountsLoginCookies(ctx, meta, prepared, row.ID),
 		Body: loginResponse{
 			Account:            accountDTO(account),
 			MustChangePassword: account.MustChangePassword,
@@ -478,16 +479,15 @@ func (a *api) accountEmailIdentities(ctx context.Context, accountID string) ([]E
 }
 
 func (a *api) logout(ctx context.Context, _ *struct{}) (*logoutOutput, error) {
-	out := &logoutOutput{
-		SetCookie: a.sessions.ClearCookie(),
-		Body:      logoutResponse{OK: true},
-	}
-
 	snap, ok := SessionFromContext(ctx)
 	if !ok {
-		// Idempotent logout: no session, just clear the cookie.
-		return out, nil
+		// Idempotent logout: no session, just clear the hive_session cookie.
+		return &logoutOutput{
+			SetCookies: []string{a.sessions.ClearCookie()},
+			Body:       logoutResponse{OK: true},
+		}, nil
 	}
+	meta := requestMetaFrom(ctx)
 
 	tx, err := a.pool.Begin(ctx)
 	if err != nil {
@@ -505,8 +505,8 @@ func (a *api) logout(ctx context.Context, _ *struct{}) (*logoutOutput, error) {
 		EventType: "logout",
 		Summary:   audit.Summary("logout", ""),
 		Severity:  audit.SeverityInfo,
-		IP:        requestMetaFrom(ctx).IP,
-		UserAgent: requestMetaFrom(ctx).UserAgent,
+		IP:        meta.IP,
+		UserAgent: meta.UserAgent,
 		Meta:      map[string]any{"username": snap.Account.Username},
 	}); err != nil {
 		a.logger.Error("audit write failed; refusing to log out", "error", err, "account_id", snap.AccountID)
@@ -521,7 +521,51 @@ func (a *api) logout(ctx context.Context, _ *struct{}) (*logoutOutput, error) {
 	if a.oidc != nil {
 		a.oidc.NotifyBackchannelLogout(snap.AccountID, snap.SessionID)
 	}
-	return out, nil
+	// Multi-account: revoke only the current account and drop its token from
+	// hive_accounts; other mounted accounts stay usable. When one remains it
+	// becomes the new active hive_session; otherwise both cookies are cleared.
+	// A hive-audience (management host) session never touches hive_accounts.
+	meta = requestMetaFrom(ctx)
+	if snap.Audience != session.AudienceAccounts {
+		return &logoutOutput{
+			SetCookies: []string{a.sessions.ClearCookie()},
+			Body:       logoutResponse{OK: true},
+		}, nil
+	}
+	cookies, apiErr := a.logoutCookies(ctx, meta, meta.SessionCookie)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	return &logoutOutput{SetCookies: cookies, Body: logoutResponse{OK: true}}, nil
+}
+
+// logoutCookies computes the Set-Cookie list after the current session was
+// revoked. It removes currentToken from hive_accounts and re-validates the
+// rest (audience=accounts, live, not banned). If any valid mounted account
+// remains, the first becomes the active hive_session and is kept at the front
+// of hive_accounts; otherwise both cookies are cleared.
+func (a *api) logoutCookies(ctx context.Context, meta requestMeta, currentToken string) ([]string, *apierr.Error) {
+	remaining := session.RemoveAccountToken(session.ParseAccountsCookie(meta.AccountsCookie), currentToken)
+	mounted, apiErr := a.mountedAccounts(ctx, session.EncodeAccountsCookie(remaining), "")
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if len(mounted) == 0 {
+		return []string{a.sessions.ClearCookie(), a.sessions.ClearAccountsCookie()}, nil
+	}
+	tokens := make([]string, 0, len(mounted))
+	maxExpires := mounted[0].snap.ExpiresAt
+	for _, entry := range mounted {
+		tokens = append(tokens, entry.token)
+		if entry.snap.ExpiresAt.After(maxExpires) {
+			maxExpires = entry.snap.ExpiresAt
+		}
+	}
+	active := mounted[0]
+	return []string{
+		a.sessions.Cookie(active.token, active.snap.ExpiresAt),
+		a.sessions.AccountsCookie(tokens, maxExpires),
+	}, nil
 }
 
 // appendImpliedSMSCapabilities publishes the sms:* capabilities that the

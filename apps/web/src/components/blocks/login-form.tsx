@@ -2,8 +2,9 @@
 //
 // 统一登录不区分 realm（design §1）：internal 与 external 同一套表单与文案（用户名/密码 +
 // 通行密钥 + 忘记密码），不出现主体类型/身份选择器，不提交 loginType。
-// 成功后：mustChangePassword → /change-password；带 redirectTo（hive 跳转）→ 签发 sso_code
-// 并回跳 hive；否则按 from/next/默认首页归位。
+// 成功后：mustChangePassword → /change-password；带 redirectTo（hive 跳转）→ /authorize 授权
+// 确认页（刚性确认：只有用户点「允许」才签发 sso_code，不在登录表单自动跳转）；
+// 否则按 from/next/默认首页归位。
 import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -22,11 +23,9 @@ import {
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { ApiError } from "@/lib/api";
-import { absoluteHiveRedirect, appendSsoCode, resolveRedirectTo } from "@/lib/entry";
+import { absoluteHiveRedirect, resolveRedirectTo } from "@/lib/entry";
 import { errorMessage } from "@/lib/errors";
-import { assignExternal } from "@/lib/external-nav";
-import { useLogin, useSsoIssue } from "@/lib/hooks";
+import { useLogin } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 
 const schema = z.object({
@@ -40,11 +39,10 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
   const navigate = useNavigate();
   const location = useLocation();
   const login = useLogin();
-  const ssoIssue = useSsoIssue();
   const [serverError, setServerError] = useState<string | null>(null);
   const [redirectToRaw] = useState(() => resolveRedirectTo(location.search));
-  /* 相对 hive 路径（如 /users）必须绝对化为 hive origin 后再签发 sso_code 并整页回跳；
-     否则 appendSsoCode 返回的相对地址会在 accounts 域原地解析，sso_code 永不兑换。 */
+  /* 相对 hive 路径（如 /users）必须绝对化为 hive origin 后再带入 /authorize（授权页再签发回跳）；
+     否则后续 appendSsoCode 返回的相对地址会在 accounts 域原地解析，sso_code 永不兑换。 */
   const redirectTo = redirectToRaw === null ? null : absoluteHiveRedirect(redirectToRaw);
   const form = useForm<LoginFormValues>({
     resolver: zodResolver(schema),
@@ -53,29 +51,15 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
   });
 
   // Return URL support (change feat-hive-oidc-provider): /login?next=<path>
-  const finishLogin = async (mustChangePassword: boolean) => {
+  const finishLogin = (mustChangePassword: boolean) => {
     if (mustChangePassword) {
       const query = redirectTo !== null ? `?redirectTo=${encodeURIComponent(redirectTo)}` : "";
       navigate(`/change-password${query}`, { replace: true });
       return;
     }
     if (redirectTo !== null) {
-      try {
-        const issued = await ssoIssue.mutateAsync(redirectTo);
-        assignExternal(appendSsoCode(redirectTo, issued.ssoCode));
-        return;
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 403) {
-          setServerError("当前账号不能进入 Hive 管理端");
-          return;
-        }
-        if (error instanceof ApiError && error.status === 400) {
-          setServerError("登录链接无效或已过期，请重新登录");
-          return;
-        }
-        setServerError(errorMessage(error));
-        return;
-      }
+      navigate(`/authorize?redirectTo=${encodeURIComponent(redirectTo)}`, { replace: true });
+      return;
     }
     const from = (location.state as { from?: string } | null)?.from;
     const next = safeNextPath(new URLSearchParams(location.search).get("next"));
@@ -87,7 +71,7 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
     setServerError(null);
     try {
       const result = await login.mutateAsync(values);
-      await finishLogin(result.mustChangePassword);
+      finishLogin(result.mustChangePassword);
     } catch (error) {
       setServerError(errorMessage(error));
     }
@@ -150,8 +134,8 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                 />
               </Field>
               <Field>
-                <Button type="submit" disabled={login.isPending || ssoIssue.isPending}>
-                  {login.isPending || ssoIssue.isPending ? <Spinner data-icon="inline-start" /> : null}
+                <Button type="submit" disabled={login.isPending}>
+                  {login.isPending ? <Spinner data-icon="inline-start" /> : null}
                   登录
                 </Button>
               </Field>

@@ -1,28 +1,31 @@
 // FDE2E Hive web —— 账户菜单（顶栏与侧栏页脚共用的**同一份**菜单内容）
 //
 // 组合官方件：DropdownMenu + Avatar + Button。身份区显示用户名/显示名，动作区给
-// 按入口给菜单：hive＝我的 WebRTC / 员工列表（仅 admin）/ 审计日志；accounts＝账号信息 /
-// 关联的应用 / Hive 管理端（仅 internal admin，同源一跳 `/?redirectTo=<hive>` 自动签发 sso_code）。
+// 按入口给菜单：hive＝我的 WebRTC / 员工列表（仅 admin）/ 审计日志 / 切换账号（跳 accounts
+// 登录页并带当前 hive URL 的 redirectTo → 授权流程）；accounts＝切换账号 / 添加账号 / 账号信息 /
+// 关联的应用 / Hive 管理端（仅 internal admin，跳 `/?redirectTo=<hive>` 经授权确认页）。
 // 「退出登录」destructive（确认后结束会话；hive 域退出后整页回本地 /login 新 Hive 品牌登录页，
 // 不绕过登录页直接跳 accounts，也避免丢 hive 回跳目标）。
 // 单一实现两处呈现（顶栏头像菜单 / 侧栏页脚 NavUser），避免两份菜单各自漂移。
 // 「我的 WebRTC」入口仅在 hive 管理端账户菜单给出（change fix-hive-login-entry 后 accounts
 // 用户端导航与账户菜单不再出现 WebRTC 入口；accounts 经我的应用卡片可达）。
 import { useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import {
+  ArrowLeftRightIcon,
   ChevronsUpDownIcon,
   CircleUserRoundIcon,
   ExternalLinkIcon,
   FingerprintIcon,
   LogOutIcon,
   ScrollTextIcon,
+  UserRoundPlusIcon,
   UsersIcon,
 } from "lucide-react";
 
-import { hiveOrigin } from "@/lib/entry";
+import { accountsLoginUrl, currentAbsoluteUrl, hiveOrigin } from "@/lib/entry";
 import { useEntry } from "@/lib/entry-context";
-import { replaceExternal } from "@/lib/external-nav";
+import { assignExternal, replaceExternal } from "@/lib/external-nav";
 
 import {
   AlertDialog,
@@ -57,6 +60,7 @@ function initialOf(account: Account): string {
 function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
   const logout = useLogout();
   const navigate = useNavigate();
+  const location = useLocation();
   const entry = useEntry();
   const [logoutOpen, setLogoutOpen] = useState(false);
   const initial = initialOf(account);
@@ -91,6 +95,18 @@ function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: b
         <DropdownMenuGroup>
           {entry === "accounts" ? (
             <>
+              <DropdownMenuItem render={<Link to="/switch-account" />}>
+                <ArrowLeftRightIcon />
+                切换账号
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  navigate("/login", { state: { addAccount: true } });
+                }}
+              >
+                <UserRoundPlusIcon />
+                添加账号
+              </DropdownMenuItem>
               <DropdownMenuItem render={<Link to="/account" />}>
                 <CircleUserRoundIcon />
                 账号信息
@@ -112,6 +128,14 @@ function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: b
             </>
           ) : (
             <>
+              <DropdownMenuItem
+                onClick={() => {
+                  assignExternal(accountsLoginUrl(currentAbsoluteUrl(location)));
+                }}
+              >
+                <ArrowLeftRightIcon />
+                切换账号
+              </DropdownMenuItem>
               <DropdownMenuItem render={<Link to="/webrtc" />}>
                 <CircleUserRoundIcon />
                 我的 WebRTC

@@ -125,6 +125,14 @@ export type MeResponse = {
 
 export type AuthResult = { account: Account; mustChangePassword: boolean };
 
+/** 已挂载的 accounts 账户（GET /api/auth/accounts；只含公开档案，不含邮箱/能力）。 */
+export type AuthAccountSummary = {
+  accountId: string;
+  username: string;
+  displayName: string;
+  active: boolean;
+};
+
 // —— Passkeys / WebAuthn（change phase2-hive-auth）——
 export type WebAuthnCredential = {
   id: string;
@@ -1593,9 +1601,26 @@ export const api = {
   login: (input: { identifier: string; password: string }) =>
     apiFetch<AuthResult>("/api/auth/login", { method: "POST", body: JSON.stringify(input) }),
 
-  /** 签发一次性 sso_code（accounts 域登录成功后回跳 hive 管理端；绑定账号+redirectTo+target=hive）。 */
-  ssoIssue: (redirectTo: string) =>
-    apiFetch<{ ssoCode: string }>("/api/auth/sso/issue", {
+  /** 已挂载的 accounts 账户列表（读 hive_accounts Cookie；无挂载返回空数组）。 */
+  myAccounts: () => apiFetch<{ items: AuthAccountSummary[] }>("/api/auth/accounts"),
+
+  /** 切换当前活跃账户（仅可切到已挂载的有效账户）。 */
+  switchAccount: (accountId: string) =>
+    apiFetch<{ ok: true }>("/api/auth/switch", {
+      method: "POST",
+      body: JSON.stringify({ accountId }),
+    }),
+
+  /** 用户显式「允许」后签发一次性 sso_code（accounts 会话；403=当前账号不能进入 Hive 管理端）。 */
+  ssoConsent: (redirectTo: string) =>
+    apiFetch<{ ssoCode: string }>("/api/auth/sso/consent", {
+      method: "POST",
+      body: JSON.stringify({ redirectTo }),
+    }),
+
+  /** 用户「取消」授权：写拒绝审计，不签发 sso_code。 */
+  ssoConsentDeny: (redirectTo: string) =>
+    apiFetch<{ ok: true }>("/api/auth/sso/consent/deny", {
       method: "POST",
       body: JSON.stringify({ redirectTo }),
     }),

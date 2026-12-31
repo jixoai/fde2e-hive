@@ -85,3 +85,65 @@ describe("apiFetch", () => {
     }
   });
 });
+
+describe("accounts 多账户与授权端点", () => {
+  afterEach(() => {
+    fetchMock.mockReset();
+  });
+
+  it("myAccounts：GET /api/auth/accounts 解析 {items}", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        items: [{ accountId: "a1", username: "alice", displayName: "Alice", active: true }],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await api.myAccounts();
+    expect(result.items).toEqual([
+      { accountId: "a1", username: "alice", displayName: "Alice", active: true },
+    ]);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/auth/accounts");
+    expect(init.credentials).toBe("include");
+  });
+
+  it("switchAccount：POST /api/auth/switch {accountId}", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api.switchAccount("a2")).resolves.toEqual({ ok: true });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/auth/switch");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ accountId: "a2" });
+  });
+
+  it("ssoConsent：POST /api/auth/sso/consent {redirectTo} → {ssoCode}", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ssoCode: "sso-1" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api.ssoConsent("https://hive.fde2e.com/users")).resolves.toEqual({
+      ssoCode: "sso-1",
+    });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/auth/sso/consent");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ redirectTo: "https://hive.fde2e.com/users" });
+  });
+
+  it("ssoConsentDeny：POST /api/auth/sso/consent/deny {redirectTo} → {ok:true}", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api.ssoConsentDeny("https://hive.fde2e.com/users")).resolves.toEqual({ ok: true });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/auth/sso/consent/deny");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ redirectTo: "https://hive.fde2e.com/users" });
+  });
+
+  it("旧 sso 签发方法已删除：api 的 sso 方法仅剩 exchange / consent / consentDeny", () => {
+    expect(Object.keys(api).filter((key) => key.startsWith("sso")).sort()).toEqual([
+      "ssoConsent",
+      "ssoConsentDeny",
+      "ssoExchange",
+    ]);
+  });
+});

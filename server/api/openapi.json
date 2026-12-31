@@ -236,6 +236,34 @@
         ],
         "type": "object"
       },
+      "AccountListItem": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "description": "账号 id",
+            "type": "string"
+          },
+          "active": {
+            "description": "是否当前活跃账户（hive_session 指向该账户的有效会话）",
+            "type": "boolean"
+          },
+          "displayName": {
+            "description": "展示名",
+            "type": "string"
+          },
+          "username": {
+            "description": "登录用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "username",
+          "displayName",
+          "active"
+        ],
+        "type": "object"
+      },
       "AccountTechnical": {
         "additionalProperties": false,
         "properties": {
@@ -286,6 +314,25 @@
           "status",
           "createdVia",
           "mustChangePassword"
+        ],
+        "type": "object"
+      },
+      "AccountsListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "已挂载且仍有效的 accounts 账户（按最近活跃优先排序）",
+            "items": {
+              "$ref": "#/components/schemas/AccountListItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -14835,22 +14882,20 @@
         ],
         "type": "object"
       },
-      "SsoExchangeInputBody": {
+      "SsoConsentDenyOutputBody": {
         "additionalProperties": false,
         "properties": {
-          "code": {
-            "description": "sso issue 返回的一次性 code",
-            "maxLength": 256,
-            "minLength": 16,
-            "type": "string"
+          "ok": {
+            "description": "已记录拒绝授权",
+            "type": "boolean"
           }
         },
         "required": [
-          "code"
+          "ok"
         ],
         "type": "object"
       },
-      "SsoIssueInputBody": {
+      "SsoConsentInputBody": {
         "additionalProperties": false,
         "properties": {
           "redirectTo": {
@@ -14865,7 +14910,7 @@
         ],
         "type": "object"
       },
-      "SsoIssueResponse": {
+      "SsoConsentResponse": {
         "additionalProperties": false,
         "properties": {
           "ssoCode": {
@@ -14875,6 +14920,21 @@
         },
         "required": [
           "ssoCode"
+        ],
+        "type": "object"
+      },
+      "SsoExchangeInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "sso issue 返回的一次性 code",
+            "maxLength": 256,
+            "minLength": 16,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
         ],
         "type": "object"
       },
@@ -14921,6 +14981,34 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "SwitchAccountInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "description": "目标挂载账号 id（仅可切换到 hive_accounts 内的有效账户）",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId"
+        ],
+        "type": "object"
+      },
+      "SwitchAccountResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "切换总是成功（切到当前活跃账户幂等）",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
         "type": "object"
       },
       "TcpPortRangeDTO": {
@@ -31713,6 +31801,59 @@
         "x-hive-name": "hive audit list"
       }
     },
+    "/api/auth/accounts": {
+      "get": {
+        "description": "匿名端点（仅按请求的 hive_accounts Cookie 自校验）：逐个 sessions.Lookup 过滤出仍有效（audience=accounts、未过期、未吊销、未封禁）的挂载账户，返回公开档案 {accountId, username, displayName, active}；无 Cookie 或全部无效返回 {items:[]}；no-store；不返回 token/邮箱/能力。",
+        "operationId": "auth-accounts-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsListResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "已挂载的 accounts 账户列表",
+        "tags": [
+          "auth"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "已挂载 accounts 账户列表只存在于 accounts 浏览器会话的 hive_accounts Cookie 中，CLI 无多账户浏览器挂载等价面"
+      }
+    },
     "/api/auth/email/start": {
       "post": {
         "description": "生成 6 位验证码并经 Stalwart 本地投递；无论邮箱是否绑定账号均返回 202，防枚举。每邮箱+IP 每小时最多 5 次，超限 429。",
@@ -31825,7 +31966,7 @@
             "headers": {
               "Set-Cookie": {
                 "schema": {
-                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）",
+                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）及多账户 hive_accounts Cookie",
                   "type": "string"
                 }
               }
@@ -31918,7 +32059,7 @@
             "headers": {
               "Set-Cookie": {
                 "schema": {
-                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）",
+                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）及 accounts 登录时的多账户 hive_accounts Cookie",
                   "type": "string"
                 }
               }
@@ -32011,7 +32152,7 @@
             "headers": {
               "Set-Cookie": {
                 "schema": {
-                  "description": "清除 hive_session 的 Cookie",
+                  "description": "清除 hive_session / hive_accounts 的 Cookie；仍有其它挂载账户时改为下一个有效账户的 hive_session 与重排后的 hive_accounts",
                   "type": "string"
                 }
               }
@@ -32414,7 +32555,7 @@
             "headers": {
               "Set-Cookie": {
                 "schema": {
-                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）",
+                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）及多账户 hive_accounts Cookie",
                   "type": "string"
                 }
               }
@@ -32517,7 +32658,7 @@
             "headers": {
               "Set-Cookie": {
                 "schema": {
-                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）",
+                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）及多账户 hive_accounts Cookie",
                   "type": "string"
                 }
               }
@@ -32638,9 +32779,215 @@
         "x-hive-reason": "浏览器安全面：登录/注册/改密/邮箱验证码必须由用户在网页交互完成，CLI 不得代持网页登录态"
       }
     },
+    "/api/auth/sso/consent": {
+      "post": {
+        "description": "仅 accounts 浏览器会话可用（hive 管理端会话与机器凭据一律 403）：校验 redirectTo 白名单与账号 internal（human 与 agent）active 非 mustChangePassword（否则 403 + sso.issue.fail 审计），写 sso.consent.approve 审计并在同一事务签发 ≥32B 随机 code（库内只存 sha256、TTL 60s、绑定 accountId+redirectTo+target=hive）。",
+        "operationId": "auth-sso-consent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SsoConsentInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoConsentResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "用户显式允许后签发一次性 sso_code（accounts 授权确认页）",
+        "tags": [
+          "auth"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "授权确认是用户在浏览器中的显式安全决定（选择账户并点击允许后才签发一次性 sso_code），CLI 机器凭据不得代签用户授权"
+      }
+    },
+    "/api/auth/sso/consent/deny": {
+      "post": {
+        "description": "仅 accounts 浏览器会话可用（hive 管理端会话与机器凭据一律 403）：校验 redirectTo 白名单后写 sso.consent.deny 审计（result=failed, reason=user_denied），不签发 code。",
+        "operationId": "auth-sso-consent-deny",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SsoConsentInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoConsentDenyOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "用户取消授权（写拒绝审计，不签发 sso_code）",
+        "tags": [
+          "auth"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "授权确认页的取消动作是用户在浏览器中的显式拒绝（写 sso.consent.deny 审计、不签发 sso_code），CLI 不得代持网页授权流程"
+      }
+    },
     "/api/auth/sso/exchange": {
       "post": {
-        "description": "匿名白名单端点（限流、no-store）：单次消费 code，校验账号 realm=internal、active、role=admin、human 且非 mustChangePassword 后建立 audience=hive 会话；重放/过期/非 admin 一律 401 并写审计。",
+        "description": "匿名白名单端点（限流、no-store）：单次消费 code，校验账号 realm=internal、active 且非 mustChangePassword（human 与 agent 均可，不要求 role=admin）后建立 audience=hive 会话；重放/过期/external/banned/mustChange 一律 401 并写审计。",
         "operationId": "auth-sso-exchange",
         "requestBody": {
           "content": {
@@ -32671,7 +33018,7 @@
               },
               "Set-Cookie": {
                 "schema": {
-                  "description": "hive host-only 会话 Cookie（audience=hive）",
+                  "description": "hive host-only 会话 Cookie（audience=hive）；不写 hive_accounts",
                   "type": "string"
                 }
               }
@@ -32747,15 +33094,15 @@
         "x-hive-reason": "SSO code 兑换 hive 管理会话必须由 hive 浏览器站点匿名调用并写 host-only cookie，CLI 无浏览器 cookie 等价面（CLI 用 hive auth login）"
       }
     },
-    "/api/auth/sso/issue": {
+    "/api/auth/switch": {
       "post": {
-        "description": "仅 accounts 域且 internal admin 会话可用：校验 redirectTo 白名单，签发 ≥32B 随机 code（库内只存 sha256、TTL 60s、绑定 accountId+redirectTo+target=hive）。",
-        "operationId": "auth-sso-issue",
+        "description": "匿名端点但自校验 hive_accounts Cookie：目标 accountId 必须对应挂载列表内仍有效的 accounts 会话（否则 404 E_NOT_FOUND，不泄露账号是否存在）；成功时把目标会话 token 写入 hive_session Cookie 并重排 hive_accounts，写 session.switch 审计；无有效挂载返回 401 E_UNAUTHENTICATED；不接受客户端提交的 token。",
+        "operationId": "auth-account-switch",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SsoIssueInputBody"
+                "$ref": "#/components/schemas/SwitchAccountInputBody"
               }
             }
           },
@@ -32766,7 +33113,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SsoIssueResponse"
+                  "$ref": "#/components/schemas/SwitchAccountResponse"
                 }
               }
             },
@@ -32774,6 +33121,13 @@
             "headers": {
               "Cache-Control": {
                 "schema": {
+                  "description": "no-store",
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "schema": {
+                  "description": "新的 hive_session 与重排后的 hive_accounts Cookie",
                   "type": "string"
                 }
               }
@@ -32799,7 +33153,7 @@
             },
             "description": "Unauthorized"
           },
-          "403": {
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -32807,7 +33161,7 @@
                 }
               }
             },
-            "description": "Forbidden"
+            "description": "Not Found"
           },
           "422": {
             "content": {
@@ -32818,16 +33172,6 @@
               }
             },
             "description": "Unprocessable Entity"
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Too Many Requests"
           },
           "500": {
             "content": {
@@ -32850,13 +33194,13 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "签发一次性 sso_code（accounts 登录后回跳 hive）",
+        "summary": "切换当前活跃的 accounts 账户",
         "tags": [
           "auth"
         ],
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
-        "x-hive-reason": "SSO 一次性 code 由 accounts 浏览器会话（Hive 管理员登录态）签发并跳转 hive 管理端，必须绑定浏览器会话与跳转白名单，CLI 不得代持网页登录态"
+        "x-hive-reason": "切换当前活跃 accounts 账户依赖浏览器 hive_accounts Cookie 与 hive_session Cookie 的联动，CLI 登录态用 hive auth login 管理单一账号"
       }
     },
     "/api/auth/username-available": {
@@ -33330,7 +33674,7 @@
             "headers": {
               "Set-Cookie": {
                 "schema": {
-                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）",
+                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）及多账户 hive_accounts Cookie",
                   "type": "string"
                 }
               }

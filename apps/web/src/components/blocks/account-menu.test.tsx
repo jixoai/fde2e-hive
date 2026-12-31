@@ -5,7 +5,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 const hooks = vi.hoisted(() => ({
   logout: vi.fn(),
 }));
-const externalNav = vi.hoisted(() => ({ replace: vi.fn() }));
+const externalNav = vi.hoisted(() => ({ replace: vi.fn(), assign: vi.fn() }));
 vi.mock("@/lib/hooks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/hooks")>();
   return {
@@ -15,7 +15,7 @@ vi.mock("@/lib/hooks", async (importOriginal) => {
 });
 vi.mock("@/lib/external-nav", () => ({
   replaceExternal: externalNav.replace,
-  assignExternal: vi.fn(),
+  assignExternal: externalNav.assign,
 }));
 
 import { MemoryRouter, Route, Routes } from "react-router";
@@ -23,6 +23,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 
 import { AccountMenu } from "@/components/blocks/account-menu";
+import { accountsLoginUrl, currentAbsoluteUrl } from "@/lib/entry";
 import { EntryProvider } from "@/lib/entry-context";
 import { makeMe, renderPage } from "@/test/list-harness";
 
@@ -31,6 +32,7 @@ const account = makeMe().account;
 afterEach(() => {
   hooks.logout.mockReset();
   externalNav.replace.mockReset();
+  externalNav.assign.mockReset();
 });
 
 function renderMenu(entry: "hive" | "accounts", isAdmin = false) {
@@ -58,6 +60,29 @@ describe("AccountMenu", () => {
     expect(within(menu).getByText("账号信息")).toBeInTheDocument();
     expect(within(menu).getByText("关联的应用")).toBeInTheDocument();
     expect(within(menu).queryByText(/员工|账户管理|审计日志|Hive 管理端/)).toBeNull();
+  });
+
+  it("accounts 入口：菜单含「切换账号」→ /switch-account 与「添加账号」→ /login", async () => {
+    renderMenu("accounts", false);
+    openMenu();
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: /切换账号/ })).toHaveAttribute(
+      "href",
+      "/switch-account",
+    );
+    // 添加账号走 navigate（带 state.addAccount 以便已登录用户也能看到登录表单并挂载新账户）
+    expect(within(menu).getByRole("menuitem", { name: /添加账号/ })).toBeInTheDocument();
+  });
+
+  it("hive 入口：菜单含「切换账号」→ accounts 登录页带当前 hive URL 的 redirectTo", async () => {
+    renderMenu("hive", true);
+    openMenu();
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /切换账号/ }));
+    expect(externalNav.assign).toHaveBeenCalledTimes(1);
+    expect(externalNav.assign).toHaveBeenCalledWith(
+      accountsLoginUrl(currentAbsoluteUrl({ pathname: "/users", search: "", hash: "" })),
+    );
   });
 
   it("accounts 入口 admin：菜单含「Hive 管理端」同源一跳链接（/?redirectTo=<hive>）", async () => {
