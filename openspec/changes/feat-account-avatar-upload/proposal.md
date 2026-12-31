@@ -8,7 +8,7 @@ Owner 2026-12-31：「加一个功能：头像上传。注意：1. 客户端要�
 
 ## What Changes
 
-- **数据模型**：迁移 `0054_account_avatars.sql` 新增表 `account_avatars(account_id PK → accounts(id) ON DELETE CASCADE, image_256/128/64 bytea NOT NULL, width, height, source_format, updated_at)`；sqlc 查询 Upsert/Get/GetMeta/Delete。
+- **数据模型**：迁移 `0055_account_avatars.sql` 新增表 `account_avatars(account_id PK → accounts(id) ON DELETE CASCADE, image_256/128/64 bytea NOT NULL, width, height, source_format, updated_at)`；sqlc 查询 Upsert/Get/GetMeta/Delete。
 - **服务端图片处理**（新包 `server/internal/avatar`，纯 Go 无 cgo：`github.com/gen2brain/webp` 编解码 + `golang.org/x/image/draw` 缩放）：
   - 上传字节硬上限 **50 KiB**（51200 bytes）；超限 413 `E_AVATAR_TOO_LARGE`。
   - 先 `DecodeConfig` 检测真实格式与尺寸（WebP/PNG/JPEG/GIF，按内容嗅探不信任 Content-Type）：宽或高 **> 256px 拒绝**（400 `E_VALIDATION`，不写库、不解码像素，防解压炸弹）；非法/空/非图片 400。
@@ -35,7 +35,7 @@ Owner 2026-12-31：「加一个功能：头像上传。注意：1. 客户端要�
 
 ## Impact
 
-- 迁移 `server/db/migrations/0054_account_avatars.sql`；sqlc `internal/db/queries/avatars.sql` + 生成物。
+- 迁移 `server/db/migrations/0055_account_avatars.sql`；sqlc `internal/db/queries/avatars.sql` + 生成物。
 - 新包 `server/internal/avatar/`（processor + 单测）；`server/internal/httpapi/avatar.go` + 单测；`account.go`/`auth.go`（/me 字段）；`apierr` 新码 `E_AVATAR_TOO_LARGE`；`audit.go`/`humanize.go`/`security_audit.go` allowlist；`cli_operations.go`；`server/api/openapi.json` + `cli/internal/cmd/operations_generated.go`。
 - 依赖：`github.com/gen2brain/webp v0.6.4`（wasm2go 纯 Go 编解码，CGO_ENABLED=0 可构建；有系统 libwebp 时 purego 自动加速，无则回退纯 Go）+ `golang.org/x/image` 直接依赖。
 - Web：`lib/api.ts`、`lib/hooks.ts`、`lib/avatar.ts`、`lib/avatar-image.ts`、`components/blocks/avatar-upload-dialog.tsx`、`components/blocks/account-menu.tsx`、`routes/account-page.tsx`、`routes/accounts/accounts-home-page.tsx` 与测试。

@@ -6,7 +6,7 @@
 
 ## B. 后端：数据模型 / 图片处理 / 端点
 
-- [ ] B1 迁移 `server/db/migrations/0054_account_avatars.sql`：`account_avatars(account_id PK FK accounts ON DELETE CASCADE, image_64/128/256 bytea NOT NULL, width/height int CHECK 1..256, source_format text, bytes int CHECK >0 <=51200, updated_at timestamptz)` + Down
+- [ ] B1 迁移 `server/db/migrations/0055_account_avatars.sql`：`account_avatars(account_id PK FK accounts ON DELETE CASCADE, image_64/128/256 bytea NOT NULL, width/height int CHECK 1..256, source_format text, bytes int CHECK >0 <=51200, updated_at timestamptz)` + Down
 - [ ] B2 sqlc 查询 `server/internal/db/queries/avatars.sql`（Upsert RETURNING updated_at、Get、GetUpdatedAt、Delete）；`/Users/admin/go/bin/sqlc generate`
 - [ ] B3 新包 `server/internal/avatar`：`Process([]byte)`——内容嗅探（webp/png/jpeg/gif 首帧）→ `DecodeConfig` 尺寸校验（宽或高 >256 → ErrDimensions；空/非图/坏图 → ErrInvalid）→ 解码 → 中心裁正方形 → `draw.CatmullRom` 缩 256 → 派生 128/64 → `webp.Encode` 质量阶梯保证 256 档 ≤ 51200 → 返回三档字节 + 源尺寸/格式；单测覆盖 PNG/JPEG/GIF/WebP、非正方形中心裁切、>256 拒绝、非图/坏图、≤50KiB 保证、边界 1×1/256×256
 - [ ] B4 `server/internal/httpapi/avatar.go`（slice `avatars`）：
