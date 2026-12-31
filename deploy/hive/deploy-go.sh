@@ -115,6 +115,7 @@ if [ "$SKIP_BUILD" = 0 ]; then
   cp /tmp/hive-linux /tmp/hive-image-ctx/hive
   cp /tmp/hive-worker-linux /tmp/hive-image-ctx/hive-worker
   cat > /tmp/hive-image-ctx/Dockerfile <<'EOF'
+# syntax=docker/dockerfile:1
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --chmod=0755 hive /usr/local/bin/hive
 COPY --chmod=0755 hive-worker /usr/local/bin/hive-worker
