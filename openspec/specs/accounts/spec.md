@@ -203,3 +203,8 @@ MUST 拒绝任何含明文密码/KEK 的输入形态。迁移 `0058_account_attr
 
 - **WHEN** 应用 0058 Up 后账号删除，或执行 Down
 - **THEN** 账号删除级联删除其全部属性行；非法 key 与超 4096 字节 value 被 DB CHECK 拒绝；Down 后表不存在
+
+#### Scenario: 入口与编码硬化
+
+- **WHEN** 请求 `/api/me/attributes` 前缀相关路径携带编码斜杠 `%2f`/`%5c` 或 `..` 段，或 PUT 的 `hash` 为非规范 base64url，或 PUT 请求体超过 8192 字节
+- **THEN** 含编码斜杠/点段的 `/api` 路径在入口被 400 `E_VALIDATION` 拒绝（`/api/apps/skills/skills/{name}` 的 `%2F` 单段技能名为唯一例外）；前缀判定单源；非规范 hash 400 不落库；超限请求 413；无效 cookie 且有效 chat Bearer 时按无 cookie 回退 chat Bearer
