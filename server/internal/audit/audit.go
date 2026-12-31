@@ -135,6 +135,12 @@ func Summary(eventType, reason string) string {
 		return "签发 SSO 授权码"
 	case "sso.issue.fail":
 		return "签发 SSO 授权码失败"
+	case "sso.consent.approve":
+		return "授权登录 Hive 管理端"
+	case "sso.consent.deny":
+		return "拒绝授权登录 Hive 管理端"
+	case "session.switch":
+		return "切换账号"
 	default:
 		return humanize.EventTypeLabel(eventType)
 	}

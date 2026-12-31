@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -27,6 +28,17 @@ import (
 
 // CookieName is the browser cookie that carries the opaque session token.
 const CookieName = "hive_session"
+
+// AccountsCookieName is the browser cookie that carries the comma-separated
+// list of mounted accounts session tokens (Google-style multi-account). The
+// value holds only opaque tokens; account profile data is never stored here.
+// It uses the same HttpOnly / SameSite=Lax / Path=/ / Secure attributes as
+// CookieName.
+const AccountsCookieName = "hive_accounts"
+
+// MaxMountedAccounts bounds the mounted account list. When a new account is
+// added beyond the limit the oldest entry (the tail of the list) is evicted.
+const MaxMountedAccounts = 5
 
 // TokenBytes is the entropy of a session token (256 bits).
 const TokenBytes = 32
@@ -288,17 +300,36 @@ func (m *Manager) Cookie(token string, expires time.Time) string {
 	if maxAge < 1 {
 		maxAge = 1
 	}
-	return m.cookie(token, maxAge, expires)
+	return m.cookie(CookieName, token, maxAge, expires)
 }
 
 // ClearCookie serializes a Set-Cookie value that removes the cookie.
 func (m *Manager) ClearCookie() string {
-	return m.cookie("", -1, time.Unix(1, 0))
+	return m.cookie(CookieName, "", -1, time.Unix(1, 0))
 }
 
-func (m *Manager) cookie(value string, maxAge int, expires time.Time) string {
+// AccountsCookie serializes the hive_accounts Set-Cookie value carrying the
+// mounted account token list. An empty list serializes a clearing cookie.
+func (m *Manager) AccountsCookie(tokens []string, expires time.Time) string {
+	encoded := EncodeAccountsCookie(tokens)
+	if encoded == "" {
+		return m.ClearAccountsCookie()
+	}
+	maxAge := int(time.Until(expires).Seconds())
+	if maxAge < 1 {
+		maxAge = 1
+	}
+	return m.cookie(AccountsCookieName, encoded, maxAge, expires)
+}
+
+// ClearAccountsCookie serializes a Set-Cookie value that removes hive_accounts.
+func (m *Manager) ClearAccountsCookie() string {
+	return m.cookie(AccountsCookieName, "", -1, time.Unix(1, 0))
+}
+
+func (m *Manager) cookie(name, value string, maxAge int, expires time.Time) string {
 	c := &http.Cookie{
-		Name:     CookieName,
+		Name:     name,
 		Value:    value,
 		Path:     "/",
 		MaxAge:   maxAge,
@@ -308,6 +339,107 @@ func (m *Manager) cookie(value string, maxAge int, expires time.Time) string {
 		SameSite: http.SameSiteLaxMode,
 	}
 	return c.String()
+}
+
+// --- Accounts cookie pure helpers (hive_accounts) ---------------------------
+//
+// The cookie value is a comma-separated list of opaque accounts session
+// tokens ordered most-recently-active first. Characterization: it only ever
+// contains tokens matching [A-Za-z0-9_-]; no account profile data is stored.
+
+// validAccountToken reports whether a candidate token is safe to place in the
+// comma-separated cookie value. Session tokens are base64url (unpadded
+// 32-byte random), so only that alphabet plus the Lookup length bound is
+// accepted.
+func validAccountToken(token string) bool {
+	if token == "" || len(token) > 128 {
+		return false
+	}
+	for i := 0; i < len(token); i++ {
+		c := token[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ParseAccountsCookie splits a hive_accounts cookie value into tokens. Empty
+// and malformed entries are ignored, duplicates are removed, and the result
+// is capped at MaxMountedAccounts (the tail is the oldest mounted account).
+func ParseAccountsCookie(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
+	for _, part := range parts {
+		token := strings.TrimSpace(part)
+		if !validAccountToken(token) || seen[token] {
+			continue
+		}
+		seen[token] = true
+		out = append(out, token)
+		if len(out) == MaxMountedAccounts {
+			break
+		}
+	}
+	return out
+}
+
+// EncodeAccountsCookie builds the hive_accounts cookie value from tokens. It
+// normalizes the list (dedupe, sanitize, cap) so callers cannot write raw
+// garbage into the cookie.
+func EncodeAccountsCookie(tokens []string) string {
+	if len(tokens) == 0 {
+		return ""
+	}
+	return strings.Join(ParseAccountsCookie(strings.Join(tokens, ",")), ",")
+}
+
+// AppendAccountToken adds token at the front (most recently active) and
+// returns the normalized list. Duplicates move to the front instead of being
+// duplicated; adding beyond MaxMountedAccounts evicts the oldest tail entry.
+func AppendAccountToken(tokens []string, token string) []string {
+	if !validAccountToken(token) {
+		return ParseAccountsCookie(strings.Join(tokens, ","))
+	}
+	cleaned := make([]string, 0, len(tokens)+1)
+	cleaned = append(cleaned, token)
+	for _, existing := range tokens {
+		if existing == token || !validAccountToken(existing) {
+			continue
+		}
+		cleaned = append(cleaned, existing)
+	}
+	if len(cleaned) > MaxMountedAccounts {
+		cleaned = cleaned[:MaxMountedAccounts]
+	}
+	return cleaned
+}
+
+// RemoveAccountToken drops token from the mounted list, preserving the others.
+func RemoveAccountToken(tokens []string, token string) []string {
+	if len(tokens) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(tokens))
+	for _, existing := range ParseAccountsCookie(strings.Join(tokens, ",")) {
+		if existing == token {
+			continue
+		}
+		out = append(out, existing)
+	}
+	return out
+}
+
+// MoveToFront moves token to the front of the mounted list (adding it when
+// absent), normalizing dedupe and the MaxMountedAccounts cap.
+func MoveToFront(tokens []string, token string) []string {
+	return AppendAccountToken(tokens, token)
 }
 
 func timePtr(t pgtype.Timestamptz) *time.Time {

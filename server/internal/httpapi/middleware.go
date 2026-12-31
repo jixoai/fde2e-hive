@@ -46,6 +46,16 @@ var publicAPIPaths = map[string]bool{
 	// uniform 401 on failure, signCount/ownership checks).
 	"/api/auth/webauthn/login/begin":  true,
 	"/api/auth/webauthn/login/finish": true,
+	// Multi-account surface: these handlers authenticate themselves from the
+	// hive_accounts cookie (a comma-separated list of mounted accounts session
+	// tokens), never from the single hive_session snapshot. They stay out of
+	// the single-session sessionMiddleware on purpose: a request can have an
+	// expired hive_session yet still carry valid mounted accounts, and
+	// /api/auth/switch must stay reachable after that. Every token is still
+	// resolved through session.Manager.Lookup with audience=accounts checks in
+	// the handlers (see auth_accounts.go); no SessionFromContext is read.
+	"/api/auth/accounts": true,
+	"/api/auth/switch":   true,
 	// The marketing contact form is anonymous by contract (IP rate limited and
 	// validated; the admin surface behind it stays capability-gated).
 	"/api/contact": true,
@@ -112,6 +122,12 @@ var mustChangeAllowlist = map[string]bool{
 	"/api/auth/me":       true,
 	"/api/auth/logout":   true,
 	"/api/auth/password": true, // reserved for the change-password slice
+	// Consent/deny must reach their handlers so a mustChangePassword account
+	// gets the unified 403 + sso.issue.fail audit (reason
+	// password_change_required) and an explicit deny stays auditable; neither
+	// issues an sso_code for a mustChange account.
+	"/api/auth/sso/consent":      true,
+	"/api/auth/sso/consent/deny": true,
 }
 
 type requestMetaKey struct{}
@@ -126,6 +142,13 @@ type requestMeta struct {
 	// scope. It only takes effect in webmailMailbox, where non-admin callers
 	// are rejected before the id is used.
 	WebmailMailboxID string
+	// SessionCookie is the raw hive_session cookie value (empty when absent).
+	// Multi-account handlers read it to pick the active account without
+	// trusting SessionFromContext (public paths skip session resolution).
+	SessionCookie string
+	// AccountsCookie is the raw hive_accounts cookie value (empty when absent):
+	// a comma-separated list of mounted accounts session tokens.
+	AccountsCookie string
 }
 
 func withRequestMeta(ctx context.Context, meta requestMeta) context.Context {
@@ -150,6 +173,12 @@ func requestMetaMiddleware(trustProxy bool) func(http.Handler) http.Handler {
 				UserAgent:        userAgent(r),
 				RequestID:        middleware.GetReqID(r.Context()),
 				WebmailMailboxID: strings.TrimSpace(r.URL.Query().Get("mailboxId")),
+			}
+			if cookie, err := r.Cookie(session.CookieName); err == nil {
+				meta.SessionCookie = cookie.Value
+			}
+			if cookie, err := r.Cookie(session.AccountsCookieName); err == nil {
+				meta.AccountsCookie = cookie.Value
 			}
 			if len(meta.WebmailMailboxID) > 64 {
 				meta.WebmailMailboxID = ""

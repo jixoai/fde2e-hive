@@ -105,8 +105,8 @@ type authFlowRegisterResponse struct {
 }
 
 type authFlowRegisterOutput struct {
-	SetCookie string `header:"Set-Cookie" doc:"hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）"`
-	Body      authFlowRegisterResponse
+	SetCookies []string `header:"Set-Cookie" doc:"hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）及多账户 hive_accounts Cookie"`
+	Body       authFlowRegisterResponse
 }
 
 type authFlowChangePasswordInput struct {
@@ -312,7 +312,7 @@ func (a *api) authFlowRegisterOpen(ctx context.Context, in *authFlowRegisterOpen
 		}
 	}
 
-	return authFlowRegisterResult(created, prepared, a, false), nil
+	return authFlowRegisterResult(ctx, created, prepared, a, meta, false), nil
 }
 
 func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFlowRegisterInviteRegistrationInput) (*authFlowRegisterOutput, error) {
@@ -540,7 +540,7 @@ func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFl
 		return nil, authFlowInviteRegistrationRejectionError()
 	}
 
-	return authFlowRegisterResult(created, prepared, a, mustChange), nil
+	return authFlowRegisterResult(ctx, created, prepared, a, meta, mustChange), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -890,10 +890,10 @@ func authFlowAccountFromCreateRow(row sqlcgen.CreateAccountRow) session.Account 
 	}
 }
 
-func authFlowRegisterResult(created sqlcgen.CreateAccountRow, prepared session.PreparedSession, a *api, mustChange bool) *authFlowRegisterOutput {
+func authFlowRegisterResult(ctx context.Context, created sqlcgen.CreateAccountRow, prepared session.PreparedSession, a *api, meta requestMeta, mustChange bool) *authFlowRegisterOutput {
 	account := accountDTO(authFlowAccountFromCreateRow(created))
 	return &authFlowRegisterOutput{
-		SetCookie: a.sessions.Cookie(prepared.Token, prepared.ExpiresAt),
+		SetCookies: a.accountsLoginCookies(ctx, meta, prepared, created.ID),
 		Body: authFlowRegisterResponse{
 			Account:            account,
 			MustChangePassword: mustChange,

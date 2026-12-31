@@ -68,7 +68,10 @@ const (
 	// the console clears the value after 60 seconds and on tab hide; a machine
 	// credential must not print API secrets into shell history/logs.
 	reasonPaySecretView     = "交易应用密钥明文只允许在浏览器会话中按需短时展示（60 秒后前端清除）；CLI 机器凭据不得打印密钥明文，轮换请用 hive pay apps rotate-secret"
-	reasonSSOIssue          = "SSO 一次性 code 由 accounts 浏览器会话（Hive 管理员登录态）签发并跳转 hive 管理端，必须绑定浏览器会话与跳转白名单，CLI 不得代持网页登录态"
+	reasonSSOConsent        = "授权确认是用户在浏览器中的显式安全决定（选择账户并点击允许后才签发一次性 sso_code），CLI 机器凭据不得代签用户授权"
+	reasonSSOConsentDeny    = "授权确认页的取消动作是用户在浏览器中的显式拒绝（写 sso.consent.deny 审计、不签发 sso_code），CLI 不得代持网页授权流程"
+	reasonAccountsList      = "已挂载 accounts 账户列表只存在于 accounts 浏览器会话的 hive_accounts Cookie 中，CLI 无多账户浏览器挂载等价面"
+	reasonAccountSwitch     = "切换当前活跃 accounts 账户依赖浏览器 hive_accounts Cookie 与 hive_session Cookie 的联动，CLI 登录态用 hive auth login 管理单一账号"
 	reasonSSOExchange       = "SSO code 兑换 hive 管理会话必须由 hive 浏览器站点匿名调用并写 host-only cookie，CLI 无浏览器 cookie 等价面（CLI 用 hive auth login）"
 	reasonOrgSelfService    = "组织自助面只接受 accounts 浏览器会话，requireAccountsHuman 拒 API 令牌/PAT，CLI 无等价面"
 	reasonAppCatalogConsole = "应用目录的 beta 名单与应用授权是控制台应用目录页维护面，CLI 仅提供应用列表/show/set-status 与 beta 单主体维护，不暴露名单与授权全量面"
@@ -256,8 +259,11 @@ var cliOperations = map[string]cliOperation{
 	// account domains: accounts host sees user self-service (me-*); hive host
 	// sees admin console; loginType/realm split removed, sessions are scoped by
 	// audience.
-	"auth-sso-issue":                        browser(reasonSSOIssue),
+	"auth-sso-consent":                      browser(reasonSSOConsent),
+	"auth-sso-consent-deny":                 browser(reasonSSOConsentDeny),
 	"auth-sso-exchange":                     browser(reasonSSOExchange),
+	"auth-accounts-list":                    browser(reasonAccountsList),
+	"auth-account-switch":                   browser(reasonAccountSwitch),
 	"me-apps-list":                          browser(reasonMyAppsBrowser),
 	"me-attributes-list":                    browser(reasonAccountAttributes),
 	"me-attribute-get":                      browser(reasonAccountAttributes),

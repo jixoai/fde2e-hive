@@ -265,6 +265,9 @@ var eventTypeLabels = map[string]string{
 	"account.role.set":                  "变更账号角色",
 	"sso.issue":                         "签发 SSO 授权码",
 	"sso.issue.fail":                    "签发 SSO 授权码失败",
+	"sso.consent.approve":               "授权登录 Hive 管理端",
+	"sso.consent.deny":                  "拒绝授权登录 Hive 管理端",
+	"session.switch":                    "切换账号",
 	"sso.exchange":                      "换取 hive 管理会话",
 	"sso.exchange.fail":                 "换取 hive 管理会话失败",
 	"capability.denied":                 "能力访问被拒",
@@ -376,6 +379,8 @@ var reasonLabels = map[string]string{
 	"invalid_scope":            "令牌缺少必要权限范围",
 	"account_inactive":         "账号不可用",
 	"password_change_required": "需要先修改初始密码",
+	"not_internal_human":       "仅内部账号可进入 Hive 管理端",
+	"user_denied":              "用户取消授权",
 }
 
 // PayErrorCodeLabel returns the Chinese label for a PAY error code. Unknown
