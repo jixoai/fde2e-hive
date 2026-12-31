@@ -13,9 +13,7 @@ Hive SHALL 提供仅管理员可调用的 `GET/PUT /api/apps/chat/config` 与 `P
 MUST NOT 含 API Key。保存 MUST 写入 `enabled`、启用 `magpieServiceId`、`showModelSelector`、
 normal 的 `model`/`models`、`groupOverrides`（仅 vip/svip）与 `systemPrompt`；模型对象字段
 `{id, displayName, thinkingEffort, maxContextTokens, temperature, thinkingBudgetTokens}` 六字段始终序列化
-（未设置输出 null）。`temperature` 取值 MUST 为 0..1 有限数（0 合法），`thinkingBudgetTokens` MUST 为
-1024..1000000 整数；非法值返回 400 `E_VALIDATION` 且 `location` 指向对应字段。非法输入 MUST 返回 400
-`E_VALIDATION` 并带字段定位；审计 MUST 不含 Key。测试接口 MUST 按所选/已保存/默认服务 baseUrl 请求 `/v1/models`。
+（未设置输出 null）。审计 MUST 不含 Key。测试接口 MUST 按所选/已保存/默认服务 baseUrl 请求 `/v1/models`。
 
 #### Scenario: 配置不含共享 Key
 - GIVEN 管理员调用 `GET`/`PUT /api/apps/chat/config`
@@ -72,6 +70,17 @@ normal 的 `model`/`models`、`groupOverrides`（仅 vip/svip）与 `systemPromp
 - GIVEN 绑定服务不存在或停用，但存在默认启用服务
 - WHEN 解析 chat 网关
 - THEN 回退默认启用服务；两者都不可用时返回 503 `E_APP_NOT_CONFIGURED`。
+
+### Requirement: Chat 模型参数校验（temperature / thinkingBudgetTokens）
+
+`temperature` 取值 MUST 为 0..1 有限数（0 合法），`thinkingBudgetTokens` MUST 为 1024..1000000 整数；
+非法值 MUST 返回 400 `E_VALIDATION` 且 `location` 指向对应字段（含分组覆盖）。
+
+#### Scenario: 非法模型参数返回 400 并定位字段
+
+- GIVEN 管理员提交 `temperature` 非 0..1（如字符串/布尔/1.5）或 `thinkingBudgetTokens` 非 1024..1000000 整数（如 512/1.5）
+- WHEN 调用 `PUT /api/apps/chat/config`（含分组覆盖）
+- THEN 返回 400 `E_VALIDATION`，`technical.details[].location` 指向对应字段，配置不写入
 
 ### Requirement: 公共运行时配置匿名下发
 
