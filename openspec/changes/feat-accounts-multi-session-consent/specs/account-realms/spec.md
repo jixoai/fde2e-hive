@@ -28,13 +28,13 @@ hive.fde2e.com 未登录 MUST 渲染 Hive 登录页（Hive 管理端品牌）并
 #### Scenario: Hive 登录跳转与一次性 code 换取会话
 
 - **WHEN** 未登录 internal admin 访问 hive.fde2e.com 任一页面
-- **THEN** nginx 不 302，hive SPA 渲染 Hive 登录页并展示「使用 FDE2E 账户登录」入口，点击后跳转 `https://account.fde2e.com/login?redirectTo=<当前 hive URL 编码>`；accounts 登录成功后按白名单 302 回 hive 并带 `?sso_code=<code>`；hive `POST /api/auth/sso/exchange` 换取 host-only 管理会话；重放同一 code 被拒（401/400）；hive 域 `/api/auth/login` 返回 404
+- **THEN** nginx 不 302，hive SPA 渲染 Hive 登录页并展示「使用 FDE2E 账户登录」入口，点击后跳转 `https://account.fde2e.com/login?redirectTo=<当前 hive URL 编码>`；accounts 登录成功（或选已挂载账户）后进入授权确认页，用户点「允许」后按白名单签发一次性 `sso_code` 并回跳 hive 带 `?sso_code=<code>`；hive `POST /api/auth/sso/exchange` 换取 host-only 管理会话；重放同一 code 被拒（401/400）；hive 域 `/api/auth/login` 返回 404
 
 #### Scenario: 已登录 accounts 带 redirectTo 自动回跳与非 admin 错误
 
-- **WHEN** 已登录 accounts 的 internal admin 访问 `https://account.fde2e.com/login?redirectTo=<hive URL>` 或其它带 `redirectTo` 的 accounts 登录地址
-- **THEN** accounts 不要求再次登录，直接按白名单校验并签发一次性 `sso_code` 回跳 `<redirectTo>?sso_code=<code>`；
-  若当前账号为非 internal 或非 admin，则显示可读错误「当前账号不能进入 Hive 管理端」并停留在 accounts，不签发 code、不建立 hive 会话
+- **WHEN** 已登录 accounts 的 internal 账号访问 `https://account.fde2e.com/login?redirectTo=<hive URL>` 或其它带 `redirectTo` 的 accounts 登录地址
+- **THEN** accounts 不自动签发 `sso_code`、不自动跳转；展示账户选择（已挂载多个账户时）与授权确认页；仅点击「允许」后按白名单签发 `sso_code` 并回跳；
+  若当前账号为 external，则显示可读错误「当前账号不能进入 Hive 管理端」并停留在 accounts，不签发 code、不建立 hive 会话
 
 #### Scenario: redirectTo 白名单校验
 
