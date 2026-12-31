@@ -25,6 +25,7 @@ func newPayCommand(a *App) *cobra.Command {
 	}
 	command.AddCommand(
 		newPayAppsCommand(a),
+		newPayProductsCommand(a),
 		newPayChannelsCommand(a),
 		newPayOrdersCommand(a),
 		newPayEntriesCommand(a),
