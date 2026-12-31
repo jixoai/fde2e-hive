@@ -17,9 +17,9 @@
 //   - value shape（trade_password）：{"v":1,"alg":"PBKDF2-HMAC-SHA256","iterations":N,
 //     "salt":"fde2e-trade-verifier-v1:<accountId>","hash":"<base64url 43>"}；
 //     v==1、alg 精确匹配、iterations 在 100000..2000000（建议 600000）、salt 必须严格
-//     绑定当前 accountId（防跨账号复制）、hash 为 43 字符 base64url 且解码后 32 字节；
-//     序列化字节 ≤4096。任何不符 400 E_VALIDATION 并带 location；数据库 CHECK 兜底
-//     key 格式与 value 大小。
+//     绑定当前 accountId（防跨账号复制）、hash 为 43 字符规范 base64url（解码 32 字节
+//     且重编码相等，非规范尾比特拒绝）；序列化字节 ≤4096。任何不符 400 E_VALIDATION
+//     并带 location；数据库 CHECK 兜底 key 格式与 value 大小。
 //   - 审计 account_attribute.set / account_attribute.delete 只记 key 与大小，绝不记
 //     value/hash；写操作与审计同事务（审计失败业务回滚）。
 package httpapi
@@ -140,14 +140,15 @@ func registerAccountAttributes(humaAPI huma.API, a *api) {
 
 	// hive-cli:ignore: 账号属性是 account.fde2e.com 用户端个人数据面，含 chat 交易密码 verifier；CLI 机器凭据不得代持或读取交易密码校验材料
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "me-attribute-put",
-		Method:      http.MethodPut,
-		Path:        "/api/me/attributes/{key}",
-		Summary:     "设置本人账号属性",
-		Description: "key 须在服务端 allowlist（当前仅 trade_password）；value 按 key 校验 shape（trade_password 为 PBKDF2 verifier，salt 绑定当前 accountId、hash 32 字节 base64url、iterations 100000..2000000、序列化 ≤4096 字节）。upsert 并写审计 account_attribute.set（仅 key/大小）。接受 accounts 会话 cookie 或 chat Bearer。",
-		Tags:        []string{"me", "attributes"},
-		Middlewares: noStore,
-		Errors:      []int{400, 401, 403, 404, 500, 503},
+		OperationID:  "me-attribute-put",
+		Method:       http.MethodPut,
+		Path:         "/api/me/attributes/{key}",
+		Summary:      "设置本人账号属性",
+		Description:  "key 须在服务端 allowlist（当前仅 trade_password）；value 按 key 校验 shape（trade_password 为 PBKDF2 verifier，salt 绑定当前 accountId、hash 32 字节 base64url、iterations 100000..2000000、序列化 ≤4096 字节）。upsert 并写审计 account_attribute.set（仅 key/大小）。接受 accounts 会话 cookie 或 chat Bearer。",
+		Tags:         []string{"me", "attributes"},
+		Middlewares:  noStore,
+		MaxBodyBytes: 8192,
+		Errors:       []int{400, 401, 403, 404, 413, 500, 503},
 	}, a.accountAttributePut)
 
 	// hive-cli:ignore: 账号属性是 account.fde2e.com 用户端个人数据面，含 chat 交易密码 verifier；CLI 机器凭据不得代持或读取交易密码校验材料
@@ -350,15 +351,6 @@ func validateAccountAttributeValue(key, accountID string, raw json.RawMessage) (
 	}
 }
 
-// tradePasswordVerifier is the exact PBKDF2 verifier wire shape.
-type tradePasswordVerifier struct {
-	V          any    `json:"v"`
-	Alg        string `json:"alg"`
-	Iterations any    `json:"iterations"`
-	Salt       string `json:"salt"`
-	Hash       string `json:"hash"`
-}
-
 func validateTradePasswordVerifier(raw []byte, accountID string) (json.RawMessage, *apierr.Error) {
 	// Decode with json.Number so non-integer iterations (600000.5 / 6e5 / string)
 	// are rejected with a precise message.
@@ -423,6 +415,11 @@ func validateTradePasswordVerifier(raw []byte, accountID string) (json.RawMessag
 	if decErr != nil || len(hashBytes) != attrTradeHashBytes {
 		return nil, tradeVerifierError("hash 必须是 base64url(32 字节)", "body.value.hash")
 	}
+	// Reject non-canonical trailing bits: a 43-char string can decode to the same
+	// 32 bytes while re-encoding to a different text (e.g. ...AAB vs ...AAA).
+	if canonicalHash := base64.RawURLEncoding.EncodeToString(hashBytes); hash != canonicalHash {
+		return nil, tradeVerifierError("hash 必须是规范 base64url（解码后重编码相等）", "body.value.hash")
+	}
 	// Re-marshal a canonical object with the validated integer iterations so the
 	// stored value has one canonical shape.
 	canonical, err := json.Marshal(map[string]any{
@@ -459,10 +456,12 @@ func tradeVerifierError(message, location string) *apierr.Error {
 		WithDetails(apierr.Detail{Message: message, Location: location})
 }
 
-// chatBearerAttributesPath reports whether path is the /api/me/attributes
-// surface that additionally accepts chat Bearer sessions (chat.fde2e.com has
-// no accounts cookie; its login state is a chat_sessions token). Other
-// /api/me/* paths stay accounts-cookie only.
-func chatBearerAttributesPath(path string) bool {
+// isAccountAttributesPath is the single source of truth for the
+// /api/me/attributes surface: it additionally accepts chat Bearer sessions
+// (chat.fde2e.com has no accounts cookie; its login state is a chat_sessions
+// token), allows chat origins and is the only /api/me/* prefix admitted for
+// chat snapshots. Session auth, audience enforcement, origin guard and CORS
+// middleware all share this predicate so the boundary cannot drift.
+func isAccountAttributesPath(path string) bool {
 	return path == "/api/me/attributes" || strings.HasPrefix(path, "/api/me/attributes/")
 }

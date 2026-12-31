@@ -13,7 +13,8 @@ PUT 仍用 huma 默认 1MiB body 上限；无效 cookie + 有效 chat Bearer 回
 ## 决定
 
 - 单源 `isAccountAttributesPath(path)`，`sessionMiddleware`/`originGuard`/`chatCORSMiddleware` 共用。
-- 入口拒绝含编码斜杠 `%2f`/`%5c`（大小写）或 `..` 段（含 `%2e%2e`）的 `/api/*` 路径 → 400 `E_VALIDATION`。
+- 入口拒绝含编码斜杠 `%2f`/`%5c`（大小写）或 `..` 段（含 `%2e%2e`）的 `/api/*` 路径 → 400 `E_VALIDATION`
+  （`/api/apps/skills/skills/{name}` 的 `%2F` 单段技能名为既有唯一例外，点段仍拒）。
 - `trade_password` 的 `hash` 必须规范 base64url（解码后重编码相等），否则 400 `E_VALIDATION`。
 - `me-attribute-put` 设 `MaxBodyBytes: 8192`。
 - 删死类型 `tradePasswordVerifier`。

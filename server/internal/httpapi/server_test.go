@@ -40,3 +40,33 @@ func TestUnknownPathIs404(t *testing.T) {
 		t.Errorf("status = %d, want 404", rec.Code)
 	}
 }
+
+func TestIsUnsafeAPIPath(t *testing.T) {
+	// path is the decoded URL path, rawPath is the raw one (empty when Go can
+	// represent the path without escaping).
+	cases := []struct {
+		name    string
+		path    string
+		rawPath string
+		unsafe  bool
+	}{
+		{"normal api path", "/api/me/attributes/trade_password", "", false},
+		{"root not api", "/oauth/token", "", false},
+		{"encoded slash raw", "/api/me/attributes/../orgs", "/api/me/attributes/..%2forgs", true},
+		{"encoded backslash", "/api/me/attributes/\\orgs", "/api/me/attributes/..%5corgs", true},
+		{"dot-dot decoded", "/api/me/attributes/../orgs", "", true},
+		{"encoded dot segment", "/api/me/attributes/../orgs", "/api/me/attributes/%2e%2e/orgs", true},
+		{"double encoded dot", "/api/me/attributes/%2e%2e/orgs", "", true},
+		{"skills encoded slash exception", "/api/apps/skills/skills/a/b", "/api/apps/skills/skills/a%2Fb", false},
+		{"skills dot segment still rejected", "/api/apps/skills/skills/../orgs", "/api/apps/skills/skills/..%2forgs", true},
+		{"skills encoded dot inside name", "/api/apps/skills/skills/a/../b", "/api/apps/skills/skills/a%2F..%2Fb", true},
+		{"encoded slash outside skills", "/api/me/org/../x", "/api/me/org/%2F/x", true},
+		{"double encoded slash-dot", "/api/me/attributes/..%2forgs", "/api/me/attributes/..%252forgs", true},
+		{"mixed encoded dot", "/api/me/attributes/../orgs", "/api/me/attributes/.%2e/orgs", true},
+	}
+	for _, tc := range cases {
+		if got := isUnsafeAPIPath(tc.path, tc.rawPath); got != tc.unsafe {
+			t.Errorf("%s: isUnsafeAPIPath(%q, %q) = %v, want %v", tc.name, tc.path, tc.rawPath, got, tc.unsafe)
+		}
+	}
+}

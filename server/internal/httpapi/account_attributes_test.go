@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -275,6 +276,24 @@ func TestAccountAttributesChatBearerAccess(t *testing.T) {
 		t.Errorf("chat Bearer DELETE = %d (body %s)", del.status, del.body)
 	}
 
+	// Invalid cookie + valid chat Bearer falls back to the chat Bearer (existing
+	// PAT fallback semantics, documented in contract.md §5.2).
+	withDeadCookie := map[string]string{
+		"Authorization": "Bearer " + token,
+		"Origin":        "https://chat.fde2e.com",
+		"Cookie":        "hive_session=deadbeef",
+	}
+	if res := env.doAnon(t, http.MethodGet, "/api/me/attributes", "", withDeadCookie); res.status != http.StatusOK {
+		t.Errorf("invalid cookie + valid chat Bearer = %d (body %s), want 200 fallback", res.status, res.body)
+	}
+
+	// Encoded-slash/dot-segment variant with this chat Bearer is rejected at the
+	// entry (400 E_VALIDATION) instead of falling through to chi RawPath routing.
+	if res := env.doAnon(t, http.MethodGet, "/api/me/attributes/..%2forgs", "", bearer); res.status != http.StatusBadRequest ||
+		stringField(t, decode(t, res.body), "code") != "E_VALIDATION" {
+		t.Errorf("chat Bearer encoded path = %d (body %s), want 400 E_VALIDATION", res.status, res.body)
+	}
+
 	// Unknown chat token -> 401.
 	if res := env.doAnon(t, http.MethodGet, "/api/me/attributes", "", map[string]string{"Authorization": "Bearer nope-nope-nope"}); res.status != http.StatusUnauthorized {
 		t.Errorf("unknown chat token status = %d, want 401", res.status)
@@ -422,6 +441,9 @@ func TestAccountAttributesValidationRejectsInvalidShape(t *testing.T) {
 		{"hash padded", `{"v":1,"alg":"PBKDF2-HMAC-SHA256","iterations":600000,"salt":"` + validSalt + `","hash":"` + validHash + `="}`},
 		{"hash non-url", `{"v":1,"alg":"PBKDF2-HMAC-SHA256","iterations":600000,"salt":"` + validSalt + `","hash":"` + strings.Repeat("+", 43) + `"}`},
 		{"hash decodes != 32", `{"v":1,"alg":"PBKDF2-HMAC-SHA256","iterations":600000,"salt":"` + validSalt + `","hash":"` + base64.RawURLEncoding.EncodeToString(make([]byte, 31)) + `"}`},
+		// 43 chars that decode to 32 bytes but re-encode to a different canonical
+		// string (non-zero trailing bits): must be rejected and never stored.
+		{"hash non-canonical trailing bits", `{"v":1,"alg":"PBKDF2-HMAC-SHA256","iterations":600000,"salt":"` + validSalt + `","hash":"` + strings.Repeat("A", 42) + `B"}`},
 		{"unknown member", `{"v":1,"alg":"PBKDF2-HMAC-SHA256","iterations":600000,"salt":"` + validSalt + `","hash":"` + validHash + `","extra":1}`},
 		{"oversized", `{"v":1,"alg":"PBKDF2-HMAC-SHA256","iterations":600000,"salt":"` + validSalt + `","hash":"` + validHash + `","pad":"` + strings.Repeat("a", 5000) + `"}`},
 	}
@@ -487,11 +509,11 @@ func TestAccountAttributesCORSAndOriginGuard(t *testing.T) {
 		if got := pre.header.Get("Access-Control-Allow-Origin"); got != "https://chat.fde2e.com" {
 			t.Errorf("%s preflight ACAO = %q", path, got)
 		}
-		if got := pre.header.Get("Access-Control-Allow-Methods"); !strings.Contains(got, "PUT") || !strings.Contains(got, "DELETE") || !strings.Contains(got, "GET") {
-			t.Errorf("%s preflight methods = %q", path, got)
+		if got := pre.header.Get("Access-Control-Allow-Methods"); got != "GET, POST, PUT, PATCH, DELETE, OPTIONS" {
+			t.Errorf("%s preflight methods = %q, want exact setChatCORS value", path, got)
 		}
-		if got := pre.header.Get("Access-Control-Allow-Headers"); !strings.Contains(got, "Authorization") || !strings.Contains(got, "Content-Type") {
-			t.Errorf("%s preflight allow headers = %q", path, got)
+		if got := pre.header.Get("Access-Control-Allow-Headers"); got != "Accept, Content-Type, Authorization, Last-Event-Id" {
+			t.Errorf("%s preflight allow headers = %q, want exact setChatCORS value", path, got)
 		}
 		if !strings.Contains(strings.Join(pre.header.Values("Vary"), ","), "Origin") {
 			t.Errorf("%s Vary = %v, want Origin", path, pre.header.Values("Vary"))
@@ -601,5 +623,109 @@ func TestAccountAttributesRejectsMachineCredentials(t *testing.T) {
 	if res := env.doAnon(t, http.MethodGet, "/api/me/attributes/trade_password", "",
 		map[string]string{"Authorization": "Bearer " + chatToken}); res.status != http.StatusOK {
 		t.Errorf("chat Bearer GET with PAT present = %d (body %s), want 200", res.status, res.body)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// entry path rejection: encoded slashes / dot segments -> 400 E_VALIDATION
+// ---------------------------------------------------------------------------
+
+func TestAccountAttributesEncodedPathRejectedAtEntry(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	pass := "attr path pass 123"
+	user := seedAccount(t, pool, accountSeed{Username: "atpath" + suffix, Password: pass, Realm: "external"})
+	attrCleanup(t, pool, user)
+	env := attrsEnv(t, pool)
+	loginOK(t, env, "atpath"+suffix, pass)
+
+	// Normal path still works: missing attribute is the canonical 404.
+	if res := env.do(t, http.MethodGet, "/api/me/attributes/trade_password", "", nil); res.status != http.StatusNotFound {
+		t.Fatalf("normal attribute path = %d (body %s), want 404", res.status, res.body)
+	}
+	if res := env.do(t, http.MethodGet, "/api/me/attributes", "", nil); res.status != http.StatusOK {
+		t.Fatalf("normal list path = %d (body %s), want 200", res.status, res.body)
+	}
+
+	// Encoded/slash and dot segments are rejected before auth/origin routing.
+	badPaths := []string{
+		"/api/me/attributes/..%2forgs",
+		"/api/me/attributes/..%2Forgs",
+		"/api/me/attributes/..%5corgs",
+		"/api/me/attributes/..%5Corgs",
+		"/api/me/attributes/../orgs",
+		"/api/me/attributes/%2e%2e/orgs",
+		"/api/me/attributes/%2E%2E/orgs",
+		"/api/me/attributes/%252e%252e/orgs",
+	}
+	for _, path := range badPaths {
+		res := env.do(t, http.MethodGet, path, "", nil)
+		if res.status != http.StatusBadRequest || stringField(t, decode(t, res.body), "code") != "E_VALIDATION" {
+			t.Errorf("GET %s = %d (body %s), want 400 E_VALIDATION", path, res.status, res.body)
+		}
+	}
+	// Same rejection without a cookie: entry gate runs before session auth.
+	anon := attrsEnv(t, pool)
+	res := anon.doAnon(t, http.MethodGet, "/api/me/attributes/..%2forgs", "", nil)
+	if res.status != http.StatusBadRequest || stringField(t, decode(t, res.body), "code") != "E_VALIDATION" {
+		t.Errorf("anonymous encoded path = %d (body %s), want 400 E_VALIDATION", res.status, res.body)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// PUT body cap: 8192 bytes accepted at the boundary, larger -> 413
+// ---------------------------------------------------------------------------
+
+func TestAccountAttributesPutBodyLimit(t *testing.T) {
+	pool := requireDatabase(t)
+	env := attrsEnv(t, pool)
+	suffix := randomSuffix(t)
+	pass := "attr body pass 123"
+	user := seedAccount(t, pool, accountSeed{Username: "atbody" + suffix, Password: pass, Realm: "external"})
+	attrCleanup(t, pool, user)
+	loginOK(t, env, "atbody"+suffix, pass)
+
+	verifier := validTradeVerifier(user, 600000)
+	base := `{"value":` + verifier + `}`
+	// Pad with trailing JSON whitespace to hit exactly the 8192-byte limit.
+	atLimit := base + strings.Repeat(" ", 8192-len(base))
+	if len(atLimit) != 8192 {
+		t.Fatalf("padded body len = %d, want 8192", len(atLimit))
+	}
+	if res := env.do(t, http.MethodPut, "/api/me/attributes/trade_password", atLimit, nil); res.status != http.StatusOK {
+		t.Fatalf("PUT at 8192 bytes = %d (body %s), want 200", res.status, res.body)
+	}
+	overLimit := base + strings.Repeat(" ", 12*1024-len(base))
+	if res := env.do(t, http.MethodPut, "/api/me/attributes/trade_password", overLimit, nil); res.status != http.StatusRequestEntityTooLarge {
+		t.Errorf("PUT over 8192 bytes = %d (body %s), want 413", res.status, res.body)
+	}
+	// Chunked upload (unknown Content-Length) is also capped by MaxBodyBytes.
+	pr, pw := io.Pipe()
+	go func() {
+		_, _ = pw.Write([]byte(overLimit))
+		_ = pw.Close()
+	}()
+	req, err := http.NewRequest(http.MethodPut, env.server.URL+"/api/me/attributes/trade_password", pr)
+	if err != nil {
+		t.Fatalf("build chunked request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.ContentLength = -1
+	resp, err := env.client.Do(req)
+	if err != nil {
+		t.Fatalf("chunked PUT: %v", err)
+	}
+	data, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("chunked PUT over limit = %d (body %s), want 413", resp.StatusCode, data)
+	}
+	// The accepted value is still intact after the rejected oversized PUTs.
+	get := env.do(t, http.MethodGet, "/api/me/attributes/trade_password", "", nil)
+	if get.status != http.StatusOK {
+		t.Fatalf("GET after oversized PUT = %d (body %s), want 200", get.status, get.body)
+	}
+	if got := decode(t, get.body)["value"].(map[string]any)["hash"]; got != decode(t, []byte(base))["value"].(map[string]any)["hash"] {
+		t.Errorf("stored hash changed after rejected oversized PUT: %v", got)
 	}
 }

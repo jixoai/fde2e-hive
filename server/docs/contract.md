@@ -282,20 +282,29 @@ accounts 用户自助面；`hive.fde2e.com` 企业管理端不暴露该面。
 - 鉴权：**同时接受** (a) accounts 浏览器 cookie 会话（audience=accounts）与 (b) chat Bearer
   令牌（`chat_sessions`，未撤销未过期）——chat.fde2e.com 没有 accounts cookie，其登录态就是
   chat_sessions 令牌，因此**仅 `/api/me/attributes` 前缀**放行 chat Bearer（其它 `/api/me/*`
-  仍只接受 accounts 会话）。banned → 401；mustChangePassword → 403 `E_PASSWORD_CHANGE_REQUIRED`；
+  仍只接受 accounts 会话；前缀判定单源 `isAccountAttributesPath`，鉴权/audience/origin/CORS 共用）。
+  cookie 优先：有效 cookie 会话胜出；cookie 缺失或**无效**时按无 cookie 回退——先 PAT/CLI 令牌
+  （`Authorization`/`x-api-key`），再到 chat Bearer（仅该前缀）。即「无效 cookie + 有效 chat Bearer」
+  返回 200 而非 401，这是既有 PAT 回退语义（token 仍须是本人有效 chat_sessions 行，不构成越权）。
+  banned → 401；mustChangePassword → 403 `E_PASSWORD_CHANGE_REQUIRED`；
   外部账号 chat Bearer 还过 chat app 门（与 `/api/chat/*` 同口径）；hive-audience cookie → 403
   `E_FORBIDDEN`；PAT/CLI 机器凭据 → 403 `E_FORBIDDEN`（账号属性是浏览器会话面，机器凭据不得代持）。
 - CORS/origin：`chat.fde2e.com` 可跨源调用 `/api/me/attributes`——originGuard 接受 chat origins，
   `chatCORSMiddleware` 下发 `Vary: Origin`/`Access-Control-Allow-Origin`（回显允许的 chat origin）
-  与 `Allow-Methods: GET, PUT, PATCH, DELETE, OPTIONS`、`Allow-Headers: Accept, Content-Type,
-  Authorization, Last-Event-Id`，OPTIONS 预检 204 且不要求登录。
+  与 `Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS`、`Allow-Headers: Accept, Content-Type,
+  Authorization, Last-Event-Id`（与 `setChatCORS` 实际值一致，为 chat 面通用全集），OPTIONS 预检 204
+  且不要求登录。
+- 入口路径门：`/api/*` 请求路径含编码斜杠 `%2f`/`%5c`（大小写）或 `..` 段（含 `%2e%2e`、双编码
+  `%252e%252e`）在最早中间件层（requestMeta 之后、originGuard 之前）返回 400 `E_VALIDATION`；
+  `/api/apps/skills/skills/{name}` 的 `%2F` 单段技能名是唯一例外（点段与 `%5c` 仍拒）。
 - 端点（OperationID）：
   - `GET /api/me/attributes`（`me-attributes-list`）→ `{items:[{key,value,updatedAt}]}`，仅本人，
     按 key 排序，`Cache-Control: no-store`。
   - `GET /api/me/attributes/{key}`（`me-attribute-get`）→ `{key,value,updatedAt}`；未设置 404
     `E_NOT_FOUND`；key 不在 allowlist 400 `E_VALIDATION`。
-  - `PUT /api/me/attributes/{key}`（`me-attribute-put`）body `{value:<json>}` → 校验 key allowlist
-    + value shape → upsert → 200 `{key,value,updatedAt}`；同事务写审计 `account_attribute.set`。
+  - `PUT /api/me/attributes/{key}`（`me-attribute-put`）body `{value:<json>}`（`MaxBodyBytes: 8192`，
+    超限 413）→ 校验 key allowlist + value shape → upsert → 200 `{key,value,updatedAt}`；
+    同事务写审计 `account_attribute.set`。
   - `DELETE /api/me/attributes/{key}`（`me-attribute-delete`）幂等 → 200 `{ok:true,deleted:bool}`
     （不存在 `deleted:false`）；写审计 `account_attribute.delete`。
 - `trade_password` value shape（客户端算出的 PBKDF2 verifier，**绝不存明文/KEK**）：
@@ -303,7 +312,8 @@ accounts 用户自助面；`hive.fde2e.com` 企业管理端不暴露该面。
   服务端 MUST 校验：`v==1`；`alg=="PBKDF2-HMAC-SHA256"`；`iterations` 为整数且 100000..2000000
   （建议 600000，非整数/字符串/指数均拒绝）；`salt` MUST 严格等于
   `"fde2e-trade-verifier-v1:" + 当前 accountId`（绑定账号防跨账号复制）；`hash` 为 43 字符
-  base64url（无 padding、无 `+/`）且解码后 32 字节；不得含未知字段；序列化后 ≤4096 字节。
+  **规范** base64url（无 padding、无 `+/`、解码后 32 字节且重编码相等，非规范尾比特拒绝）；
+  不得含未知字段；序列化后 ≤4096 字节。
   任何不符 → 400 `E_VALIDATION` 且 `technical.details[].location` 指向 `body.value.*`；被拒绝的
   请求不落库。客户端本地校验不变：服务端只保存/下发 verifier，确认交易时客户端本地 verify 后调
   confirm；`/api/chat/points/transfers/{id}/confirm` 接口无改动。

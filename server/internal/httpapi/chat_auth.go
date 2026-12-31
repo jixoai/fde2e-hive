@@ -996,7 +996,7 @@ func (a *api) chatCORSMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		if !strings.HasPrefix(r.URL.Path, "/api/chat/") && !oidcCORSPath(r.URL.Path) &&
-			r.URL.Path != "/api/me/attributes" && !strings.HasPrefix(r.URL.Path, "/api/me/attributes/") {
+			!isAccountAttributesPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}

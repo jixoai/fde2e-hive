@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -188,6 +189,85 @@ func requestMetaMiddleware(trustProxy bool) func(http.Handler) http.Handler {
 	}
 }
 
+// rejectUnsafeAPIPathsMiddleware refuses /api/* requests whose path carries an
+// encoded slash (%2f/%5c) or a dot-dot segment (.. or %2e%2e). chi routes on
+// RawPath while the session/origin middlewares inspect the decoded Path, so an
+// encoded separator can make them disagree. Rejecting at the entry keeps one
+// path semantics for every middleware and handler.
+//
+// The canonical skill-name route is the one intentional encoded-slash exception:
+// /api/apps/skills/skills/{name} accepts a/b/c as a single %2F-encoded segment
+// (see canonicalizeAppSkillPaths and the OpenAPI description); dot segments and
+// encoded backslashes are still rejected there.
+func rejectUnsafeAPIPathsMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isUnsafeAPIPath(r.URL.Path, r.URL.RawPath) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		apierr.Write(w, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "请求路径包含非法路径段").
+			WithHint("路径不得包含编码斜杠（%2f/%5c）或 .. 段").
+			WithAction("请使用正常路径重新请求").
+			WithDetails(apierr.Detail{Message: "路径包含编码斜杠或 .. 段", Location: "path"}))
+	})
+}
+
+// isUnsafeAPIPath reports whether a /api path must be rejected at the entry.
+// path is r.URL.Path (decoded once by net/http) and rawPath is r.URL.RawPath
+// (raw, may be empty when the decoded path needs no escaping).
+//
+// The skill-name prefix is the single documented exception for an encoded
+// slash (%2F in a/b/c as one path parameter); dot segments are still rejected
+// there after decoding.
+func isUnsafeAPIPath(path, rawPath string) bool {
+	if path != "/api" && !strings.HasPrefix(path, "/api/") {
+		return false
+	}
+	if isUnsafeDecodedPath(path) {
+		return true
+	}
+	raw := rawPath
+	if raw == "" {
+		raw = path
+	}
+	lowerRaw := strings.ToLower(raw)
+	if strings.Contains(lowerRaw, "%5c") {
+		return true
+	}
+	if !strings.HasPrefix(raw, appSkillsPrefix) && strings.Contains(lowerRaw, "%2f") {
+		return true
+	}
+	// Walk percent-decoding rounds so double-encoded separators and dot
+	// segments (%252e%252e, mixed %2e.%2e, a%2F..%2Fb under the skill prefix)
+	// cannot hide behind the single decode net/http already did.
+	decoded := raw
+	for round := 0; round < 3; round++ {
+		next, err := url.PathUnescape(decoded)
+		if err != nil || next == decoded {
+			return false
+		}
+		decoded = next
+		if isUnsafeDecodedPath(decoded) {
+			return true
+		}
+	}
+	return false
+}
+
+// isUnsafeDecodedPath reports whether a decoded path has a ".." segment or a
+// backslash (which browsers/proxies may treat as a separator).
+func isUnsafeDecodedPath(path string) bool {
+	if strings.Contains(path, "\\") {
+		return true
+	}
+	for _, segment := range strings.Split(path, "/") {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 // sessionMiddleware resolves the hive_session cookie into an account snapshot.
 // Required paths return 401 when the cookie is missing/invalid/expired; the
 // optional logout path proceeds so the handler can clear the cookie.
@@ -252,7 +332,7 @@ func (a *api) sessionMiddleware(next http.Handler) http.Handler {
 		// a chat_sessions token. This fallback runs ONLY for that path and ONLY
 		// when no cookie session (and no PAT/CLI token) resolved; every other
 		// /api/me/* stays cookie/token only.
-		if !haveSnapshot && required && chatBearerAttributesPath(path) {
+		if !haveSnapshot && required && isAccountAttributesPath(path) {
 			if raw, ok := readChatBearer(r); ok {
 				row, chatErr := a.queries.GetChatSessionByTokenHash(r.Context(), session.HashToken(raw))
 				if chatErr == nil {
@@ -369,7 +449,7 @@ func enforceSessionAudience(path string, snap session.Snapshot) *apierr.Error {
 	// accounts audience, so without this explicit exception the accounts-audience
 	// rule below would reject them.
 	if snap.AuthSource == session.AuthSourceChat {
-		if chatBearerAttributesPath(path) {
+		if isAccountAttributesPath(path) {
 			return nil
 		}
 		return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该接口只接受 accounts 用户端会话").

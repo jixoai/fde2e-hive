@@ -10,7 +10,8 @@ created_at, updated_at)`（主键 `(account_id, key)`，账号删除级联），
 MUST 拒绝任何含明文密码/KEK 的输入形态。迁移 `0058_account_attributes.sql` MUST 建表并带 key 格式
 （`^[a-z][a-z0-9_.-]{0,63}$`）与 value 序列化大小（≤4096 字节）CHECK，其 Down MUST 删除该表。
 `/api/me/attributes` 前缀判定 MUST 单源；PUT 的 `hash` MUST 为规范 base64url（解码后重编码相等）；PUT 请求体
-上限 MUST 为 8192 字节；含编码斜杠 `%2f`/`%5c` 或 `..` 段的 `/api` 路径 MUST 在入口被 400 拒绝；无效 cookie
+上限 MUST 为 8192 字节；含编码斜杠 `%2f`/`%5c` 或 `..` 段的 `/api` 路径 MUST 在入口被 400 拒绝
+（`/api/apps/skills/skills/{name}` 的 `%2F` 单段技能名为既有唯一例外）；无效 cookie
 且有效 chat Bearer 时 MUST 按无 cookie 回退 chat Bearer（既有回退语义写入契约）。
 
 #### Scenario: 设置与读取 trade_password

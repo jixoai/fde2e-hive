@@ -478,6 +478,9 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	router.Use(middleware.RequestID)
 	router.Use(middleware.Recoverer)
 	router.Use(requestMetaMiddleware(cfg.TrustProxy))
+	// Encoded slashes / dot segments are rejected before originGuard/session:
+	// chi routes on RawPath while middlewares inspect decoded Path.
+	router.Use(rejectUnsafeAPIPathsMiddleware)
 	// User-subdomain host gateway runs before originGuard/session: those
 	// requests are anonymous public data-plane calls that never carry cookies
 	// (forwarded headers strip cookie/authorization; responses never set
