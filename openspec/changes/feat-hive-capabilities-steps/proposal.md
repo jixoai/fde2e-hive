@@ -17,7 +17,7 @@ Owner 2026-12-31 指令：以「hive 能力分配」页面为试点，这类多�
 1. **新组件 `Steps`（`apps/web/src/components/blocks/steps.tsx`，官方底座件组合）**：
    - 基于官方 `Badge`（步骤序号/完成勾标记）/ `Button`（已完成步骤的回跳触发器，`ghost`/`sm`）/
      `Separator`（连接线）底座与 lucide 单色图标，不引入第三方 stepper 依赖、不手写仿制官方件几何。
-   - API：`steps: { id, title, description?, status? }[]`、`current`（受控 id）、
+   - API：`steps: { id, title, description? }[]`、`current`（受控 id）、
      `onStepChange?`（可选：允许点击已完成/可访问步骤跳转）、`ariaLabel`、`children`（当前步内容）、
      `footer`（上一步/下一步/主操作区）。
    - 语义：根 `nav`/`ol` + 每步 `data-status=done|current|upcoming`，`aria-current="step"` 落在 `<li>`；
@@ -29,14 +29,14 @@ Owner 2026-12-31 指令：以「hive 能力分配」页面为试点，这类多�
 
 2. **`/capabilities` 重构为 3 步工作流（`apps/web/src/routes/admin/capabilities-page.tsx`）**：
    - **步骤 1·选择账户**：账户搜索 + 单选列表（沿用现有字段与文案、`?accountId=` 深链；
-     从员工列表行操作带 `?accountId=` 直达时自动进入下一步并锁定已选账户）。
+     从员工列表行操作带 `?accountId=` 直达时自动进入下一步并预选该账户，可经已完成步骤或「上一步」返回改选）。
    - **步骤 2·配置能力**：复用 `PermissionPicker`（`variant="page"`，主体面板 + 能力目录 + 变更摘要）
      的**目录与摘要**部分，但外层不再一次平铺三栏：本步呈现主体摘要 + 能力目录 + 变更摘要；
-     「保存变更」主操作移入步骤页脚（`下一步：确认变更`），避免在目录中间直接保存。
+     「保存变更」主操作移入步骤页脚（`下一步：确认并保存`），避免在目录中间直接保存。
    - **步骤 3·确认并保存**：只读回顾——将保存的变更摘要（新增/回收逐项清单）＋
      已授予直接能力明细（来源/有效期/状态，含单项回收）＋ 破坏性移除二次确认；主操作「保存变更」
      调 `PUT /api/admin/accounts/:id/capabilities`（payload 与既有 `buildGrantPayload` 完全一致）。
-     保存成功后就地回执并提供「继续编辑」「回到选择账户」。
+     保存成功后就地回执（行内「已保存 N 项能力」+ Toast），可经步骤条/页脚返回继续编辑或回步骤 1 改选账户。
    - 既有能力：整套替换语义、继承项不提交、既有项保留 `expiresAt`、过期项原样保留、
      危险授予确认门、破坏性移除 AlertDialog、单项回收 DELETE、能力清单加载失败隐藏保存入口
      （不渲染选择器/保存）全部保留；错误/加载/空/成功态保持五态同形。

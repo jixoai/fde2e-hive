@@ -2,7 +2,7 @@
 //
 // 官方 registry 没有现成 steps/stepper 件：按 fde2e-frontend-standards/shadcn-first「官方件缺失时
 // 用官方底座件组合」收编——官方 Button（已完成步骤的回跳触发器，ghost/sm，不覆盖官方几何）、
-// 官方 Badge（步骤序号/完成勾；data-slot="step-marker" 让 solid-glass 的方块化规则不命中）、
+// 官方 Badge（步骤序号/完成勾；带 data-slot="badge" 天然避开 solid-glass 的方块化规则）、
 // 官方 Separator（步骤连接线）与 lucide 单色图标；不引入第三方 stepper 依赖，不自造玻璃/动画。
 //
 // 职责：只做步骤导航（当前步 / 已完成可回跳 / 未开始）与内容区/页脚的布局骨架；步骤状态机由
@@ -145,7 +145,6 @@ export function Steps({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    data-slot="step-trigger"
                     onClick={() => onStepChange(step.id)}
                     className="min-w-0 flex-1 justify-start max-md:min-h-11 pointer-coarse:min-h-11 sm:flex-none"
                   >

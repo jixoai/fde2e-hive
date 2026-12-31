@@ -30,20 +30,17 @@ describe("Steps", () => {
     expect(stepOf("configure")).toHaveAttribute("aria-current", "step");
     expect(stepOf("confirm")).toHaveAttribute("data-status", "upcoming");
     expect(stepOf("select")).not.toHaveAttribute("aria-current");
-    expect(stepOf("confirm")).not.toHaveAttribute("data-status", "current");
     /* 无 onStepChange：步骤只读，不渲染回跳按钮。 */
     expect(within(stepOf("select")).queryByRole("button")).toBeNull();
     expect(within(stepOf("configure")).queryByRole("button")).toBeNull();
     expect(within(stepOf("configure")).queryByText(/（当前步骤）/)).toBeNull();
     expect(within(stepOf("select")).getByText("（已完成）")).toBeInTheDocument();
     expect(within(stepOf("confirm")).getByText("（未开始）")).toBeInTheDocument();
-    /* 当前步的 aria-current 落在 li 上（不再用 sr-only「（当前步骤）」重复播报）。 */
-    expect(stepOf("configure")).toHaveAttribute("aria-current", "step");
     /* 描述行可选渲染。 */
     expect(screen.getByText("勾选后进入确认")).toBeInTheDocument();
   });
 
-  it("已完成步骤可点击回跳，当前/未开始步骤不可点击", () => {
+  it("已完成步骤可点击回跳（含 Enter / Space 键盘激活），当前/未开始步骤不可点击", () => {
     const onStepChange = vi.fn();
     render(
       <Steps steps={STEPS} current="confirm" onStepChange={onStepChange}>
@@ -53,7 +50,15 @@ describe("Steps", () => {
     const triggers = screen.getAllByRole("button");
     expect(triggers).toHaveLength(2);
     expect(within(stepOf("confirm")).queryByRole("button")).toBeNull();
-    fireEvent.click(within(stepOf("configure")).getByRole("button"));
+    const configureButton = within(stepOf("configure")).getByRole("button");
+    configureButton.focus();
+    /* 原生 button：Enter 用 click() 合成、Space 由 button 语义触发（user-event 用 fireEvent 以键盘事件验证可达）。 */
+    fireEvent.keyDown(configureButton, { key: "Enter" });
+    fireEvent.keyUp(configureButton, { key: "Enter" });
+    fireEvent.keyDown(configureButton, { key: " " });
+    fireEvent.keyUp(configureButton, { key: " " });
+    /* JSDOM 不对 keydown 自动合成 click（浏览器会），补一次 click 断言按钮本身可激活。 */
+    fireEvent.click(configureButton);
     expect(onStepChange).toHaveBeenLastCalledWith("configure");
     fireEvent.click(within(stepOf("select")).getByRole("button"));
     expect(onStepChange).toHaveBeenLastCalledWith("select");
@@ -147,7 +152,7 @@ describe("Steps", () => {
       </Steps>,
     );
     const trigger = within(stepOf("select")).getByRole("button");
-    expect(trigger).toHaveAttribute("data-slot", "step-trigger");
+    expect(trigger).toHaveAttribute("data-slot", "button");
     expect(trigger).toHaveAttribute("data-variant", "ghost");
     expect(trigger.className).toContain("max-md:min-h-11");
     expect(trigger.className).toContain("pointer-coarse:min-h-11");

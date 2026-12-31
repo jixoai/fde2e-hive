@@ -464,6 +464,8 @@ describe("PermissionPicker · 形态与只读", () => {
     /* 摘要照常展示 diff 与已选/风险计数（步骤 3 读取同一份模型）。 */
     const summary = screen.getByLabelText("变更摘要");
     expect(within(summary).getByText("变更摘要")).toBeInTheDocument();
+    expect(within(summary).getByText("待确认")).toBeInTheDocument();
+    expect(within(summary).queryByText("保存后生效")).not.toBeInTheDocument();
     expect(within(summary).getAllByText("查看域名").length).toBeGreaterThan(0);
     /* 新授予破坏性能力的确认勾选随保存按钮一起交给外层确认步，不在目录里出现。 */
     fireEvent.click(rowCheckbox("释放域名"));

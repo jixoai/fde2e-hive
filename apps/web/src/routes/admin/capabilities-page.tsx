@@ -141,8 +141,11 @@ export function AdminCapabilitiesPage() {
      仍没有时按 id 取账户详情（不拿旧账户身份张冠李戴）。 */
   const selectedRef = useRef<{ id: string; account: AdminAccount } | null>(null);
   if (found && accountId) selectedRef.current = { id: accountId, account: found };
+  /* 仅在账户列表已返回且仍未命中时按 id 取详情（列表加载中不要多发请求）。 */
   const detailQuery = useAdminAccountDetail(
-    accountId && !found && selectedRef.current?.id !== accountId ? accountId : null,
+    accountId && !found && !accountsQuery.isPending && selectedRef.current?.id !== accountId
+      ? accountId
+      : null,
   );
   const selected =
     found ??
@@ -215,6 +218,8 @@ export function AdminCapabilitiesPage() {
       raw === STEP_SELECT || raw === STEP_CONFIRM || raw === STEP_CONFIGURE
         ? raw
         : STEP_CONFIGURE;
+    /* 保存/回收在途时不允许步骤回跳：回跳伴随选择变化会 detach 在途 mutation，丢掉成功回调。 */
+    if (saving) return;
     if (next !== STEP_SELECT && !accountId) return;
     const params = new URLSearchParams();
     if (accountId) params.set("accountId", accountId);
@@ -502,10 +507,9 @@ export function AdminCapabilitiesPage() {
                     previous
                       ? {
                           ...previous,
+                          /* 只剔除直接授予条目；effective 里的父级继承同 slug 保留（否则窗口期内
+                             继承能力会被误显示为可勾选）。 */
                           items: previous.items.filter((item) => item.capability !== slug),
-                          effective: previous.effective.filter(
-                            (item) => item.capability !== slug,
-                          ),
                         }
                       : previous,
                 );
@@ -844,7 +848,7 @@ function ChangeSummaryCard({
         ) : null}
 
         {gateWarning ? (
-          <p className="text-xs leading-snug text-danger">
+          <p role="alert" className="text-xs leading-snug text-danger">
             保存前请勾选「我确认这些能力可释放或吊销资源」。
           </p>
         ) : null}

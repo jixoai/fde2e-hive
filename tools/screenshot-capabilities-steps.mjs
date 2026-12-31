@@ -240,7 +240,7 @@ const afterStates = [
       await page.getByRole("button", { name: /下一步：确认并保存/ }).click();
       await page.getByText("项破坏性能力待授予").waitFor({ timeout: 5_000 });
     },
-    note: "步骤 3 危险授予确认门：破坏性能力告警 + 勾选确认（保存按钮锁定）",
+    note: "步骤 3 危险授予确认门：破坏性能力告警 + 勾选确认（未勾选时点击保存不发 PUT，就地提示勾选）",
   },
   {
     name: "step3-destructive-confirm",

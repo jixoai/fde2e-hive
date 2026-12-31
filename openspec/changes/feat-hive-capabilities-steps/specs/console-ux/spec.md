@@ -5,11 +5,12 @@
 ### Requirement: Steps 步骤工作流组件
 
 控制台 SHALL 提供可复用的 `Steps` 组件（`components/blocks/steps.tsx`），以官方底座件组合
-（`Card`/`Button`/`Separator`/`Badge` + lucide 单色图标）实现多阶段流程的组织方式；
+（`Badge` 步骤标记 / `Button` 回跳触发器 / `Separator` 连接线 + lucide 单色图标）实现多阶段流程的组织方式；
 MUST NOT 引入第三方 stepper 依赖，MUST NOT 手写覆盖官方件几何或自造材质。
 Steps MUST 以语义化列表（`ol`/`li`）呈现步骤标题与状态（`done`/`current`/`upcoming`），
-当前步带 `aria-current="step"`，每步标题即步骤内容的 `aria-labelledby` 目标；已完成步骤
-SHALL 可经原生键盘可达按钮回跳（`onStepChange`），MUST NOT 锁定焦点或新增 z-index 层。
+当前步 `<li>` 带 `aria-current="step"`，每步标题即步骤内容的 `aria-labelledby` 目标；已完成步骤
+SHALL 可经官方 `Button`（原生键盘可达，Enter/Space 可触发）回跳（`onStepChange`），回跳后焦点交给当前步标签，
+MUST NOT 锁定焦点或新增 z-index 层。
 窄屏（<sm）MUST 转为纵向步骤列表且无页面级横向溢出，主操作位于步骤页脚且触控目标 ≥44px。
 
 #### Scenario: 步骤状态与当前步
