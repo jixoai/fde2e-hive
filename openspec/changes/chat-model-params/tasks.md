@@ -3,7 +3,8 @@
 - [x] 1.1 `server/internal/httpapi/apps_chat.go`：`chatModelConfig`/`chatModelConfigInput` 增 `temperature`（0..1）与 `thinkingBudgetTokens`（1024..1000000）；校验/克隆/存储解码/旧模型升级/分组合并贯通
 - [x] 1.2 `chatUpgradeLegacyModels` 与 `chatNormalizeModelConfigs` 字段校验并输出六字段（未设置 null）
 - [x] 1.3 测试 `apps_chat_test.go`：PUT 保存/回显/校验（temperature 越界、budget 过小/过大/非整数、0→null）、legacy 升级 null 字段、分组继承透传、public-config/models 字段
-- [x] 1.4 P2-1：非法类型（thinkingBudgetTokens 1024.5/字符串/布尔、temperature 字符串/布尔及其 groupOverrides）统一 400 E_VALIDATION + 字段 location（`internal/apierr/huma.go` 对 PUT `/api/apps/chat/config` 422→400），`apps_chat_test.go` 已补用例
+- [x] 1.4 P2-1/P2-2：非法类型（thinkingBudgetTokens 1024.5/字符串/布尔、temperature 字符串/布尔及其 groupOverrides）统一 400 E_VALIDATION + 字段 location（`internal/apierr/huma.go` 对 PUT `/api/apps/chat/config` 422→400）；OpenAPI 通过 `DropChatConfigValidationError422` 移除 PUT 的自动 422 响应（responses 仅 200/400/401/403/500/503），`spec emit/check` 通过；`apps_chat_test.go` 已补用例
+- [x] 1.5 复核 P2-2：`POST /api/apps/chat/test` 的 huma 422 非 spec 约定范围（未要求 400），保留默认行为并在此记录
 - [x] 2.1 `go run ./cmd/hive spec emit` 更新 `server/api/openapi.json` + `go run ./cmd/hive spec check` 通过
 - [x] 2.2 CLI `chat.go` 默认元数据补 null 字段；`cli/internal/cmd/chat_test.go` fixture/断言更新；`hive gen --check` 通过（无新 Operation，仅 OpenAPI schema 字段变化，按需重生成确认零漂移）
 - [x] 3.1 Web `lib/api.ts` `ChatModelConfig` 增两字段；`chat-app.tsx` 模型行/分组表新增温度与最大思考量输入、校验与载荷；`chat-app.test.tsx` 更新 fixture 与断言

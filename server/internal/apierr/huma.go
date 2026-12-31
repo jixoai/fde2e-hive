@@ -89,6 +89,21 @@ func defaultFor(status int) (Code, string, string) {
 // ApplyOpenAPIEnum publishes the error-code catalog on the `Error.code` schema.
 // The enum is derived from AllCodes, so a new constant automatically appears in
 // the generated OpenAPI document.
+// DropChatConfigValidationError422 removes the auto-published 422 response from
+// PUT /api/apps/chat/config: huma adds 422 to every operation with a request
+// body, but this endpoint maps body-validation errors to 400 E_VALIDATION at
+// runtime (InstallHuma), so the contract only advertises 400.
+func DropChatConfigValidationError422(doc *huma.OpenAPI) {
+	if doc == nil {
+		return
+	}
+	item := doc.Paths["/api/apps/chat/config"]
+	if item == nil || item.Put == nil {
+		return
+	}
+	delete(item.Put.Responses, "422")
+}
+
 func ApplyOpenAPIEnum(doc *huma.OpenAPI) {
 	if doc == nil || doc.Components == nil || doc.Components.Schemas == nil {
 		return

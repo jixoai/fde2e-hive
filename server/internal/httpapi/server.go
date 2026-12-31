@@ -552,6 +552,7 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 
 	// Publish the error-code catalog (derived from apierr.AllCodes) on the
 	// Error schema after every operation has contributed its error responses.
+	apierr.DropChatConfigValidationError422(humaAPI.OpenAPI())
 	apierr.ApplyOpenAPIEnum(humaAPI.OpenAPI())
 
 	return router, a.payEvents, a
@@ -611,6 +612,7 @@ func OpenAPIDocument() ([]byte, error) {
 	if err := applyCLIOperations(humaAPI.OpenAPI()); err != nil {
 		return nil, err
 	}
+	apierr.DropChatConfigValidationError422(humaAPI.OpenAPI())
 	apierr.ApplyOpenAPIEnum(humaAPI.OpenAPI())
 
 	return marshalDocument(humaAPI.OpenAPI())
