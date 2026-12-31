@@ -3,7 +3,7 @@
 // 两套入口各自的导航：
 //   - hive（内部管理端）：员工管理 / 客户管理 / 企业管理 / 应用（含交易/隧道/WebRTC/工作邮箱/域名…）/
 //     权限模板 / 系统；
-//   - accounts（统一登录中心与用户端）：消费级 6 项扁平导航（首页/我的应用/账号信息/登录与安全/
+//   - accounts（统一登录中心与用户端）：消费级扁平导航（首页/订单/我的应用/账号信息/登录与安全/
 //     关联的应用/我的组织）。
 // 分组与 canonical 路径只在此声明，壳层/命令面板/面包屑同源。
 //
@@ -27,6 +27,7 @@ import {
   NetworkIcon,
   PackageIcon,
   RadioTowerIcon,
+  ReceiptTextIcon,
   ScrollTextIcon,
   Settings2Icon,
   ShieldCheckIcon,
@@ -263,7 +264,7 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
 ];
 
 // —— 用户端（account.fde2e.com）：消费级扁平一级导航（不做分组） ——
-// 首页 / 我的应用 / 账号信息 / 登录与安全 / 关联的应用 / 我的组织（仅组织成员或有申请时可见）。
+// 首页 / 订单 / 我的应用 / 账号信息 / 登录与安全 / 关联的应用 / 我的组织（仅组织成员或有申请时可见）。
 // 原管理端控制台条目（交易/隧道/WebRTC/域名管理/工作邮箱/访问令牌）回到 hive 管理端「应用」组；
 // accounts 域仍保留这些路由（我的应用卡片与登录与安全卡片可达），导航层不再重复列出。
 export const ACCOUNTS_NAV_GROUPS: NavGroup[] = [
@@ -272,6 +273,13 @@ export const ACCOUNTS_NAV_GROUPS: NavGroup[] = [
     hideLabel: true,
     items: [
       { title: "首页", url: "/", icon: CircleUserRoundIcon, end: true },
+      {
+        title: "订单",
+        url: "/orders",
+        icon: ReceiptTextIcon,
+        end: true,
+        keywords: "订单 orders 支付 充值",
+      },
       { title: "我的应用", url: "/apps", icon: LayersIcon, end: true, keywords: "apps 应用" },
       { title: "账号信息", url: "/account", icon: UserRoundIcon, end: true },
       { title: "登录与安全", url: "/account/security", icon: ShieldCheckIcon, end: true },
@@ -352,6 +360,7 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
 export const ROUTE_META_BY_ENTRY: Partial<Record<Entry, Record<string, { title: string; group: string }>>> = {
   accounts: {
     "/": { title: "首页", group: "首页" },
+    "/orders": { title: "订单", group: "订单" },
     "/account": { title: "账号信息", group: "账号信息" },
     "/account/security": { title: "登录与安全", group: "登录与安全" },
     "/account/authorized-apps": { title: "关联的应用", group: "关联的应用" },

@@ -1,0 +1,1553 @@
+<!doctype html>
+<html lang="zh-CN" data-zcode-design class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>订单 · FDE2E 账号（设计原型）</title>
+<meta name="color-scheme" content="dark light">
+<style id="hive-accounts-tokens">
+/* ==========================================================================
+   Hive Accounts — 订单页设计原型（设计物，非生产代码）
+   - 令牌值镜像 apps/web/vendor/solid-glass.css + apps/web/src/glass.css
+   - 生产实现必须使用 shadcn 官方件 + 语义令牌，禁止复制本文件到 apps/web
+   - 暗色是原态（html.dark）；亮色是「日光」变体（去除 .dark）
+   - 本文件所有颜色均引用 :root / .dark 中的语义令牌；组件规则内无字面色值
+   ========================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+
+:root {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, "Microsoft YaHei UI", monospace;
+
+  --radius: 0.875rem;
+  --radius-control: 0.7rem;
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+
+  --sidebar-width: 288px;
+  --header-height: 56px;
+  --container-page-wide: 71.5rem;
+  --container-page-narrow: 48rem;
+
+  /* ---- solid-glass 亮色（日光） ---- */
+  --background: oklch(0.925 0.007 265);
+  --foreground: oklch(0.16 0 0);
+  --panel: oklch(0.975 0.004 265 / 44%);
+  --card: oklch(0.98 0.004 265 / 60%);
+  --card-foreground: oklch(0.16 0 0);
+  --popover: oklch(0.985 0.003 265 / 96%);
+  --popover-foreground: oklch(0.16 0 0);
+  --primary: oklch(0.2 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --primary-hover: oklch(0.32 0 0);
+  --secondary: oklch(0.3 0.02 265 / 9%);
+  --secondary-foreground: oklch(0.2 0 0);
+  --muted: oklch(0.3 0.02 265 / 7%);
+  --muted-foreground: oklch(0.47 0 0);
+  --accent: oklch(0.3 0.02 265 / 9%);
+  --accent-foreground: oklch(0.2 0 0);
+  --destructive: oklch(50.5% 0.213 27.518);
+  --border: oklch(0.3 0.02 265 / 13%);
+  --input: oklch(0.3 0.02 265 / 15%);
+  --ring: oklch(0.7 0 0);
+  --glass-rim: oklch(1 0 0 / 90%);
+  --glass-inner: oklch(1 0 0 / 35%);
+  --glass-edge: oklch(0.38 0.03 265 / 10%);
+  --popover-edge: oklch(0.38 0.03 265 / 22%);
+  --popover-under: oklch(0.38 0.03 265 / 16%);
+  --glass-shade: oklch(0.3 0.06 265 / 28%);
+  --glass-contact: oklch(0.25 0.03 265 / 6%);
+  --glass-lift: oklch(0.25 0.03 265 / 14%);
+  --glass-control: oklch(1 0 0 / 55%);
+  --glass-control-rim: oklch(1 0 0 / 80%);
+  --glass-state: oklch(0.3 0.02 265 / 9%);
+  --glass-state-rim: oklch(1 0 0 / 85%);
+  --glass-state-edge: oklch(0.3 0.02 265 / 13%);
+  --primary-solid: 88%;
+  --primary-rim: oklch(1 0 0 / 30%);
+  --primary-under: oklch(0 0 0 / 45%);
+  --primary-inner: oklch(1 0 0 / 7%);
+  --primary-edge: oklch(0.2 0 0 / 30%);
+  --field: oklch(1 0 0 / 60%);
+  --field-rim: oklch(1 0 0);
+  --field-edge: oklch(0.3 0.02 265 / 14%);
+  --focus-line: oklch(0.2 0 0 / 50%);
+  --overlay: oklch(0.16 0 0 / 50%);
+  --control-hover: oklch(0.3 0.02 265 / 14%);
+
+  --brand: oklch(0.68 0.13 165);
+  --brand-foreground: oklch(0.99 0 0);
+  --brand-muted: oklch(0.68 0.13 165 / 12%);
+  --brand-soft-foreground: oklch(0.38 0.07 166);
+
+  --color-danger: oklch(0.52 0.19 25);
+  --color-danger-soft: oklch(0.945 0.04 22);
+  --color-danger-soft-foreground: oklch(0.47 0.17 22);
+  --color-danger-line: oklch(0.62 0.17 22);
+  --color-success: oklch(0.48 0.12 150);
+  --color-success-soft: oklch(0.94 0.045 150);
+  --color-success-soft-foreground: oklch(0.44 0.11 150);
+  --color-success-line: oklch(0.6 0.11 150);
+  --color-warning: oklch(0.47 0.12 70);
+  --color-warning-soft: oklch(0.945 0.055 82);
+  --color-warning-soft-foreground: oklch(0.46 0.12 70);
+  --color-warning-line: oklch(0.58 0.12 70);
+  --color-info: oklch(0.47 0.17 255);
+  --color-info-soft: oklch(0.94 0.04 255);
+  --color-info-soft-foreground: oklch(0.45 0.16 255);
+  --color-info-line: oklch(0.61 0.14 255);
+  --color-neutral-soft: oklch(0.3 0.02 265 / 7%);
+  --color-neutral-soft-foreground: oklch(0.47 0 0);
+  --color-neutral-line: oklch(0.56 0 0);
+
+  --sidebar: oklch(0.975 0.004 265 / 44%);
+  --sidebar-foreground: oklch(0.25 0 0);
+  --sidebar-accent: oklch(0.3 0.02 265 / 9%);
+  --sidebar-accent-foreground: oklch(0.16 0 0);
+  --sidebar-border: oklch(0.3 0.02 265 / 12%);
+  --row-hover: oklch(0.3 0.02 265 / 8%);
+  --color-row-hover: oklch(0.955 0.004 265);
+
+  --layer-backdrop: 20;
+  --layer-float: 30;
+  --layer-veil: 40;
+  --layer-dialog: 50;
+  --layer-toast: 60;
+}
+
+.dark {
+  --background: oklch(0.16 0 0);
+  --foreground: oklch(0.985 0 0);
+  --panel: oklch(1 0 0 / 4.5%);
+  --card: oklch(0.31 0 0 / 46%);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.22 0 0 / 96%);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.94 0 0);
+  --primary-foreground: oklch(0.18 0 0);
+  --primary-hover: oklch(0.84 0 0);
+  --secondary: oklch(1 0 0 / 10%);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(1 0 0 / 7%);
+  --muted-foreground: oklch(0.72 0 0);
+  --accent: oklch(1 0 0 / 8%);
+  --accent-foreground: oklch(0.98 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 11%);
+  --input: oklch(1 0 0 / 13%);
+  --ring: oklch(0.52 0 0);
+  --glass-rim: oklch(1 0 0 / 16%);
+  --glass-inner: oklch(1 0 0 / 4%);
+  --glass-edge: oklch(1 0 0 / 6%);
+  --popover-edge: oklch(1 0 0 / 6%);
+  --popover-under: oklch(0 0 0 / 0%);
+  --glass-shade: oklch(0 0 0 / 60%);
+  --glass-contact: oklch(0 0 0 / 10%);
+  --glass-lift: oklch(0 0 0 / 22%);
+  --glass-control: oklch(1 0 0 / 7%);
+  --glass-control-rim: oklch(1 0 0 / 11%);
+  --glass-state: oklch(1 0 0 / 7%);
+  --glass-state-rim: oklch(1 0 0 / 11%);
+  --glass-state-edge: oklch(1 0 0 / 6%);
+  --primary-solid: 86%;
+  --primary-rim: oklch(1 0 0);
+  --primary-under: oklch(0 0 0 / 22%);
+  --primary-inner: oklch(0 0 0 / 7%);
+  --primary-edge: oklch(1 0 0 / 26%);
+  --field: oklch(1 0 0 / 6%);
+  --field-rim: oklch(1 0 0 / 15%);
+  --field-edge: oklch(1 0 0 / 8%);
+  --focus-line: oklch(1 0 0 / 40%);
+  --overlay: oklch(0 0 0 / 60%);
+  --control-hover: oklch(1 0 0 / 12%);
+
+  --brand: oklch(0.78 0.13 166);
+  --brand-foreground: oklch(0.2 0.03 166);
+  --brand-muted: oklch(0.78 0.13 166 / 15%);
+  --brand-soft-foreground: oklch(0.78 0.13 166);
+
+  --color-danger: oklch(0.78 0.14 22);
+  --color-danger-soft: oklch(0.3 0.06 22);
+  --color-danger-soft-foreground: oklch(0.78 0.14 22);
+  --color-danger-line: oklch(0.59 0.14 22);
+  --color-success: oklch(0.84 0.14 150);
+  --color-success-soft: oklch(0.29 0.05 150);
+  --color-success-soft-foreground: oklch(0.84 0.14 150);
+  --color-success-line: oklch(0.57 0.11 150);
+  --color-warning: oklch(0.86 0.13 78);
+  --color-warning-soft: oklch(0.3 0.055 75);
+  --color-warning-soft-foreground: oklch(0.86 0.13 78);
+  --color-warning-line: oklch(0.58 0.1 75);
+  --color-info: oklch(0.82 0.1 250);
+  --color-info-soft: oklch(0.3 0.055 255);
+  --color-info-soft-foreground: oklch(0.82 0.1 250);
+  --color-info-line: oklch(0.58 0.1 255);
+  --color-neutral-soft: oklch(1 0 0 / 7%);
+  --color-neutral-soft-foreground: oklch(0.72 0 0);
+  --color-neutral-line: oklch(0.58 0 0);
+
+  --sidebar: oklch(0.11 0 0 / 50%);
+  --sidebar-foreground: oklch(0.9 0 0);
+  --sidebar-accent: oklch(1 0 0 / 8%);
+  --sidebar-accent-foreground: oklch(0.98 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --row-hover: oklch(1 0 0 / 8%);
+  --color-row-hover: oklch(0.23 0 0);
+}
+
+html, body { margin: 0; padding: 0; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  min-height: 100vh;
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+h1, h2, h3, h4, p { margin: 0; }
+h1 { font-size: 24px; line-height: 1.35; font-weight: 600; letter-spacing: -0.01em; }
+h2 { font-size: 18px; line-height: 1.4; font-weight: 600; }
+h3 { font-size: 16px; line-height: 1.5; font-weight: 600; }
+h4 { font-size: 14px; line-height: 1.5; font-weight: 600; }
+a { color: inherit; text-decoration: none; }
+button, input, select, textarea, summary { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 0; padding: 0; }
+svg { display: block; }
+[hidden] { display: none !important; }
+.mono { font-family: var(--font-mono); font-size: 13px; }
+.tnum { font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted-foreground); }
+
+:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+
+.ico { width: 16px; height: 16px; flex: 0 0 auto; }
+.ico-sm { width: 14px; height: 14px; }
+.ico-lg { width: 20px; height: 20px; }
+
+/* ---- 材质：solid-glass 三档（面板 < 卡片 < 浮层） ---- */
+.glass-panel {
+  background-color: var(--panel);
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    inset 0 0 0 1px var(--glass-inner),
+    0 0 0 1px var(--glass-edge),
+    0 1px 2px var(--glass-contact),
+    0 12px 32px -14px var(--glass-shade);
+}
+.card {
+  background-color: var(--card);
+  border-radius: var(--radius-xl);
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    inset 0 0 0 1px var(--glass-inner),
+    0 0 0 1px var(--glass-edge),
+    0 1px 2px var(--glass-contact),
+    0 12px 32px -14px var(--glass-shade);
+}
+.card-pad { padding: 20px; }
+.popover {
+  background-color: var(--popover);
+  border-radius: var(--radius-md);
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    inset 0 -1px 0 var(--popover-under),
+    0 0 0 1px var(--popover-edge),
+    0 24px 60px -18px var(--glass-shade),
+    0 6px 16px -6px var(--glass-lift);
+}
+.glass-control {
+  background-color: var(--glass-control);
+  box-shadow:
+    inset 0 1px 0 var(--glass-control-rim),
+    0 0 0 1px var(--glass-edge),
+    0 1px 2px var(--glass-contact);
+}
+
+/* ---- 按钮 ---- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 36px; padding: 0 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  font-size: 14px; font-weight: 500; line-height: 1; white-space: nowrap;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.btn-sm { height: 32px; padding: 0 10px; font-size: 13px; }
+.btn-block { width: 100%; }
+.btn-primary {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  border-color: transparent;
+  box-shadow:
+    inset 0 1px 0 var(--primary-rim),
+    inset 0 -1px 0 var(--primary-under),
+    inset 0 0 0 1px var(--primary-inner),
+    0 1px 2px var(--glass-contact),
+    0 8px 18px -9px var(--glass-shade);
+}
+.btn-primary:hover:not(:disabled) { background-color: var(--primary-hover); }
+.btn-outline {
+  background-color: var(--glass-control);
+  color: var(--foreground);
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 var(--glass-control-rim), 0 1px 2px var(--glass-contact);
+}
+.btn-outline:hover:not(:disabled), .btn-outline[aria-expanded="true"] { background-color: var(--control-hover); }
+.btn-ghost { color: var(--foreground); }
+.btn-ghost:hover:not(:disabled) { background-color: var(--glass-state); }
+.btn-danger {
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger-soft-foreground);
+  border-color: var(--color-danger-line);
+  box-shadow: inset 0 1px 0 var(--glass-control-rim);
+}
+.btn-danger:hover:not(:disabled) { background-color: var(--color-danger-soft); }
+.btn-icon { width: 36px; height: 36px; padding: 0; flex: 0 0 auto; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; flex: 0 0 auto;
+  border-radius: var(--radius-control);
+  color: var(--foreground);
+  transition: background-color 120ms ease-out;
+}
+.icon-btn:hover, .icon-btn[aria-expanded="true"] { background-color: var(--glass-state); }
+
+/* ---- 徽标 ---- */
+.badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 22px; padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap;
+  background-color: var(--color-neutral-soft);
+  color: var(--color-neutral-soft-foreground);
+  box-shadow: inset 0 0 0 1px var(--color-neutral-line);
+}
+.badge-success { background-color: var(--color-success-soft); color: var(--color-success-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-success-line); }
+.badge-warning { background-color: var(--color-warning-soft); color: var(--color-warning-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-warning-line); }
+.badge-danger { background-color: var(--color-danger-soft); color: var(--color-danger-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-danger-line); }
+.badge-info { background-color: var(--color-info-soft); color: var(--color-info-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-info-line); }
+
+/* ---- 演示栏 ---- */
+.demo {
+  background-color: var(--panel);
+  box-shadow: inset 0 -1px 0 var(--glass-edge);
+  font-size: 14px;
+  position: relative;
+  z-index: var(--layer-float);
+}
+.demo-summary {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 44px; padding: 8px 24px;
+  list-style: none; cursor: pointer; line-height: 1.4;
+}
+.demo-summary::-webkit-details-marker { display: none; }
+.demo-summary .demo-tag { font-weight: 600; white-space: nowrap; }
+.demo-summary .demo-current { color: var(--muted-foreground); min-width: 0; overflow-wrap: anywhere; }
+.demo-caret { margin-left: auto; transition: transform 120ms ease-out; }
+.demo[open] .demo-caret { transform: rotate(180deg); }
+.demo-panel {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px;
+  padding: 4px 24px 20px;
+}
+.demo-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.demo-field > span { font-size: 12px; line-height: 1.4; color: var(--muted-foreground); }
+.demo-note { grid-column: 1 / -1; font-size: 14px; line-height: 1.5; color: var(--muted-foreground); }
+
+/* ---- 表单 ---- */
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field-label { font-size: 14px; font-weight: 500; line-height: 1.4; color: var(--foreground); }
+.input, .select {
+  width: 100%; height: 40px; padding: 0 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--field-edge);
+  background-color: var(--field);
+  color: var(--foreground);
+  box-shadow: inset 0 1px 0 var(--field-rim);
+  font-size: 14px;
+}
+.select { padding-right: 28px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+
+/* ---- 提示条 ---- */
+.alert {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  font-size: 14px; line-height: 1.5;
+  background-color: var(--color-neutral-soft);
+  color: var(--color-neutral-soft-foreground);
+  box-shadow: inset 0 0 0 1px var(--color-neutral-line);
+}
+.alert .alert-title { font-weight: 600; color: var(--foreground); }
+.alert-success { background-color: var(--color-success-soft); color: var(--color-success-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-success-line); }
+.alert-warning { background-color: var(--color-warning-soft); color: var(--color-warning-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-warning-line); }
+.alert-danger { background-color: var(--color-danger-soft); color: var(--color-danger-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-danger-line); }
+.alert-info { background-color: var(--color-info-soft); color: var(--color-info-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-info-line); }
+.alert-icon { margin-top: 2px; }
+.alert-body { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+
+.state-block {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  gap: 12px; padding: 40px 24px;
+  min-height: 240px; justify-content: center;
+}
+.state-icon {
+  width: 44px; height: 44px; border-radius: 12px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background-color: var(--glass-control);
+  box-shadow: inset 0 1px 0 var(--glass-control-rim), inset 0 0 0 1px var(--glass-edge);
+  color: var(--foreground);
+  flex: 0 0 auto;
+}
+.state-icon .ico { width: 20px; height: 20px; }
+.state-icon.is-danger { background-color: var(--color-danger-soft); color: var(--color-danger-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-danger-line); }
+.state-icon.is-warning { background-color: var(--color-warning-soft); color: var(--color-warning-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-warning-line); }
+.state-icon.is-brand { background-color: var(--brand-muted); color: var(--brand-soft-foreground); box-shadow: inset 0 0 0 1px var(--brand-muted); }
+.state-block h2 { font-size: 16px; line-height: 1.5; }
+.state-block p { color: var(--muted-foreground); max-width: 44ch; line-height: 1.5; }
+.state-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 6px; }
+.state-details { font-size: 13px; color: var(--muted-foreground); margin-top: 4px; }
+.state-details summary { cursor: pointer; min-height: 28px; display: inline-flex; align-items: center; }
+.state-details .mono { display: block; margin-top: 4px; color: var(--muted-foreground); }
+
+/* 骨架（静态，无 shimmer：reduced-motion 下也稳定） */
+.sk { background-color: var(--muted); border-radius: 8px; height: 14px; }
+.sk-title { height: 16px; width: 42%; }
+.sk-line { height: 12px; width: 100%; }
+.sk-line.w-60 { width: 60%; }
+.sk-line.w-30 { width: 30%; }
+.sk-body { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+/* ---- 应用壳层 ---- */
+.app-shell { display: flex; min-height: calc(100vh - 44px); }
+.sidebar {
+  width: var(--sidebar-width); flex: 0 0 var(--sidebar-width);
+  height: 100vh; position: sticky; top: 0;
+  display: flex; flex-direction: column; gap: 16px;
+  padding: 16px 16px;
+  background-color: var(--sidebar);
+  color: var(--sidebar-foreground);
+  box-shadow:
+    inset -1px 0 0 var(--glass-edge),
+    inset 0 1px 0 var(--glass-inner);
+  z-index: var(--layer-float);
+}
+.sidebar-head { display: flex; align-items: center; gap: 10px; padding: 4px 8px 8px; min-height: 44px; }
+.sidebar-head .brand-name { font-size: 15px; }
+.sidebar-head .sub { display: block; font-size: 12px; line-height: 1.4; color: var(--muted-foreground); }
+.nav-group { display: flex; flex-direction: column; gap: 2px; }
+.nav-item {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 36px; padding: 0 10px;
+  border-radius: var(--radius-control);
+  color: var(--sidebar-foreground);
+  font-size: 14px; font-weight: 500; line-height: 1.4;
+  text-align: left; width: 100%;
+  transition: background-color 120ms ease-out;
+}
+.nav-item:hover { background-color: var(--sidebar-accent); }
+.nav-item[aria-current="page"] {
+  background-color: var(--glass-state);
+  color: var(--sidebar-accent-foreground);
+  box-shadow: inset 0 1px 0 var(--glass-state-rim), inset 0 0 0 1px var(--glass-state-edge);
+}
+.sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+
+.app-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.topbar {
+  height: var(--header-height); flex: 0 0 var(--header-height);
+  position: sticky; top: 0;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 24px;
+  background-color: var(--panel);
+  box-shadow: inset 0 -1px 0 var(--glass-edge), inset 0 1px 0 var(--glass-inner);
+  z-index: var(--layer-float);
+}
+.topbar-spacer { flex: 1; }
+.topbar .brand-mark { width: 28px; height: 28px; border-radius: 9px; }
+.topbar .brand-name { font-size: 15px; }
+.topbar-sep { width: 1px; height: 18px; flex: 0 0 auto; background-color: var(--border); }
+.topbar-title { font-size: 14px; font-weight: 500; line-height: 1.4; white-space: nowrap; }
+.menu-wrap { position: relative; }
+.menu-pop {
+  position: absolute; right: 0; top: calc(100% + 8px); min-width: 220px; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px;
+  z-index: var(--layer-dialog);
+}
+.menu-item {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 36px; padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: 14px; line-height: 1.4; text-align: left; width: 100%;
+  color: var(--popover-foreground);
+}
+.menu-item:hover { background-color: var(--glass-state); }
+.menu-item.danger { color: var(--color-danger-soft-foreground); }
+.menu-sep { height: 1px; background-color: var(--border); margin: 4px 0; }
+.user-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 40px; padding: 0 8px 0 4px;
+  border-radius: var(--radius-control);
+  color: var(--foreground); font-size: 14px; max-width: 220px;
+}
+.user-btn:hover, .user-btn[aria-expanded="true"] { background-color: var(--glass-state); }
+.user-name { white-space: nowrap; font-weight: 500; }
+.avatar {
+  width: 28px; height: 28px; border-radius: 999px; flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  background-color: var(--glass-control);
+  box-shadow: inset 0 1px 0 var(--glass-control-rim), inset 0 0 0 1px var(--glass-edge);
+  font-size: 12px; font-weight: 600; color: var(--foreground);
+}
+.mobile-menu-btn { display: none; }
+.brand-mark {
+  width: 32px; height: 32px; border-radius: 10px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background-color: var(--primary); color: var(--primary-foreground);
+  box-shadow: inset 0 1px 0 var(--primary-rim), inset 0 -1px 0 var(--primary-under), 0 1px 2px var(--glass-contact);
+  flex: 0 0 auto;
+}
+.brand-name { font-size: 16px; font-weight: 600; }
+
+.content {
+  width: 100%; max-width: var(--container-page-wide);
+  margin: 0 auto; padding: 24px 24px 64px;
+  display: flex; flex-direction: column; gap: 20px;
+}
+.page-head { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.page-head .head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+
+.sep { height: 1px; background-color: var(--border); border: 0; margin: 0; }
+.card-head { display: flex; align-items: flex-start; gap: 12px; padding: 20px 20px 0; }
+.card-head .card-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.card-body { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+
+.icon-tile {
+  width: 40px; height: 40px; border-radius: 10px; flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  background-color: var(--glass-control);
+  box-shadow: inset 0 1px 0 var(--glass-control-rim), inset 0 0 0 1px var(--glass-edge);
+  color: var(--foreground);
+}
+.icon-tile.sm { width: 32px; height: 32px; border-radius: 8px; }
+
+/* ---- 表格 ---- */
+.table-wrap { width: 100%; overflow-x: auto; }
+.orders-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.orders-table th {
+  height: 40px; padding: 8px 12px; text-align: left;
+  font-size: 12px; font-weight: 500; color: var(--muted-foreground);
+  background-color: var(--muted); line-height: 1.4; white-space: nowrap;
+}
+.orders-table th:first-child { border-top-left-radius: var(--radius-md); border-bottom-left-radius: var(--radius-md); }
+.orders-table th:last-child { border-top-right-radius: var(--radius-md); border-bottom-right-radius: var(--radius-md); }
+.orders-table td { padding: 12px; vertical-align: middle; border-bottom: 1px solid var(--border); }
+.orders-table tbody tr:last-child td { border-bottom: 0; }
+
+/* ---- 弹层：对话框 ---- */
+.overlay {
+  position: fixed; inset: 0; z-index: var(--layer-veil);
+  background-color: var(--background);
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+}
+.dialog {
+  width: 100%; max-width: 460px; max-height: calc(100vh - 48px); overflow-y: auto;
+  padding: 24px; display: flex; flex-direction: column; gap: 16px;
+  z-index: var(--layer-dialog);
+  position: relative;
+  background-color: var(--popover);
+  border-radius: var(--radius-xl);
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    inset 0 -1px 0 var(--popover-under),
+    0 0 0 1px var(--popover-edge),
+    0 24px 60px -18px var(--glass-shade),
+    0 6px 16px -6px var(--glass-lift);
+}
+.dialog h2 { font-size: 18px; line-height: 1.4; }
+.dialog p { color: var(--muted-foreground); line-height: 1.5; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+
+/* ---- Toast ---- */
+.toast-region {
+  position: fixed; right: 24px; bottom: 24px; z-index: var(--layer-toast);
+  display: flex; flex-direction: column; gap: 8px; max-width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.toast {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px 16px; font-size: 14px; line-height: 1.5;
+  pointer-events: auto;
+  border-radius: var(--radius-md);
+}
+.toast .ico { margin-top: 2px; }
+.toast-success .ico { color: var(--color-success); }
+.toast-info .ico { color: var(--color-info); }
+.toast-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.toast-title { font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.toast-desc { font-size: 13px; line-height: 1.5; color: var(--muted-foreground); overflow-wrap: anywhere; }
+
+/* ---- 搜索对话框 ---- */
+.search-wrap { position: relative; }
+.search-wrap .input { padding-left: 36px; }
+.search-wrap > .ico { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted-foreground); pointer-events: none; }
+.search-results { display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow-y: auto; }
+.search-result { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 10px; border-radius: var(--radius-sm); width: 100%; text-align: left; font-size: 14px; line-height: 1.4; color: var(--popover-foreground); }
+.search-result:hover { background-color: var(--glass-state); }
+.search-result .ico { color: var(--muted-foreground); }
+.search-empty { padding: 16px 10px; color: var(--muted-foreground); font-size: 14px; line-height: 1.5; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.skip-link {
+  position: absolute; left: 16px; top: -100px; z-index: var(--layer-toast);
+  padding: 12px 16px; border-radius: var(--radius-control);
+  background-color: var(--popover); color: var(--popover-foreground);
+  box-shadow: inset 0 1px 0 var(--glass-rim), 0 0 0 1px var(--popover-edge), 0 12px 32px -14px var(--glass-shade);
+  font-size: 14px; line-height: 1.4;
+}
+.skip-link:focus { top: 12px; }
+.floating-menu {
+  position: fixed; min-width: 208px; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px;
+  background-color: var(--popover); color: var(--popover-foreground);
+  border-radius: var(--radius-md);
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    inset 0 -1px 0 var(--popover-under),
+    0 0 0 1px var(--popover-edge),
+    0 24px 60px -18px var(--glass-shade),
+    0 6px 16px -6px var(--glass-lift);
+  z-index: var(--layer-dialog);
+}
+
+/* ==========================================================================
+   订单页专用（沿用上方令牌；生产映射见 README）
+   ========================================================================== */
+.orders-list { display: flex; flex-direction: column; }
+.order-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 184px 176px 124px;
+  grid-template-areas: "main meta amount actions";
+  align-items: center; gap: 20px;
+  padding: 20px;
+}
+.order-row + .order-row { border-top: 1px solid var(--border); }
+.order-main { grid-area: main; display: flex; align-items: center; gap: 12px; min-width: 0; }
+.order-titles { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.order-name { font-size: 15px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.order-cat { font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
+.order-meta { grid-area: meta; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.order-time { font-size: 12px; line-height: 1.5; color: var(--muted-foreground); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.order-timer { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; color: var(--color-warning-soft-foreground); }
+.order-queue { font-size: 12px; line-height: 1.5; color: var(--color-info-soft-foreground); overflow-wrap: anywhere; }
+.order-amount { grid-area: amount; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; font-variant-numeric: tabular-nums; min-width: 0; }
+.order-amount.is-muted .amount-value { color: var(--muted-foreground); font-weight: 500; }
+.amount-main { display: flex; align-items: baseline; gap: 6px; }
+.amount-label { font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
+.amount-value { font-size: 16px; font-weight: 600; line-height: 1.5; white-space: nowrap; }
+.amount-break { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 8px; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
+.amount-orig { white-space: nowrap; }
+.amount-orig.is-struck { text-decoration: line-through; }
+.adj { white-space: nowrap; }
+.adj-give { color: var(--color-success-soft-foreground); }
+.adj-fee { color: var(--color-warning-soft-foreground); }
+.order-actions { grid-area: actions; display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.order-actions .btn { width: 100%; }
+.load-more { display: flex; justify-content: center; }
+
+/* 表格视图 */
+.orders-table-wrap { padding: 12px; }
+.table-product { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.table-status { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.table-amount { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; font-variant-numeric: tabular-nums; }
+.table-amount.is-muted .amount-value { color: var(--muted-foreground); font-weight: 500; }
+.col-amount { text-align: right; }
+.col-actions { text-align: right; white-space: nowrap; }
+.table-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.table-time { font-size: 13px; line-height: 1.5; color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.order-fallback { display: none; }
+
+/* 加载骨架（与订单行同形） */
+.sk-orders { display: flex; flex-direction: column; }
+.sk-order {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 184px 176px 124px;
+  grid-template-areas: "main meta amount actions";
+  align-items: center; gap: 20px;
+  padding: 26px 20px;
+}
+.sk-order + .sk-order { border-top: 1px solid var(--border); }
+.sk-main { grid-area: main; display: flex; align-items: center; gap: 12px; min-width: 0; }
+.sk-meta { grid-area: meta; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.sk-amount { grid-area: amount; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.sk-actions { grid-area: actions; }
+.sk-tile { width: 40px; height: 40px; border-radius: 10px; flex: 0 0 auto; }
+.sk-pill { width: 64px; height: 22px; border-radius: 999px; }
+.sk-w-110 { width: 110px; }
+.sk-w-72 { width: 72px; }
+.sk-btn { display: block; width: 100%; height: 36px; border-radius: var(--radius-control); }
+
+/* 确认对话框里的订单摘要 */
+.dialog-order {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--glass-control);
+  box-shadow: inset 0 1px 0 var(--glass-control-rim), inset 0 0 0 1px var(--glass-edge);
+}
+.dialog-order-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dialog-order-name { font-size: 14px; font-weight: 600; line-height: 1.5; }
+.dialog-order-cat { font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
+.dialog-amount { font-size: 15px; font-weight: 600; line-height: 1.5; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* 响应式 */
+@media (max-width: 1179px) {
+  .order-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main amount" "meta actions"; row-gap: 12px; }
+  .order-actions { flex-direction: row; align-items: center; justify-content: flex-end; }
+  .order-actions .btn { width: auto; min-height: 40px; }
+  .sk-order { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main amount" "meta actions"; row-gap: 14px; }
+  .sk-actions { justify-self: end; }
+  .sk-btn { width: 124px; }
+  .orders-table-wrap { display: none; }
+  .order-fallback { display: block; }
+  .grid-2 { grid-template-columns: 1fr; }
+  .demo-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 767px) {
+  .demo-summary { padding: 10px 16px; min-height: 48px; }
+  .demo-panel { padding: 4px 16px 16px; }
+  .sidebar { display: none; }
+  .app-shell.nav-open .sidebar {
+    display: flex; position: fixed; left: 0; top: 0; height: 100vh; width: min(288px, 86vw);
+    z-index: var(--layer-dialog);
+  }
+  .app-shell.nav-open .nav-scrim {
+    display: block; position: fixed; inset: 0; z-index: var(--layer-veil);
+    background-color: var(--overlay); border: 0;
+  }
+  .nav-scrim { display: none; }
+  .mobile-menu-btn { display: inline-flex; }
+  .topbar { padding: 0 16px; gap: 4px; height: 56px; }
+  .topbar .brand-name { display: none; }
+  .topbar-sep { display: none; }
+  .topbar .user-btn { width: 44px; height: 44px; padding: 0; justify-content: center; }
+  .topbar .user-btn .user-name, .topbar .user-btn .chev { display: none; }
+  .content { padding: 16px 16px 48px; gap: 16px; }
+  .btn { min-height: 44px; }
+  .btn-sm { min-height: 40px; }
+  .icon-btn, .btn-icon { width: 44px; height: 44px; }
+  .nav-item, .menu-item { min-height: 44px; }
+  .input, .select { height: 44px; }
+  .order-row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "meta" "amount" "actions"; align-items: start; gap: 12px; padding: 16px; }
+  .order-amount { align-items: flex-start; text-align: left; }
+  .amount-break { justify-content: flex-start; }
+  .order-actions { flex-direction: row; }
+  .order-actions .btn { flex: 1; width: auto; min-height: 44px; }
+  .sk-order { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "meta" "amount" "actions"; gap: 12px; padding: 20px 16px; }
+  .sk-amount { align-items: flex-start; }
+  .sk-actions { justify-self: stretch; }
+  .sk-btn { width: 100%; }
+  .orders-table-wrap { display: none; }
+  .order-fallback { display: block; }
+  .toast-region { right: 16px; bottom: 16px; left: 16px; max-width: none; }
+  .overlay { padding: 0; align-items: flex-end; }
+  .dialog { max-width: none; border-radius: var(--radius-xl) var(--radius-xl) 0 0; max-height: 88vh; padding: 20px 16px; }
+  .dialog-actions .btn { flex: 1; }
+  .state-block { padding: 32px 16px; }
+  .search-results { max-height: 50vh; }
+  .load-more .btn { width: 100%; }
+  .floating-menu { min-width: 220px; }
+}
+.sk-rows { display: flex; flex-direction: column; gap: 16px; width: 100%; }
+.sk-mini { display: flex; align-items: center; gap: 12px; }
+.sk-mini .sk-body { flex: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+
+<details class="demo" id="demoBar" open>
+  <summary class="demo-summary">
+    <i data-icon="shapes" class="ico"></i>
+    <span class="demo-tag">设计原型（演示数据）</span>
+    <span class="demo-current" id="demoCurrent"></span>
+    <i data-icon="chevron-down" class="ico demo-caret"></i>
+  </summary>
+  <div class="demo-panel" role="group" aria-label="演示控件">
+    <label class="demo-field"><span>页面</span>
+      <select class="select" id="ctlPage" aria-label="演示页面">
+        <option value="orders">订单</option>
+        <option value="states">五态总览</option>
+      </select>
+    </label>
+    <label class="demo-field"><span>五态（页面内状态）</span>
+      <select class="select" id="ctlState" aria-label="演示五态">
+        <option value="default">默认（有数据）</option>
+        <option value="loading">加载中</option>
+        <option value="empty">空</option>
+        <option value="error">错误</option>
+        <option value="forbidden">权限不足</option>
+        <option value="success">成功回执（取消订单）</option>
+      </select>
+    </label>
+    <label class="demo-field"><span>视图（桌面）</span>
+      <select class="select" id="ctlView" aria-label="演示视图">
+        <option value="cards">卡片列表</option>
+        <option value="table">表格</option>
+      </select>
+    </label>
+    <label class="demo-field"><span>主题</span>
+      <select class="select" id="ctlTheme" aria-label="演示主题">
+        <option value="dark">暗色（原态）</option>
+        <option value="light">亮色（日光）</option>
+      </select>
+    </label>
+    <p class="demo-note">演示数据（姓名、订单、金额、时间均为演示）。生产实现使用 shadcn 官方件与 solid-glass 语义令牌。</p>
+  </div>
+</details>
+
+<div id="appRoot"></div>
+<div class="toast-region" id="toastRegion" role="status" aria-live="polite" aria-atomic="false"></div>
+<div id="menuLayer"></div>
+<div id="dialogLayer"></div>
+
+<script>
+/* 图标：lucide 单色线性图标（内联 SVG，aria-hidden；设计物占位，生产用 lucide-react） */
+const ICON_PATHS = {
+  shapes: '<path d="M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z"/><rect width="7" height="7" x="3" y="14" rx="1"/><circle cx="17.5" cy="17.5" r="3.5"/>',
+  home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
+  'receipt-text': '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M14 8H8"/><path d="M16 12H8"/><path d="M13 16H8"/>',
+  coins: '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/>',
+  'layout-grid': '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+  user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  'shield-check': '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  'building-2': '<path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4"/><path d="M10 10h4"/><path d="M10 14h4"/><path d="M10 18h4"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  'circle-check': '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  'alert-circle': '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  'chevron-down': '<path d="m6 9 6 6 6-6"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  'external-link': '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  menu: '<line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>',
+  'log-out': '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'
+};
+(function hydrateIcons() {
+  function svg(name, cls) {
+    const p = ICON_PATHS[name] || ICON_PATHS['info'];
+    return '<svg class="' + (cls || 'ico') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
+  }
+  window.__icon = function (name, cls) { return svg(name, cls); };
+  function run(root) {
+    (root || document).querySelectorAll('i[data-icon]').forEach(function (el) {
+      if (el.dataset.done) return;
+      el.dataset.done = '1';
+      el.outerHTML = svg(el.getAttribute('data-icon'), el.getAttribute('data-icon-class') || 'ico');
+    });
+  }
+  window.__hydrateIcons = run;
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { run(); });
+  else run();
+})();
+</script>
+<script>
+/* ==========================================================================
+   FDE2E 账号 — 订单页设计原型脚本（设计物，非生产代码）
+   演示数据；消费级白话；生产实现由 /api/me/orders + shadcn 官方件承载。
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  // ---------------------------------------------------------------- 演示数据（姓名、订单、金额、时间均为演示数据）
+  const USER = { name: '林晓', username: 'linxiao', initials: '林' };
+
+  const ORDERS = [
+    {
+      id: 'ro_7', name: '100 积分', cat: 'Chat 积分', icon: 'coins',
+      status: 'pending', original: 1000, payable: 999, adj: { kind: 'luck', label: '幸运红包', amount: -1 },
+      createdAt: '2026-12-31 14:08', remain: '04:32', expiresAt: '2026-12-31 14:13',
+      checkoutUrl: 'https://pay.fde2e.com/checkout/ct_9f2a1c7b2e4d6a90b3c1'
+    },
+    {
+      id: 'ro_6', name: '500 积分', cat: 'Chat 积分', icon: 'coins',
+      status: 'queued', original: 5000, payable: 5001, adj: { kind: 'fee', label: '手续费', amount: 1 },
+      createdAt: '2026-12-31 14:05', queueNote: '收银正忙，稍后为你分配'
+    },
+    {
+      id: 'ro_5', name: '100 积分', cat: 'Chat 积分', icon: 'coins',
+      status: 'paid', original: 1000, payable: 999, adj: { kind: 'luck', label: '幸运红包', amount: -1 },
+      createdAt: '2026-12-29 21:16', paidAt: '2026-12-29 21:17'
+    },
+    {
+      id: 'ro_4', name: '100 积分', cat: 'Chat 积分', icon: 'coins',
+      status: 'cancelled', original: 1000, payable: 999, adj: { kind: 'luck', label: '幸运红包', amount: -1 },
+      createdAt: '2026-12-28 10:02', cancelledAt: '2026-12-28 10:09'
+    },
+    {
+      id: 'ro_3', name: '500 积分', cat: 'Chat 积分', icon: 'coins',
+      status: 'expired', original: 5000, payable: 5000, adj: null,
+      createdAt: '2026-12-26 09:41', expiredAt: '2026-12-26 10:11'
+    },
+    {
+      id: 'ro_2', name: '100 积分', cat: 'Chat 积分', icon: 'coins',
+      status: 'paid', original: 1000, payable: 1001, adj: { kind: 'fee', label: '手续费', amount: 1 },
+      createdAt: '2026-12-20 19:25', paidAt: '2026-12-20 19:26'
+    },
+    {
+      id: 'ro_1', name: '500 积分', cat: 'Chat 积分', icon: 'coins',
+      status: 'paid', original: 5000, payable: 4999, adj: { kind: 'luck', label: '幸运红包', amount: -1 },
+      createdAt: '2026-12-12 12:03', paidAt: '2026-12-12 12:04'
+    }
+  ];
+
+  const NAV_ITEMS = [
+    { page: 'home', label: '首页', icon: 'home' },
+    { page: 'orders', label: '订单', icon: 'receipt-text' },
+    { page: 'apps', label: '我的应用', icon: 'layout-grid' },
+    { page: 'account-profile', label: '账号信息', icon: 'user' },
+    { page: 'account-security', label: '登录与安全', icon: 'shield-check' },
+    { page: 'linked', label: '关联的应用', icon: 'link' },
+    { page: 'orgs', label: '我的组织', icon: 'building-2' }
+  ];
+
+  const PAGE_LABELS = { orders: '订单', states: '五态总览' };
+  const PAGE_TITLES = { orders: '订单', states: '五态总览' };
+
+  const STATUS = {
+    pending: { label: '待支付', badge: 'warning' },
+    queued: { label: '排队中', badge: 'info' },
+    paid: { label: '已支付', badge: 'success' },
+    cancelled: { label: '已取消', badge: '' },
+    expired: { label: '已过期', badge: '' }
+  };
+
+  // ---------------------------------------------------------------- 状态
+  const state = {
+    page: 'orders',
+    uiState: 'default',   // default | loading | empty | error | forbidden | success
+    theme: 'dark',
+    view: 'cards',        // cards | table
+    pageSize: 5,
+    navOpen: false,
+    menu: null,
+    dialog: null,
+    receipt: null,        // { name, amount } 取消成功回执
+    orders: ORDERS.map(function (o) { return Object.assign({}, o); })
+  };
+
+  // ---------------------------------------------------------------- 工具
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function icon(name, cls) { return window.__icon ? window.__icon(name, cls) : ''; }
+  function hydrate(root) { if (window.__hydrateIcons) window.__hydrateIcons(root || document.getElementById('appRoot')); }
+  function badge(text, kind) { return '<span class="badge' + (kind ? ' badge-' + kind : '') + '">' + esc(text) + '</span>'; }
+  function yuan(cents) {
+    const abs = Math.abs(cents);
+    return '¥' + Math.floor(abs / 100) + '.' + String(abs % 100).padStart(2, '0');
+  }
+  function signedYuan(cents) {
+    return (cents < 0 ? '−' : '+') + yuan(cents);
+  }
+  function loadingState() { return state.uiState === 'loading'; }
+  function errorState() { return state.uiState === 'error'; }
+  function forbiddenState() { return state.uiState === 'forbidden'; }
+  function emptyState() { return state.uiState === 'empty'; }
+  function successState() { return state.uiState === 'success'; }
+  function orderOf(id) { return state.orders.filter(function (o) { return o.id === id; })[0] || null; }
+
+  // ---------------------------------------------------------------- toast / dialog / menu
+  let toastTimer = null;
+  function toast(kind, title, desc) {
+    const region = document.getElementById('toastRegion');
+    if (!region) return;
+    region.innerHTML = '<div class="toast popover toast-' + (kind === 'success' ? 'success' : 'info') + '">' +
+      '<span class="ico-wrap">' + icon(kind === 'success' ? 'circle-check' : 'info') + '</span>' +
+      '<span class="toast-text"><span class="toast-title">' + esc(title) + '</span>' +
+      (desc ? '<span class="toast-desc">' + esc(desc) + '</span>' : '') + '</span></div>';
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { region.innerHTML = ''; }, 6000);
+  }
+  function openDialog(d) { state.dialog = d; renderDialog(); }
+  function closeDialog() { state.dialog = null; renderDialog(); }
+  function openMenu(m) { state.menu = m; renderMenu(); }
+  function closeMenu() { if (state.menu) { state.menu = null; renderMenu(); } }
+
+  function renderDialog() {
+    const layer = document.getElementById('dialogLayer');
+    if (!layer) return;
+    const appRoot = document.getElementById('appRoot');
+    if (appRoot) {
+      if (state.dialog) { appRoot.setAttribute('aria-hidden', 'true'); appRoot.setAttribute('inert', ''); appRoot.style.visibility = 'hidden'; }
+      else { appRoot.removeAttribute('aria-hidden'); appRoot.removeAttribute('inert'); appRoot.style.removeProperty('visibility'); }
+    }
+    if (!state.dialog) { layer.innerHTML = ''; document.body.style.overflow = ''; return; }
+    const d = state.dialog;
+    let title = '', body = '', actions = '';
+    const cancelBtn = '<button type="button" class="btn btn-outline" data-action="dialog-cancel">再想想</button>';
+    if (d.type === 'cancel-order') {
+      const o = orderOf(d.id);
+      if (!o) { closeDialog(); return; }
+      title = '取消订单？';
+      body = '<div class="dialog-order">' +
+          '<span class="icon-tile sm" aria-hidden="true">' + icon(o.icon) + '</span>' +
+          '<div class="dialog-order-main"><span class="dialog-order-name">' + esc(o.name) + '</span><span class="dialog-order-cat">' + esc(o.cat) + '</span></div>' +
+          '<span class="dialog-amount">应付 ' + yuan(o.payable) + '</span>' +
+        '</div>' +
+        '<p>取消后，锁定的 ' + yuan(o.payable) + ' 会立即释放，收银台链接同时失效。</p>';
+      actions = cancelBtn + '<button type="button" class="btn btn-danger" data-action="confirm-cancel">取消订单</button>';
+    } else if (d.type === 'search') {
+      const all = d.items || [];
+      title = '搜索';
+      body = '<div class="search-wrap">' + icon('search') +
+        '<input class="input" id="searchDialogInput" type="search" placeholder="搜索页面或应用" aria-label="搜索页面或应用" autocomplete="off"></div>' +
+        '<div class="search-results" id="searchDialogList" role="menu" aria-label="搜索结果">' +
+        all.map(function (x) { return '<button type="button" class="search-result" role="menuitem" data-action="search-go" data-page="' + x.page + '">' + icon(x.icon) + '<span>' + esc(x.label) + '</span></button>'; }).join('') +
+        '</div>';
+    }
+    layer.innerHTML = '<div class="overlay" data-action="overlay-close"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" tabindex="-1">' +
+      '<h2 id="dialogTitle">' + title + '</h2>' + body +
+      (actions ? '<div class="dialog-actions">' + actions + '</div>' : '') + '</div></div>';
+    document.body.style.overflow = 'hidden';
+    hydrate(layer);
+    const dlg = layer.querySelector('.dialog');
+    if (dlg) {
+      let focusable = null;
+      if (d.type === 'search') focusable = dlg.querySelector('#searchDialogInput');
+      else focusable = dlg.querySelector('.dialog-actions .btn-outline, button');
+      if (focusable) focusable.focus();
+    }
+  }
+
+  function renderMenu() {
+    const layer = document.getElementById('menuLayer');
+    if (!layer) return;
+    if (!state.menu) { layer.innerHTML = ''; return; }
+    const m = state.menu;
+    let items = '';
+    if (m.type === 'account') {
+      items = '<button class="menu-item" role="menuitem" data-action="go" data-page="account-profile">' + icon('user') + '<span>账号信息</span></button>' +
+        '<button class="menu-item" role="menuitem" data-action="go" data-page="account-security">' + icon('shield-check') + '<span>登录与安全</span></button>' +
+        '<div class="menu-sep"></div><button class="menu-item danger" role="menuitem" data-action="logout">' + icon('log-out') + '<span>退出登录</span></button>';
+    }
+    layer.innerHTML = '<div class="floating-menu" role="menu" aria-label="菜单" style="top:' + Math.round(m.y) + 'px;left:' + Math.round(m.x) + 'px">' + items + '</div>';
+    hydrate(layer);
+    const first = layer.querySelector('.menu-item');
+    if (first) first.focus();
+  }
+
+  // ---------------------------------------------------------------- 片段
+  function stateBlock(opts) {
+    return '<div class="state-block" role="' + (opts.role || 'status') + '">' +
+      '<span class="state-icon ' + (opts.tone || '') + '">' + icon(opts.icon || 'info') + '</span>' +
+      '<h2>' + esc(opts.title) + '</h2>' +
+      (opts.desc ? '<p>' + esc(opts.desc) + '</p>' : '') +
+      (opts.actions ? '<div class="state-actions">' + opts.actions + '</div>' : '') +
+      (opts.details ? '<details class="state-details"><summary>技术详情</summary><span class="mono">' + esc(opts.details) + '</span></details>' : '') +
+      '</div>';
+  }
+  function pageHead(title) {
+    return '<div class="page-head"><div class="head-text"><h1>' + esc(title) + '</h1></div></div>';
+  }
+  function statusBadge(status) {
+    const s = STATUS[status] || STATUS.cancelled;
+    return badge(s.label, s.badge);
+  }
+  function amountBlock(o, cls) {
+    const label = o.status === 'paid' ? '实付' : '应付';
+    const muted = o.status === 'cancelled' || o.status === 'expired';
+    const hasBreak = !!(o.adj && o.adj.amount !== 0);
+    const breakHtml = hasBreak
+      ? '<span class="amount-break"><span class="amount-orig' + (o.adj.kind === 'luck' ? ' is-struck' : '') + '">原价 ' + yuan(o.original) + '</span>' +
+        '<span class="adj ' + (o.adj.kind === 'luck' ? 'adj-give' : 'adj-fee') + '">' + esc(o.adj.label) + ' ' + signedYuan(o.adj.amount) + '</span></span>'
+      : '';
+    return '<div class="' + (cls || 'order-amount') + (muted ? ' is-muted' : '') + '">' +
+      '<span class="amount-main"><span class="amount-label">' + label + '</span><span class="amount-value">' + yuan(o.payable) + '</span></span>' +
+      breakHtml + '</div>';
+  }
+  function metaBlock(o) {
+    let out = statusBadge(o.status);
+    if (o.status === 'pending') {
+      out += '<span class="order-timer">' + icon('clock', 'ico ico-sm') + '剩余 ' + esc(o.remain) + '</span>';
+    } else if (o.status === 'queued') {
+      out += '<span class="order-queue">' + esc(o.queueNote || '收银正忙，稍后为你分配') + '</span>';
+    }
+    out += '<span class="order-time">创建 ' + esc(o.createdAt) + '</span>';
+    if (o.status === 'paid' && o.paidAt) out += '<span class="order-time">到账 ' + esc(o.paidAt) + '</span>';
+    if (o.status === 'cancelled' && o.cancelledAt) out += '<span class="order-time">取消 ' + esc(o.cancelledAt) + '</span>';
+    if (o.status === 'expired' && o.expiredAt) out += '<span class="order-time">过期 ' + esc(o.expiredAt) + '</span>';
+    return out;
+  }
+
+  // 动作按钮：支付中 → 继续支付 + 取消订单；排队中 → 取消订单；其余无动作。
+  // 实心主按钮每视图最多 1 个：仅当本视图尚未出现待支付主按钮时，该待支付订单的「继续支付」用 btn-primary，其余用 outline。
+  function actionsHtml(o, primaryRef) {
+    const canPay = o.status === 'pending';
+    const canCancel = o.status === 'pending' || o.status === 'queued';
+    if (!canPay && !canCancel) return '';
+    let out = '';
+    if (canPay) {
+      const primary = !primaryRef.used;
+      if (primary) primaryRef.used = true;
+      out += '<button type="button" class="btn ' + (primary ? 'btn-primary' : 'btn-outline') + '" data-action="continue-pay" data-id="' + esc(o.id) + '" aria-label="继续支付：' + esc(o.name) + '">' + icon('external-link') + '继续支付</button>';
+    }
+    if (canCancel) {
+      out += '<button type="button" class="btn btn-outline" data-action="cancel-open" data-id="' + esc(o.id) + '" aria-label="取消订单：' + esc(o.name) + '">取消订单</button>';
+    }
+    return out;
+  }
+
+  function visibleOrders() {
+    if (successState()) {
+      // 成功回执示例：待支付订单已取消（演示数据）
+      return state.orders.map(function (o) {
+        if (o.id === 'ro_7') return Object.assign({}, o, { status: 'cancelled', cancelledAt: '2026-12-31 14:10', remain: '' });
+        return o;
+      });
+    }
+    return state.orders;
+  }
+  function pageOrders(list) {
+    return list.slice(0, state.pageSize);
+  }
+
+  function receiptHtml() {
+    const r = state.receipt;
+    if (!r) return '';
+    return '<div class="alert alert-success" role="status">' +
+      '<span class="alert-icon">' + icon('circle-check') + '</span>' +
+      '<div class="alert-body"><div class="alert-title">已取消「' + esc(r.name) + '」</div><div>锁定的 ' + yuan(r.amount) + ' 已释放。</div></div>' +
+      '</div>';
+  }
+
+  function orderRowHtml(o, primaryRef) {
+    return '<article class="order-row" aria-label="' + esc(o.name) + '，' + esc(STATUS[o.status].label) + '">' +
+      '<div class="order-main">' +
+        '<span class="icon-tile" aria-hidden="true">' + icon(o.icon) + '</span>' +
+        '<div class="order-titles"><span class="order-name">' + esc(o.name) + '</span><span class="order-cat">' + esc(o.cat) + '</span></div>' +
+      '</div>' +
+      '<div class="order-meta">' + metaBlock(o) + '</div>' +
+      amountBlock(o) +
+      '<div class="order-actions">' + actionsHtml(o, primaryRef) + '</div>' +
+      '</article>';
+  }
+
+  function skeletonHtml() {
+    let rows = '';
+    for (let i = 0; i < 5; i++) {
+      rows += '<div class="sk-order" aria-hidden="true">' +
+        '<div class="sk-main"><span class="sk sk-tile"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div>' +
+        '<div class="sk-meta"><span class="sk sk-pill"></span><span class="sk sk-line sk-w-110"></span><span class="sk sk-line sk-w-110"></span></div>' +
+        '<div class="sk-amount"><span class="sk sk-line sk-w-72"></span><span class="sk sk-line sk-w-110"></span></div>' +
+        '<div class="sk-actions"><span class="sk sk-btn"></span></div>' +
+        '</div>';
+    }
+    return '<div class="sk-orders" role="status" aria-busy="true" aria-label="正在加载订单">' + rows + '</div>';
+  }
+  // 五态总览里的窄列骨架（与 sk-orders 同形，压缩为单列排布）
+  function skeletonMiniHtml() {
+    let rows = '';
+    for (let i = 0; i < 4; i++) {
+      rows += '<div class="sk-mini" aria-hidden="true"><span class="sk sk-tile" style="width:32px;height:32px"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div><span class="sk sk-pill"></span></div>';
+    }
+    return '<div class="sk-rows" role="status" aria-busy="true" aria-label="正在加载订单">' + rows + '</div>';
+  }
+
+  // ---------------------------------------------------------------- 订单页
+  function renderOrders() {
+    const head = pageHead('订单');
+    if (forbiddenState()) {
+      return head + '<div class="card">' + stateBlock({
+        icon: 'lock', tone: 'is-warning', title: '此页需要已登录会话',
+        desc: '你的登录状态可能已过期。',
+        actions: '<button type="button" class="btn btn-primary" data-action="re-login">' + icon('lock') + '重新登录</button>'
+      }) + '</div>';
+    }
+    if (errorState()) {
+      return head + '<div class="card">' + stateBlock({
+        icon: 'alert-circle', tone: 'is-danger', title: '订单加载失败',
+        desc: '服务暂时不可用，你的订单没有被修改。',
+        actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
+        details: 'E_UPSTREAM_TIMEOUT / req_8c21f0 / GET /api/me/orders'
+      }) + '</div>';
+    }
+    if (loadingState()) {
+      return head + '<section class="card" aria-label="订单列表">' + skeletonHtml() + '</section>';
+    }
+    if (emptyState()) {
+      return head + '<div class="card">' + stateBlock({
+        icon: 'receipt-text', tone: 'is-brand', title: '还没有订单',
+        desc: '在 Chat 充值积分后，订单会出现在这里。',
+        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="apps">' + icon('layout-grid') + '去看看我的应用</button>' +
+          '<button type="button" class="btn btn-outline" data-action="go" data-page="home">' + icon('home') + '返回首页</button>'
+      }) + '</div>';
+    }
+    const all = visibleOrders();
+    const shown = pageOrders(all);
+    const hasMore = shown.length < all.length;
+    const primaryRef = { used: false };
+    const receipt = state.receipt ? receiptHtml() : '';
+
+    if (state.view === 'table' && !successState()) {
+      // 桌面表格变体（<1180 回退为卡片列表）
+      let rows = '';
+      shown.forEach(function (o) {
+        rows += '<tr>' +
+          '<td><div class="table-product"><span class="icon-tile sm" aria-hidden="true">' + icon(o.icon) + '</span><div class="order-titles"><span class="order-name">' + esc(o.name) + '</span><span class="order-cat">' + esc(o.cat) + '</span></div></div></td>' +
+          '<td><div class="table-status">' + statusBadge(o.status) +
+            (o.status === 'pending' ? '<span class="order-timer">' + icon('clock', 'ico ico-sm') + '剩余 ' + esc(o.remain) + '</span>' : '') +
+            (o.status === 'queued' ? '<span class="order-queue">' + esc(o.queueNote || '收银正忙，稍后为你分配') + '</span>' : '') +
+          '</div></td>' +
+          '<td class="col-amount">' + amountBlock(o, 'table-amount') + '</td>' +
+          '<td><div class="table-status"><span class="table-time">' + esc(o.createdAt) + '</span>' +
+            (o.status === 'paid' && o.paidAt ? '<span class="order-time">到账 ' + esc(o.paidAt) + '</span>' : '') +
+            (o.status === 'cancelled' && o.cancelledAt ? '<span class="order-time">取消 ' + esc(o.cancelledAt) + '</span>' : '') +
+            (o.status === 'expired' && o.expiredAt ? '<span class="order-time">过期 ' + esc(o.expiredAt) + '</span>' : '') +
+          '</div></td>' +
+          '<td class="col-actions"><div class="table-actions">' + actionsHtml(o, primaryRef) + '</div></td>' +
+          '</tr>';
+      });
+      let fallback = '';
+      const fallbackRef = { used: false };
+      shown.forEach(function (o) { fallback += orderRowHtml(o, fallbackRef); });
+      const tableCard = '<section class="card" aria-label="订单列表">' +
+        '<div class="orders-table-wrap table-wrap data-table-wrap"><table class="orders-table"><thead><tr>' +
+          '<th scope="col">商品</th><th scope="col">状态</th><th scope="col" class="col-amount">金额</th><th scope="col">创建时间</th><th scope="col" class="col-actions"><span class="sr-only">操作</span></th>' +
+        '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+        '<div class="orders-list order-fallback" aria-label="订单列表">' + fallback + '</div>' +
+      '</section>';
+      return head + receipt + tableCard + (hasMore ? '<div class="load-more"><button type="button" class="btn btn-outline" data-action="load-more">加载更多</button></div>' : '');
+    }
+
+    let rows = '';
+    shown.forEach(function (o) { rows += orderRowHtml(o, primaryRef); });
+    const listCard = '<section class="card" aria-label="订单列表"><div class="orders-list">' + rows + '</div></section>';
+    return head + receipt + listCard + (hasMore ? '<div class="load-more"><button type="button" class="btn btn-outline" data-action="load-more">加载更多</button></div>' : '');
+  }
+
+  // ---------------------------------------------------------------- 五态总览
+  function renderStates() {
+    if (forbiddenState()) {
+      return pageHead('五态总览') + '<div class="card">' + stateBlock({
+        icon: 'lock', tone: 'is-warning', title: '此页需要已登录会话',
+        desc: '你的登录状态可能已过期。',
+        actions: '<button type="button" class="btn btn-primary" data-action="re-login">' + icon('lock') + '重新登录</button>'
+      }) + '</div>';
+    }
+    const blocks = [
+      { label: '加载中', inner: skeletonMiniHtml() },
+      { label: '空', inner: stateBlock({
+        icon: 'receipt-text', tone: 'is-brand', title: '还没有订单',
+        desc: '在 Chat 充值积分后，订单会出现在这里。',
+        actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="apps">看看我的应用</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="home">返回首页</button>'
+      }) },
+      { label: '错误', inner: stateBlock({
+        icon: 'alert-circle', tone: 'is-danger', title: '订单加载失败',
+        desc: '服务暂时不可用，你的订单没有被修改。',
+        actions: '<button type="button" class="btn btn-outline btn-sm" data-action="retry">' + icon('refresh') + '重试</button>',
+        details: 'E_UPSTREAM_TIMEOUT / req_8c21f0'
+      }) },
+      { label: '权限不足', inner: stateBlock({
+        icon: 'lock', tone: 'is-warning', title: '此页需要已登录会话',
+        desc: '你的登录状态可能已过期。',
+        actions: '<button type="button" class="btn btn-outline btn-sm" data-action="re-login">重新登录</button>'
+      }) },
+      { label: '成功', inner: stateBlock({
+        icon: 'circle-check', tone: 'is-brand', title: '已取消「100 积分」',
+        desc: '锁定的 ¥9.99 已释放。',
+        actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="orders">查看订单</button>'
+      }) }
+    ];
+      const cards = blocks.map(function (b) {
+      return '<section class="card"><div class="card-head"><div class="card-titles"><h2>' + esc(b.label) + '</h2></div></div><div class="card-body">' + b.inner + '</div></section>';
+    }).join('');
+    return pageHead('五态总览') + '<div class="grid-2">' + cards + '</div>';
+  }
+
+  // ---------------------------------------------------------------- 壳层
+  function sidebarHTML() {
+    function nav(item) {
+      const cur = state.page === item.page ? ' aria-current="page"' : '';
+      return '<button type="button" class="nav-item" data-action="go" data-page="' + item.page + '"' + cur + '>' + icon(item.icon) + '<span>' + esc(item.label) + '</span></button>';
+    }
+    return '<aside class="sidebar" aria-label="主导航">' +
+      '<div class="sidebar-head">' +
+        '<span class="brand-mark" aria-hidden="true">' + icon('shapes') + '</span>' +
+        '<div><span class="brand-name">FDE2E</span><span class="sub">账号</span></div>' +
+      '</div>' +
+      '<nav class="nav-group" aria-label="主导航">' + NAV_ITEMS.map(nav).join('') + '</nav>' +
+      '<div class="sidebar-foot"></div>' +
+    '</aside>';
+  }
+
+  function topbarHTML() {
+    const themeIcon = state.theme === 'dark' ? 'sun' : 'moon';
+    const title = PAGE_TITLES[state.page] || '';
+    return '<header class="topbar">' +
+      '<button class="icon-btn mobile-menu-btn" type="button" data-action="open-nav" aria-label="打开导航菜单">' + icon('menu') + '</button>' +
+      '<span class="brand-mark" aria-hidden="true">' + icon('shapes') + '</span>' +
+      '<span class="brand-name">FDE2E</span>' +
+      '<span class="topbar-sep" aria-hidden="true"></span>' +
+      '<span class="topbar-title">' + esc(title) + '</span>' +
+      '<span class="topbar-spacer"></span>' +
+      '<button class="icon-btn" type="button" data-action="open-search" aria-label="搜索" title="搜索">' + icon('search') + '</button>' +
+      '<button class="icon-btn" type="button" data-action="toggle-theme" aria-label="' + (state.theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题') + '" title="切换主题">' + icon(themeIcon) + '</button>' +
+      '<button class="user-btn" type="button" data-action="account-menu" aria-haspopup="menu" aria-expanded="' + (state.menu && state.menu.type === 'account' ? 'true' : 'false') + '" aria-label="账户菜单：' + esc(USER.name) + '">' +
+        '<span class="avatar" aria-hidden="true">' + esc(USER.initials) + '</span><span class="user-name">' + esc(USER.name) + '</span><span class="chev">' + icon('chevron-down', 'ico ico-sm') + '</span>' +
+      '</button>' +
+    '</header>';
+  }
+
+  function renderAppShell(inner) {
+    return '<div class="app-shell' + (state.navOpen ? ' nav-open' : '') + '">' +
+      '<button class="nav-scrim" type="button" data-action="close-nav" aria-label="关闭导航菜单" tabindex="' + (state.navOpen ? '0' : '-1') + '"></button>' +
+      sidebarHTML() +
+      '<div class="app-body">' + topbarHTML() + '<main class="content" id="main" tabindex="-1">' + inner + '</main></div>' +
+    '</div>';
+  }
+
+  // ---------------------------------------------------------------- 渲染调度
+  function render() {
+    document.documentElement.classList.toggle('dark', state.theme === 'dark');
+    document.documentElement.classList.toggle('light', state.theme !== 'dark');
+    const pageSel = document.getElementById('ctlPage');
+    if (pageSel && pageSel.value !== state.page) pageSel.value = state.page;
+    const stSel = document.getElementById('ctlState');
+    if (stSel && stSel.value !== state.uiState) stSel.value = state.uiState;
+    const viewSel = document.getElementById('ctlView');
+    if (viewSel && viewSel.value !== state.view) viewSel.value = state.view;
+    const thSel = document.getElementById('ctlTheme');
+    if (thSel && thSel.value !== state.theme) thSel.value = state.theme;
+    const cur = document.getElementById('demoCurrent');
+    if (cur) cur.textContent = PAGE_LABELS[state.page] || state.page;
+
+    const inner = state.page === 'states' ? renderStates() : renderOrders();
+    const root = document.getElementById('appRoot');
+    if (root) root.innerHTML = renderAppShell(inner);
+    hydrate();
+    if (state.menu) renderMenu();
+    if (state.dialog) renderDialog();
+    const bar = document.getElementById('demoBar');
+    if (bar) {
+      const open = bar.hasAttribute('open');
+      document.body.classList.toggle('demo-open', open);
+      if (open) document.body.style.setProperty('--demo-height', bar.offsetHeight + 'px');
+      else document.body.style.removeProperty('--demo-height');
+    }
+  }
+
+  function goPage(page) {
+    if (page === 'orders' || page === 'states') {
+      state.page = page;
+      state.uiState = 'default';
+      state.navOpen = false;
+      state.menu = null;
+      state.dialog = null;
+      state.receipt = null;
+      render();
+      const main = document.getElementById('main');
+      if (main) main.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+      return;
+    }
+    const item = NAV_ITEMS.filter(function (x) { return x.page === page; })[0];
+    state.navOpen = false;
+    state.menu = null;
+    render();
+    if (item) toast('info', '将前往「' + item.label + '」（演示）');
+  }
+
+  // ---------------------------------------------------------------- 事件：点击
+  document.addEventListener('click', function (ev) {
+    const t = ev.target;
+    const overlay = t.closest && t.closest('.overlay');
+    if (overlay && t === overlay) { closeDialog(); return; }
+    const el = t.closest ? t.closest('[data-action]') : null;
+    if (!el) {
+      if (state.menu && !t.closest('.floating-menu') && !t.closest('[data-action="account-menu"]')) closeMenu();
+      return;
+    }
+    const action = el.getAttribute('data-action');
+    if (state.menu && !t.closest('.floating-menu') && action !== 'account-menu') closeMenu();
+    switch (action) {
+      case 'noop': break;
+      case 'go': goPage(el.getAttribute('data-page')); break;
+      case 'toggle-theme': state.theme = state.theme === 'dark' ? 'light' : 'dark'; render(); break;
+      case 'open-nav': state.navOpen = true; render(); break;
+      case 'close-nav': state.navOpen = false; render(); break;
+      case 'account-menu': {
+        if (state.menu && state.menu.type === 'account') { closeMenu(); render(); break; }
+        const r = el.getBoundingClientRect();
+        openMenu({ type: 'account', x: Math.max(16, r.right - 208), y: r.bottom + 8 });
+        render();
+        break;
+      }
+      case 'open-search': {
+        const items = NAV_ITEMS.map(function (x) { return { label: x.label, page: x.page, icon: x.icon }; });
+        openDialog({ type: 'search', items: items });
+        break;
+      }
+      case 'search-go': {
+        const page = el.getAttribute('data-page');
+        closeDialog();
+        goPage(page);
+        break;
+      }
+      case 'logout': closeMenu(); render(); toast('info', '已退出登录（演示）'); break;
+      case 'retry': state.uiState = 'default'; render(); break;
+      case 're-login': toast('info', '将前往登录页（演示）'); break;
+      case 'load-more': {
+        state.pageSize += 2;
+        render();
+        break;
+      }
+      case 'continue-pay': {
+        const o = orderOf(el.getAttribute('data-id'));
+        if (!o || o.status !== 'pending') break;
+        // 生产：打开 checkoutUrl（https://pay.fde2e.com/checkout/<token>），在收银台页展示二维码扫码支付
+        state.receipt = null;
+        toast('info', '已打开收银台', '在新标签页扫码支付 ' + yuan(o.payable));
+        break;
+      }
+      case 'cancel-open': {
+        const o = orderOf(el.getAttribute('data-id'));
+        if (!o) break;
+        if (o.status !== 'pending' && o.status !== 'queued') { toast('info', '这张订单不能取消'); break; }
+        openDialog({ type: 'cancel-order', id: o.id });
+        break;
+      }
+      case 'dialog-cancel': closeDialog(); break;
+      case 'confirm-cancel': {
+        const id = state.dialog && state.dialog.id;
+        const o = orderOf(id);
+        closeDialog();
+        if (!o || (o.status !== 'pending' && o.status !== 'queued')) break;
+        o.status = 'cancelled';
+        o.cancelledAt = '2026-12-31 14:10';
+        o.remain = '';
+        o.checkoutUrl = '';
+        state.uiState = 'default';
+        state.receipt = null;
+        render();
+        toast('success', '订单已取消', '锁定的 ' + yuan(o.payable) + ' 已释放');
+        break;
+      }
+      default: break;
+    }
+  });
+
+  // ---------------------------------------------------------------- 事件：演示控件
+  document.addEventListener('change', function (ev) {
+    const t = ev.target;
+    if (!t || !t.id) return;
+    if (t.id === 'ctlPage') { state.page = t.value; state.uiState = 'default'; state.receipt = null; render(); return; }
+    if (t.id === 'ctlState') {
+      state.uiState = t.value;
+      if (t.value === 'success') state.receipt = null;
+      render();
+      return;
+    }
+    if (t.id === 'ctlView') { state.view = t.value; render(); return; }
+    if (t.id === 'ctlTheme') { state.theme = t.value; render(); return; }
+  });
+
+  // ---------------------------------------------------------------- 事件：搜索输入
+  document.addEventListener('input', function (ev) {
+    const t = ev.target;
+    if (!t || t.id !== 'searchDialogInput') return;
+    const q = (t.value || '').trim().toLowerCase();
+    const list = document.getElementById('searchDialogList');
+    if (!list) return;
+    const all = (state.dialog && state.dialog.items) || [];
+    const hits = all.filter(function (x) { return !q || x.label.toLowerCase().indexOf(q) >= 0; });
+    list.innerHTML = hits.length
+      ? hits.map(function (x) { return '<button type="button" class="search-result" role="menuitem" data-action="search-go" data-page="' + x.page + '">' + icon(x.icon) + '<span>' + esc(x.label) + '</span></button>'; }).join('')
+      : '<div class="search-empty">没有找到匹配的页面</div>';
+    hydrate(list);
+  });
+
+  // ---------------------------------------------------------------- 键盘
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') {
+      if (state.dialog) { closeDialog(); return; }
+      if (state.menu) { closeMenu(); render(); return; }
+      if (state.navOpen) { state.navOpen = false; render(); return; }
+    }
+    if (ev.key === 'Tab' && state.dialog) {
+      const dlg = document.querySelector('#dialogLayer .dialog');
+      if (!dlg) return;
+      const f = Array.from(dlg.querySelectorAll('button, input, select, textarea, a[href]')).filter(function (x) { return !x.disabled && x.offsetParent !== null; });
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+      else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+    }
+  });
+
+  // ---------------------------------------------------------------- 初始化（深链：?page=&state=&theme=&view=&dialog=&demo=）
+  (function initFromURL() {
+    let q = {};
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      sp.forEach(function (v, k) { q[k] = v; });
+    } catch (e) { q = {}; }
+    if (q.page && Object.prototype.hasOwnProperty.call(PAGE_LABELS, q.page)) state.page = q.page;
+    if (q.state && ['default', 'loading', 'empty', 'error', 'forbidden', 'success'].indexOf(q.state) >= 0) state.uiState = q.state;
+    if (q.theme === 'dark' || q.theme === 'light') state.theme = q.theme;
+    if (q.view === 'cards' || q.view === 'table') state.view = q.view;
+    if (q.page_size && !isNaN(+q.page_size)) state.pageSize = Math.max(2, Math.min(ORDERS.length, +q.page_size));
+    if (state.uiState === 'success') {
+      const target = orderOf('ro_7');
+      state.receipt = { name: target ? target.name : '100 积分', amount: target ? target.payable : 999 };
+    }
+    if (q.dialog === 'cancel') {
+      const pending = state.orders.filter(function (o) { return o.status === 'pending'; })[0];
+      if (pending) state.dialog = { type: 'cancel-order', id: pending.id };
+    } else if (q.dialog === 'search') {
+      state.dialog = { type: 'search', items: NAV_ITEMS.map(function (x) { return { label: x.label, page: x.page, icon: x.icon }; }) };
+    }
+    const demoBarEl = document.getElementById('demoBar');
+    if (demoBarEl) {
+      if (q.demo === 'hidden') { demoBarEl.hidden = true; }
+      else if (q.demo === '0') { demoBarEl.removeAttribute('open'); }
+    }
+  })();
+  if (state.theme !== 'dark' && state.theme !== 'light') {
+    state.theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+  }
+  const demoBarEl = document.getElementById('demoBar');
+  if (demoBarEl && window.innerWidth < 768) demoBarEl.removeAttribute('open');
+  if (demoBarEl) demoBarEl.addEventListener('toggle', function () {
+    document.body.classList.toggle('demo-open', demoBarEl.hasAttribute('open'));
+    if (demoBarEl.hasAttribute('open')) document.body.style.setProperty('--demo-height', demoBarEl.offsetHeight + 'px');
+    else document.body.style.removeProperty('--demo-height');
+  });
+  render();
+})();
+</script>
+</body>
+</html>

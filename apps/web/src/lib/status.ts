@@ -21,7 +21,8 @@ export type StatusKind =
   | "skill"
   | "mailbox"
   | "email-identity"
-  | "points-transaction";
+  | "points-transaction"
+  | "order";
 
 export type StatusMeta = {
   tone: StatusTone;
@@ -97,6 +98,14 @@ const STATUS: Record<StatusKind, Record<string, StatusMeta>> = {
     transfer: { tone: "info", label: "转账", description: "账号间积分转账流水。" },
     payment: { tone: "info", label: "支付", description: "订单支付积分流水。" },
     recharge: { tone: "success", label: "充值", description: "积分充值入账流水。" },
+  },
+  // 用户端订单（chat_recharge_orders 投影；待支付/排队中/已支付/已取消/已过期）。
+  order: {
+    queued: { tone: "info", label: "排队中", description: "收银正忙，稍后为你分配。" },
+    pending: { tone: "warning", label: "待支付", description: "收银台已就绪，等待扫码付款。" },
+    credited: { tone: "success", label: "已支付", description: "已付款并到账。" },
+    cancelled: { tone: "neutral", label: "已取消", description: "订单已取消，锁定金额已释放。" },
+    expired: { tone: "neutral", label: "已过期", description: "超过有效期，订单不再可支付。" },
   },
 };
 

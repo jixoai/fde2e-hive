@@ -3,8 +3,8 @@
 // hive.fde2e.com（内部管理端）：员工管理 / 客户管理 / 企业管理 / 应用 / 权限模板 / 系统，
 // 全部管理路由 RequireAdmin；未登录跳本地 /login（Hive 管理端品牌页，redirectTo=当前 hive URL）。
 // account.fde2e.com（统一登录中心与用户端）：登录/注册/找回/改密/切换账号 + 扁平用户端导航
-// （首页/我的应用/账号信息/登录与安全/关联的应用/我的组织）；带 redirectTo 一律先走 /authorize
-// 授权确认页（只认用户点「允许」才签发 sso_code 回跳 hive），不再自动跳转。
+// （首页/订单/我的应用/账号信息/登录与安全/关联的应用/我的组织）；带 redirectTo 一律先走
+// /authorize 授权确认页（只认用户点「允许」才签发 sso_code 回跳 hive），不再自动跳转。
 //
 // 懒加载：非首屏页 React.lazy 分包。
 import { Suspense, lazy } from "react";
@@ -15,6 +15,7 @@ import { AccountPage } from "@/routes/account-page";
 import { AuthorizePage } from "@/routes/authorize-page";
 import { AccountsHomePage } from "@/routes/accounts/accounts-home-page";
 import { AppStoppedPage, MyAppsPage } from "@/routes/accounts/my-apps-page";
+import { AccountOrdersPage } from "@/routes/accounts/orders-page";
 import { AppShell } from "@/routes/app-shell";
 import { ChangePasswordPage } from "@/routes/change-password-page";
 import { CliAuthorizePage } from "@/routes/cli-authorize-page";
@@ -409,6 +410,7 @@ function accountsRoutes() {
       element: shell,
       children: [
         { index: true, element: <AccountsHomePage /> },
+        { path: "orders", element: <AccountOrdersPage /> },
         { path: "account", element: <AccountPage /> },
         { path: "account/security", element: <AccountSecurityPage /> },
         { path: "switch-account", element: <SwitchAccountPage /> },
