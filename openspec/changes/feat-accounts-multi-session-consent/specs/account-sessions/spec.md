@@ -58,6 +58,11 @@ accounts 处理来自 FDE2E 应用（hive）的 `redirectTo` 登录请求 MUST �
 - **WHEN** 用户在授权确认页点「取消」，或以 external 账号点击「允许」
 - **THEN** 取消：不签发 sso_code，写 `sso.consent.deny` 审计，hive 登录页显示「已取消授权」；external 允许：403 可读错误「当前账号不能进入 Hive 管理端」并写 `sso.issue.fail`，停留 accounts 不跳转
 
+#### Scenario: 被封禁账号点击允许
+
+- **WHEN** 已登录 accounts 的账号被封禁后，其会话调用 `POST /api/auth/sso/consent {redirectTo}`
+- **THEN** 全局会话门在进入 consent handler 之前返回 401 `E_ACCOUNT_BANNED`；不签发 sso_code，不写 `sso.issue.fail` 审计（consent handler 未被执行）
+
 #### Scenario: 不经过确认不能取得 sso_code
 
 - **WHEN** 客户端直接调用已删除的 `POST /api/auth/sso/issue`，或未获用户确认的 API 路径都只能调用 consent 端点本身（需显式用户动作的前端流程）

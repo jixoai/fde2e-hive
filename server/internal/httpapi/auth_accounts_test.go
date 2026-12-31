@@ -393,3 +393,72 @@ func TestAccountsCookieAttributesSecure(t *testing.T) {
 		t.Errorf("hive_accounts attributes = %+v, want Secure+HttpOnly+SameSite=Lax+Path=/", cookies[0])
 	}
 }
+
+// P2-4: logout of a hive-audience (management host) session clears only
+// hive_session (exactly one Set-Cookie) and never touches hive_accounts — the
+// mounted accounts cookie belongs to the accounts host and must keep its
+// original value in the jar.
+func TestHiveAudienceLogoutLeavesAccountsCookieUntouched(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newTestEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	password := "hive logout password 123"
+	accountsName := "hloa" + suffix
+	hiveName := "hloh" + suffix
+	seedAccount(t, pool, accountSeed{Username: accountsName, Password: password})
+	hiveID := seedAccount(t, pool, accountSeed{Username: hiveName, Password: password})
+	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET role = 'admin' WHERE id = $1::uuid`, hiveID); err != nil {
+		t.Fatalf("promote hive logout admin: %v", err)
+	}
+
+	// Mount an accounts session first (jar carries hive_session + hive_accounts),
+	// then promote that session to a hive-audience management session the way
+	// loginOK does; a separate login for the hive account keeps the jar's
+	// hive_accounts value stable.
+	loginAccountsSession(t, env, accountsName, password)
+	accountsCookieBefore := cookieValue(t, env, session.AccountsCookieName)
+	if accountsCookieBefore == "" {
+		t.Fatal("accounts login did not set hive_accounts")
+	}
+	loginAccountsSession(t, env, hiveName, password)
+	promoteAdminSessionAudience(t, pool, hiveName)
+	hiveToken := cookieValue(t, env, session.CookieName)
+	if hiveToken == "" {
+		t.Fatal("hive login did not set hive_session")
+	}
+	var hiveAudience string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT audience FROM sessions WHERE token_hash = $1`, session.HashToken(hiveToken)).Scan(&hiveAudience); err != nil {
+		t.Fatalf("load hive audience: %v", err)
+	}
+	if hiveAudience != session.AudienceHive {
+		t.Fatalf("session audience = %q, want hive", hiveAudience)
+	}
+	setJarCookies(t, env, hiveToken, "mounted-token-sentinel")
+	if got := cookieValue(t, env, session.AccountsCookieName); got != "mounted-token-sentinel" {
+		t.Fatalf("jar hive_accounts setup = %q, want sentinel", got)
+	}
+
+	logout := env.do(t, http.MethodPost, "/api/auth/logout", "", nil)
+	assertStatus(t, logout, http.StatusOK)
+	setCookies := allSetCookies(logout.header)
+	if len(setCookies) != 1 {
+		t.Fatalf("hive logout Set-Cookie count = %d, want 1 (hive_session only): %v", len(setCookies), logout.header.Values("Set-Cookie"))
+	}
+	if setCookies[0].Name != session.CookieName || setCookies[0].MaxAge >= 0 {
+		t.Errorf("hive logout cookie = %+v, want clearing hive_session", setCookies[0])
+	}
+	if got := cookieValue(t, env, session.AccountsCookieName); got != "mounted-token-sentinel" {
+		t.Errorf("jar hive_accounts after hive logout = %q, want original sentinel (untouched)", got)
+	}
+	if got := cookieValue(t, env, session.CookieName); got != "" {
+		t.Errorf("jar hive_session after hive logout = %q, want cleared", got)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM sessions WHERE token_hash = $1`, session.HashToken(hiveToken)); n != 0 {
+		t.Errorf("hive session rows after logout = %d, want 0", n)
+	}
+	// The accounts-audience mounted session is still alive in the database.
+	if n := countRows(t, pool, `SELECT count(*) FROM sessions WHERE token_hash = $1 AND audience = 'accounts'`, session.HashToken(accountsCookieBefore)); n != 1 {
+		t.Errorf("accounts session rows after hive logout = %d, want 1 (untouched)", n)
+	}
+}

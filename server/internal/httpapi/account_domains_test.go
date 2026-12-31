@@ -143,7 +143,6 @@ func TestSSOConsentAndExchange(t *testing.T) {
 
 	// Admin accounts session: redirectTo whitelist rejects external / protocol-relative.
 	loginAccountsSession(t, env, adminName, password)
-	loginAccountsSession(t, env, adminName, password)
 	for _, badRedirect := range []string{
 		"https://evil.example/users", "//evil.example/users", "https://hive.fde2e.com.evil.example/users",
 		// Backslash and percent-encoded backslash relative paths: browsers
@@ -387,6 +386,87 @@ func TestSSOConsentAndExchange(t *testing.T) {
 	loginAccountsSession(t, env, adminName, password)
 	if res := env.do(t, http.MethodGet, "/api/admin/accounts", "", nil); res.status != http.StatusForbidden {
 		t.Fatalf("accounts admin session /api/admin status = %d, want 403", res.status)
+	}
+}
+
+// P2-1: the exchange boundary must reject banned and mustChangePassword
+// accounts with a uniform 401 + sso.exchange.fail audit (reason
+// account_inactive / password_change_required) and mint no session. The
+// consent handler's mustChange 403 + sso.issue.fail audit is covered in
+// TestSSOConsentAndExchange; banned accounts sessions are refused by the
+// global session gate (401 E_ACCOUNT_BANNED) before reaching any handler.
+func TestSSOExchangeRejectsBannedAndMustChangeAccounts(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newTestEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	password := "sso reject password 123"
+
+	bannedName := "ssob" + suffix
+	bannedID := seedAccount(t, pool, accountSeed{Username: bannedName, Password: password})
+	bannedCode := "banned-code-" + suffix + "-0123456789abcdef"
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO sso_codes (code_hash, account_id, redirect_to, target, expires_at)
+		VALUES ($1, $2::uuid, '/users', 'hive', now() + interval '60 seconds')`,
+		sha256HexOf(bannedCode), bannedID); err != nil {
+		t.Fatalf("seed banned sso code: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET status = 'banned' WHERE id = $1::uuid`, bannedID); err != nil {
+		t.Fatalf("ban sso account: %v", err)
+	}
+	bannedEx := env.doAnon(t, http.MethodPost, "/api/auth/sso/exchange", mustJSON(t, map[string]any{"code": bannedCode}), nil)
+	if bannedEx.status != http.StatusUnauthorized {
+		t.Fatalf("banned exchange status = %d, want 401 (body %s)", bannedEx.status, bannedEx.body)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'sso.exchange.fail' AND account_id = $1::uuid AND result = 'failed' AND meta->>'reason' = 'account_inactive'`,
+		bannedID); n == 0 {
+		t.Error("banned exchange wrote no failed audit with reason account_inactive")
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id = $1::uuid`, bannedID); n != 0 {
+		t.Errorf("banned exchange minted %d sessions, want 0", n)
+	}
+
+	mustChangeName := "ssomc2" + suffix
+	mustChangeID := seedAccount(t, pool, accountSeed{Username: mustChangeName, Password: password, MustChangePassword: true})
+	mustChangeCode := "mustchange-code-" + suffix + "-0123456789abcdef"
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO sso_codes (code_hash, account_id, redirect_to, target, expires_at)
+		VALUES ($1, $2::uuid, '/users', 'hive', now() + interval '60 seconds')`,
+		sha256HexOf(mustChangeCode), mustChangeID); err != nil {
+		t.Fatalf("seed mustChange sso code: %v", err)
+	}
+	mcEx := env.doAnon(t, http.MethodPost, "/api/auth/sso/exchange", mustJSON(t, map[string]any{"code": mustChangeCode}), nil)
+	if mcEx.status != http.StatusUnauthorized {
+		t.Fatalf("mustChange exchange status = %d, want 401 (body %s)", mcEx.status, mcEx.body)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'sso.exchange.fail' AND account_id = $1::uuid AND result = 'failed' AND meta->>'reason' = 'password_change_required'`,
+		mustChangeID); n == 0 {
+		t.Error("mustChange exchange wrote no failed audit with reason password_change_required")
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id = $1::uuid`, mustChangeID); n != 0 {
+		t.Errorf("mustChange exchange minted %d sessions, want 0", n)
+	}
+
+	// Banned accounts session: the global session gate rejects every protected
+	// path (including consent) with 401 E_ACCOUNT_BANNED; the consent handler
+	// is never reached and no sso.issue.fail audit is written.
+	gateName := "ssog" + suffix
+	gateID := seedAccount(t, pool, accountSeed{Username: gateName, Password: password})
+	loginAccountsSession(t, env, gateName, password)
+	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET status = 'banned' WHERE id = $1::uuid`, gateID); err != nil {
+		t.Fatalf("ban gate account: %v", err)
+	}
+	consent := env.do(t, http.MethodPost, "/api/auth/sso/consent", mustJSON(t, map[string]any{"redirectTo": "/users"}), nil)
+	if consent.status != http.StatusUnauthorized {
+		t.Fatalf("banned session consent status = %d, want 401 (body %s)", consent.status, consent.body)
+	}
+	if code := decode(t, consent.body)["code"]; code != "E_ACCOUNT_BANNED" {
+		t.Errorf("banned session consent code = %v, want E_ACCOUNT_BANNED", code)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'sso.issue.fail' AND account_id = $1::uuid`, gateID); n != 0 {
+		t.Errorf("banned session consent wrote %d sso.issue.fail audits, want 0 (blocked by session gate)", n)
 	}
 }
 

@@ -5,6 +5,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 
 import { SwitchAccountPage } from "@/routes/switch-account-page";
+import { LoginPage } from "@/routes/login-page";
+import { RedirectIfAuthenticated, RequireAuth } from "@/routes/guards";
 import { EntryProvider } from "@/lib/entry-context";
 import { makeMe } from "@/test/list-harness";
 
@@ -25,6 +27,73 @@ const ACCOUNTS = {
 function LocationStub({ label }: { label: string }) {
   const location = useLocation();
   return <div>{`${label}:${location.pathname}${location.search}`}</div>;
+}
+
+const REGISTRATION_POLICY = {
+  mode: "open",
+  usernamePattern: "^[a-z0-9]{3,30}$",
+  usernameMinLength: 3,
+  usernameMaxLength: 30,
+};
+
+function LocationProbe() {
+  const location = useLocation();
+  return <div>{`probe:${location.pathname}${location.search}`}</div>;
+}
+
+/**
+ * 挂真实守卫（RequireAuth + RedirectIfAuthenticated）与真实 LoginPage：
+ * /switch-account 必已登录，点「登录账号」/「使用其他账号登录」必须看到登录表单，
+ * 而不是被 RedirectIfAuthenticated 弹回 / 或 /authorize（死路）。
+ */
+function renderGuarded(options: { path: string; accounts: { items: unknown[] } }) {
+  const me = makeMe({ id: "acc-b", username: "bob", displayName: "Bob" });
+  const fetchMock = vi.fn<typeof fetch>(async (input) => {
+    const url =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url === "/api/auth/accounts") return json(options.accounts);
+    if (url === "/api/auth/me") return json(me);
+    if (url === "/api/auth/registration-policy") return json(REGISTRATION_POLICY);
+    return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <EntryProvider entry="accounts">
+        <MemoryRouter initialEntries={[options.path]}>
+          <Routes>
+            <Route
+              path="/switch-account"
+              element={
+                <RequireAuth>
+                  <>
+                    <SwitchAccountPage />
+                    <LocationProbe />
+                  </>
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/login"
+              element={
+                <RedirectIfAuthenticated>
+                  <>
+                    <LoginPage />
+                    <LocationProbe />
+                  </>
+                </RedirectIfAuthenticated>
+              }
+            />
+            <Route path="/" element={<LocationStub label="home" />} />
+            <Route path="/authorize" element={<LocationStub label="authorize" />} />
+          </Routes>
+        </MemoryRouter>
+      </EntryProvider>
+    </QueryClientProvider>,
+  );
 }
 
 function renderPage(options: {
@@ -105,18 +174,29 @@ describe("SwitchAccountPage", () => {
     expect(JSON.parse(String(switchCall?.init.body))).toEqual({ accountId: "acc-a" });
   });
 
-  it("空态：无挂载账户显示引导与「登录账号」按钮 → /login", async () => {
-    const { calls } = renderPage({
-      handler: (url) => {
-        if (url === "/api/auth/accounts") return json({ items: [] });
-        if (url === "/api/auth/me") return json(makeMe());
-        return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
-      },
+  it("空态：无挂载账户显示引导与「登录账号」按钮，挂真实守卫 → 看到登录表单（不是 /）", async () => {
+    renderGuarded({ path: "/switch-account", accounts: { items: [] } });
+    expect(await screen.findByText("还没有已挂载的账号")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "登录账号" }));
+    expect(await screen.findByText("登录 FDE2E")).toBeInTheDocument();
+    expect(screen.queryByText(/^home:/)).toBeNull();
+    expect(await screen.findByText("probe:/login")).toBeInTheDocument();
+  });
+
+  it("空态（带 redirectTo）：登录账号保留 redirectTo 并进入登录表单", async () => {
+    const target = "https://hive.fde2e.com/users?x=1";
+    renderGuarded({
+      path: `/switch-account?redirectTo=${encodeURIComponent(target)}`,
+      accounts: { items: [] },
     });
     expect(await screen.findByText("还没有已挂载的账号")).toBeInTheDocument();
-    expect(calls.some(({ url }) => url === "/api/auth/switch")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "登录账号" }));
-    expect(await screen.findByText("login:/login")).toBeInTheDocument();
+    expect(await screen.findByText("登录 FDE2E")).toBeInTheDocument();
+    expect(screen.queryByText(/^authorize:/)).toBeNull();
+    expect(
+      await screen.findByText(`probe:/login?redirectTo=${encodeURIComponent(target)}`),
+    ).toBeInTheDocument();
+    expect(screen.getByText("登录后返回 hive.fde2e.com")).toBeInTheDocument();
   });
 
   it("错误态：加载失败显示可读错误与重试，重试后恢复列表", async () => {
@@ -137,7 +217,7 @@ describe("SwitchAccountPage", () => {
     expect(await screen.findByText("Alice")).toBeInTheDocument();
   });
 
-  it("「使用其他账号登录」→ /login；带 redirectTo 时保留编码后的 redirectTo", async () => {
+  it("「使用其他账号登录」直连导航 → /login；带 redirectTo 时保留编码后的 redirectTo", async () => {
     const target = "https://hive.fde2e.com/users?x=1";
     renderPage({ path: `/switch-account?redirectTo=${encodeURIComponent(target)}` });
     await screen.findByText("Alice");
@@ -145,6 +225,31 @@ describe("SwitchAccountPage", () => {
     expect(
       await screen.findByText(`login:/login?redirectTo=${encodeURIComponent(target)}`),
     ).toBeInTheDocument();
+  });
+
+  it("「使用其他账号登录」挂真实守卫（无 redirectTo）：看到登录表单，不被弹回 /", async () => {
+    renderGuarded({ path: "/switch-account", accounts: ACCOUNTS });
+    expect(await screen.findByText("Alice")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /使用其他账号登录/ }));
+    expect(await screen.findByText("登录 FDE2E")).toBeInTheDocument();
+    expect(screen.queryByText("home:/")).toBeNull();
+    expect(await screen.findByText("probe:/login")).toBeInTheDocument();
+  });
+
+  it("「使用其他账号登录」挂真实守卫（带 redirectTo）：登录表单保留 redirectTo，不弹回 /authorize", async () => {
+    const target = "https://hive.fde2e.com/users?x=1";
+    renderGuarded({
+      path: `/switch-account?redirectTo=${encodeURIComponent(target)}`,
+      accounts: ACCOUNTS,
+    });
+    expect(await screen.findByText("Alice")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /使用其他账号登录/ }));
+    expect(await screen.findByText("登录 FDE2E")).toBeInTheDocument();
+    expect(screen.queryByText(/^authorize:/)).toBeNull();
+    expect(
+      await screen.findByText(`probe:/login?redirectTo=${encodeURIComponent(target)}`),
+    ).toBeInTheDocument();
+    expect(screen.getByText("登录后返回 hive.fde2e.com")).toBeInTheDocument();
   });
 
   it("切换失败：就地 Alert 可读错误，不跳转", async () => {

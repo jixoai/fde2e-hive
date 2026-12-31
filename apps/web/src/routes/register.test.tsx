@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 
 import { RegisterForm, buildRegisterSchema } from "@/components/blocks/register-form";
 import { RegisterPage } from "@/routes/register-page";
@@ -22,6 +22,30 @@ function renderWithProviders(ui: React.ReactNode) {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>{ui}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+function LocationStub({ label }: { label: string }) {
+  const location = useLocation();
+  return <div>{`${label}:${location.pathname}${location.search}`}</div>;
+}
+
+/** 带路由的注册表单装配：断言注册成功后保留 redirectTo 的落点（/authorize、/change-password）。 */
+function renderRoutedForm(initialPath: string, mode: "open" | "invite" = "open") {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[initialPath]}>
+        <Routes>
+          <Route path="/register" element={<RegisterForm mode={mode} policy={POLICY} />} />
+          <Route path="/authorize" element={<LocationStub label="authorize" />} />
+          <Route path="/change-password" element={<LocationStub label="change-password" />} />
+          <Route path="/" element={<LocationStub label="home" />} />
+        </Routes>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -117,6 +141,89 @@ describe("RegisterForm（open）", () => {
       },
       { timeout: 3000 },
     );
+  });
+
+  it("注册成功带 redirectTo → /authorize?redirectTo=<编码目标>（保留 redirectTo，不调用 sso/）", async () => {
+    const target = "https://hive.fde2e.com/users?x=1";
+    const calls: string[] = [];
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("username-available")) {
+        return new Response(JSON.stringify({ username: "newuser", available: true, reason: null }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "/api/auth/register/open") {
+        return new Response(
+          JSON.stringify({
+            account: { id: "acc-new", username: "newuser", displayName: "newuser", mustChangePassword: false },
+            mustChangePassword: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ code: "E_NOT_FOUND", message: "not found" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderRoutedForm(`/register?redirectTo=${encodeURIComponent(target)}`);
+
+    fireEvent.change(screen.getByLabelText("用户名"), { target: { value: "newuser" } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "correct-horse-battery" } });
+    fireEvent.change(screen.getByLabelText("确认密码"), { target: { value: "correct-horse-battery" } });
+    fireEvent.click(screen.getByRole("button", { name: /创建账号/ }));
+
+    expect(
+      await screen.findByText(`authorize:/authorize?redirectTo=${encodeURIComponent(target)}`),
+    ).toBeInTheDocument();
+    expect(calls.some((url) => url.includes("/api/auth/sso/"))).toBe(false);
+    expect(screen.queryByText(/^home:/)).toBeNull();
+  });
+
+  it("注册成功 mustChangePassword 且带 redirectTo → /change-password?redirectTo=<编码目标>", async () => {
+    const target = "https://hive.fde2e.com/tunnels";
+    const calls: string[] = [];
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("username-available")) {
+        return new Response(JSON.stringify({ username: "newuser", available: true, reason: null }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "/api/auth/register/open") {
+        return new Response(
+          JSON.stringify({
+            account: { id: "acc-new", username: "newuser", displayName: "newuser", mustChangePassword: true },
+            mustChangePassword: true,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ code: "E_NOT_FOUND", message: "not found" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderRoutedForm(`/register?redirectTo=${encodeURIComponent(target)}`);
+
+    fireEvent.change(screen.getByLabelText("用户名"), { target: { value: "newuser" } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "correct-horse-battery" } });
+    fireEvent.change(screen.getByLabelText("确认密码"), { target: { value: "correct-horse-battery" } });
+    fireEvent.click(screen.getByRole("button", { name: /创建账号/ }));
+
+    expect(
+      await screen.findByText(
+        `change-password:/change-password?redirectTo=${encodeURIComponent(target)}`,
+      ),
+    ).toBeInTheDocument();
+    expect(calls.some((url) => url.includes("/api/auth/sso/"))).toBe(false);
   });
 });
 

@@ -65,7 +65,12 @@ function InvalidRequest({ message }: { message: string }) {
               <AlertTitle>请重新发起登录</AlertTitle>
               <AlertDescription>{message}</AlertDescription>
             </Alert>
-            <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
+            <Button
+              variant="outline"
+              className="max-md:h-11 pointer-coarse:h-11"
+              render={<Link to="/" />}
+              nativeButton={false}
+            >
               返回首页
             </Button>
           </CardContent>
@@ -111,6 +116,9 @@ export function AuthorizePage() {
   const displayName = account.displayName || account.username || "";
   const switchQuery = `/switch-account?redirectTo=${encodeURIComponent(redirectTo)}`;
   const loginQuery = `/login?redirectTo=${encodeURIComponent(redirectTo)}`;
+  /* 已登录的授权确认页要允许进入 /login 以挂载新账户：带 state.addAccount，
+     否则 RedirectIfAuthenticated 会把 /login 直接弹回 /authorize（死循环）。 */
+  const addAccountState = { addAccount: true };
 
   const onAllow = () => {
     if (busy !== null) return;
@@ -191,7 +199,7 @@ export function AuthorizePage() {
                 variant="ghost"
                 className="max-md:h-11 pointer-coarse:h-11"
                 disabled={busy !== null}
-                onClick={() => navigate(loginQuery)}
+                onClick={() => navigate(loginQuery, { state: addAccountState })}
               >
                 使用其他账号登录
               </Button>

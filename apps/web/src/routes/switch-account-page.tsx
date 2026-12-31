@@ -52,10 +52,14 @@ export function SwitchAccountPage() {
   };
 
   const onAddAccount = () => {
+    /* /switch-account 位于 RequireAuth 内（必已登录）：进入 /login 必须带
+       state.addAccount，否则 RedirectIfAuthenticated 会把登录表单弹回
+       /authorize（有 redirectTo）或 /（无 redirectTo），「登录账号」成为死路。 */
+    const state = { addAccount: true };
     if (redirectTo !== null) {
-      navigate(`/login?redirectTo=${encodeURIComponent(redirectTo)}`);
+      navigate(`/login?redirectTo=${encodeURIComponent(redirectTo)}`, { state });
     } else {
-      navigate("/login");
+      navigate("/login", { state });
     }
   };
 
@@ -66,7 +70,13 @@ export function SwitchAccountPage() {
       <PageHeader
         title="切换账号"
         actions={
-          <Button variant="ghost" size="sm" render={<Link to="/" />} nativeButton={false}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="max-md:h-11 pointer-coarse:h-11"
+            render={<Link to="/" />}
+            nativeButton={false}
+          >
             <ArrowLeftIcon data-icon="inline-start" />
             返回首页
           </Button>

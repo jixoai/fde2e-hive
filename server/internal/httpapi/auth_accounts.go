@@ -226,11 +226,10 @@ func (a *api) authAccountSwitch(ctx context.Context, in *switchAccountInput) (*s
 	newTokens := session.MoveToFront(ordered, target.token)
 
 	eventMeta := map[string]any{
-		"toAccountId":   target.snap.AccountID,
-		"username":      target.snap.Account.Username,
-		"realm":         target.snap.Account.Realm,
-		"actorKind":     target.snap.Account.ActorKind,
-		"activeAccount": target.snap.AccountID,
+		"toAccountId": target.snap.AccountID,
+		"username":    target.snap.Account.Username,
+		"realm":       target.snap.Account.Realm,
+		"actorKind":   target.snap.Account.ActorKind,
 	}
 	if fromAccountID != "" {
 		eventMeta["fromAccountId"] = fromAccountID
