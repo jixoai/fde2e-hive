@@ -870,3 +870,58 @@ func TestCheckoutQRSVGSelectsAmountQRCode(t *testing.T) {
 		t.Fatal("amount qr.svg is not SVG")
 	}
 }
+
+func TestCheckoutQRBlurAndClosedQRRejected(t *testing.T) {
+	env := newGWEnv(t)
+	ch := env.createChannel(t, "打码码渠道")
+	app := env.createApp(t, "打码码应用")
+	env.bind(t, app.App.ID, ch.ID)
+	order, _, err := env.store.CreateOrder(context.Background(), pay.OrderCreateInput{
+		AppRowID: app.App.ID, MerchantOrderNo: "BLUR-1", RequestedCents: 1000,
+		ProductName: gwStr("打码商品"), NotifyURL: gwStr("https://notify.example.com/n"),
+	}, env.actor)
+	if err != nil {
+		t.Fatalf("CreateOrder: %v", err)
+	}
+	g := env.gateway(t, nil)
+	h := g.Router()
+	token := order.CheckoutToken
+	// Open order: qr.svg renders and display carries tailCents -1 (lucky red packet).
+	recOpen := doCheap(t, h, http.MethodGet, "/api/public/v1/checkouts/"+token+"/qr.svg", nil, nil)
+	if recOpen.Code != http.StatusOK {
+		t.Fatalf("open qr.svg status = %d", recOpen.Code)
+	}
+	stateOpen := decodeMap(t, doCheap(t, h, http.MethodGet, "/api/public/v1/checkouts/"+token, nil, nil).Body.Bytes())
+	dataOpen := stateOpen["data"].(map[string]any)
+	if blurred, _ := dataOpen["qrBlurred"].(bool); blurred {
+		t.Errorf("open order qrBlurred = true, want false")
+	}
+	dispOpen := dataOpen["display"].(map[string]any)
+	if dispOpen["tailCents"] != float64(-1) {
+		t.Errorf("open display tailCents = %v, want -1", dispOpen["tailCents"])
+	}
+	pageOpen := doCheap(t, h, http.MethodGet, "/checkout/"+token, nil, nil)
+	if !strings.Contains(pageOpen.Body.String(), "幸运红包") || strings.Contains(pageOpen.Body.String(), "含唯一识别尾数") {
+		t.Errorf("open checkout page missing 幸运红包 note or still has old wording")
+	}
+	// Close the order: page hides QR (blurred), state reports qrBlurred, qr.svg 404s.
+	if _, err := env.store.CloseOrderImmediate(context.Background(), order.Order.ID, pay.SystemActor(), "test"); err != nil {
+		t.Fatalf("CloseOrderImmediate: %v", err)
+	}
+	stateClosed := decodeMap(t, doCheap(t, h, http.MethodGet, "/api/public/v1/checkouts/"+token, nil, nil).Body.Bytes())
+	dataClosed := stateClosed["data"].(map[string]any)
+	if blurred, _ := dataClosed["qrBlurred"].(bool); !blurred {
+		t.Errorf("closed order qrBlurred = false, want true")
+	}
+	pageClosed := doCheap(t, h, http.MethodGet, "/checkout/"+token, nil, nil)
+	body := pageClosed.Body.String()
+	if !strings.Contains(body, "二维码已失效") {
+		t.Errorf("closed checkout page missing 二维码已失效 mask")
+	}
+	if strings.Contains(body, `id="check"`) {
+		t.Errorf("closed checkout page still renders the check-payment button")
+	}
+	if rec := doCheap(t, h, http.MethodGet, "/api/public/v1/checkouts/"+token+"/qr.svg", nil, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("closed qr.svg status = %d, want 404", rec.Code)
+	}
+}

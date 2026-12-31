@@ -331,7 +331,7 @@ func TestChatRechargeManualAmountFallback(t *testing.T) {
 func TestChatRechargeWebSocketStateMachine(t *testing.T) {
 	suffix := randomSuffix(t)
 	f := newRechargeFixture(t, suffix)
-	env, _ := rechargeServerEnv(t, f.pool)
+	env, srv := rechargeServerEnv(t, f.pool)
 	f.env = env
 	f.enableRecharge(t, nil)
 	f.setAmountQRCodes(t, map[string]string{
@@ -414,6 +414,7 @@ func TestChatRechargeWebSocketStateMachine(t *testing.T) {
 	if resB.status != http.StatusCreated {
 		t.Fatalf("B order status = %d (body %s)", resB.status, resB.body)
 	}
+	orderB := objectField(t, decode(t, resB.body), "order")
 	bState := readState(connB)
 	if bState["phase"] != "order_active" {
 		t.Fatalf("B state after order = %v, want order_active", bState)
@@ -450,5 +451,40 @@ func TestChatRechargeWebSocketStateMachine(t *testing.T) {
 	}
 	if aQueued["etaSeconds"] == nil || aQueued["etaSeconds"].(float64) < 100 {
 		t.Errorf("A etaSeconds = %v, want ~120", aQueued["etaSeconds"])
+	}
+
+	// Move B's pending order back so its 2-minute recycle point is ~3 seconds
+	// away, then run one sweep tick: the queue head A must receive a fresh
+	// queue_head_soon state (etaSeconds 1..5) without any assignment happening.
+	if _, err := f.pool.Exec(context.Background(), `
+		UPDATE chat_recharge_orders
+		   SET activated_at = now() - interval '117 seconds',
+		       expires_at = now() - interval '117 seconds' + interval '300 seconds'
+		 WHERE id = $1::uuid`, stringField(t, orderB, "id")); err != nil {
+		t.Fatalf("shift B activation: %v", err)
+	}
+	srv.RunRechargeQueueSweepOnce(context.Background(), time.Now().UTC())
+	headState := map[string]any{}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		rctx, rcancel := context.WithTimeout(context.Background(), 1*time.Second)
+		_, data, rerr := connA.Read(rctx)
+		rcancel()
+		if rerr != nil {
+			break
+		}
+		var msg map[string]any
+		if json.Unmarshal(data, &msg) == nil && msg["type"] == "recharge.state" {
+			headState = msg
+			if msg["phase"] == "queue_head_soon" {
+				break
+			}
+		}
+	}
+	if headState["phase"] != "queue_head_soon" {
+		t.Fatalf("queue head state after sweep tick = %v, want queue_head_soon", headState)
+	}
+	if secs, _ := headState["etaSeconds"].(float64); secs < 1 || secs > 5 {
+		t.Errorf("queue_head_soon etaSeconds = %v, want 1..5", headState["etaSeconds"])
 	}
 }

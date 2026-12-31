@@ -237,6 +237,12 @@ func (g *Gateway) publicCheckoutQRSVG(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, r, berr.Status, berr.Code, berr.Message, berr.Retry)
 		return
 	}
+	// A closed/expired/disputed order must not expose a scannable code (the
+	// amount may already be reassigned by the recharge queue).
+	if order.CheckoutStatus != pay.CheckoutStatusOpen || order.PaymentStatus == pay.PaymentStatusDisputed {
+		writeGatewayError(w, r, http.StatusNotFound, "qr_unavailable", "收款码已失效", 0)
+		return
+	}
 	ctx, cancel := requestContext(r)
 	defer cancel()
 	payload, err := g.store.ChannelCodePayloadForAmount(ctx, order.ChannelID, order.PayableCents)

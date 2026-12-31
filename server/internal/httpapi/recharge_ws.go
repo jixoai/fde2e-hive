@@ -143,6 +143,16 @@ func (h *rechargeWSHub) subscribers(productID string) []*rechargeWSSubscriber {
 	return out
 }
 
+func (h *rechargeWSHub) activeProducts() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]string, 0, len(h.subs))
+	for productID := range h.subs {
+		out = append(out, productID)
+	}
+	return out
+}
+
 func (h *rechargeWSHub) push(productID string, state rechargeStatePayload) {
 	for _, sub := range h.subscribers(productID) {
 		select {

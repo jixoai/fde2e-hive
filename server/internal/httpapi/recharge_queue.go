@@ -749,6 +749,49 @@ func (a *api) RunRechargeQueueSweep(ctx context.Context, now time.Time) {
 	a.expireRechargeOrders(ctx, now)
 	a.recycleRechargeOrders(ctx, now)
 	a.drainRechargeQueues(ctx, now)
+	// Push updated countdown states to queue/pool subscribers on every tick:
+	// the WS client displays per-second countdowns derived from etaAt, and the
+	// queue head transitions to queue_head_soon (≤5s) only when a fresh state
+	// is pushed as the remaining time crosses the threshold.
+	a.NotifyRechargeSubscribers(now)
+}
+
+// NotifyRechargeSubscribers pushes the current state snapshot to every WS
+// subscriber whose product has live subscribers (bounded: one snapshot per
+// (account, product) pair per tick). Products without subscribers are skipped.
+func (a *api) NotifyRechargeSubscribers(now time.Time) {
+	if a.recharge == nil {
+		return
+	}
+	products := a.recharge.activeProducts()
+	if len(products) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, productID := range products {
+		subs := a.recharge.subscribers(productID)
+		if len(subs) == 0 {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, sub := range subs {
+			if seen[sub.accountID] {
+				continue
+			}
+			seen[sub.accountID] = true
+			state := a.rechargeStateForProduct(ctx, sub.accountID, productID, now)
+			for _, target := range subs {
+				if target.accountID != sub.accountID {
+					continue
+				}
+				select {
+				case target.stateCh <- state:
+				default:
+				}
+			}
+		}
+	}
 }
 
 func (a *api) expireRechargeOrders(ctx context.Context, now time.Time) {
