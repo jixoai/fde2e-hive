@@ -167,15 +167,19 @@ export function AdminCapabilitiesPage() {
     removals: ReturnType<typeof findDangerRemovals>;
   } | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<Capability | null>(null);
-  const [confirmDanger, setConfirmDanger] = useState(false);
-  const [gateWarning, setGateWarning] = useState(false);
-  const [savedNotice, setSavedNotice] = useState<number | null>(null);
+  /* 回执/确认门/告警都绑定账户 id：切换账户后旧账户的「已保存 N 项」与勾选态不串到新账户。 */
+  const [confirmDanger, setConfirmDanger] = useState<{ accountId: string; checked: boolean } | null>(null);
+  const [gateWarning, setGateWarning] = useState<{ accountId: string; shown: boolean } | null>(null);
+  const [savedNotice, setSavedNotice] = useState<{ accountId: string; count: number } | null>(null);
+  const confirmDangerChecked = confirmDanger?.accountId === accountId && confirmDanger.checked;
+  const gateWarningShown = gateWarning?.accountId === accountId && gateWarning.shown;
+  const noticeForAccount = savedNotice?.accountId === accountId ? savedNotice.count : null;
 
   const updateSelected = (next: string[]) => {
     if (!accountId) return;
     setDraft({ accountId, value: next });
     setSavedNotice(null);
-    setGateWarning(false);
+    setGateWarning(null);
   };
 
   const goStep = (raw: string) => {
@@ -202,7 +206,7 @@ export function AdminCapabilitiesPage() {
       { accountId, grants },
       {
         onSuccess: () => {
-          setSavedNotice(grants.length);
+          setSavedNotice({ accountId, count: grants.length });
           toast.success(`已保存 ${grants.length} 项能力`);
         },
         onError: (error) => toast.error(errorMessage(error)),
@@ -223,12 +227,14 @@ export function AdminCapabilitiesPage() {
     [model, selectedValue],
   );
   const isDirty = diff.added.length > 0 || diff.removed.length > 0;
-  const gateSatisfied = pendingDangerItems.length === 0 || confirmDanger;
+  const gateSatisfied = pendingDangerItems.length === 0 || confirmDangerChecked;
   const canSave = !put.isPending && isDirty && gateSatisfied;
 
   const handleSave = () => {
     if (!canSave) {
-      if (pendingDangerItems.length > 0 && !confirmDanger) setGateWarning(true);
+      if (pendingDangerItems.length > 0 && !confirmDangerChecked && accountId) {
+        setGateWarning({ accountId, shown: true });
+      }
       return;
     }
     if (removals.length > 0) {
@@ -406,14 +412,15 @@ export function AdminCapabilitiesPage() {
               removed={diff.removed}
               nameOf={nameOf}
               pendingDangerItems={pendingDangerItems}
-              confirmDanger={confirmDanger}
-              gateWarning={gateWarning}
+              confirmDanger={confirmDangerChecked}
+              gateWarning={gateWarningShown}
               onConfirmDangerChange={(checked) => {
-                setConfirmDanger(checked);
-                setGateWarning(false);
+                if (!accountId) return;
+                setConfirmDanger({ accountId, checked });
+                setGateWarning(null);
               }}
               saving={put.isPending}
-              savedNotice={savedNotice}
+              savedNotice={noticeForAccount}
               isDirty={isDirty}
             />
 
