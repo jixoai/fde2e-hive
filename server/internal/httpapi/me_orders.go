@@ -179,12 +179,12 @@ func (a *api) meOrderCancel(ctx context.Context, in *meOrderCancelInput) (*meOrd
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	if a.pay == nil {
-		return nil, payUnconfigured()
-	}
 	orderID := strings.ToLower(strings.TrimSpace(in.OrderID))
 	if orderID == "" || !payUUIDPattern(orderID) {
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "订单不存在")
+	}
+	if a.pay == nil {
+		return nil, payUnconfigured()
 	}
 	updated, cerr := a.cancelRechargeOrderWithAudit(ctx, snap.AccountID, orderID, rechargeClosedUserCancelled,
 		snap.Account.Username, "me.order.cancelled", map[string]any{"status": rechargeStatusCancelled}, true)
