@@ -14,15 +14,18 @@ directory`，api/pay restart loop、dataplane unhealthy），on_exit 自动回�
 ## 变更
 
 - `deploy/hive/deploy-go.sh`：两处 `go build` 增 `-tags nodynamic`（webp 包在 `nodynamic` 下切到
-  纯 Go wasm2go 实现，产出 statically linked 二进制）；构建后增加门禁：`file` 检出
-  `dynamically linked` 立即失败（在投递前阻断，避免坏镜像上机）。
-- `deploy/hive/Dockerfile.go`（镜像内构建备用路径）：两处 `go build` 同步增 `-tags nodynamic`。
+  纯 Go wasm2go 实现，产出 statically linked 二进制）；构建后增加 fail-closed 门禁：`file` 必须
+  匹配 `statically linked`，否则（动态链接/`file` 缺失/二进制缺失）立即失败（在投递前阻断）。
+- `deploy/hive/Dockerfile.go`（镜像内构建备用路径）：两处 `go build` 同步增 `-tags nodynamic`；
+  镜像 COPY 增 `--chmod=0755`（umask 077 下 root 0700 二进制对 distroless nonroot 不可读/不可
+  exec；生产内核允许但本机 Docker 复现 permission denied）。
+- `deploy/hive/deploy-go.sh` 临时 Dockerfile 的 COPY 同样 `--chmod=0755`。
 
 ## 非目标
 
 - 不改 webp 库调用与头像功能；不改 on_exit 回滚逻辑（已正确恢复 env，但 compose 仍引用新 tag
   的问题按 `HIVE_IMAGE_TAG` 回滚旧值也应在 on_exit 恢复——本次以「构建门禁阻断坏镜像」为最小
-  修复，回滚逻辑保持现状并在 tasks 记为已知残余）。
+  修复，回滚逻辑保持现状；已知残余记入 tasks.md 末项待后续修）。
 - 不改 CLI 发布（cli.yml / release.yml 构建的是 `cli/` 模块，不依赖 server 的 webp 包）。
 
 ## 验收

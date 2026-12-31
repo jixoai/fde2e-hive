@@ -6,3 +6,5 @@
 - [x] 1.4 门禁：`bash -n deploy/hive/deploy-go.sh`；`openspec validate fix-hive-static-build --type change --strict --json` 0 issue
 - [ ] 1.5 独立子代理复核 MERGE
 - [ ] 1.6 合并 main → `deploy-go.sh` 部署生产 → 验证容器 healthy（api/pay/dataplane）与 `/api/auth/me`、头像路由；回填归档
+- [x] 1.7 复核 P2 修复：门禁改 fail-closed `grep -q 'statically linked'`；deploy-go 临时 Dockerfile 与 Dockerfile.go 的 COPY 增 `--chmod=0755`（umask 077 下镜像二进制 0700 对 nonroot 不可 exec）
+- [ ] 1.8 已知残余（后续修）：deploy-go.sh on_exit 回滚 env 后用新 `$TAG` compose up，坏镜像仍被引用——应记录旧 `HIVE_IMAGE_TAG` 并在回滚时 `up -d` 旧 tag

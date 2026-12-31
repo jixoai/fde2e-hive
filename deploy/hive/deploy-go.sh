@@ -102,11 +102,12 @@ if [ "$SKIP_BUILD" = 0 ]; then
   # binary that fails to exec ("no such file or directory") inside distroless/static.
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags nodynamic -ldflags="-s -w -X main.version=$TAG" -o /tmp/hive-linux ./cmd/hive
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags nodynamic -ldflags="-s -w" -o /tmp/hive-worker-linux ./cmd/hive-worker
-  # Fail the build early if either binary is not static: a dynamically linked
+  # Fail the build early unless both binaries are explicitly static (fail-closed:
+  # a missing binary or missing `file` must not pass). A dynamically linked
   # binary cannot exec inside distroless/static ("no such file or directory").
   for bin in /tmp/hive-linux /tmp/hive-worker-linux; do
-    if file "$bin" | grep -q 'dynamically linked'; then
-      echo "deploy-go: $bin is dynamically linked (missing -tags nodynamic?)" >&2
+    if ! file "$bin" | grep -q 'statically linked'; then
+      echo "deploy-go: $bin is not statically linked (missing -tags nodynamic?): $(file -b "$bin" 2>&1)" >&2
       exit 1
     fi
   done
@@ -115,8 +116,8 @@ if [ "$SKIP_BUILD" = 0 ]; then
   cp /tmp/hive-worker-linux /tmp/hive-image-ctx/hive-worker
   cat > /tmp/hive-image-ctx/Dockerfile <<'EOF'
 FROM gcr.io/distroless/static-debian12:nonroot
-COPY hive /usr/local/bin/hive
-COPY hive-worker /usr/local/bin/hive-worker
+COPY --chmod=0755 hive /usr/local/bin/hive
+COPY --chmod=0755 hive-worker /usr/local/bin/hive-worker
 USER nonroot:nonroot
 EXPOSE 8804 8805 8807 8810 3479/tcp 3479/udp
 ENTRYPOINT ["/usr/local/bin/hive"]
