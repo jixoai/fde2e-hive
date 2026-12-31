@@ -203,7 +203,10 @@ func (a *api) modelsWSAuthenticate(r *http.Request) (session.Snapshot, *apierr.E
 	if apiErr := a.enforceAppGate(r.Context(), snap, "models"); apiErr != nil {
 		return snap, apiErr
 	}
-	if snap.Account.MustChangePassword {
+	// WS is mounted outside mustChangeGate: apply the same exemption predicate
+	// (token-login sessions and attachment-issued Bearer tokens pass; browser
+	// sessions, self-service PATs and CLI tokens stay gated).
+	if snap.Account.MustChangePassword && !mustChangeExempt(snap) {
 		return snap, apierr.New(http.StatusForbidden, apierr.CodePasswordChangeRequired, "首次登录须先修改初始密码，之后才能使用其它功能").
 			WithAction("请先修改初始密码")
 	}
