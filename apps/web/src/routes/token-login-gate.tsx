@@ -11,7 +11,7 @@
 // 令牌绝不进 URL、localStorage/sessionStorage、日志；错误文案不回显令牌。
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
-import { ShieldAlertIcon, TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "lucide-react";
 
 import { BrandMark } from "@/components/blocks/brand-mark";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -170,21 +170,16 @@ export function TokenLoginGate({ children }: { children: React.ReactNode }) {
     : invalid
       ? "请向受托方重新生成登录链接，或使用 FDE2E 账号登录。"
       : "网络异常或服务暂时不可用，请稍后重试。";
-  const forbiddenTitle = "当前账号不能进入 Hive 管理端";
-  const forbidden = invalid && entry === "hive" && error instanceof ApiError && error.status === 403;
-
   return shell(
     <Card className="w-full max-w-sm">
       <CardHeader>
-        <CardTitle className="text-xl">{forbidden ? forbiddenTitle : title}</CardTitle>
+        <CardTitle className="text-xl">{title}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <Alert variant="destructive">
-          {forbidden ? <ShieldAlertIcon /> : <TriangleAlertIcon />}
-          <AlertTitle>{forbidden ? forbiddenTitle : title}</AlertTitle>
-          <AlertDescription>
-            {forbidden ? "该 AI 员工没有 Hive 管理端权限。" : description}
-          </AlertDescription>
+          <TriangleAlertIcon />
+          <AlertTitle>{title}</AlertTitle>
+          <AlertDescription>{description}</AlertDescription>
         </Alert>
         <div className="flex flex-col gap-2 sm:flex-row">
           {rateLimited ? (

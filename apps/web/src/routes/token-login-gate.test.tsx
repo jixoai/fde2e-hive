@@ -67,7 +67,15 @@ describe("TokenLoginGate", () => {
   it("?token= 在发任何 fetch 之前被 replaceState 剥离；令牌只进 POST body；成功进入目标页", async () => {
     window.history.replaceState({}, "", "/mail?token=" + TOKEN);
     const bodies: Array<{ url: string; init: RequestInit }> = [];
+    const locationAtFirstFetch: Array<{ search: string; hash: string; pathname: string }> = [];
     const api = mountApi((url, init) => {
+      if (locationAtFirstFetch.length === 0) {
+        locationAtFirstFetch.push({
+          search: window.location.search,
+          hash: window.location.hash,
+          pathname: window.location.pathname,
+        });
+      }
       bodies.push({ url, init });
       if (url === "/api/auth/token/exchange") {
         return json({ account: makeMe({ displayName: "小蜂", actorKind: "agent" }).account, mustChangePassword: false });
@@ -83,6 +91,9 @@ describe("TokenLoginGate", () => {
     expect(window.location.pathname).toBe("/mail");
     expect(window.location.search).toBe("");
     expect(window.location.hash).toBe("");
+    // 首次 fetch（兑换请求）发出时 URL 已是剥离后的地址。
+    expect(locationAtFirstFetch[0]).toEqual({ pathname: "/mail", search: "", hash: "" });
+    expect(bodies[0].url).toBe("/api/auth/token/exchange");
 
     // 令牌只在 POST body 出现，绝不出现在任何请求 URL。
     const exchange = bodies.find((b) => b.url === "/api/auth/token/exchange");
