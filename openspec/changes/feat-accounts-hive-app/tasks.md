@@ -6,7 +6,7 @@
 
 ## B. 后端：hive 对 internal 开放 + /api/me/apps 聚合
 
-- [ ] B1 `auth_sso.go`：`ssoIssue` 允许 accounts 会话的 active 非 mustChangePassword 的 internal human（admin 与非 admin 皆可）；`ssoExchange` 校验改 `realm=internal && actor_kind=human && status=active && !mustChangePassword`（不再要求 role=admin）；失败原因 `not_internal_human`/`account_inactive`/`password_change_required` 保持，非 admin 成功不再写失败审计；更新 `account_domains_test.go`（internal 员工 issue/exchange 成功并建 hive 会话；`/api/admin/*` 仍 403；external/agent/banned/mustChangePassword 仍拒）
+- [ ] B1 `auth_sso.go`：`ssoIssue` 允许 accounts 会话的 active 非 mustChangePassword 的 internal 账号（human 与 agent；admin 与非 admin 皆可）；`ssoExchange` 校验改 `realm=internal && status=active && !mustChangePassword`（human 与 agent 均可、不再要求 role=admin）；失败原因 `not_internal_human`/`account_inactive`/`password_change_required` 保持，非 admin 成功不再写失败审计；更新 `account_domains_test.go`（internal 员工 issue/exchange 成功并建 hive 会话；`/api/admin/*` 仍 403；external/banned/mustChangePassword 仍拒；internal agent（如 apple）可换取 hive 会话）
 - [ ] B2 `orgs_me.go` `myAppsList`：internal 账号（realm=internal，含 admin）把 hive 托管应用（pay/tunnels/webrtc/domains/mail/tokens/contact/bugsink/skills/magpie/models/dive/tokenapi 及任何 entry_route 指向 hive 控制台的 internal 应用）聚合为单个 `{key:"hive", name:"Hive", category:"module", state:"public_on", entryUrl:"/"}` 条目（仅当至少一个 hive 应用可用时返回），不再逐条返回这些 key；外站产品应用（chat 等 PRODUCT 类）保留各自条目；external 账号响应不变（不出现 hive）。更新/新增 `/api/me/apps` 测试（internal admin 与普通员工拿单 Hive + chat；external 不含 hive）
 - [ ] B3 若 DTO 字段/OpenAPI 变化：`go run ./cmd/hive spec emit` + `cd cli && go run . gen` + `go spec check`/`lint-cli`/`gen --check`；Go 测试 `TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_b_change go test ./internal/httpapi -run 'TestAppCatalog|TestSSO|TestMyApps' -count=1`（新库创建/DROP）
 

@@ -121,7 +121,7 @@ func registerMeOrgs(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "me-apps-list", Method: http.MethodGet, Path: "/api/me/apps",
 		Summary:     "我的可用应用",
-		Description: "按应用发布状态×realm 矩阵、active 应用授权/组织授权与能力裁剪：仅返回当前账号可用应用。",
+		Description: "按应用发布状态×realm 矩阵、active 应用授权/组织授权与能力裁剪：仅返回当前账号可用应用。internal 账号（admin 与普通员工）的 hive 托管控制台应用聚合为单一 key=hive（entryUrl=/）条目，仅当至少一个 hive 应用可用时返回；外站产品（Chat 等）保留独立条目；external 响应不含 hive。",
 		Tags:        []string{"me", "apps"},
 		Errors:      []int{401, 403, 500, 503},
 	}, a.myAppsList)
@@ -252,6 +252,27 @@ func registerMeOrgs(humaAPI huma.API, a *api) {
 // helpers
 // ---------------------------------------------------------------------------
 
+// hiveProductKeys are the app-catalog keys that are external product surfaces
+// (not hosted inside hive). Only Chat today; every other catalog key is a hive
+// console page and is folded into the single "Hive" entry for internal accounts.
+var hiveProductKeys = map[string]bool{"chat": true}
+
+// isHiveConsoleApp reports whether a catalog key is a control-plane app hosted
+// inside the hive console (its entry_route is a hive SPA route). Internal
+// accounts see the single aggregated "Hive" card instead of one card per page;
+// external accounts never see hive console apps.
+func isHiveConsoleApp(key string) bool {
+	if hiveProductKeys[key] {
+		return false
+	}
+	switch key {
+	case "pay", "tunnels", "webrtc", "domains", "contact", "bugsink", "skills", "magpie", "models", "dive", "tokenapi", "tokens", "mail":
+		return true
+	default:
+		return false
+	}
+}
+
 // myAppsList renders apps usable by the current account.
 func (a *api) myAppsList(ctx context.Context, _ *struct{}) (*myAppsOutput, error) {
 	snap, apiErr := requireSession(ctx)
@@ -274,6 +295,8 @@ func (a *api) myAppsList(ctx context.Context, _ *struct{}) (*myAppsOutput, error
 	for _, row := range authRows {
 		authorized[row.AppKey] = true
 	}
+	internal := snap.Account.Realm == "internal"
+	hiveAvailable := false
 	out := &myAppsOutput{}
 	out.Body.Items = make([]myAppDTO, 0)
 	for _, app := range apps {
@@ -287,11 +310,25 @@ func (a *api) myAppsList(ctx context.Context, _ *struct{}) (*myAppsOutput, error
 		if !usable {
 			continue
 		}
+		if internal && isHiveConsoleApp(app.Key) {
+			// Fold every usable hive console page into one aggregated entry.
+			hiveAvailable = true
+			continue
+		}
 		dto := myAppDTO{
 			Key: app.Key, Name: app.Name, Category: app.Category, State: app.Status, EntryURL: nullableString(app.EntryRoute),
 			Description: nullableString(app.Description),
 		}
 		out.Body.Items = append(out.Body.Items, dto)
+	}
+	if internal && hiveAvailable {
+		entry := "/"
+		desc := "FDE2E Hive 管理端"
+		hive := myAppDTO{
+			Key: "hive", Name: "Hive", Category: "module", State: "public_on",
+			EntryURL: &entry, Description: &desc,
+		}
+		out.Body.Items = append([]myAppDTO{hive}, out.Body.Items...)
 	}
 	return out, nil
 }

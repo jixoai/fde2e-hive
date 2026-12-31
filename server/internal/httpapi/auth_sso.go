@@ -118,13 +118,10 @@ func (a *api) ssoConsent(ctx context.Context, in *ssoConsentInput) (*ssoConsentO
 		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "仅 accounts 会话可以授权登录 Hive 管理端").
 			WithHint("请使用 account.fde2e.com 的浏览器会话")
 	}
-	switch {
-	case snap.Account.Realm != "internal":
-		return nil, a.ssoIssueFailure(ctx, snap, "not_internal_human")
-	case snap.Account.Status != "active" || snap.Account.Banned():
-		return nil, a.ssoIssueFailure(ctx, snap, "account_inactive")
-	case snap.Account.MustChangePassword:
-		return nil, a.ssoIssueFailure(ctx, snap, "password_change_required")
+	// hive 对所有 internal 账号（human 与 agent）开放（Owner 2026-12-31）：admin 与普通员工均可签发；
+	// external、banned 与 mustChangePassword 仍拒绝并写失败审计。
+	if reason := hiveSessionDenialReason(snap.Account.Realm, snap.Account.Status, snap.Account.MustChangePassword); reason != "" {
+		return nil, a.ssoIssueFailure(ctx, snap, reason)
 	}
 	redirectTo, apiErr := a.validateSSORedirectTo(in.Body.RedirectTo)
 	if apiErr != nil {
@@ -231,7 +228,24 @@ func (a *api) ssoIssueFailure(ctx context.Context, snap session.Snapshot, reason
 		Meta: map[string]any{"reason": reason},
 	})
 	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "当前账号不能进入 Hive 管理端").
-		WithHint("仅内部账号（internal）可授权登录 Hive 管理端")
+		WithHint("仅 FDE2E 内部账号可以进入 Hive 管理端")
+}
+
+// hiveSessionDenialReason is the single gate for "may this account hold a hive
+// session": internal (human or agent), active, not forced to change the initial
+// password. Role and actor kind are deliberately NOT part of the check (hive
+// self-service pages are capability-gated; /api/admin/* keeps its own
+// internal-human-admin gate via isInternalAdminSnapshot).
+func hiveSessionDenialReason(realm, status string, mustChangePassword bool) string {
+	switch {
+	case realm != "internal":
+		return "not_internal_human"
+	case status != "active":
+		return "account_inactive"
+	case mustChangePassword:
+		return "password_change_required"
+	}
+	return ""
 }
 
 func (a *api) validateSSORedirectTo(raw string) (string, *apierr.Error) {
@@ -389,17 +403,8 @@ func (a *api) ssoExchange(ctx context.Context, in *ssoExchangeInput) (*ssoExchan
 		return nil, internalError(a.logger, "load sso account", accountErr)
 	}
 	// All internal accounts (human and agent) active and not mustChangePassword
-	// may exchange; role is not part of this boundary (same scope as the
-	// in-flight feat-accounts-hive-app change: internal active non-mustChange).
-	reason := ""
-	switch {
-	case account.Realm != "internal":
-		reason = "not_internal_human"
-	case account.Status != "active":
-		reason = "account_inactive"
-	case account.MustChangePassword:
-		reason = "password_change_required"
-	}
+	// may exchange; role is not part of this boundary.
+	reason := hiveSessionDenialReason(account.Realm, account.Status, account.MustChangePassword)
 	if reason != "" {
 		_ = tx.Rollback(ctx)
 		return nil, a.ssoExchangeFailure(ctx, &accountID, reason)

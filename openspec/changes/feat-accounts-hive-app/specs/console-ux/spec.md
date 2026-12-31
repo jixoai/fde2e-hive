@@ -4,7 +4,7 @@
 
 ### Requirement: 统一全局壳层
 
-控制台 SHALL 按 Host 提供两个入口：`account.fde2e.com` 是统一登录中心与用户端（人类账号登录、我的账号、已授权应用等消费级自助面，见「用户端扁平一级导航」）；`hive.fde2e.com` 是内部管理端（所有 internal human 可建立会话并使用按能力开放的应用自助页；员工管理/客户管理/企业管理/应用目录/权限模板/系统等管理组仅 internal admin 可用）。两入口各有壳层与导航但共享基础组件、材质与路由 canonical 表；同一入口内 MUST NOT 存在「用户页一套壳、管理页另一套壳」。管理端侧栏 MUST 为可折叠分组导航：员工管理、客户管理、企业管理、应用、权限模板、系统（分组条目见「管理端导航分组」场景）；非 admin 的 internal 员工在 hive 侧栏只看到「应用」组中能力门通过的条目（隧道/WebRTC/域名管理/工作邮箱/交易等），管理组整组隐藏；hive 顶栏 MUST 含作用域切换器、搜索、通知、主题切换与账户菜单；accounts 顶栏 MUST 仅含搜索、通知、主题切换与账户菜单，无作用域切换器。
+控制台 SHALL 按 Host 提供两个入口：`account.fde2e.com` 是统一登录中心与用户端（人类账号登录、我的账号、已授权应用等消费级自助面，见「用户端扁平一级导航」）；`hive.fde2e.com` 是内部管理端（所有 internal 账号（human 与 agent）可建立会话并使用按能力开放的应用自助页；员工管理/客户管理/企业管理/应用目录/权限模板/系统等管理组仅 internal admin 可用）。两入口各有壳层与导航但共享基础组件、材质与路由 canonical 表；同一入口内 MUST NOT 存在「用户页一套壳、管理页另一套壳」。管理端侧栏 MUST 为可折叠分组导航：员工管理、客户管理、企业管理、应用、权限模板、系统（分组条目见「管理端导航分组」场景）；非 admin 的 internal 员工在 hive 侧栏只看到「应用」组中能力门通过的条目（隧道/WebRTC/域名管理/工作邮箱/交易等），管理组整组隐藏；hive 顶栏 MUST 含作用域切换器、搜索、通知、主题切换与账户菜单；accounts 顶栏 MUST 仅含搜索、通知、主题切换与账户菜单，无作用域切换器。
 
 #### Scenario: 同一壳服务所有登录页
 
@@ -34,16 +34,16 @@
 
 ### Requirement: 用户端边界与内部术语排他
 
-用户端 MUST NOT 出现管理导航、作用域切换器或内部术语（授权范围、能力 slug、组织授权、模板、席位、主体类型、账号类型）。普通 internal 员工（非 admin）可进入 hive 管理端使用其能力门通过的应用自助页（管理组仍仅 admin）；accounts 用户端保持消费级扁平导航。
+用户端 MUST NOT 出现管理导航、作用域切换器或内部术语（授权范围、能力 slug、组织授权、模板、席位、主体类型、账号类型）。普通 internal 账号（非 admin）可进入 hive 管理端使用其能力门通过的应用自助页（管理组仍仅 admin）；accounts 用户端保持消费级扁平导航。
 
 #### Scenario: 普通内部员工使用用户端自助
 
-- **WHEN** 普通 internal 员工（非 admin）登录 `account.fde2e.com`
+- **WHEN** 普通 internal 账号（非 admin）登录 `account.fde2e.com`
 - **THEN** 用户端不出现管理导航；可按能力经「Hive」应用进入 hive 管理端使用隧道/WebRTC/域名/工作邮箱/交易等应用自助页；访问 management 组页面与 `/api/admin/*` 被拒并呈现权限不足态
 
 #### Scenario: 普通内部员工使用 hive 应用自助
 
-- **WHEN** 普通 internal 员工（非 admin）登录 `account.fde2e.com`
+- **WHEN** 普通 internal 账号（非 admin）登录 `account.fde2e.com`
 - **THEN** 用户端不出现管理导航；可按能力经「Hive」应用进入 hive 管理端使用隧道/WebRTC/域名/工作邮箱/交易等应用自助页；访问 management 组页面与 `/api/admin/*` 被拒并呈现权限不足态
 
 

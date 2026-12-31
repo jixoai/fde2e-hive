@@ -14,7 +14,7 @@
 
 #### Scenario: 普通内部员工按能力看到 hive 自助条目
 
-- GIVEN 普通 internal 员工（非 admin）持有 `tunnels:read`
+- GIVEN 普通 internal 账号（非 admin）持有 `tunnels:read`
 - WHEN 打开 hive 管理端侧栏
 - THEN 「应用」组显示「隧道」条目并可进入 `/tunnels`；员工管理/客户管理/企业管理/权限模板/系统与管理性条目（应用目录/阿里云 RAM 等）不可见；无能力的条目不可见
 

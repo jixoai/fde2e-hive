@@ -6,9 +6,12 @@ Owner 2026-12-31：
 1.「我的应用这里，很多是 hive 的页面，这里应该简化成『Hive』一个应用。同时这里还有很多残留的
    account.fde2e.com/pay 这种链接，这种理论上 hive 应用里面有吧？」
 2. Owner 2026-12-31 裁决（AskUserQuestion）：把 hive 页面聚合为单一「Hive」应用后，「打开」对
-   internal 账号统一跳 `hive.fde2e.com`，即 **hive 管理端对所有 internal 账号开放**（此前
-   `sso/exchange` 只允许 internal admin，普通 internal 员工被迫在 accounts 域用 `/tunnels`、
-   `/webrtc`、`/domains`、`/mail`、`/tokens`、`/pay` 等控制台页面）。
+   internal 账号统一跳 `hive.fde2e.com`，即 **hive 管理端对所有 internal 账号（human 与 agent）开放**（此前 `sso/exchange` 只允许
+   internal admin，普通 internal 员工与 AI 员工被迫在 accounts 域用 `/tunnels`、`/webrtc`、
+   `/domains`、`/mail`、`/tokens`、`/pay` 等控制台页面）。2026-12-31 追加：Owner 刚创建的 Apple
+   AI 员工账号（internal / agent）登录 hive 也被拒（审计 `sso.issue.fail not_internal_admin`），
+   故规则为 internal human 与 internal agent 均可换取 hive 会话并进入能力允许的自助页；管理组
+   与 `/api/admin/*` 仍仅 internal human admin。
 
 现状：`apps/web/src/lib/app-entry.ts` 的 `ACCOUNTS_ROUTES` 把 tokens/tunnels/domains/webrtc/mail/
 tokenapi/pay 映射到 accounts 域的 `/tunnels`、`/pay` 等路由；`router.tsx` 的 `accountsRoutes()` 仍
@@ -20,9 +23,9 @@ tokenapi/pay 映射到 accounts 域的 `/tunnels`、`/pay` 等路由；`router.t
 
 ## What Changes
 
-1. **hive 对所有 internal human 开放（复用既有 SSO 协议，不新增认证端点）**：
-   - `POST /api/auth/sso/issue`：内部 admin 之外，active 且非 mustChangePassword 的 internal human 亦可签发（audience=accounts 会话）；external / agent / banned / mustChangePassword 仍拒绝并写 `sso.issue.fail`。
-   - `POST /api/auth/sso/exchange`：校验改为 `realm=internal && actor_kind=human && status=active && !mustChangePassword`（不再要求 `role=admin`）→ 建立 audience=hive 会话；`/api/admin/*` 仍由既有 `isInternalAdminSnapshot` 门只放 admin（hive audience + admin + internal human），管理组页面 `RequireAdmin` 不变。
+1. **hive 对所有 internal 账号（human 与 agent）开放（复用既有 SSO 协议，不新增认证端点）**：
+   - `POST /api/auth/sso/issue`：内部 admin 之外，active 且非 mustChangePassword 的 internal 账号（human 与 agent）亦可签发（audience=accounts 会话）；external / banned / mustChangePassword 仍拒绝并写 `sso.issue.fail`。
+   - `POST /api/auth/sso/exchange`：校验改为 `realm=internal && status=active && !mustChangePassword`（human 与 agent 均可；不再要求 `actor_kind=human` 或 `role=admin`）→ 建立 audience=hive 会话；`/api/admin/*` 仍由既有 `isInternalAdminSnapshot` 门只放 admin（hive audience + admin + internal human），管理组页面 `RequireAdmin` 不变。
    - Web：`RequireAdmin` 的权限不足态文案保持「需要管理员权限」；hive 壳层对非 admin 渲染侧栏时显示「应用」组中能力门通过的条目（见 2）。
 2. **hive 侧栏对普通 internal 员工按能力显示应用自助条目**：
    - `nav-items.ts`：`HIVE_NAV_GROUPS` 的「应用」组拆分「管理性条目（admin-only：应用目录、联系线索、短信服务、阿里云 RAM、错误监控、技能库、Dive、模型管理、Token API、Chat 应用、Magpie、积分管理）」与「自助条目（admin 直通、非 admin 按 `capability`/`capabilityAny`：交易 `/pay`、域名管理 `/domains`、隧道 `/tunnels`、WebRTC `/webrtc`、工作邮箱 `/mail`）」；新增 `item.adminOnly`（或复用组级 admin 语义只作用于管理条目）与 `visibleNavGroups` 逻辑：非 admin 时管理组（员工管理/客户管理/企业管理/权限模板/系统）与管理条目隐藏，自助条目按 `can(x)` 显示；命令面板同源；`AppSidebar` 传入 `can`。
@@ -45,7 +48,7 @@ tokenapi/pay 映射到 accounts 域的 `/tunnels`、`/pay` 等路由；`router.t
 - （无新增 capability）
 
 ### Modified Capabilities
-- `account-realms`：hive 对 internal human 开放会话（自助页按能力）；external 仍禁止。
+- `account-realms`：hive 对 internal 账号（human 与 agent）开放会话（自助页按能力）；external 仍禁止。
 - `console-ux`：hive 壳层非 admin 显示能力通过的应用自助条目；accounts「我的应用」/首页聚合单一「Hive」卡；accounts 域控制台路由移除。
 - `nav-capability`：hive 导航非 admin 显示自助条目、隐藏管理组/管理条目。
 - `app-catalog`：internal 账号「我的应用」单一「Hive」聚合入口。
