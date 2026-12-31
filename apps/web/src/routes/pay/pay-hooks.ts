@@ -16,6 +16,7 @@ import {
   type PayChannelCreateInput,
   type PayChannelUpdateInput,
   type PayOrderQuery,
+  type PayOrderStatsQuery,
   type PayProductQuery,
   type PayProductCreateInput,
   type PayProductUpdateInput,
@@ -75,6 +76,8 @@ export const payQueryKeys = {
       query.offset ?? 0,
     ] as const,
   order: (id: string) => ["pay", "orders", "detail", id] as const,
+  orderStats: (query: PayOrderStatsQuery) =>
+    ["pay", "orders", "stats", query.bucket ?? "", query.from, query.to] as const,
   events: (query: { orderId?: string; appId?: string }) =>
     ["pay", "events", query.orderId ?? "", query.appId ?? ""] as const,
   entries: (query: { channelId?: string; state?: string }) =>
@@ -275,6 +278,15 @@ export function usePayOrder(id: string | null) {
 
 export function useClosePayOrder() {
   return usePayMutation((id: string) => payApi.closeOrder(id));
+}
+
+export function usePayOrderStats(query: PayOrderStatsQuery) {
+  const fallback = usePayFallbackInterval();
+  return useQuery({
+    refetchInterval: fallback,
+    queryKey: payQueryKeys.orderStats(query),
+    queryFn: () => payApi.orderStats(query),
+  });
 }
 
 export function useReconcilePayOrder() {

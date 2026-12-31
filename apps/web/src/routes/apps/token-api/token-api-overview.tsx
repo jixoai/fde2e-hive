@@ -77,15 +77,15 @@ function OverviewEntry({
         </span>
       </span>
 
-      <span className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-        <span className="flex min-w-0 items-baseline gap-2">
+      <span className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
           {loading ? (
-            <Skeleton className="h-8 w-14" />
+            <Skeleton className="h-4 w-32" />
           ) : error || metricValue === null ? (
             <span className="text-sm text-muted-foreground">暂时无法加载</span>
           ) : (
             <>
-              <span className="text-2xl font-semibold tabular-nums text-foreground">
+              <span className="text-sm font-medium tabular-nums text-foreground">
                 {metricValue}
               </span>
               <span className="text-xs text-muted-foreground">{metricLabel}</span>

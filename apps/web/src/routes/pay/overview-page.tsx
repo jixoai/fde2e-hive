@@ -6,10 +6,12 @@
 // `/api/pay/orders?status=UNPAID&limit=50`、`/api/pay/notifications?status=...`。
 // 五态：加载骨架 / 空态引导 / 错误可重试 / 权限不足 / 成功。
 import type * as React from "react";
+import { useMemo } from "react";
 import { Link } from "react-router";
 import {
   ActivityIcon,
   BellRingIcon,
+  ChevronRightIcon,
   CreditCardIcon,
   RefreshCcwIcon,
   WalletIcon,
@@ -18,6 +20,12 @@ import {
 import { EmptyState } from "@/components/blocks/empty-state";
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
+import {
+  ChartStatCard,
+  buildStatWindow,
+  utcDayStartMs,
+  type StatSeriesSpec,
+} from "@/components/blocks/stat-card-chart";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -27,6 +35,7 @@ import {
   usePayApps,
   usePayChannels,
   usePayNotifications,
+  usePayOrderStats,
   usePayOrders,
   usePaySystemStatus,
 } from "@/routes/pay/pay-hooks";
@@ -39,7 +48,28 @@ import {
 
 type MetricValue = number | string | null;
 
-function MetricCard({
+const ORDER_STATS_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** 近 7 天订单统计卡：已确认 success / 待支付 brand / 争议 danger 堆叠；按天表 新增/已确认/待支付/争议。 */
+const ORDER_STATS_SPEC: StatSeriesSpec = {
+  series: [
+    { key: "confirmed", label: "已确认", color: "var(--color-success)" },
+    { key: "unpaid", label: "待支付", color: "var(--color-brand-600)" },
+    { key: "disputed", label: "争议", color: "var(--color-danger)" },
+  ],
+  columns: [
+    { key: "created", label: "新增" },
+    { key: "confirmed", label: "已确认" },
+    { key: "unpaid", label: "待支付" },
+    { key: "disputed", label: "争议" },
+  ],
+};
+
+const ORDER_STATS_ZERO = { total: 0, created: 0, confirmed: 0, unpaid: 0, disputed: 0 };
+
+/** 普通事实链接行（快照计数不做大字统计卡）：标签 + 数值 + hint + chevron，整行跳转列表。 */
+function FactLinkRow({
   title,
   icon,
   value,
@@ -52,34 +82,44 @@ function MetricCard({
   value: MetricValue;
   hint: React.ReactNode;
   loading: boolean;
-  /** 目标列表页；提供时整卡为链接（键盘焦点环 + hover 反馈）。 */
   to: string;
 }) {
-  const card = (
-    <Card size="sm" className="h-full transition-colors group-hover/card:bg-muted/40">
-      <CardHeader>
-        <CardDescription>{title}</CardDescription>
-        <CardAction>{icon}</CardAction>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-1">
-        {loading ? (
-          <Skeleton className="h-8 w-16" />
-        ) : value === null ? (
-          <span className="text-sm text-muted-foreground">暂时无法加载</span>
-        ) : (
-          <span className="text-2xl font-semibold tabular-nums">{value}</span>
-        )}
-        <span className="text-xs text-muted-foreground">{hint}</span>
-      </CardContent>
-    </Card>
-  );
   return (
     <Link
       to={to}
-      className="group/card block min-w-0 rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="group flex min-w-0 items-center gap-3 px-4 py-3 transition-colors outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring"
     >
-      {card}
+      <span className="shrink-0 text-muted-foreground">{icon}</span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="text-xs text-muted-foreground">{title}</span>
+          {loading ? (
+            <Skeleton className="h-4 w-10" />
+          ) : value === null ? (
+            <span className="text-sm text-muted-foreground">暂时无法加载</span>
+          ) : (
+            <span className="text-sm font-medium tabular-nums">{value}</span>
+          )}
+        </span>
+        <span className="text-xs text-muted-foreground">{hint}</span>
+      </span>
+      <ChevronRightIcon
+        className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+        aria-hidden="true"
+      />
     </Link>
+  );
+}
+
+function OrderStatsCardSkeleton() {
+  return (
+    <Card size="sm" className="p-0" aria-hidden="true">
+      <CardContent className="flex flex-col gap-3 p-4">
+        <span className="text-sm text-muted-foreground">加载中…</span>
+        <Skeleton className="h-6 w-24" />
+        <Skeleton className="h-10 w-full" />
+      </CardContent>
+    </Card>
   );
 }
 
@@ -94,6 +134,40 @@ export function OverviewPage() {
   const unpaidQuery = usePayOrders({ status: "UNPAID", limit: 50 });
   const deadQuery = usePayNotifications({ status: "dead", limit: 50 });
   const recentQuery = usePayOrders({ limit: 5 });
+  // 统计卡窗口与图表窗口同一边界（UTC 日）：同一个挂载时刻 now 同时派生
+  // from（UTC 日零点 - 6 天）与 to（挂载时刻，不含边界），避免跨 UTC 午夜后
+  // refetch 时请求窗口与图表窗口脱节导致汇总合计 ≠ 柱子合计。
+  const statsWindow = useMemo(() => {
+    const now = new Date();
+    const end = utcDayStartMs(now);
+    return {
+      from: new Date(end - (ORDER_STATS_DAYS - 1) * DAY_MS).toISOString(),
+      to: now.toISOString(),
+      end: now,
+    };
+  }, []);
+  const orderStatsQuery = usePayOrderStats({
+    bucket: "day",
+    from: statsWindow.from,
+    to: statsWindow.to,
+  });
+  const orderStatsPoints = useMemo(
+    () =>
+      buildStatWindow(
+        orderStatsQuery.data?.series,
+        ORDER_STATS_DAYS,
+        statsWindow.end,
+        ORDER_STATS_ZERO,
+        (bucket) => ({
+          total: bucket.created,
+          created: bucket.created,
+          confirmed: bucket.confirmed,
+          unpaid: bucket.unpaid,
+          disputed: bucket.disputed,
+        }),
+      ),
+    [orderStatsQuery.data?.series, statsWindow.end],
+  );
 
   const loading = statusQuery.isPending || appsQuery.isPending || channelsQuery.isPending;
   const forbidden = isPayForbidden(statusQuery.error) || isPayForbidden(appsQuery.error);
@@ -130,6 +204,7 @@ export function OverviewPage() {
             void unpaidQuery.refetch();
             void deadQuery.refetch();
             void recentQuery.refetch();
+            void orderStatsQuery.refetch();
           }}>
             <RefreshCcwIcon data-icon="inline-start" />
             刷新
@@ -194,45 +269,80 @@ export function OverviewPage() {
         />
       ) : (
         <>
-          <section aria-label="交易指标" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <MetricCard
-              title="交易应用"
-              to="/pay/apps"
-              icon={<WalletIcon className="text-muted-foreground" />}
-              value={appsQuery.isPending ? null : appsQuery.isError ? null : (summary.apps as number | undefined) ?? apps.length}
-              hint={
-                typeof summary.assignedApps === "number" && (summary.assignedApps as number) > 0
-                  ? `含被分配的 ${summary.assignedApps} 个应用`
-                  : isAdmin
-                    ? "全部应用"
-                    : "当前可见的应用"
-              }
-              loading={loading}
-            />
-            <MetricCard
-              title="交易渠道"
-              to="/pay/channels"
-              icon={<CreditCardIcon className="text-muted-foreground" />}
-              value={channelsQuery.isPending ? null : channelsQuery.isError ? null : (summary.channels as number | undefined) ?? channels.length}
-              hint="支付宝个人收款码渠道"
-              loading={loading}
-            />
-            <MetricCard
-              title="待支付订单"
-              to="/pay/orders?status=UNPAID"
-              icon={<ActivityIcon className="text-muted-foreground" />}
-              value={unpaidQuery.isPending ? null : unpaidQuery.isError ? null : unpaid.length}
-              hint="最近 50 笔内状态为待支付的订单"
-              loading={unpaidQuery.isPending}
-            />
-            <MetricCard
-              title="终止的通知投递"
-              to="/pay/notifications?status=dead"
-              icon={<BellRingIcon className="text-muted-foreground" />}
-              value={deadQuery.isPending ? null : deadQuery.isError ? null : dead.length}
-              hint="重试耗尽或接收端拒绝；需人工补发"
-              loading={deadQuery.isPending}
-            />
+          <section aria-label="交易指标" className="flex flex-col gap-3">
+            <div className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+              <FactLinkRow
+                title="交易应用"
+                to="/pay/apps"
+                icon={<WalletIcon className="size-4" />}
+                value={appsQuery.isPending ? null : appsQuery.isError ? null : (summary.apps as number | undefined) ?? apps.length}
+                hint={
+                  typeof summary.assignedApps === "number" && (summary.assignedApps as number) > 0
+                    ? `含被分配的 ${summary.assignedApps} 个应用`
+                    : isAdmin
+                      ? "全部应用"
+                      : "当前可见的应用"
+                }
+                loading={loading}
+              />
+              <FactLinkRow
+                title="交易渠道"
+                to="/pay/channels"
+                icon={<CreditCardIcon className="size-4" />}
+                value={channelsQuery.isPending ? null : channelsQuery.isError ? null : (summary.channels as number | undefined) ?? channels.length}
+                hint="支付宝个人收款码渠道"
+                loading={loading}
+              />
+              <FactLinkRow
+                title="待支付订单"
+                to="/pay/orders?status=UNPAID"
+                icon={<ActivityIcon className="size-4" />}
+                value={unpaidQuery.isPending ? null : unpaidQuery.isError ? null : unpaid.length}
+                hint="最近 50 笔内状态为待支付的订单"
+                loading={unpaidQuery.isPending}
+              />
+              <FactLinkRow
+                title="终止的通知投递"
+                to="/pay/notifications?status=dead"
+                icon={<BellRingIcon className="size-4" />}
+                value={deadQuery.isPending ? null : deadQuery.isError ? null : dead.length}
+                hint="重试耗尽或接收端拒绝；需人工补发"
+                loading={deadQuery.isPending}
+              />
+            </div>
+
+            {orderStatsQuery.isPending ? (
+              <OrderStatsCardSkeleton />
+            ) : orderStatsQuery.isError ? (
+              <div role="status" className="text-xs text-muted-foreground">
+                近 7 天订单暂时无法加载
+              </div>
+            ) : orderStatsPoints ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+                <ChartStatCard
+                  label="近 7 天订单"
+                  value={orderStatsQuery.data.summary.created}
+                  sub={
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span>已确认 {orderStatsQuery.data.summary.confirmed}</span>
+                      <span>待支付 {orderStatsQuery.data.summary.unpaid}</span>
+                      <span>争议 {orderStatsQuery.data.summary.disputed}</span>
+                    </span>
+                  }
+                  points={orderStatsPoints}
+                  spec={ORDER_STATS_SPEC}
+                  detailSummary={
+                    <span>
+                      共 {orderStatsQuery.data.summary.created} 笔 · 已确认{" "}
+                      {orderStatsQuery.data.summary.confirmed} · 待支付{" "}
+                      {orderStatsQuery.data.summary.unpaid} · 争议{" "}
+                      {orderStatsQuery.data.summary.disputed}
+                    </span>
+                  }
+                  emptyHint="窗口内没有订单"
+                />
+              </div>
+            ) : null}
           </section>
 
           <div className="grid gap-4 lg:grid-cols-2">

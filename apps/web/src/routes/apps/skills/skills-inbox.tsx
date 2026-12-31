@@ -46,7 +46,7 @@ import {
   type SkillInboxResponse,
 } from "@/lib/skills-api";
 import {
-  MetricCard,
+  FactRow,
   ScanStatusBadge,
   SkillStateBadge,
   SkillsErrorBlock,
@@ -309,17 +309,21 @@ export function InboxPanel() {
   if (query.isPending) {
     return (
       <div className="flex min-w-0 flex-col gap-3">
-        <div className="grid gap-3 sm:grid-cols-3">
+        <dl className="grid gap-x-8 gap-y-2 sm:grid-cols-3">
           {Array.from({ length: 3 }, (_, index) => (
-            <Card key={index}>
-              <CardContent className="flex flex-col gap-2">
-                <Skeleton className="h-4 w-20" />
-                <Skeleton className="h-7 w-14" />
+            <div key={index} className="flex flex-col gap-1.5">
+              <dt>
+                <Skeleton className="h-3 w-16" />
+              </dt>
+              <dd>
+                <Skeleton className="h-4 w-14" />
+              </dd>
+              <dd>
                 <Skeleton className="h-3 w-32" />
-              </CardContent>
-            </Card>
+              </dd>
+            </div>
           ))}
-        </div>
+        </dl>
         <Card>
           <CardContent>
             <div role="status" aria-label="治理收件箱加载中">
@@ -356,26 +360,26 @@ export function InboxPanel() {
         <DegradedNotice blocks={degraded} onRetry={() => void query.refetch()} />
       ) : null}
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <MetricCard
+      <dl className="grid gap-x-8 gap-y-2 sm:grid-cols-3">
+        <FactRow
           label="待发布"
           value={pendingCount}
           meta="扫描通过、尚未发布的技能包"
           tone={degraded.includes("pendingPublish") ? "warning" : "default"}
         />
-        <MetricCard
+        <FactRow
           label="待处理反馈"
           value={feedbackCount}
           meta="状态为 new 的反馈条数"
           tone={degraded.includes("feedback") ? "warning" : "default"}
         />
-        <MetricCard
-          label="30 天缺口"
+        <FactRow
+          label="近 7 天缺口"
           value={missTotal}
           meta="miss 信号次数合计（近 7 天窗口，取前 20 域名）"
           tone={degraded.includes("miss") ? "warning" : "default"}
         />
-      </div>
+      </dl>
 
       <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
         <TabsList>

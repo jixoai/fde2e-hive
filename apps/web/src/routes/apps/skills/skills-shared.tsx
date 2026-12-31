@@ -9,7 +9,6 @@ import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorBlock } from "@/components/blocks/error-block";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   deliveryClassLabel,
@@ -39,8 +38,8 @@ export function DeliveryBadge({ value }: { value: string | null | undefined }) {
   return <StatusBadge tone="neutral" label={deliveryClassLabel(value)} />;
 }
 
-/** 指标卡（数字 + 口径 + 单位；禁止孤立数字）。 */
-export function MetricCard({
+/** 事实行（当前快照计数不是历史时序：标签 + 正常字号数值 + 口径；禁止孤立数字，不做大字 KPI 卡）。 */
+export function FactRow({
   label,
   value,
   meta,
@@ -52,20 +51,18 @@ export function MetricCard({
   tone?: "default" | "warning";
 }) {
   return (
-    <Card size="sm">
-      <CardHeader>
-        <CardDescription>{label}</CardDescription>
-        <CardTitle
-          className={cn(
-            "text-2xl tabular-nums",
-            tone === "warning" ? "text-[var(--color-warning-soft-foreground)]" : undefined,
-          )}
-        >
-          {value}
-        </CardTitle>
-      </CardHeader>
-      <p className="px-(--card-spacing) text-xs text-muted-foreground">{meta}</p>
-    </Card>
+    <div className="flex flex-col gap-0.5">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd
+        className={cn(
+          "text-sm font-medium tabular-nums",
+          tone === "warning" ? "text-[var(--color-warning-soft-foreground)]" : undefined,
+        )}
+      >
+        {value}
+      </dd>
+      <dd className="text-xs text-muted-foreground">{meta}</dd>
+    </div>
   );
 }
 

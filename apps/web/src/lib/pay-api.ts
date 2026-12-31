@@ -268,6 +268,29 @@ export type PayOrderList = {
   offset: number;
 };
 
+/** `GET /api/pay/stats/orders` 的窗口汇总（created = confirmed + unpaid + disputed）。 */
+export type PayOrderStatsSummary = {
+  created: number;
+  confirmed: number;
+  unpaid: number;
+  disputed: number;
+};
+
+/** 按 UTC 日分桶的一日计数（空桶省略、按 day 升序）。 */
+export type PayOrderStatsDayBucket = PayOrderStatsSummary & { day: string };
+
+export type PayOrderStatsQuery = {
+  bucket?: "day";
+  from: string;
+  to: string;
+};
+
+/** 订单时序统计响应；`bucket` 缺省时后端不返回 `series`。 */
+export type PayOrderStats = {
+  summary: PayOrderStatsSummary;
+  series?: PayOrderStatsDayBucket[];
+};
+
 export type PayReconcileResult = {
   order: PayOrder;
   reconciliation: PayReconciliation;
@@ -500,6 +523,14 @@ export const payApi = {
     ),
   getOrder: (id: string) =>
     apiFetch<{ order: PayOrder }>(`/api/pay/orders/${encodeURIComponent(id)}`),
+  orderStats: (query: PayOrderStatsQuery) =>
+    apiFetch<PayOrderStats>(
+      `/api/pay/stats/orders${joinQuery({
+        bucket: query.bucket,
+        from: query.from,
+        to: query.to,
+      })}`,
+    ),
   closeOrder: (id: string) =>
     apiFetch<{ order: PayOrder }>(`/api/pay/orders/${encodeURIComponent(id)}/close`, {
       method: "POST",

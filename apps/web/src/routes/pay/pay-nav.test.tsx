@@ -101,8 +101,8 @@ describe("交易模块子导航", () => {
   });
 });
 
-describe("交易总览指标卡跳转", () => {
-  it("四张指标卡均为链接，指向对应列表/筛选列表", async () => {
+describe("交易总览事实链接行", () => {
+  it("四条事实链接行整行可跳转对应列表/筛选列表，且不是大字指标卡", async () => {
     mountPayApi({ capabilities: ["pay:read"] });
     renderPay("/pay");
 
@@ -115,8 +115,12 @@ describe("交易总览指标卡跳转", () => {
     for (const [title, href] of expectations) {
       const text = await screen.findByText(title);
       const link = text.closest("a");
-      expect(link, `${title} 指标卡应为链接`).not.toBeNull();
+      expect(link, `${title} 事实行应为链接`).not.toBeNull();
       expect(link).toHaveAttribute("href", href);
+      // 快照计数不再做成大字指标卡：整行链接内不含 text-2xl，也不包在 Card 内。
+      expect(link!.className).not.toContain("text-2xl");
+      expect(link!.querySelector(".text-2xl")).toBeNull();
+      expect(link!.querySelector('[data-slot="card"]')).toBeNull();
     }
   });
 });

@@ -1,10 +1,10 @@
 // FDE2E Hive web —— 积分管理 /apps/points（管理员；零存储通讯契约 §2）
 //
-// 三块：统计卡（账户数/已绑定/积分总量/累计转入/累计转出/流水数）、账户积分表（搜索/分页）、
+// 三块：事实行（账户数/已绑定/积分总量/累计转入/累计转出/流水数——当前快照计数不做大字 KPI 卡）
+// + 可溯源统计卡「近 7 天积分流水」（后端 bucket=day 时序）；账户积分表（搜索/分页）、
 // 积分流水表（类型/搜索/账号筛选/分页）。金额字段均为整数分，按整数积分展示（千分位 +「积分」）。
 // 五态：加载骨架 / 空态 / 错误（可重试）/ 无权限（403）/ 成功；只展示契约列出的公开摘要字段。
-import type * as React from "react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowLeftRightIcon,
   RefreshCcwIcon,
@@ -17,6 +17,12 @@ import { DataPagination } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
+import {
+  ChartStatCard,
+  buildStatWindow,
+  utcDayStartMs,
+  type StatSeriesSpec,
+} from "@/components/blocks/stat-card-chart";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows, TableStateRow } from "@/components/blocks/table-states";
 import { Toolbar } from "@/components/blocks/toolbar";
@@ -107,7 +113,26 @@ function PointsPermissionDenied() {
 // Stats
 // ---------------------------------------------------------------------------
 
-function StatCard({
+const POINTS_STATS_DAYS = 7;
+const POINTS_STATS_DAY_MS = 24 * 60 * 60 * 1000;
+
+/** 近 7 天积分流水：转入 success / 转出 brand 堆叠；按天表 日期/笔数/转入/转出。 */
+const POINTS_STATS_SPEC: StatSeriesSpec = {
+  series: [
+    { key: "inflowCents", label: "转入", color: "var(--color-success)" },
+    { key: "outflowCents", label: "转出", color: "var(--color-brand-600)" },
+  ],
+  columns: [
+    { key: "count", label: "笔数" },
+    { key: "inflowCents", label: "转入", format: formatPoints },
+    { key: "outflowCents", label: "转出", format: formatPoints },
+  ],
+};
+
+const POINTS_STATS_ZERO = { total: 0, count: 0, inflowCents: 0, outflowCents: 0 };
+
+/** 事实行（当前快照计数不是历史时序：标签 + 正常字号数值 + 口径，不做大字 KPI 卡）。 */
+function FactItem({
   label,
   value,
   detail,
@@ -117,31 +142,27 @@ function StatCard({
   detail?: string;
 }) {
   return (
-    <Card>
-      <CardContent className="flex flex-col gap-1">
-        <span className="text-xs text-muted-foreground">{label}</span>
-        <span className="text-2xl font-semibold tabular-nums text-foreground">{value}</span>
+    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-lg bg-muted/40 px-3 py-2">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className="text-sm font-medium tabular-nums text-foreground">{value}</span>
         {detail ? <span className="text-xs text-muted-foreground">{detail}</span> : null}
-      </CardContent>
-    </Card>
+      </dd>
+    </div>
   );
 }
 
 function StatsSkeleton() {
   return (
-    <div
-      role="status"
-      aria-label="积分统计加载中"
-      className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
-    >
-      {Array.from({ length: 6 }).map((_, index) => (
-        <Card key={index}>
-          <CardContent className="flex flex-col gap-2">
+    <div role="status" aria-label="积分统计加载中" className="flex flex-col gap-3">
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {Array.from({ length: 6 }).map((_, index) => (
+          <div key={index} className="flex flex-col gap-1.5 rounded-lg bg-muted/40 px-3 py-2">
+            <Skeleton className="h-3 w-16" />
             <Skeleton className="h-4 w-20" />
-            <Skeleton className="h-7 w-24" />
-          </CardContent>
-        </Card>
-      ))}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -150,14 +171,14 @@ function StatsCards({ stats }: { stats: PointsStats }) {
   const unbound = Math.max(0, stats.accountsTotal - stats.accountsBound);
   return (
     <section aria-label="积分统计" className="flex flex-col gap-3">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <StatCard label="账户数" value={stats.accountsTotal} />
-        <StatCard label="已绑定" value={stats.accountsBound} detail={`未绑定 ${unbound}`} />
-        <StatCard label="积分总量" value={formatPoints(stats.totalPointsCents)} />
-        <StatCard label="累计转入" value={formatPoints(stats.transferredInCents)} />
-        <StatCard label="累计转出" value={formatPoints(stats.transferredOutCents)} />
-        <StatCard label="流水数" value={stats.transactionsTotal} />
-      </div>
+      <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <FactItem label="账户数" value={stats.accountsTotal} />
+        <FactItem label="已绑定" value={stats.accountsBound} detail={`未绑定 ${unbound}`} />
+        <FactItem label="积分总量" value={formatPoints(stats.totalPointsCents)} />
+        <FactItem label="累计转入" value={formatPoints(stats.transferredInCents)} />
+        <FactItem label="累计转出" value={formatPoints(stats.transferredOutCents)} />
+        <FactItem label="流水数" value={stats.transactionsTotal} />
+      </dl>
     </section>
   );
 }
@@ -576,48 +597,53 @@ function TransactionsPanel() {
 
 export function PointsManagePage() {
   const [tab, setTab] = useState<"accounts" | "transactions">("accounts");
-  const stats = usePointsStats();
+  // 统计卡窗口与图表窗口同一边界（UTC 日）：同一个挂载时刻 now 同时派生
+  // from（UTC 日零点 - 6 天）与 to（挂载时刻，不含边界），既拿基础汇总也拿 series/rangeSummary。
+  const statsWindow = useMemo(() => {
+    const now = new Date();
+    const end = utcDayStartMs(now);
+    return {
+      from: new Date(end - (POINTS_STATS_DAYS - 1) * POINTS_STATS_DAY_MS).toISOString(),
+      to: now.toISOString(),
+      end: now,
+    };
+  }, []);
+  const stats = usePointsStats({
+    bucket: "day",
+    from: statsWindow.from,
+    to: statsWindow.to,
+  });
+  const statsSeries = stats.data?.series;
+  const statsPoints = useMemo(
+    () =>
+      buildStatWindow(
+        statsSeries,
+        POINTS_STATS_DAYS,
+        statsWindow.end,
+        POINTS_STATS_ZERO,
+        (bucket) => ({
+          total: bucket.count,
+          count: bucket.count,
+          inflowCents: bucket.inflowCents,
+          outflowCents: bucket.outflowCents,
+        }),
+      ),
+    [statsSeries, statsWindow.end],
+  );
   const forbidden = isForbiddenError(stats.error);
   const statsError = stats.isError ? errorInfo(stats.error) : null;
 
-  let body: React.ReactNode;
   if (forbidden) {
-    body = <PointsPermissionDenied />;
-  } else if (statsError) {
-    body = (
-      <ErrorState
-        title="积分统计暂时无法加载"
-        message={statsError.message}
-        hint={statsError.hint}
-        code={statsError.code}
-        onRetry={() => void stats.refetch()}
-      />
+    return (
+      <div className="flex flex-col gap-4" data-app="points">
+        <PageHeader
+          title={PAGE_TITLE}
+          description={PAGE_DESC}
+          actions={<Badge variant="outline">仅管理员可见</Badge>}
+        />
+        <PointsPermissionDenied />
+      </div>
     );
-  } else if (stats.data) {
-    body = (
-      <>
-        <StatsCards stats={stats.data} />
-        <Tabs
-          value={tab}
-          onValueChange={(value) =>
-            setTab(value === "transactions" ? "transactions" : "accounts")
-          }
-        >
-          <TabsList variant="line" aria-label="积分管理视图" className="max-w-full">
-            <TabsTrigger value="accounts">账户积分</TabsTrigger>
-            <TabsTrigger value="transactions">积分流水</TabsTrigger>
-          </TabsList>
-          <TabsContent value="accounts" className="mt-1">
-            <AccountsPanel />
-          </TabsContent>
-          <TabsContent value="transactions" className="mt-1">
-            <TransactionsPanel />
-          </TabsContent>
-        </Tabs>
-      </>
-    );
-  } else {
-    body = <StatsSkeleton />;
   }
 
   return (
@@ -627,7 +653,61 @@ export function PointsManagePage() {
         description={PAGE_DESC}
         actions={<Badge variant="outline">仅管理员可见</Badge>}
       />
-      {body}
+      {statsError ? (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          积分统计暂时无法加载（{statsError.message}）；账户积分与流水仍可使用。
+          <Button variant="outline" size="xs" onClick={() => void stats.refetch()}>
+            重试
+          </Button>
+        </div>
+      ) : stats.data ? (
+        <>
+          <StatsCards stats={stats.data} />
+          {stats.data.rangeSummary && statsPoints ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+              <ChartStatCard
+                label="近 7 天积分流水"
+                value={stats.data.rangeSummary.count}
+                sub={
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span>转入 {formatPoints(stats.data.rangeSummary.inflowCents)}</span>
+                    <span>转出 {formatPoints(stats.data.rangeSummary.outflowCents)}</span>
+                  </span>
+                }
+                points={statsPoints}
+                spec={POINTS_STATS_SPEC}
+                detailSummary={
+                  <span>
+                    共 {stats.data.rangeSummary.count} 笔 · 转入{" "}
+                    {formatPoints(stats.data.rangeSummary.inflowCents)} · 转出{" "}
+                    {formatPoints(stats.data.rangeSummary.outflowCents)}
+                  </span>
+                }
+                emptyHint="窗口内没有积分流水"
+              />
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <StatsSkeleton />
+      )}
+      <Tabs
+        value={tab}
+        onValueChange={(value) =>
+          setTab(value === "transactions" ? "transactions" : "accounts")
+        }
+      >
+        <TabsList variant="line" aria-label="积分管理视图" className="max-w-full">
+          <TabsTrigger value="accounts">账户积分</TabsTrigger>
+          <TabsTrigger value="transactions">积分流水</TabsTrigger>
+        </TabsList>
+        <TabsContent value="accounts" className="mt-1">
+          <AccountsPanel />
+        </TabsContent>
+        <TabsContent value="transactions" className="mt-1">
+          <TransactionsPanel />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

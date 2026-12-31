@@ -3,7 +3,7 @@
 // 首屏优先级（console-ux-v2 §D1）：
 //   ① 身份一行：名字 + 角色人话 + 作用域 + 能力摘要；用户名/账户 id/原始能力标识折叠进「技术信息」。
 //   ② 上手路径：隧道/令牌全为 0 时给 1-2-3 引导；任一有数据即退场，交给关键指标。
-//   ③ 关键指标：只给**有值**的资源升格成卡片；零值收敛成一行「尚未创建」；取数失败给就地重试。
+//   ③ 关键指标：只给**有值**的资源列成普通事实行（当前快照计数不做大字统计卡）；零值收敛成一行「尚未创建」；取数失败给就地重试。
 //   ④ 配额与用量：带宽池/组织成员带口径与上限；「无数据 = 0」与「取数失败」分型呈现。
 //   ⑤ 最近活动：人话摘要，每条可点进审计日志。
 //   动作入口只保留页头一处（底部「快捷动作」已按去重要求移除）。
@@ -89,8 +89,8 @@ function roleLabel(role: string | null | undefined): string {
   return parts.includes("admin") ? "管理员" : "普通用户";
 }
 
-/** 有值资源的指标卡（口径/上限写在卡内）。 */
-function MetricCard({
+/** 有值资源的事实行（当前快照计数不是历史时序，不做大字统计卡；口径/上限写在行内）。 */
+function MetricFactRow({
   title,
   icon,
   value,
@@ -102,36 +102,49 @@ function MetricCard({
   hint: React.ReactNode;
 }) {
   return (
-    <Card size="sm">
-      <CardHeader>
-        <CardDescription>{title}</CardDescription>
-        <CardAction>{icon}</CardAction>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-1">
-        <span className="text-2xl font-semibold tabular-nums">{value}</span>
+    <div role="listitem" className="flex items-start justify-between gap-4 border-b py-2 last:border-b-0 sm:border-b-0 sm:py-1.5">
+      <dt className="flex min-w-0 items-center gap-2">
+        <span className="text-muted-foreground" aria-hidden="true">
+          {icon}
+        </span>
+        <span className="text-sm font-medium">{title}</span>
         <span className="text-xs text-muted-foreground">{hint}</span>
-      </CardContent>
-    </Card>
+      </dt>
+      <dd className="shrink-0 text-sm font-medium tabular-nums">{value}</dd>
+    </div>
   );
 }
 
-/** 取数失败的指标位：与「0」明确区分，就地重试。 */
-function MetricErrorCard({ title, onRetry }: { title: string; onRetry: () => void }) {
+/** 事实行骨架：保留行排列（左标题 / 右数值）。 */
+function MetricRowSkeleton({ titleWidth = "w-16" }: { titleWidth?: string }) {
   return (
-    <Card size="sm">
-      <CardHeader>
-        <CardDescription>{title}</CardDescription>
-        <CardAction>
-          <RefreshCcwIcon className="text-muted-foreground" />
-        </CardAction>
-      </CardHeader>
-      <CardContent className="flex flex-col items-start gap-2">
-        <span className="text-sm text-muted-foreground">暂时无法加载</span>
+    <div role="listitem" className="flex items-center justify-between gap-4 border-b py-2 last:border-b-0 sm:border-b-0 sm:py-1.5">
+      <dt className="flex items-center gap-2">
+        <Skeleton className="size-4 rounded-full" />
+        <Skeleton className={`h-4 ${titleWidth}`} />
+      </dt>
+      <dd>
+        <Skeleton className="h-4 w-8" />
+      </dd>
+    </div>
+  );
+}
+
+/** 取数失败的事实行：与「0」明确区分，就地重试。 */
+function MetricErrorRow({ title, onRetry }: { title: string; onRetry: () => void }) {
+  return (
+    <div role="listitem" className="flex items-center justify-between gap-4 border-b py-2 last:border-b-0 sm:border-b-0 sm:py-1.5">
+      <dt className="flex min-w-0 items-center gap-2">
+        <RefreshCcwIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+        <span className="text-sm font-medium">{title}</span>
+        <span className="text-xs text-muted-foreground">暂时无法加载</span>
+      </dt>
+      <dd className="shrink-0">
         <Button variant="outline" size="xs" onClick={onRetry} aria-label={`重试加载${title}统计`}>
           重试
         </Button>
-      </CardContent>
-    </Card>
+      </dd>
+    </div>
   );
 }
 
@@ -433,21 +446,21 @@ export function DashboardPage() {
           </CardContent>
         </Card>
       ) : (
-        /* ③ 关键指标：只给有值的资源升格成卡片 */
+        /* ③ 关键指标：当前快照计数 → 普通事实行（不是历史时序，不做大字统计卡） */
         <section aria-label="关键指标" className="flex flex-col gap-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-sm font-medium">关键指标</h2>
             <span className="text-xs text-muted-foreground">口径：{scopeLabel}内的资源数量</span>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <dl className="flex flex-col sm:grid sm:grid-cols-2 sm:gap-x-8">
             {tunnelsQuery.isPending ? (
-              <Skeleton className="h-24 w-full rounded-xl" />
+              <MetricRowSkeleton />
             ) : tunnelsQuery.isError ? (
-              <MetricErrorCard title="隧道" onRetry={() => void tunnelsQuery.refetch()} />
+              <MetricErrorRow title="隧道" onRetry={() => void tunnelsQuery.refetch()} />
             ) : tunnelTotal && tunnelTotal > 0 ? (
-              <MetricCard
+              <MetricFactRow
                 title="隧道"
-                icon={<GlobeIcon className="text-muted-foreground" />}
+                icon={<GlobeIcon className="size-4" />}
                 value={tunnelTotal}
                 hint={
                   tunnelsActive !== undefined
@@ -457,16 +470,16 @@ export function DashboardPage() {
               />
             ) : null}
             {tunnelsActiveQuery.isPending ? (
-              <Skeleton className="h-24 w-full rounded-xl" />
+              <MetricRowSkeleton titleWidth="w-20" />
             ) : tunnelsActiveQuery.isError ? (
-              <MetricErrorCard
+              <MetricErrorRow
                 title="生效隧道"
                 onRetry={() => void tunnelsActiveQuery.refetch()}
               />
             ) : tunnelsActive && tunnelsActive > 0 ? (
-              <MetricCard
+              <MetricFactRow
                 title="生效隧道"
-                icon={<CableIcon className="text-muted-foreground" />}
+                icon={<CableIcon className="size-4" />}
                 value={tunnelsActive}
                 hint={
                   bandwidth
@@ -476,30 +489,30 @@ export function DashboardPage() {
               />
             ) : null}
             {isSub ? null : subAccounts.isPending ? (
-              <Skeleton className="h-24 w-full rounded-xl" />
+              <MetricRowSkeleton />
             ) : subAccounts.isError ? (
-              <MetricErrorCard title="组织成员" onRetry={() => void subAccounts.refetch()} />
+              <MetricErrorRow title="组织成员" onRetry={() => void subAccounts.refetch()} />
             ) : subTotal && subTotal > 0 ? (
-              <MetricCard
+              <MetricFactRow
                 title="组织成员"
-                icon={<UsersIcon className="text-muted-foreground" />}
+                icon={<UsersIcon className="size-4" />}
                 value={subTotal}
                 hint={subLimit !== undefined ? `上限 ${subLimit} 个` : "为团队开通的账号"}
               />
             ) : null}
             {isAdmin && tokens.isPending ? (
-              <Skeleton className="h-24 w-full rounded-xl" />
+              <MetricRowSkeleton titleWidth="w-20" />
             ) : isAdmin && tokens.isError ? (
-              <MetricErrorCard title="API 令牌" onRetry={() => void tokens.refetch()} />
+              <MetricErrorRow title="API 令牌" onRetry={() => void tokens.refetch()} />
             ) : isAdmin && tokenTotal && tokenTotal > 0 ? (
-              <MetricCard
+              <MetricFactRow
                 title="API 令牌"
-                icon={<KeyRoundIcon className="text-muted-foreground" />}
+                icon={<KeyRoundIcon className="size-4" />}
                 value={tokenTotal}
                 hint={all ? "个人令牌（按账号隔离）" : "供脚本与 CLI 调用 API"}
               />
             ) : null}
-          </div>
+          </dl>
           {zeroAssets.length > 0 ? (
             <p className="text-xs text-muted-foreground">
               尚未创建：

@@ -482,6 +482,25 @@ export type PointsTransactionsPage = {
   pageSize: number;
 };
 
+export type PointsStatsDayBucket = {
+  day: string;
+  count: number;
+  inflowCents: number;
+  outflowCents: number;
+};
+
+export type PointsStatsRangeSummary = {
+  count: number;
+  inflowCents: number;
+  outflowCents: number;
+};
+
+export type PointsStatsQuery = {
+  bucket?: "day";
+  from?: string;
+  to?: string;
+};
+
 export type PointsStats = {
   accountsTotal: number;
   accountsBound: number;
@@ -489,6 +508,10 @@ export type PointsStats = {
   transferredInCents: number;
   transferredOutCents: number;
   transactionsTotal: number;
+  /** `bucket=day` 时的按 UTC 日分桶流水序列（空桶省略、升序）；缺省无。 */
+  series?: PointsStatsDayBucket[];
+  /** `bucket=day` 时同窗口求和（与 series 各桶之和一致）；缺省无。 */
+  rangeSummary?: PointsStatsRangeSummary;
 };
 
 export type CreateAccountResponse = {
@@ -2465,7 +2488,14 @@ export const api = {
     );
   },
 
-  pointsStats: () => apiFetch<PointsStats>("/api/apps/points/stats"),
+  pointsStats: (params: PointsStatsQuery = {}) => {
+    const query = new URLSearchParams();
+    if (params.bucket) query.set("bucket", params.bucket);
+    if (params.from) query.set("from", params.from);
+    if (params.to) query.set("to", params.to);
+    const text = query.toString();
+    return apiFetch<PointsStats>(`/api/apps/points/stats${text ? `?${text}` : ""}`);
+  },
 
   // —— 工作邮箱 ——
 

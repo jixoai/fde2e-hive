@@ -310,6 +310,12 @@ describe("治理收件箱 /apps/skills?view=inbox", () => {
     expect(screen.getByText("1 项")).toBeInTheDocument();
     expect(screen.getByText(/发布 \/ 下架 \/ 吊销是设计目标/)).toBeInTheDocument();
     expect(screen.getByText(/治理写操作待接入/)).toBeInTheDocument();
+    // 快照计数是事实行（<dl>），不是大字 KPI 卡；窗口口径更正为近 7 天
+    expect(screen.getByText("近 7 天缺口")).toBeInTheDocument();
+    expect(screen.queryByText("30 天缺口")).toBeNull();
+    const inboxFacts = screen.getByText("待处理反馈").closest("dl") as HTMLElement;
+    expect(inboxFacts).not.toBeNull();
+    expect(inboxFacts.querySelectorAll(".text-2xl")).toHaveLength(0);
   });
 
   it("按块降级：feedback 块失败只影响自己，头部提示部分未读取", async () => {

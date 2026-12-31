@@ -2,8 +2,19 @@
 //
 // 所有 `/pay` 页面测试共用：`/api/auth/me` 固定给能力集，其余按 URL 分派到固定夹具；
 // 未匹配的 URL 直接抛错，防止页面发出后端没有的接口（契约漂移会被测试抓住）。
-import type { PayApp, PayAssignment, PayChannel, PayChannelEntry, PayDelivery, PayOrder, PayProduct } from "@/lib/pay-api";
+import type { PayApp, PayAssignment, PayChannel, PayChannelEntry, PayDelivery, PayOrder, PayOrderStats, PayProduct } from "@/lib/pay-api";
 import { json, makeMe, mountApi } from "@/test/list-harness";
+
+/** 当前 UTC 日 key（YYYY-MM-DD），与后端 UTC 日分桶口径一致。 */
+function todayUtcKey(): string {
+  const now = new Date();
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-${String(now.getUTCDate()).padStart(2, "0")}`;
+}
+
+export const PAY_ORDER_STATS: PayOrderStats = {
+  summary: { created: 3, confirmed: 1, unpaid: 1, disputed: 1 },
+  series: [{ day: todayUtcKey(), created: 3, confirmed: 1, unpaid: 1, disputed: 1 }],
+};
 
 export const PAY_APP: PayApp = {
   id: "11111111-1111-1111-1111-111111111111",
@@ -157,6 +168,7 @@ export type PayFixtures = {
   assignments?: PayAssignment[];
   bindings?: Array<{ appId: string; channelId: string; mode: string; weight: number; enabled: boolean; createdAt: string }>;
   systemStatus?: unknown;
+  orderStats?: PayOrderStats;
   audit?: { total: number; items: unknown[] };
 };
 
@@ -354,6 +366,14 @@ export function mountPayApi(options: {
 
     if (url.pathname === "/api/pay/orders" && method === "GET") {
       return json({ items: orders, total: orders.length, limit: 20, offset: 0 });
+    }
+    if (url.pathname === "/api/pay/stats/orders" && method === "GET") {
+      const stats = fixtures.orderStats ?? PAY_ORDER_STATS;
+      // bucket 缺省时响应不含 series（与后端契约一致）。
+      if (url.searchParams.get("bucket") !== "day") {
+        return json({ summary: stats.summary });
+      }
+      return json(stats);
     }
     const orderDetail = /^\/api\/pay\/orders\/([^/]+)$/.exec(url.pathname);
     if (orderDetail && method === "GET") {

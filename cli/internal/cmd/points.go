@@ -157,16 +157,31 @@ func newPointsTransactionsCommand(a *App) *cobra.Command {
 }
 
 func newPointsStatsCommand(a *App) *cobra.Command {
-	return &cobra.Command{
+	var bucket, from, to string
+	command := &cobra.Command{
 		Use:   "stats",
-		Short: "积分统计（GET /api/apps/points/stats）",
+		Short: "积分统计（GET /api/apps/points/stats；--bucket day 附按天序列）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			auth, err := a.requireAuth()
 			if err != nil {
 				return err
 			}
-			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodGet, "/api/apps/points/stats", nil)
+			query := url.Values{}
+			if strings.TrimSpace(bucket) != "" {
+				query.Set("bucket", strings.TrimSpace(bucket))
+			}
+			if strings.TrimSpace(from) != "" {
+				query.Set("from", strings.TrimSpace(from))
+			}
+			if strings.TrimSpace(to) != "" {
+				query.Set("to", strings.TrimSpace(to))
+			}
+			path := "/api/apps/points/stats"
+			if encoded := query.Encode(); encoded != "" {
+				path += "?" + encoded
+			}
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodGet, path, nil)
 			if err != nil {
 				return err
 			}
@@ -180,8 +195,29 @@ func newPointsStatsCommand(a *App) *cobra.Command {
 					{"TRANSFERRED-OUT-CENTS", tokenAPIField(item, "transferredOutCents")},
 					{"TRANSACTIONS-TOTAL", tokenAPIField(item, "transactionsTotal")},
 				}
-				return output.Table(a.Out, []string{"METRIC", "VALUE"}, rows)
+				if err := output.Table(a.Out, []string{"METRIC", "VALUE"}, rows); err != nil {
+					return err
+				}
+				series, _ := item["series"].([]any)
+				if len(series) == 0 {
+					return nil
+				}
+				seriesRows := make([][]string, 0, len(series))
+				for _, raw := range series {
+					day := objectOf(raw)
+					seriesRows = append(seriesRows, []string{
+						tokenAPIField(day, "day"),
+						tokenAPIField(day, "count"),
+						tokenAPIField(day, "inflowCents"),
+						tokenAPIField(day, "outflowCents"),
+					})
+				}
+				return output.Table(a.Out, []string{"DAY", "COUNT", "INFLOW-CENTS", "OUTFLOW-CENTS"}, seriesRows)
 			})
 		},
 	}
+	command.Flags().StringVar(&bucket, "bucket", "", "时间桶粒度（仅 day）：返回按 UTC 日分桶序列")
+	command.Flags().StringVar(&from, "from", "", "开始时间（RFC3339，含）")
+	command.Flags().StringVar(&to, "to", "", "结束时间（RFC3339，不含）")
+	return command
 }

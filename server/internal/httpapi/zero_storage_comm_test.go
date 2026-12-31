@@ -1313,3 +1313,151 @@ func TestOldChatRoutesRemoved(t *testing.T) {
 
 var _ = net.SplitHostPort
 var _ = httptest.NewServer
+
+// TestPointsStatsDailySeries covers GET /api/apps/points/stats?bucket=day:
+// cross-day UTC buckets (ascending, empty days omitted), bucket sums ==
+// rangeSummary, empty window -> series [], validation 400s, and admin-only
+// 403 for non-admin callers (including bucket=day).
+func TestPointsStatsDailySeries(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	alice := seedCommUser(t, f, "ptda"+suffix, 400)
+	bob := seedCommUser(t, f, "ptdb"+suffix, 0)
+
+	// One transfer = two ledger rows (alice -100, bob +100) on the same day.
+	create := f.env.doAnon(t, http.MethodPost, "/api/chat/points/transfers", mustJSON(t, map[string]any{
+		"toAccountId": bob.id, "amountCents": 100, "memo": "stats-day", "idempotencyKey": "pst-" + suffix,
+	}), tradeAuthHeaders(alice.token))
+	if create.status != http.StatusCreated {
+		t.Fatalf("create status = %d (body %s)", create.status, create.body)
+	}
+	intentID := stringField(t, objectField(t, decode(t, create.body), "intent"), "id")
+	confirm := f.env.doAnon(t, http.MethodPost, "/api/chat/points/transfers/"+intentID+"/confirm", "{}", tradeAuthHeaders(alice.token))
+	if confirm.status != http.StatusOK {
+		t.Fatalf("confirm status = %d (body %s)", confirm.status, confirm.body)
+	}
+	// Spread the two ledger rows onto two non-adjacent UTC days (12-20 and
+	// 12-22) so the series must split them and omit the empty 12-21 day.
+	rows, err := f.pool.Query(context.Background(), `SELECT id::text, delta_cents FROM points_ledger WHERE memo = $1 ORDER BY delta_cents ASC LIMIT 2`, "stats-day")
+	if err != nil {
+		t.Fatalf("read ledger rows: %v", err)
+	}
+	ledgerIDs := make([]string, 0, 2)
+	for rows.Next() {
+		var id string
+		var delta int
+		if err := rows.Scan(&id, &delta); err != nil {
+			t.Fatalf("scan ledger row: %v", err)
+		}
+		ledgerIDs = append(ledgerIDs, id)
+	}
+	rows.Close()
+	if len(ledgerIDs) != 2 {
+		t.Fatalf("ledger rows = %d, want 2", len(ledgerIDs))
+	}
+	for i, day := range []string{"2026-12-20T12:00:00Z", "2026-12-22T12:00:00Z"} {
+		if _, err := f.pool.Exec(context.Background(),
+			`UPDATE points_ledger SET created_at = $2::timestamptz WHERE id = $1::uuid`, ledgerIDs[i], day); err != nil {
+			t.Fatalf("backdate ledger row %s: %v", ledgerIDs[i], err)
+		}
+	}
+
+	// Non-admin session: 403 on bucket=day as well.
+	plainEnv := commEnv(t, f.pool)
+	plainName := "ptdp" + suffix
+	plainPassword := "points plain password 123"
+	seedAccount(t, f.pool, accountSeed{Username: plainName, Password: plainPassword})
+	loginOK(t, plainEnv, plainName, plainPassword)
+	if res := plainEnv.do(t, http.MethodGet, "/api/apps/points/stats?bucket=day", "", nil); res.status != http.StatusForbidden {
+		t.Errorf("non-admin bucket=day status = %d, want 403 (body %s)", res.status, res.body)
+	}
+
+	// Validation 400s: bad bucket / bad from / from>to.
+	for _, query := range []string{
+		"bucket=week",
+		"bucket=day&from=not-a-date",
+		"bucket=day&from=2026-12-20T00:00:00Z&to=2026-12-19T00:00:00Z",
+	} {
+		res := f.adminEnv.do(t, http.MethodGet, "/api/apps/points/stats?"+query, "", nil)
+		if res.status != http.StatusBadRequest {
+			t.Errorf("stats %s status = %d, want 400 (body %s)", query, res.status, res.body)
+		}
+	}
+
+	// Window spanning both rows: cross-day buckets ascending, sums == rangeSummary.
+	statsPath := "/api/apps/points/stats?bucket=day&from=2026-12-19T00:00:00Z&to=2026-12-23T00:00:00Z"
+	res := f.adminEnv.do(t, http.MethodGet, statsPath, "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("stats status = %d (body %s)", res.status, res.body)
+	}
+	body := decode(t, res.body)
+	// Old zero-storage fields still present; removed trade fields must not come back.
+	for _, removed := range []string{"pendingIntents", "ordersPaid", "ordersDelivered"} {
+		if _, ok := body[removed]; ok {
+			t.Errorf("stats bucket=day resurrected removed field %q", removed)
+		}
+	}
+	seriesRaw, ok := body["series"].([]any)
+	if !ok {
+		t.Fatalf("series missing: %s", res.body)
+	}
+	if len(seriesRaw) != 2 {
+		t.Fatalf("series buckets = %d, want 2 (one row on 2026-12-20, one on 2026-12-22): %s", len(seriesRaw), res.body)
+	}
+	days := []string{seriesRaw[0].(map[string]any)["day"].(string), seriesRaw[1].(map[string]any)["day"].(string)}
+	if days[0] != "2026-12-20" || days[1] != "2026-12-22" {
+		t.Fatalf("series days = %v, want 2026-12-20 and 2026-12-22 ascending (empty 12-21 omitted)", days)
+	}
+	// One ledger row per day: 12-20 is the outgoing row (-100), 12-22 the incoming (+100).
+	firstDay := seriesRaw[0].(map[string]any)
+	lastDay := seriesRaw[1].(map[string]any)
+	if firstDay["outflowCents"] != float64(100) || firstDay["inflowCents"] != float64(0) ||
+		lastDay["inflowCents"] != float64(100) || lastDay["outflowCents"] != float64(0) {
+		t.Errorf("per-day totals = first %v last %v, want out-only on 12-20 and in-only on 12-22", firstDay, lastDay)
+	}
+	var sumCount, sumIn, sumOut int64
+	for _, raw := range seriesRaw {
+		b := raw.(map[string]any)
+		if _, isDay := b["day"]; !isDay {
+			t.Fatalf("bucket missing day: %v", b)
+		}
+		sumCount += int64(b["count"].(float64))
+		sumIn += int64(b["inflowCents"].(float64))
+		sumOut += int64(b["outflowCents"].(float64))
+	}
+	rs, ok := body["rangeSummary"].(map[string]any)
+	if !ok {
+		t.Fatalf("rangeSummary missing: %s", res.body)
+	}
+	if int64(rs["count"].(float64)) != sumCount || int64(rs["inflowCents"].(float64)) != sumIn || int64(rs["outflowCents"].(float64)) != sumOut {
+		t.Errorf("rangeSummary %v != bucket sums count=%d in=%d out=%d", rs, sumCount, sumIn, sumOut)
+	}
+	if sumCount != 2 || sumIn != 100 || sumOut != 100 {
+		t.Errorf("window totals count/in/out = %d/%d/%d, want 2/100/100", sumCount, sumIn, sumOut)
+	}
+
+	// Empty window -> series: [] (present, not null/missing).
+	emptyRes := f.adminEnv.do(t, http.MethodGet,
+		"/api/apps/points/stats?bucket=day&from=2020-01-01T00:00:00Z&to=2020-01-02T00:00:00Z", "", nil)
+	if emptyRes.status != http.StatusOK {
+		t.Fatalf("empty window stats status = %d", emptyRes.status)
+	}
+	emptyBody := decode(t, emptyRes.body)
+	emptySeries, ok := emptyBody["series"].([]any)
+	if !ok || len(emptySeries) != 0 {
+		t.Errorf("empty window series = %T %v (present empty array expected)", emptyBody["series"], emptyBody["series"])
+	}
+
+	// No bucket: legacy shape without series/rangeSummary.
+	plainRes := f.adminEnv.do(t, http.MethodGet, "/api/apps/points/stats", "", nil)
+	if plainRes.status != http.StatusOK {
+		t.Fatalf("stats without bucket status = %d", plainRes.status)
+	}
+	plainBody := decode(t, plainRes.body)
+	if _, has := plainBody["series"]; has {
+		t.Errorf("no-bucket stats must not carry series: %s", plainRes.body)
+	}
+	if _, has := plainBody["rangeSummary"]; has {
+		t.Errorf("no-bucket stats must not carry rangeSummary: %s", plainRes.body)
+	}
+}

@@ -1,7 +1,7 @@
 // FDE2E Hive web —— 积分管理页单测（加载/统计渲染/账户搜索/流水筛选/空态/错误重试/403 权限）
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 
 import type {
@@ -20,6 +20,17 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+function utcDayKey(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(date.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function daysAgoUtc(days: number): string {
+  return utcDayKey(new Date(Date.now() - days * 24 * 60 * 60 * 1000));
+}
+
 const STATS: PointsStats = {
   accountsTotal: 3,
   accountsBound: 2,
@@ -27,6 +38,11 @@ const STATS: PointsStats = {
   transferredInCents: 20000,
   transferredOutCents: 7655,
   transactionsTotal: 4,
+  series: [
+    { day: daysAgoUtc(1), count: 2, inflowCents: 15000, outflowCents: 4000 },
+    { day: daysAgoUtc(0), count: 3, inflowCents: 5000, outflowCents: 3655 },
+  ],
+  rangeSummary: { count: 5, inflowCents: 20000, outflowCents: 7655 },
 };
 
 const ACCOUNTS: PointsAccount[] = [
@@ -137,7 +153,9 @@ function mountApi(
           ),
         );
       }
-      return Promise.resolve(json(stats));
+      if (url.includes("bucket=day")) return Promise.resolve(json(stats));
+      const { series: _series, rangeSummary: _rangeSummary, ...base } = stats;
+      return Promise.resolve(json(base));
     }
     if (url.startsWith("/api/apps/points/accounts")) {
       if (overrides?.accountsStatus && overrides.accountsStatus >= 400) {
@@ -184,6 +202,13 @@ describe("PointsManagePage", () => {
     expect(screen.getAllByText("20,000 积分").length).toBeGreaterThan(0);
     expect(screen.getByText("7,655 积分")).toBeInTheDocument();
     expect(screen.getAllByText("流水数").length).toBeGreaterThan(0);
+    // 当前快照计数是普通事实行（<dl> + dt/dd），不是大字 KPI 卡
+    const facts = screen.getByRole("region", { name: "积分统计" });
+    expect(facts.querySelector("dl")).not.toBeNull();
+    expect(facts.querySelectorAll('[data-slot="card"]')).toHaveLength(0);
+    expect(facts.querySelectorAll(".text-2xl")).toHaveLength(0);
+    expect(within(facts).getByText("账户数").tagName).toBe("DT");
+    expect(within(facts).getByText("3").closest("dd")).not.toBeNull();
 
     expect(await screen.findByText("alice")).toBeInTheDocument();
     expect(screen.getByText("普通组")).toBeInTheDocument();
@@ -244,6 +269,56 @@ describe("PointsManagePage", () => {
     });
   });
 
+  it("可溯源统计卡：请求 bucket=day 的 7 日窗口，迷你图 + 点击展开按天明细", async () => {
+    mountApi();
+    renderPage();
+    await screen.findByText("积分管理");
+
+    const trigger = await screen.findByRole("button", { name: /近 7 天积分流水：点击查看统计明细/ });
+    const statsCalls = calls()
+      .filter((url) => url.startsWith("/api/apps/points/stats"))
+      .map((url) => new URL(url, "http://localhost"));
+    expect(statsCalls.length).toBeGreaterThan(0);
+    const dayCall = statsCalls.find((url) => url.searchParams.get("bucket") === "day");
+    expect(dayCall).toBeDefined();
+    const from = Date.parse(dayCall!.searchParams.get("from")!);
+    const to = Date.parse(dayCall!.searchParams.get("to")!);
+    expect(to - from).toBeGreaterThanOrEqual(6 * 24 * 60 * 60 * 1000);
+    expect(to - from).toBeLessThan(7 * 24 * 60 * 60 * 1000);
+    expect(screen.getByRole("img", { name: "近 7 天积分流水迷你柱状图" })).toBeInTheDocument();
+    expect(screen.getAllByText("5").length).toBeGreaterThan(0);
+
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("img", { name: "近 7 天积分流水详细图表" })).toBeInTheDocument();
+    const table = within(dialog).getByRole("table", { name: "按天明细" });
+    expect(within(table).getAllByRole("row")).toHaveLength(8);
+    const todayRow = within(table)
+      .getAllByRole("row")
+      .find((row) => within(row).queryByText(daysAgoUtc(0)))!;
+    const cells = within(todayRow).getAllByRole("cell").map((cell) => cell.textContent);
+    // 日期 / 笔数 / 转入（与卡片同格式化）/ 转出
+    expect(cells).toEqual([daysAgoUtc(0), "3", "5,000 积分", "3,655 积分"]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+  });
+
+  it("后端无 series（旧接口）：不渲染统计卡", async () => {
+    mountApi({
+      stats: {
+        accountsTotal: 3,
+        accountsBound: 2,
+        totalPointsCents: 12345,
+        transferredInCents: 20000,
+        transferredOutCents: 7655,
+        transactionsTotal: 4,
+      },
+    });
+    renderPage();
+    expect(await screen.findByText("账户数")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /近 7 天积分流水：点击查看统计明细/ })).toBeNull();
+    expect(screen.queryByRole("img", { name: "近 7 天积分流水迷你柱状图" })).toBeNull();
+  });
+
   it("空态：无账户时给出引导与清除搜索动作", async () => {
     mountApi({
       accounts: { items: [], total: 0, page: 1, pageSize: 20 },
@@ -254,11 +329,18 @@ describe("PointsManagePage", () => {
     expect(screen.getByText(/用户绑定 Magpie Key 并产生流水后/)).toBeInTheDocument();
   });
 
-  it("错误态：统计失败展示重试，点击重试重新请求", async () => {
+  it("错误态：统计失败仅行内提示（非卡片），账户与流水仍可用；重试重新请求", async () => {
     mountApi({ statsStatus: 500 });
     renderPage();
 
-    expect(await screen.findByText("积分统计暂时无法加载")).toBeInTheDocument();
+    const notice = await screen.findByText(/积分统计暂时无法加载/);
+    expect(notice.closest('[data-slot="card"]')).toBeNull();
+    // 其余功能仍可用：账户列表与 Tabs 渲染，未因统计失败整页报错
+    expect(await screen.findByText("alice")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "账户积分" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "积分流水" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /近 7 天积分流水：点击查看统计明细/ })).toBeNull();
+    expect(calls().some((url) => url.startsWith("/api/apps/points/accounts"))).toBe(true);
     const before = calls().length;
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     await waitFor(() => expect(calls().length).toBeGreaterThan(before));

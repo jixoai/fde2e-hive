@@ -28,6 +28,7 @@ func newPayCommand(a *App) *cobra.Command {
 		newPayProductsCommand(a),
 		newPayChannelsCommand(a),
 		newPayOrdersCommand(a),
+		newPayStatsCommand(a),
 		newPayEntriesCommand(a),
 		newPayEventsCommand(a),
 		newPayReconciliationCommand(a),
@@ -1446,5 +1447,74 @@ func newPayAuditCommand(a *App) *cobra.Command {
 			})
 		},
 	})
+	return command
+}
+
+// ---------------------------------------------------------------------------
+// stats
+// ---------------------------------------------------------------------------
+
+func newPayStatsCommand(a *App) *cobra.Command {
+	var bucket, from, to string
+	command := &cobra.Command{
+		Use:   "stats",
+		Short: "交易订单统计（GET /api/pay/stats/orders；--bucket day 附按天序列）",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			auth, err := a.requireAuth()
+			if err != nil {
+				return err
+			}
+			query := url.Values{}
+			if strings.TrimSpace(bucket) != "" {
+				query.Set("bucket", strings.TrimSpace(bucket))
+			}
+			if strings.TrimSpace(from) != "" {
+				query.Set("from", strings.TrimSpace(from))
+			}
+			if strings.TrimSpace(to) != "" {
+				query.Set("to", strings.TrimSpace(to))
+			}
+			path := "/api/pay/stats/orders"
+			if encoded := query.Encode(); encoded != "" {
+				path += "?" + encoded
+			}
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodGet, path, nil)
+			if err != nil {
+				return err
+			}
+			return a.renderValue(auth.Resolved, value, "table", func() error {
+				body := objectOf(value)
+				summary := objectOf(body["summary"])
+				if err := writeDetailTable(a.Out, [][2]string{
+					{"CREATED", tokenAPIField(summary, "created")},
+					{"CONFIRMED", tokenAPIField(summary, "confirmed")},
+					{"UNPAID", tokenAPIField(summary, "unpaid")},
+					{"DISPUTED", tokenAPIField(summary, "disputed")},
+				}); err != nil {
+					return err
+				}
+				series, _ := body["series"].([]any)
+				if len(series) == 0 {
+					return nil
+				}
+				rows := make([][]string, 0, len(series))
+				for _, raw := range series {
+					day := objectOf(raw)
+					rows = append(rows, []string{
+						tokenAPIField(day, "day"),
+						tokenAPIField(day, "created"),
+						tokenAPIField(day, "confirmed"),
+						tokenAPIField(day, "unpaid"),
+						tokenAPIField(day, "disputed"),
+					})
+				}
+				return output.Table(a.Out, []string{"DAY", "CREATED", "CONFIRMED", "UNPAID", "DISPUTED"}, rows)
+			})
+		},
+	}
+	command.Flags().StringVar(&bucket, "bucket", "", "时间桶粒度（仅 day）：返回按 UTC 日分桶序列")
+	command.Flags().StringVar(&from, "from", "", "开始时间（RFC3339，含）")
+	command.Flags().StringVar(&to, "to", "", "结束时间（RFC3339，不含）")
 	return command
 }
