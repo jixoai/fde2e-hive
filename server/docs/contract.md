@@ -185,14 +185,24 @@ event_subscriptions / event_log）与旧路由（`/api/chat/trade/*`、`/api/cha
   成功 `{"type":"hello.ok","account":{id,username,displayName}}` 后读上限提升到 6MiB+64KiB；
   失败 close 4001（握手超时/非 hello）/4401（认证失败/外部应用门 401·403）/
   4500（内部错误，客户端应重试而非登出）/4429（连接数超限，先收 `{type:"error",code:"E_CONNECTION_LIMIT"}`）。
+- 空闲与读超时：等待消息**头**无超时（空闲 WS 保持连接，不会被服务端关闭）；消息体开始读取后
+  施加 60s 体读超时（覆盖 6MiB/慢网络约 15s 的 4 倍余量），超时关闭连接并释放入向预算槽位。
 - 连接与内存帽（进程级，超限拒绝；单进程架构）：每账号 4 条 WS（host 连接计入，host 另限每账号 2 条）、
   4 条 SSE 订阅连接、全局 128 条（WS+SSE）；预认证连接全局 128 / 每 IP 32，超限 HTTP 429；
-  出向队列字节每账号 7MiB / 全局 8MiB（慢消费者丢帧）；入向大帧（>64KiB）全进程 2 槽 /
-  16MiB 预算，在分配 payload 前扣减，超限/等待 1s 未得 → `{type:"error",code:"E_BUSY"}`；
+  入向与出向共享内存上限 25MiB：入向大帧（>64KiB）全进程 2 槽 / 入向预算 20MiB，在分配 payload 前
+  扣减（等待 1s 未得 → `E_BUSY`；体读为单 buffer 无额外 ReadAll 副本），出向队列字节每账号 13MiB /
+  全局 13MiB（慢消费者丢帧；可同时容纳 6MiB 帧的 WS+SSE 封装）。最坏活跃缓冲：
+  6MiB 广播 = 读 6.06 + WS 封装 6.0 + SSE 封装 6.0 = 18.1MiB（释放读后队列 ≤12MiB）；
+  6MiB relay = 读 6.06 + 封装 ≤6.0（入队后转计队列）≈ 12.1MiB；host 请求每在飞计 4MiB
+  （1MiB 体 + base64/JSON scratch）、host 响应每在飞 ≤4MiB 解码体，均受同一 25MiB 上限约束
+  （GOMEMLIMIT=24MiB 软限、容器 48m）。
   大帧（>64KiB）relay/channel.publish 共享容量 1 重路径门（150ms 未得 → `E_BUSY`），
-  大 host.response 走独立门 + 每账号 600 帧/分（burst 120，超限 `E_RATE_LIMITED`）。
+  小帧与 ≤256KiB 的小 host.response 不取门；大 host.response 走独立门 + 每账号 600 帧/分
+  （burst 120，超限 `E_RATE_LIMITED`，`"Type"` 大小写不影响限流）；未知 type 帧共享
+  relay/channel 限流；channel.publish 封装按实际订阅类型（WS/SSE）计费并在入队后转入队列预算，
+  不阻塞 1s。
 - `relay`：定向中继（无离线队列），frame 原始字节 ≤6MiB，每账号 600 帧/分（burst 60，与
-  `channel.publish` 共用同一账号预算）超限 `{type:"error",code:"E_RATE_LIMITED"}`；目标不存在/非 active/发给本人
+  `channel.publish` 及未知 type 共用同一账号预算）超限 `{type:"error",code:"E_RATE_LIMITED"}`；目标不存在/非 active/发给本人
   → `relay.result` `{delivered:false,online:false,reason:"E_VALIDATION"}`；对方无连接 → `reason:"OFFLINE"`；
   慢消费者/队列满 → `{delivered:false,online:true,reason:"DROPPED"}`。
 - `channel.publish`：帧 `{"v":1,"channel":"<b64url(sha3_256(signPubRaw))>","seq","ts","payload",
@@ -212,9 +222,12 @@ event_subscriptions / event_log）与旧路由（`/api/chat/trade/*`、`/api/cha
 
 - `POST /api/chat/channel/{publicKey}`（chat Bearer，body = 完整签名帧）→ 200 `{delivered,online}`；
   路径 publicKey 必须等于 frame.channel 且等于 channel 派生；验签失败 401 `E_CHANNEL_SIGNATURE_INVALID`；
-  hash/ts 失败 400 `E_VALIDATION`；帧 >6MiB 413；缺/坏 Bearer 在读取 body 前即 401；
-  无 Content-Length 或超限的大 body 先占用入向 2 槽/16MiB 预算否则 429；每账号限流与 WS
-  `channel.publish` 共用 600 帧/分 burst 60，超限 429 `E_RATE_LIMITED`。
+  hash/ts 失败 400 `E_VALIDATION`；帧 >6MiB 413；缺/坏 Bearer（及 banned/mustChangePassword/
+  外部应用门拒绝）在读取 body 前即 401/403；nginx `/api/chat/channel/` 与 `/channel/` 关闭
+  `proxy_request_buffering`，匿名/超大请求不会被边缘先缓冲；huma 之前预留入向 2 槽/入向预算
+  否则 429，任何早退路径（空 body 400、chunked 超限 413、415/422、上传中断）都在 middleware
+  退出时归还预算（不泄漏）；每账号限流与 WS `channel.publish` 共用 600 帧/分 burst 60，
+  超限 429 `E_RATE_LIMITED`。
 - `GET /api/chat/channel/{publicKey}/subscribe`（chat Bearer，SSE）：`event: channel-frame`，
   `data: {"frame":<原帧>}`，无 `id:`、无补发；15s `: keep-alive`。
 

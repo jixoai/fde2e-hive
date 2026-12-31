@@ -793,18 +793,11 @@ func (a *api) chatPointsTransferConfirm(ctx context.Context, in *chatPointsTrans
 	if !ok || intent.FromAccountID != snap.AccountID {
 		return nil, pointsNotFound("转账意图不存在")
 	}
-	// Defense in depth: only the intent registered as the sender's single
-	// pending may be confirmed (a rolled-back cancel can leave a record that
-	// is pending in byID but not in pendingBy — it must not be settle-able
-	// alongside the real pending).
-	if intent.Status == "pending" && !a.pointsIntents.isPendingOwner(snap.AccountID, intentID) {
-		return nil, apierr.New(http.StatusConflict, apierr.CodeTradeInvalidState, "转账当前状态不可确认").
-			WithHint("该转账已被新的 pending 转账取代")
-	}
-	// Expired is checked before invalid-state: pruneExpiredLocked may already
-	// have flipped an expired pending intent to status "expired" (via a prior
-	// list/create), and the contract maps that case to E_TRADE_INTENT_EXPIRED
-	// regardless of call ordering.
+	// Expired is checked before invalid-state and before the pending-owner
+	// guard: pruneExpiredLocked may already have flipped an expired pending
+	// intent to status "expired" (via a prior list/create), and the contract
+	// maps that case to E_TRADE_INTENT_EXPIRED regardless of call ordering or
+	// whether a newer pending replaced it (P2-N15).
 	expired := intent.Status == "expired" ||
 		(intent.Status == "pending" && !intent.ExpiresAt.After(time.Now()))
 	if expired {
@@ -813,6 +806,14 @@ func (a *api) chatPointsTransferConfirm(ctx context.Context, in *chatPointsTrans
 		}
 		return nil, apierr.New(http.StatusConflict, apierr.CodeTradeIntentExpired, "转账已过期，请重新发起").
 			WithAction("请发起一笔新的转账")
+	}
+	// Defense in depth: only the intent registered as the sender's single
+	// pending may be confirmed (a rolled-back cancel can leave a record that
+	// is pending in byID but not in pendingBy — it must not be settle-able
+	// alongside the real pending).
+	if intent.Status == "pending" && !a.pointsIntents.isPendingOwner(snap.AccountID, intentID) {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeTradeInvalidState, "转账当前状态不可确认").
+			WithHint("该转账已被新的 pending 转账取代")
 	}
 	if intent.Status != "pending" {
 		return nil, apierr.New(http.StatusConflict, apierr.CodeTradeInvalidState, "转账当前状态不可确认").

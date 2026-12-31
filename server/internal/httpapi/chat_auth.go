@@ -99,6 +99,12 @@ func (a *api) chatAuthMiddleware(next http.Handler) http.Handler {
 			if handled {
 				return
 			}
+			// Always release the precheck-reserved inbound slot/charge once the
+			// request finished, whatever huma did (handler ran, empty-body 400,
+			// chunked 413, 415/422, aborted upload, panic). Release is
+			// sync.Once-guarded so the handler's own defer is idempotent
+			// (P0-N2).
+			defer chatChannelPublishBudgetFrom(r2.Context()).Release()
 			next.ServeHTTP(w, r2)
 			return
 		}
@@ -170,6 +176,16 @@ func (a *api) chatChannelPublishPrecheck(w http.ResponseWriter, r *http.Request)
 		CreatedAt:  row.CreatedAt.Time,
 		Account:    chatSessionAccount(row),
 		AuthSource: session.AuthSourceToken,
+	}
+	// Reuse the handler's session status checks (banned / mustChangePassword /
+	// external app gate) BEFORE reserving budget or letting huma buffer the
+	// body, so a gated account cannot make huma read 6MiB only to 403 later
+	// (P2-N20).
+	gateCtx := withChatGateSurface(withSession(r.Context(), snap), "chat_session", chatOIDCClientID)
+	if _, gateErr := a.chatRequireSession(gateCtx); gateErr != nil {
+		_ = r.Body.Close()
+		apierr.Write(w, gateErr)
+		return true, nil
 	}
 	if r.ContentLength > int64(channelMaxFrameBytes)+4096 {
 		_ = r.Body.Close()

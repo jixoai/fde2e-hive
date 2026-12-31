@@ -156,10 +156,11 @@ func (a *api) hostGatewayServe(w http.ResponseWriter, r *http.Request, username 
 		return
 	}
 	defer a.commHub.releaseHostInflight(account.ID)
-	// Inbound budget for the request body (the 1MiB request cap) is reserved
-	// before allocating the body buffer; the same budget covers the encoded
-	// base64/JSON scratch until dispatch enqueues the shared frame.
-	ok, bodyRelease := a.commHub.chargeInbound(hostGatewayMaxRequestBytes, int64(commInboundWait/time.Millisecond))
+	// Memory budget for the request: 1MiB body + ~2.4MiB base64/JSON encoding
+	// scratch is charged as commHostRequestCharge (4MiB) before allocating the
+	// body buffer; released after the handler finishes (the enqueued frame is
+	// then accounted by the outbound queue budget).
+	ok, bodyRelease := a.commHub.chargeInbound(commHostRequestCharge, int64(commInboundWait/time.Millisecond))
 	if !ok {
 		writeHostGatewayError(w, r, http.StatusServiceUnavailable, "HOST_BUSY")
 		return

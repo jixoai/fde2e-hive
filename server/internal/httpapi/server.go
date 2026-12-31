@@ -155,6 +155,17 @@ type Config struct {
 	// 15s; tests shorten it).
 	CommChannelHeartbeat time.Duration
 
+	// CommBodyTimeout overrides the WebSocket message-body read timeout
+	// (default 60s; tests shorten it). The wait for a message header is
+	// intentionally unbounded so idle connections stay open.
+	CommBodyTimeout time.Duration
+
+	// CommHostRespRateLimitPerMinute / CommHostRespRateLimitBurst configure
+	// the per-account host.response budget (zero uses production defaults
+	// 600/min, burst 120).
+	CommHostRespRateLimitPerMinute int
+	CommHostRespRateLimitBurst     int
+
 	// PointsAuditTestHook is a test-only audit failure injection point
 	// (nil in production). When non-nil, points.transfer audit writes call
 	// the hook with the event type and return its error instead of writing.
@@ -383,16 +394,16 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 		mailDomain:     cfg.MailDomain,
 		systemMailer:   cfg.SystemMailer,
 		oidc:           cfg.OIDC,
+		// Eager gate initialization: concurrent first requests must never
+		// race on lazy channel creation (P2-N1/P2-N18).
+		commGateSlots:      make(chan struct{}, 1),
+		commGateSlotsLarge: make(chan struct{}, 1),
 	}
 	a.tokenAPIHub = newTokenAPIHub()
 	a.payEvents = newPayEventHub()
 	a.commHub = newCommHub()
 	a.pointsIntents = newPointsIntentStore()
 	a.pointsAuditHook = cfg.PointsAuditTestHook
-	// Initialize the heavy-path gates eagerly so concurrent first requests
-	// never race on lazy channel creation (P2-N1).
-	a.commGateSlots = make(chan struct{}, 1)
-	a.commGateSlotsLarge = make(chan struct{}, 1)
 	relayPerMinute, relayBurst := cfg.CommRelayRateLimitPerMinute, cfg.CommRelayRateLimitBurst
 	if relayPerMinute <= 0 {
 		relayPerMinute = commMaxRatePerMinute
@@ -401,7 +412,14 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 		relayBurst = commMaxRateBurst
 	}
 	a.commRelayLimiter = newOIDCRateLimiter(relayPerMinute, relayBurst)
-	a.commHostRespLimiter = newOIDCRateLimiter(commHostRespRatePerMinute, commHostRespRateBurst)
+	hostRespPerMinute, hostRespBurst := cfg.CommHostRespRateLimitPerMinute, cfg.CommHostRespRateLimitBurst
+	if hostRespPerMinute <= 0 {
+		hostRespPerMinute = commHostRespRatePerMinute
+	}
+	if hostRespBurst <= 0 {
+		hostRespBurst = commHostRespRateBurst
+	}
+	a.commHostRespLimiter = newOIDCRateLimiter(hostRespPerMinute, hostRespBurst)
 	a.tokenAPIUsageLimiter = newOIDCRateLimiter(120, 20)
 	a.tokenAPIMagpieClients = map[string]*magpie.Client{}
 	a.tokenAPIWSLimiter = newOIDCRateLimiter(600, 60)

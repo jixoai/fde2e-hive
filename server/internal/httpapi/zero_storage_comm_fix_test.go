@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -1086,6 +1087,38 @@ func TestChatWSInboundBudgetBusy(t *testing.T) {
 	if seen == 0 {
 		t.Error("no relay.result/E_BUSY for concurrent large frames")
 	}
+	// P2-N21: after both frames are consumed the inbound budget must be back
+	// to zero; a second pair of large frames and a 6MiB boundary frame still
+	// flow (a leaked slot/charge would make one fail with E_BUSY). This is
+	// verified deterministically in the internal package test
+	// TestCommReadInboundMessageBudget; here we assert the connection stays
+	// healthy under a second large burst.
+	// Second large burst: both large slots must be free again.
+	seen2 := 0
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			wsA.send(map[string]any{"type": "relay", "reqId": fmt.Sprintf("ib2-%d", i), "toAccountId": b.id, "frame": json.RawMessage(frame)})
+		}(i)
+	}
+	wg.Wait()
+	deadline = time.Now().Add(10 * time.Second)
+	for seen2 < 2 && time.Now().Before(deadline) {
+		select {
+		case msg := <-wsA.read:
+			var obj map[string]any
+			if json.Unmarshal(msg, &obj) == nil {
+				if obj["type"] == "relay.result" || (obj["type"] == "error" && obj["code"] == "E_BUSY") {
+					seen2++
+				}
+			}
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	if seen2 < 2 {
+		t.Errorf("second large burst replies = %d, want 2 (budget leaked?)", seen2)
+	}
 	// The hub stays healthy: a small relay still delivers.
 	wsA.send(map[string]any{"type": "relay", "reqId": "small-after", "toAccountId": b.id, "frame": map[string]any{"type": "x"}})
 	got := false
@@ -1161,5 +1194,340 @@ func TestHostResponseRateLimitIsolatedFromRelay(t *testing.T) {
 	wsHost.send(map[string]any{"type": "relay", "reqId": "rl", "toAccountId": other.id, "frame": map[string]any{"type": "x"}})
 	if res := wsHost.next("relay.result", 3*time.Second); res["reqId"] != "rl" {
 		t.Errorf("host account relay after host.response burst = %v", res)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Round-3 P0-N1: idle WS stays open beyond the old 15s header timeout while a
+// stalled message body is still cut by the body timeout.
+// ---------------------------------------------------------------------------
+
+func TestChatWSIdleStaysOpenAndStalledBodyCut(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	user := seedCommUser(t, f, "idle"+suffix[:4], 0)
+	other := seedCommUser(t, f, "idle"+suffix[4:8], 0)
+
+	// Short body timeout so the stalled-body case is fast; the idle wait must
+	// not be affected by it (header wait has no deadline).
+	env := newTestEnv(t, f.pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = testAuthSecret
+		cfg.ChatClientOrigins = []string{"https://chat.fde2e.com", "http://localhost:8090"}
+		cfg.OIDC = f.env.oidc
+		cfg.CommBodyTimeout = 400 * time.Millisecond
+	})
+	ws, _, _, _ := dialChatWS(t, env, user.token)
+	wsOther, _, _, _ := dialChatWS(t, env, other.token)
+
+	// Idle longer than the old 15s header deadline (and many body-timeout
+	// periods): the connection must remain open and functional afterwards.
+	// Short mode keeps the suite fast; the default run holds the full 16s.
+	idleWait := 1500 * time.Millisecond
+	if !testing.Short() {
+		idleWait = 16 * time.Second
+	}
+	time.Sleep(idleWait)
+	ws.send(map[string]any{"type": "relay", "reqId": "after-idle", "toAccountId": other.id, "frame": map[string]any{"type": "x"}})
+	res := ws.next("relay.result", 3*time.Second)
+	if res["reqId"] != "after-idle" || res["delivered"] != true {
+		t.Errorf("relay after idle = %v, want delivered=true", res)
+	}
+	wsOther.next("relay", 3*time.Second)
+
+	// Stalled body: a raw WebSocket client sends a frame header that announces
+	// a 1MiB payload and then only a few bytes. Waiting for the header has no
+	// deadline, but the body timer (400ms here) must close the connection so
+	// the peer cannot pin an inbound-budget slot forever.
+	raw, helloOK := openRawWSForStall(t, env.server.Listener.Addr().String(), user.token)
+	// Send header announcing 1MiB + 16 bytes, then only 8 payload bytes (masked).
+	header := []byte{0x81, 0xFF, 0, 0, 0, 0, 0, 0x10, 0x00, 0x10}
+	mask := []byte{1, 2, 3, 4}
+	payload := []byte(`{"type":`)
+	masked := make([]byte, len(payload))
+	for i := range payload {
+		masked[i] = payload[i] ^ mask[i%4]
+	}
+	_ = helloOK
+	if _, err := raw.Write(append(header, mask...)); err != nil {
+		t.Fatalf("raw header write: %v", err)
+	}
+	if _, err := raw.Write(masked); err != nil {
+		t.Fatalf("raw partial payload write: %v", err)
+	}
+	_ = raw.SetReadDeadline(time.Now().Add(5 * time.Second))
+	buf := make([]byte, 256)
+	cut := false
+	for !cut {
+		n, rerr := raw.Read(buf)
+		if rerr != nil {
+			cut = true
+			break
+		}
+		// The server may send a close frame (0x88) before closing the TCP conn.
+		if n > 0 && buf[0]&0x0F == 8 {
+			cut = true
+		}
+	}
+	_ = raw.Close()
+	if !cut {
+		t.Fatal("stalled body was not cut")
+	}
+	// The healthy connection is unaffected after the stalled one is cut.
+	ws.send(map[string]any{"type": "relay", "reqId": "after-cut", "toAccountId": other.id, "frame": map[string]any{"type": "x"}})
+	if res := ws.next("relay.result", 3*time.Second); res["reqId"] != "after-cut" {
+		t.Errorf("relay after stalled peer cut = %v", res)
+	}
+}
+
+// openRawWSForStall performs a minimal raw WebSocket handshake and hello so the
+// test can send a deliberately truncated frame at the TCP level.
+func openRawWSForStall(t *testing.T, addr, token string) (net.Conn, bool) {
+	t.Helper()
+	raw, err := net.DialTimeout("tcp", addr, 3*time.Second)
+	if err != nil {
+		t.Fatalf("raw dial: %v", err)
+	}
+	key := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef"))
+	req := "GET /api/chat/ws HTTP/1.1\r\n" +
+		"Host: " + addr + "\r\n" +
+		"Upgrade: websocket\r\n" +
+		"Connection: Upgrade\r\n" +
+		"Sec-WebSocket-Key: " + key + "\r\n" +
+		"Sec-WebSocket-Version: 13\r\n" +
+		"Origin: https://chat.fde2e.com\r\n\r\n"
+	if _, err := raw.Write([]byte(req)); err != nil {
+		raw.Close()
+		t.Fatalf("raw handshake write: %v", err)
+	}
+	_ = raw.SetReadDeadline(time.Now().Add(3 * time.Second))
+	br := bufio.NewReader(raw)
+	statusLine, err := br.ReadString('\n')
+	if err != nil || !strings.Contains(statusLine, "101") {
+		raw.Close()
+		t.Fatalf("raw handshake response = %q (err %v)", statusLine, err)
+	}
+	for {
+		line, lerr := br.ReadString('\n')
+		if lerr != nil {
+			raw.Close()
+			t.Fatalf("raw handshake headers: %v", lerr)
+		}
+		if line == "\r\n" {
+			break
+		}
+	}
+	// Send masked hello text frame.
+	hello := []byte(mustJSON(t, map[string]any{"type": "hello", "token": token}))
+	mask := [4]byte{9, 8, 7, 6}
+	frame := []byte{0x81}
+	if len(hello) < 126 {
+		frame = append(frame, byte(0x80|len(hello)))
+	} else {
+		frame = append(frame, 0x80|126, byte(len(hello)>>8), byte(len(hello)))
+	}
+	frame = append(frame, mask[:]...)
+	for i, b := range hello {
+		frame = append(frame, b^mask[i%4])
+	}
+	if _, err := raw.Write(frame); err != nil {
+		raw.Close()
+		t.Fatalf("raw hello write: %v", err)
+	}
+	// Read one frame (server hello.ok, unmasked). Header: 2 bytes + len (16-bit).
+	hdr := make([]byte, 2)
+	if _, err := io.ReadFull(br, hdr); err != nil {
+		raw.Close()
+		t.Fatalf("raw hello reply header: %v", err)
+	}
+	plen := int(hdr[1] & 0x7F)
+	if plen == 126 {
+		ext := make([]byte, 2)
+		if _, err := io.ReadFull(br, ext); err != nil {
+			raw.Close()
+			t.Fatalf("raw hello reply ext len: %v", err)
+		}
+		plen = int(ext[0])<<8 | int(ext[1])
+	}
+	body := make([]byte, plen)
+	if _, err := io.ReadFull(br, body); err != nil || !strings.Contains(string(body), "hello.ok") {
+		raw.Close()
+		t.Fatalf("raw hello reply = %q (err %v)", body, err)
+	}
+	_ = raw.SetReadDeadline(time.Time{})
+	return raw, true
+}
+
+// TestChannelRESTPrecheckLeakRelease pins P0-N2: huma early exits (empty body
+// 400, oversize chunked 413, wrong content-type 422) must return the reserved
+// inbound slot/charge; a valid large publish still succeeds afterwards.
+func TestChannelRESTPrecheckLeakRelease(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	a := seedCommUser(t, f, "prle"+suffix[:4], 0)
+	key := newCommSignKey(t)
+	channel := key.channelID(t)
+	headers := tradeAuthHeaders(a.token)
+	path := "/api/chat/channel/" + channel
+
+	// Two empty-body POSTs: huma rejects 400 without calling the handler.
+	for i := 0; i < 2; i++ {
+		res := f.env.doAnon(t, http.MethodPost, path, "", headers)
+		if res.status != http.StatusBadRequest && res.status != http.StatusUnprocessableEntity {
+			t.Fatalf("empty channel publish %d status = %d (body %s), want 400/422", i, res.status, res.body)
+		}
+	}
+	// Oversize chunked upload (Content-Length unknown -> huma MaxBodyBytes 413).
+	pr, pw := io.Pipe()
+	go func() {
+		// 7MiB > MaxBodyBytes (6MiB+4096); stream and close.
+		_, _ = pw.Write(bytes.Repeat([]byte("x"), 7*1024*1024))
+		_ = pw.Close()
+	}()
+	req, err := http.NewRequest(http.MethodPost, f.env.server.URL+path, pr)
+	if err != nil {
+		t.Fatalf("build chunked req: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+a.token)
+	req.Header.Set("Content-Type", "application/json")
+	req.ContentLength = -1
+	chunkResp, chunkErr := f.env.client.Do(req)
+	if chunkErr == nil {
+		defer chunkResp.Body.Close()
+		_, _ = io.ReadAll(chunkResp.Body)
+		if chunkResp.StatusCode != http.StatusRequestEntityTooLarge && chunkResp.StatusCode != http.StatusBadRequest {
+			t.Errorf("oversize chunked publish status = %d, want 413/400", chunkResp.StatusCode)
+		}
+	}
+	// Wrong content type (415/422): handler not called.
+	wrongCT, err := http.NewRequest(http.MethodPost, f.env.server.URL+path, strings.NewReader(`{"v":1}`))
+	if err != nil {
+		t.Fatalf("build wrongCT: %v", err)
+	}
+	wrongCT.Header.Set("Authorization", "Bearer "+a.token)
+	wrongCT.Header.Set("Content-Type", "text/plain")
+	ctResp, ctErr := f.env.client.Do(wrongCT)
+	if ctErr == nil {
+		defer ctResp.Body.Close()
+		body, _ := io.ReadAll(ctResp.Body)
+		if ctResp.StatusCode != http.StatusUnsupportedMediaType && ctResp.StatusCode != http.StatusUnprocessableEntity && ctResp.StatusCode != http.StatusBadRequest {
+			t.Errorf("wrong content-type status = %d (body %s)", ctResp.StatusCode, body)
+		}
+	}
+
+	// A valid large (4MiB payload) publish must still succeed: the two large
+	// slots and the inbound budget must have been returned by the early exits.
+	bigPayload := `{"blob":"` + strings.Repeat("p", 4*1024*1024) + `"}`
+	frame := key.buildFrame(t, bigPayload, 1, time.Now().UnixMilli())
+	res := f.env.doAnon(t, http.MethodPost, path, string(frame), headers)
+	if res.status != http.StatusOK {
+		t.Fatalf("valid 4MiB publish after early exits = %d (body %s), want 200", res.status, res.body)
+	}
+	// And a second concurrent large publish (both slots) still works too.
+	res2 := f.env.doAnon(t, http.MethodPost, path, string(frame), headers)
+	if res2.status != http.StatusOK {
+		t.Fatalf("second 4MiB publish = %d (body %s), want 200", res2.status, res2.body)
+	}
+}
+
+// TestChannelPublishNearCapDelivers pins P1-N3: a 5.8MiB signed frame delivers
+// to both WS and SSE subscribers (actual subscriber-kind charge fits the
+// memory budget).
+func TestChannelPublishNearCapDelivers(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	sender := seedCommUser(t, f, "ncap"+suffix[:4], 0)
+	wsSub := seedCommUser(t, f, "ncpw"+suffix[:4], 0)
+	sseSub := seedCommUser(t, f, "ncps"+suffix[:4], 0)
+	key := newCommSignKey(t)
+	channel := key.channelID(t)
+
+	ws, _, _, _ := dialChatWS(t, f.env, wsSub.token)
+	ws.send(map[string]any{"type": "channel.subscribe", "reqId": "s1", "channel": channel})
+	if res := ws.next("channel.subscribe.result", 3*time.Second); res["ok"] != true {
+		t.Fatalf("ws subscribe = %v", res)
+	}
+	reader, _, _ := openChannelSSE(t, f.env, sseSub.token, channel)
+	time.Sleep(80 * time.Millisecond)
+
+	// Build a frame close to the 6MiB cap (payload ~5.8MiB).
+	padLen := 5*1024*1024 + 800*1024
+	payload := `{"type":"chat.message","data":"` + strings.Repeat("a", padLen) + `"}`
+	frame := key.buildFrame(t, payload, 1, time.Now().UnixMilli())
+	if len(frame) > 6*1024*1024 {
+		t.Fatalf("test frame too large: %d", len(frame))
+	}
+	if len(frame) < 5*1024*1024 {
+		t.Fatalf("test frame too small: %d", len(frame))
+	}
+	start := time.Now()
+	res := f.env.doAnon(t, http.MethodPost, "/api/chat/channel/"+channel, string(frame), tradeAuthHeaders(sender.token))
+	if res.status != http.StatusOK {
+		t.Fatalf("near-cap REST publish status = %d (body %s)", res.status, res.body)
+	}
+	body := decode(t, res.body)
+	if body["delivered"] != true || body["online"] != true {
+		t.Errorf("near-cap REST publish = %v, want delivered=true online=true", body)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("near-cap publish took %s", elapsed)
+	}
+	// WS subscriber receives the frame.
+	pushed := ws.next("channel.frame", 10*time.Second)
+	if pushed["frame"] == nil {
+		t.Fatalf("WS channel.frame missing")
+	}
+	// SSE subscriber receives the event (multi-MB event lines).
+	event, data, err := sseReadEvent(reader, 10*time.Second)
+	if err != nil {
+		t.Fatalf("near-cap SSE event: %v", err)
+	}
+	if event != "channel-frame" || len(data) < len(frame)-128 {
+		t.Errorf("near-cap SSE event len = %d (event %q)", len(data), event)
+	}
+
+	// WS-only publish at the same size also delivers.
+	key2 := newCommSignKey(t)
+	channel2 := key2.channelID(t)
+	ws.send(map[string]any{"type": "channel.subscribe", "reqId": "s2", "channel": channel2})
+	ws.next("channel.subscribe.result", 3*time.Second)
+	frame2 := key2.buildFrame(t, payload, 2, time.Now().UnixMilli())
+	res2 := f.env.doAnon(t, http.MethodPost, "/api/chat/channel/"+channel2, string(frame2), tradeAuthHeaders(sender.token))
+	if res2.status != http.StatusOK || decode(t, res2.body)["delivered"] != true {
+		t.Errorf("WS-only near-cap publish = %d (body %s)", res2.status, res2.body)
+	}
+	ws.next("channel.frame", 10*time.Second)
+}
+
+// TestHostResponseUppercaseTypeRateLimited pins P1-N4: {"Type":"host.response"}
+// must hit the per-account host.response limiter exactly like lowercase.
+func TestHostResponseUppercaseTypeRateLimited(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	host := seedCommUser(t, f, "ucse"+suffix[:4], 0)
+	env := newTestEnv(t, f.pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = testAuthSecret
+		cfg.ChatClientOrigins = []string{"https://chat.fde2e.com", "http://localhost:8090"}
+		cfg.OIDC = f.env.oidc
+		cfg.CommHostRespRateLimitPerMinute = 1
+		cfg.CommHostRespRateLimitBurst = 2
+	})
+	ws, _, _, _ := dialChatWS(t, env, host.token)
+	ws.send(map[string]any{"type": "host.register"})
+	ws.next("host.register.result", 3*time.Second)
+	// Two uppercase host.response frames consume the burst (no error frames).
+	for i := 0; i < 2; i++ {
+		ws.sendRaw([]byte(fmt.Sprintf(`{"Type":"host.response","reqId":"u%d","status":200,"headers":{},"bodyBase64":""}`, i)))
+	}
+	// Give the server time to process both, then the third must be rejected.
+	time.Sleep(150 * time.Millisecond)
+	ws.sendRaw([]byte(`{"Type":"host.response","reqId":"u2","status":200,"headers":{},"bodyBase64":""}`))
+	if errObj := ws.next("error", 3*time.Second); errObj["code"] != "E_RATE_LIMITED" {
+		t.Errorf("uppercase host.response rate limit error = %v, want E_RATE_LIMITED", errObj)
+	}
+
+	// Lowercase path also limited (same account, budget exhausted).
+	ws.send(map[string]any{"type": "host.response", "reqId": "l0", "status": 200, "headers": map[string]any{}, "bodyBase64": ""})
+	if errObj := ws.next("error", 3*time.Second); errObj["code"] != "E_RATE_LIMITED" {
+		t.Errorf("lowercase host.response after uppercase burst error = %v, want E_RATE_LIMITED", errObj)
 	}
 }

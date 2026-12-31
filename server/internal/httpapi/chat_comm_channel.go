@@ -249,7 +249,7 @@ func (a *api) chatChannelPublish(ctx context.Context, in *chatChannelPublishInpu
 	default:
 		return nil, pointsValidationError("频道帧校验失败（channel/ts/格式）", "body")
 	}
-	online, delivered := a.publishWithBudget(frame.Channel, frameRaw, 2)
+	online, delivered := a.publishWithBudget(frame.Channel, frameRaw)
 	out := &chatChannelPublishOutput{CacheControl: "no-store"}
 	out.Body.Delivered = delivered
 	out.Body.Online = online

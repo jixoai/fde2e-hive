@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/mldsa"
 	"crypto/sha3"
@@ -76,9 +77,9 @@ func TestCommHubConnCapsAndBudgets(t *testing.T) {
 			t.Error("payload larger than per-conn budget must be rejected")
 		}
 	}
-	// Enqueue in 2MiB chunks: the per-account (7MiB) budget admits
-	// floor(cap/2MiB) chunks and rejects the next.
-	chunk := make([]byte, commMaxQueuedBytesPerConn/4)
+	// Enqueue in 4MiB chunks: the per-account (13MiB) budget admits 3 chunks
+	// across the 4 connections and rejects the 4th.
+	chunk := make([]byte, commMaxQueuedBytesPerConn/2)
 	allowed := int(commMaxQueuedBytesPerAccount / int64(len(chunk)))
 	if allowed < 2 || allowed >= len(conns) {
 		t.Fatalf("test assumption broken: allowed=%d conns=%d", allowed, len(conns))
@@ -437,7 +438,8 @@ func TestCommPreauthInboundAndQueueInvariants(t *testing.T) {
 		hub.releaseInboundLarge(1024)
 	}
 
-	// Inbound byte budget: charge up to cap, extra fails, release restores.
+	// Inbound byte budget: charge up to the inbound cap (20MiB), extra fails,
+	// release restores.
 	ok, rel1 := hub.chargeInbound(commMaxInboundBytes/2, 0)
 	if !ok {
 		t.Fatal("first half charge failed")
@@ -460,6 +462,33 @@ func TestCommPreauthInboundAndQueueInvariants(t *testing.T) {
 	rel2()
 	if hub.inboundUsed() != 0 {
 		t.Errorf("inbound used after release = %d, want 0", hub.inboundUsed())
+	}
+	// Combined inbound+queued cap (commMaxMemBytes): with the inbound budget
+	// full (20MiB), queue charges up to the shared 25MiB cap still fit and the
+	// next byte is refused.
+	ok, relAll := hub.chargeInbound(commMaxInboundBytes, 0)
+	if !ok {
+		t.Fatal("full inbound charge failed")
+	}
+	qconn := &commConn{accountID: "acct-memcap", hub: hub, send: make(chan []byte, 4), closed: make(chan struct{})}
+	fit := commMaxMemBytes - commMaxInboundBytes
+	if fit > commMaxQueuedBytesPerAccount {
+		fit = commMaxQueuedBytesPerAccount
+	}
+	if !qconn.enqueue(make([]byte, fit)) {
+		t.Errorf("queue charge of %d within shared cap must fit", fit)
+	}
+	if qconn.enqueue(make([]byte, 1024)) {
+		t.Error("queue charge over shared memory cap must be rejected")
+	}
+	// Drain the queue then release the inbound charge.
+	for len(qconn.send) > 0 {
+		pp := <-qconn.send
+		qconn.dequeue(pp)
+	}
+	relAll()
+	if total, acct := hub.queuedBytes("acct-memcap"); total != 0 || acct != 0 {
+		t.Errorf("queued after drain = %d/%d, want 0/0", total, acct)
 	}
 
 	// P2-N7: if signalClosed runs while enqueue is blocked... enqueue holds
@@ -577,4 +606,136 @@ func (k internalCommKey) channelIDForInternal(t *testing.T) string {
 func mldsaSHA3(b []byte) []byte {
 	sum := sha3.Sum256(b)
 	return sum[:]
+}
+
+// TestHostResponseLimiterCaseInsensitiveFallback is covered by commHandleFrame
+// behavior tests; this internal test pins publishWrapCharge accounting.
+func TestPublishWrapChargeBySubscriberKinds(t *testing.T) {
+	const frameLen = 5 << 20
+	if got := publishWrapCharge(frameLen, false, false); got != 0 {
+		t.Errorf("no subscribers charge = %d, want 0", got)
+	}
+	if got := publishWrapCharge(frameLen, true, false); got != int64(frameLen+40) {
+		t.Errorf("WS-only charge = %d, want %d", got, frameLen+40)
+	}
+	if got := publishWrapCharge(frameLen, false, true); got != int64(frameLen+16) {
+		t.Errorf("SSE-only charge = %d, want %d", got, frameLen+16)
+	}
+	if got := publishWrapCharge(frameLen, true, true); got != int64(2*frameLen+56) {
+		t.Errorf("WS+SSE charge = %d, want %d", got, 2*frameLen+56)
+	}
+	// Worst-case heap math: a 6.06MiB read charge + WS wrap + SSE wrap must fit
+	// on top of a read charge within commMaxInboundBytes and commMaxMemBytes.
+	readCharge := int64(commMaxMessageBytes)
+	wrapBoth := publishWrapCharge(commMaxFrameBytes, true, true)
+	if readCharge+wrapBoth > commMaxMemBytes {
+		t.Errorf("6MiB broadcast peak %d exceeds commMaxMemBytes %d", readCharge+wrapBoth, commMaxMemBytes)
+	}
+	// A 5.8MiB frame read charge + WS/SSE wraps must fit the inbound budget.
+	nearCap := int64(5*1024*1024 + 820*1024)
+	if nearCap+publishWrapCharge(int(nearCap), true, true) > commMaxInboundBytes {
+		t.Errorf("5.8MiB broadcast %d exceeds inbound budget %d", nearCap+publishWrapCharge(int(nearCap), true, true), commMaxInboundBytes)
+	}
+	// 2x 6MiB reads (2 slots) must fit the inbound budget.
+	if 2*readCharge > commMaxInboundBytes {
+		t.Errorf("two large reads %d exceed inbound budget %d", 2*readCharge, commMaxInboundBytes)
+	}
+}
+
+// TestCommReadInboundMessageBudget pins P1-N5 / P2-N11 / P2-N21: the inbound
+// read helper charges before allocating, reads the rear part directly into the
+// single buffer, releases idempotently, and refuses (E_BUSY, no allocation)
+// when the budget/slots are exhausted; the budget returns to zero after use.
+func TestCommReadInboundMessageBudget(t *testing.T) {
+	hub := newCommHub()
+	a := &api{commHub: hub}
+
+	// Small message: charged 64KiB transiently, then released -> 0.
+	small := []byte(`{"type":"relay","reqId":"1","frame":{"x":1}}`)
+	data, release, code := a.commReadInboundMessage(bytes.NewReader(small))
+	if code != "" || string(data) != string(small) {
+		t.Fatalf("small read = (%q, %q), want full message", data, code)
+	}
+	if used := hub.inboundUsed(); used != commLargeFrameThreshold {
+		t.Errorf("inbound used during small frame = %d, want %d", used, commLargeFrameThreshold)
+	}
+	release()
+	release() // idempotent (sync.Once): must not double-release slot/bytes
+	if used := hub.inboundUsed(); used != 0 {
+		t.Errorf("inbound used after small release = %d, want 0", used)
+	}
+	// Repeating release did not corrupt the budget: another charge still works.
+	ok, rel := hub.chargeInbound(commLargeFrameThreshold, 0)
+	if !ok {
+		t.Fatal("charge after double release failed")
+	}
+	rel()
+
+	// Large message: charged commMaxMessageBytes while reading; data exact.
+	large := make([]byte, commLargeFrameThreshold+200*1024)
+	for i := range large {
+		large[i] = 'a'
+	}
+	large[0], large[len(large)-1] = '{', '}'
+	data, release, code = a.commReadInboundMessage(bytes.NewReader(large))
+	if code != "" || len(data) != len(large) || data[0] != '{' || data[len(data)-1] != '}' {
+		t.Fatalf("large read len=%d code=%q", len(data), code)
+	}
+	if used := hub.inboundUsed(); used != commMaxMessageBytes {
+		t.Errorf("inbound used during large frame = %d, want %d", used, commMaxMessageBytes)
+	}
+	release()
+	if used := hub.inboundUsed(); used != 0 {
+		t.Errorf("inbound used after large release = %d, want 0", used)
+	}
+
+	// Budget exhausted: helper drains and returns E_BUSY without retaining
+	// any charge or slot.
+	ok, hold := hub.chargeInbound(commMaxInboundBytes, 0)
+	if !ok {
+		t.Fatal("fill inbound budget")
+	}
+	data, release, code = a.commReadInboundMessage(bytes.NewReader(large))
+	if code != "E_BUSY" || data != nil || release != nil {
+		t.Errorf("read with full budget = (len %d, code %q), want E_BUSY", len(data), code)
+	}
+	hold()
+	if used := hub.inboundUsed(); used != 0 {
+		t.Errorf("inbound used after E_BUSY = %d, want 0", used)
+	}
+	// Both large slots held: small message still readable (only 64KiB charge).
+	for i := 0; i < commMaxInboundSlots; i++ {
+		if !hub.acquireInboundLarge(1 << 20) {
+			t.Fatalf("acquire large slot %d", i)
+		}
+	}
+	data, release, code = a.commReadInboundMessage(bytes.NewReader(small))
+	if code != "" || string(data) != string(small) {
+		t.Errorf("small read with all large slots held = (%q,%q), want ok", string(data), code)
+	}
+	release()
+	// Large message with all large slots held -> E_BUSY, drained, no charge.
+	data, release, code = a.commReadInboundMessage(bytes.NewReader(large))
+	if code != "E_BUSY" || data != nil {
+		t.Errorf("large read with slots held = (%d,%q), want E_BUSY", len(data), code)
+	}
+	for i := 0; i < commMaxInboundSlots; i++ {
+		hub.releaseInboundLarge(1 << 20)
+	}
+	if used := hub.inboundUsed(); used != 0 {
+		t.Errorf("inbound used at test end = %d, want 0", used)
+	}
+
+	// Message over commMaxMessageBytes -> E_VALIDATION and no leaked charge.
+	tooBig := make([]byte, commMaxMessageBytes+10)
+	for i := range tooBig {
+		tooBig[i] = 'b'
+	}
+	_, _, code = a.commReadInboundMessage(bytes.NewReader(tooBig))
+	if code != "E_VALIDATION" {
+		t.Errorf("oversize read code = %q, want E_VALIDATION", code)
+	}
+	if used := hub.inboundUsed(); used != 0 {
+		t.Errorf("inbound used after oversize = %d, want 0", used)
+	}
 }

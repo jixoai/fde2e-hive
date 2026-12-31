@@ -323,9 +323,19 @@ test("api.chat conf: 零存储通讯面 /api/chat/ 与 /channel/ 反代 8804（W
   const chatChannel = locationBlock(conf, "location ^~ /api/chat/channel/");
   assert.ok(chatChannel, "缺少 location ^~ /api/chat/channel/");
   assert.match(chatChannel, /limit_conn prod_api_chat_conn 32;/);
-  // 其余 /api/chat/ REST 不套 limit_conn（NAT/单页并发短请求不被误拒）
-  assert.doesNotMatch(apiChat, /limit_conn prod_api_chat_conn/);
+  // 其余 /api/chat/ REST 不套 limit_conn（NAT/单页并发短请求不被误拒），
+  // 且 server 级不得声明 limit_conn prod_api_conn（否则会被本 location 继承，P2-N9）
+  assert.doesNotMatch(apiChat, /limit_conn/);
   assert.doesNotMatch(apiChat, /limit_req/);
+  const activeConf = active(conf);
+  const serverStart = activeConf.indexOf("server {");
+  const serverBlock = activeConf.slice(serverStart, activeConf.indexOf("location ", serverStart));
+  assert.doesNotMatch(serverBlock, /limit_conn\s+prod_api_conn/, "server 级 limit_conn 会被 /api/chat/ 继承");
+  const ledger = locationBlock(conf, "location /ledger/");
+  assert.match(ledger, /limit_conn prod_api_conn 10;/);
+  const v1 = locationBlock(conf, "location /v1/");
+  assert.match(v1, /limit_conn prod_api_conn 10;/);
+  assert.match(chatChannel, /proxy_request_buffering off;/);
 
   const channel = locationBlock(conf, "location ^~ /channel/");
   assert.ok(channel, "缺少 location ^~ /channel/");
@@ -333,6 +343,7 @@ test("api.chat conf: 零存储通讯面 /api/chat/ 与 /channel/ 反代 8804（W
   assert.match(channel, /proxy_pass http:\/\/127\.0\.0\.1:8804;/);
   assert.match(channel, /proxy_buffering off;/);
   assert.match(channel, /limit_conn prod_api_chat_conn 32;/);
+  assert.match(channel, /proxy_request_buffering off;/);
 
   // 原有 /ledger/ /v1/ /healthz 保留；边缘仍只服务 API
   for (const header of ["location /ledger/", "location /v1/", "location = /healthz"]) {
