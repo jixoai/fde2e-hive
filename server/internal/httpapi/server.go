@@ -203,6 +203,8 @@ type api struct {
 	pay *payStore
 	// recharge is the in-process WebSocket hub for chat recharge queue state.
 	recharge *rechargeWSHub
+	// rechargeMu serialises chat recharge create/cancel per account in-process.
+	rechargeMu keyedMutex
 
 	// smsProviderFactory is a test hook replacing sms.New for upstream
 	// signature/template selector operations (nil in production).

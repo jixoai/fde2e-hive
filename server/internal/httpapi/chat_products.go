@@ -40,9 +40,9 @@ type chatProductListInput struct {
 	Header struct {
 		Authorization string `header:"Authorization" doc:"Bearer chat 会话令牌"`
 	}
-	Category string `query:"category" doc:"商品分类（必填）"`
-	Limit    int    `query:"limit" doc:"每页条数（默认 20，≤50）"`
-	Offset   int    `query:"offset" doc:"偏移量"`
+	Category string `query:"category" required:"true" doc:"商品分类（必填）"`
+	Limit    int    `query:"limit" default:"20" minimum:"1" maximum:"50" doc:"每页条数（默认 20，≤50）"`
+	Offset   int    `query:"offset" default:"0" minimum:"0" doc:"偏移量"`
 }
 
 type chatProductDTO struct {

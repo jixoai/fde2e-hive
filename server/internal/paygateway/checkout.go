@@ -76,11 +76,25 @@ type PublicCheckoutDisplay struct {
 	// TailCents is payable - requested: negative = 幸运红包 (lucky red packet
 	// discount), positive = 手续费 (handling fee), 0 = none.
 	TailCents int64 `json:"tailCents"`
+	// TailKind classifies TailCents: lucky_red_packet | fee | none.
+	TailKind string `json:"tailKind"`
 }
 
 type PublicCheckoutCheck struct {
 	CanCheck      bool       `json:"canCheck"`
 	LastCheckedAt *time.Time `json:"lastCheckedAt,omitempty"`
+}
+
+// checkoutTailKind classifies the payable-requested difference.
+func checkoutTailKind(tailCents int64) string {
+	switch {
+	case tailCents < 0:
+		return "lucky_red_packet"
+	case tailCents > 0:
+		return "fee"
+	default:
+		return "none"
+	}
 }
 
 func checkoutTokenParam(r *http.Request) string {
@@ -128,6 +142,9 @@ func (g *Gateway) publicCheckoutData(order pay.Order, token string) PublicChecko
 	original := ""
 	if v, err := epay.MoneyFromCents(order.RequestedCents); err == nil {
 		original = v
+	} else {
+		// Fall back to a plain cents rendering so the tail note still shows.
+		original = strconv.FormatInt(order.RequestedCents, 10) + " 分"
 	}
 	title := ""
 	if order.ProductName != nil {
@@ -167,6 +184,7 @@ func (g *Gateway) publicCheckoutData(order pay.Order, token string) PublicChecko
 			Original:         original,
 			ExpiresInSeconds: expiresIn,
 			TailCents:        order.PayableCents - order.RequestedCents,
+			TailKind:         checkoutTailKind(order.PayableCents - order.RequestedCents),
 		},
 		Check:      PublicCheckoutCheck{CanCheck: canCheck},
 		QRBlurred:  qrBlurred,

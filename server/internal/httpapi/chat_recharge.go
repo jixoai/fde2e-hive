@@ -29,7 +29,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5"
@@ -155,13 +154,6 @@ type chatRechargeOrderGetInput struct {
 	OrderID string `path:"id" doc:"充值订单 id"`
 }
 
-type chatRechargeOrderGetOutput struct {
-	CacheControl string `header:"Cache-Control"`
-	Body         struct {
-		Order chatRechargeOrderDTO `json:"order" doc:"充值订单"`
-	}
-}
-
 type chatRechargeCurrentOrderInput struct {
 	Header struct {
 		Authorization string `header:"Authorization" doc:"Bearer chat 会话令牌"`
@@ -179,7 +171,7 @@ type chatRechargeOrderListInput struct {
 	Header struct {
 		Authorization string `header:"Authorization" doc:"Bearer chat 会话令牌"`
 	}
-	Limit int `query:"limit" doc:"返回条数（默认 20，≤50）"`
+	Limit int `query:"limit" default:"20" minimum:"1" maximum:"50" doc:"返回条数（默认 20，≤50）"`
 }
 
 type chatRechargeOrderListOutput struct {
@@ -246,7 +238,7 @@ func registerChatRechargeOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/chat/products",
 		Summary:     "Chat 充值商品列表",
-		Description: "chat Bearer。按分类分页返回 listed 商品（category 必填；limit 默认 20 ≤50；offset）。每项含名称/描述/缩略图/价格/可选到账积分/财态二维码池计数（qrPoolCount/qrPoolAvailable：价格 ±0.10 元区间内渠道按金额收款码数）与可支付范围（minPayableCents/maxPayableCents）。缺 category 返回 400 E_VALIDATION。",
+		Description: "chat Bearer。按分类分页返回 listed 商品（category 必填；limit 默认 20 ≤50；offset）。每项含名称/描述/缩略图/价格/可选到账积分/财态二维码池计数（qrPoolCount/qrPoolAvailable：价格 ±0.10 元区间内渠道按金额收款码数）与可支付范围（minPayableCents/maxPayableCents）。category 为 required 查询参数，缺失由 schema 校验返回 422 E_VALIDATION。",
 		Tags:        []string{"chat", "recharge"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 500, 503},
@@ -1003,5 +995,3 @@ func randomHexToken(n int) string {
 	}
 	return string(buf)
 }
-
-var _ = utf8.RuneCountInString

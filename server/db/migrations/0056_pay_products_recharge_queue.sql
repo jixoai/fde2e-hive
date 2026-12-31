@@ -17,6 +17,7 @@
 
 -- +goose Up
 
+-- 0047 的内联 CHECK (payable_cents >= requested_cents) 自动命名为 pay_orders_check。
 ALTER TABLE pay_orders DROP CONSTRAINT IF EXISTS pay_orders_check;
 ALTER TABLE pay_orders DROP CONSTRAINT IF EXISTS pay_orders_payable_cents_check;
 ALTER TABLE pay_orders ADD CONSTRAINT pay_orders_payable_cents_check

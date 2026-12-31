@@ -142,8 +142,6 @@ func (f *rechargeFixture) createProduct(t *testing.T, name string, priceCents in
 	return stringField(t, objectField(t, decode(t, res.body), "product"), "id")
 }
 
-func defaultRechargePacks() []map[string]any { return nil }
-
 func rechargeSeedBoundUser(t *testing.T, env *testEnv, pool *pgxpool.Pool, fake *fakeMagpieAdmin, username string, balance int) (string, string) {
 	t.Helper()
 	id := seedExternalChatAccount(t, pool, accountSeed{Username: username, Password: "recharge user password 123"})
@@ -288,8 +286,8 @@ func TestChatProductsListAndPoolCounters(t *testing.T) {
 		t.Fatalf("categories = %v", found)
 	}
 	// Missing category -> 400.
-	if res := f.env.doAnon(t, http.MethodGet, "/api/chat/products", "", tradeAuthHeaders(token)); res.status != http.StatusBadRequest {
-		t.Errorf("missing category status = %d, want 400 (body %s)", res.status, res.body)
+	if res := f.env.doAnon(t, http.MethodGet, "/api/chat/products", "", tradeAuthHeaders(token)); res.status != http.StatusUnprocessableEntity || !strings.Contains(string(res.body), "E_VALIDATION") {
+		t.Errorf("missing category status = %d (body %s), want 422 E_VALIDATION", res.status, res.body)
 	}
 	// List by category: only chat-points products, pool counters filtered by ±0.10.
 	list := assertStatus(t, f.env.doAnon(t, http.MethodGet, "/api/chat/products?category=chat-points&limit=10", "", tradeAuthHeaders(token)), http.StatusOK)
@@ -364,16 +362,22 @@ func TestPayProductsAPI(t *testing.T) {
 	}
 	// Duplicate (app, category, name) -> 409.
 	dup := f.adminEnv.do(t, http.MethodPost, "/api/pay/products", mustJSON(t, map[string]any{
-		"appId": f.appID, "category": "chat-points", "name": "100 积分", "priceCents": 1000,
+		"appId": f.appID, "category": "chat-points", "name": "100 积分", "priceCents": 1000, "creditsCents": 100,
 	}), nil)
 	if dup.status != http.StatusConflict {
 		t.Errorf("duplicate product status = %d, want 409 (body %s)", dup.status, dup.body)
 	}
 	// Invalid price -> pay_invalid (422 domain validation).
 	if res := f.adminEnv.do(t, http.MethodPost, "/api/pay/products", mustJSON(t, map[string]any{
-		"appId": f.appID, "category": "chat-points", "name": "太便宜", "priceCents": 5,
+		"appId": f.appID, "category": "chat-points", "name": "太便宜", "priceCents": 5, "creditsCents": 5,
 	}), nil); res.status != http.StatusUnprocessableEntity && res.status != http.StatusBadRequest {
 		t.Errorf("price too low status = %d, want 422/400 (body %s)", res.status, res.body)
+	}
+	// chat-points products require creditsCents (recharge order state machine).
+	if res := f.adminEnv.do(t, http.MethodPost, "/api/pay/products", mustJSON(t, map[string]any{
+		"appId": f.appID, "category": "chat-points", "name": "无积分", "priceCents": 1000,
+	}), nil); res.status != http.StatusUnprocessableEntity && res.status != http.StatusBadRequest {
+		t.Errorf("chat-points without credits status = %d, want 422/400 (body %s)", res.status, res.body)
 	}
 	// Update price/status/name.
 	updated := assertStatus(t, f.adminEnv.do(t, http.MethodPut, "/api/pay/products/"+prodID, mustJSON(t, map[string]any{
@@ -408,10 +412,21 @@ func TestPayProductsAPI(t *testing.T) {
 	if n := countRows(t, f.pool, `SELECT count(*) FROM audit_events WHERE event_type IN ('pay.product.created','pay.product.updated')`); n != 2 {
 		t.Errorf("product audit rows = %d, want 2", n)
 	}
-	// Delete unreferenced product works; deleting after a recharge order 409s.
-	otherID := f.createProduct(t, "删品", 2000, 0, "chat-points")
+	// Delete unreferenced product works; deleting a product referenced by a
+	// recharge order returns 409 (unlist instead).
+	otherID := f.createProduct(t, "删品", 2000, 200, "chat-points")
 	if res := f.adminEnv.do(t, http.MethodDelete, "/api/pay/products/"+otherID, "", nil); res.status != http.StatusOK {
 		t.Errorf("delete product status = %d (body %s)", res.status, res.body)
+	}
+	if _, err := f.pool.Exec(context.Background(), `
+		INSERT INTO chat_recharge_orders (id, account_id, product_id, product_name, product_category,
+			credits_cents, price_cents, pay_app_id, status)
+		SELECT gen_random_uuid(), a.id, $1::uuid, '引用商品', 'chat-points', 100, 1000, $2::uuid, 'cancelled'
+		  FROM accounts a WHERE a.username LIKE 'radm%' LIMIT 1`, prodID, f.appID); err != nil {
+		t.Fatalf("seed referencing recharge order: %v", err)
+	}
+	if res := f.adminEnv.do(t, http.MethodDelete, "/api/pay/products/"+prodID, "", nil); res.status != http.StatusConflict {
+		t.Errorf("delete referenced product status = %d, want 409 (body %s)", res.status, res.body)
 	}
 }
 

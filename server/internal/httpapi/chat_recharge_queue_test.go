@@ -160,10 +160,10 @@ func TestChatRechargeQueueLifecycleAndSweep(t *testing.T) {
 	if cu, _ := currentCOrder["checkoutUrl"].(string); !strings.HasPrefix(cu, "https://pay.fde2e.com/checkout/") {
 		t.Fatalf("C current checkoutUrl = %v", currentCOrder["checkoutUrl"])
 	}
-	// B's pending order was also past the 2-minute recycle point while C was
-	// queued, so it is recycled in the same sweep as well.
-	if got := f.orderStatusByID(t, stringField(t, orderB, "id")); got != "cancelled" {
-		t.Fatalf("B status after 3min sweep = %s, want cancelled (recycled past 2min)", got)
+	// Only the EARLIEST pending order per product is recycled: B's pending
+	// order is past the 2-minute point too but stays pending (review P2-1).
+	if got := f.orderStatusByID(t, stringField(t, orderB, "id")); got != "pending" {
+		t.Fatalf("B status after 3min sweep = %s, want pending (only earliest recycled)", got)
 	}
 
 	// Cancel C's pending order: closes PAY order, releases amount immediately,
@@ -189,27 +189,32 @@ func TestChatRechargeQueueLifecycleAndSweep(t *testing.T) {
 		t.Fatalf("C re-order = %v, want pending/999 (freed amount reused immediately)", orderC2)
 	}
 
-	// 5-minute expiry: advance past expires_at of C2 -> expired, PAY order
-	// closed, amount released with zero cooldown. A fresh pending order for
-	// user B (after all slots were freed) proves the expiry path end to end.
+	// 5-minute expiry: advance past expires_at of B (still pending) and C2 ->
+	// expired, PAY orders closed, amounts released with zero cooldown.
+	srv.RunRechargeQueueSweepOnce(context.Background(), time.Now().UTC().Add(6*time.Minute))
+	if got := f.orderStatusByID(t, stringField(t, orderB, "id")); got != "expired" {
+		t.Fatalf("B status after 6min sweep = %s, want expired", got)
+	}
+	var bPayCheckout string
+	if err := f.pool.QueryRow(context.Background(), `SELECT checkout_status FROM pay_orders WHERE id = $1::uuid`, stringField(t, orderB, "payOrderId")).Scan(&bPayCheckout); err != nil || bPayCheckout != "CLOSED" {
+		t.Fatalf("B pay order checkout = %q (%v), want CLOSED", bPayCheckout, err)
+	}
+	if got := f.orderStatusByID(t, stringField(t, orderC2, "id")); got != "expired" {
+		t.Fatalf("C2 status after 6min sweep = %s, want expired", got)
+	}
+	// A fresh pending order for user B after all slots were freed proves the
+	// freed amount is reusable, then expires at the next sweep (end to end).
 	resB2 := f.env.doAnon(t, http.MethodPost, "/api/chat/recharge/orders", mustJSON(t, map[string]any{"productId": productID}), tradeAuthHeaders(tokenB))
 	if resB2.status != http.StatusCreated {
 		t.Fatalf("B re-order status = %d (body %s)", resB2.status, resB2.body)
 	}
 	orderB2 := objectField(t, decode(t, resB2.body), "order")
-	if orderB2["status"] != "pending" {
-		t.Fatalf("B re-order = %v, want pending", orderB2)
+	if orderB2["status"] != "pending" || orderB2["payableCents"] != float64(999) {
+		t.Fatalf("B re-order = %v, want pending/999", orderB2)
 	}
 	srv.RunRechargeQueueSweepOnce(context.Background(), time.Now().UTC().Add(6*time.Minute))
 	if got := f.orderStatusByID(t, stringField(t, orderB2, "id")); got != "expired" {
 		t.Fatalf("B2 status after 6min sweep = %s, want expired", got)
-	}
-	var bPayCheckout string
-	if err := f.pool.QueryRow(context.Background(), `SELECT checkout_status FROM pay_orders WHERE id = $1::uuid`, stringField(t, orderB2, "payOrderId")).Scan(&bPayCheckout); err != nil || bPayCheckout != "CLOSED" {
-		t.Fatalf("B2 pay order checkout = %q (%v), want CLOSED", bPayCheckout, err)
-	}
-	if got := f.orderStatusByID(t, stringField(t, orderC2, "id")); got != "expired" {
-		t.Fatalf("C2 status after 6min sweep = %s, want expired", got)
 	}
 	// History list includes the expired/cancelled orders newest first.
 	list := assertStatus(t, f.env.doAnon(t, http.MethodGet, "/api/chat/recharge/orders?limit=10", "", tradeAuthHeaders(tokenB)), http.StatusOK)

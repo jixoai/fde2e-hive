@@ -55,7 +55,7 @@ type payProductListOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
 		Items  []payProductDTO `json:"items" doc:"商品列表"`
-		Total  int             `json:"total" doc:"本页条数"`
+		Total  int             `json:"total" doc:"符合条件的商品总数（与分页无关）"`
 		Limit  int             `json:"limit" doc:"每页条数"`
 		Offset int             `json:"offset" doc:"偏移量"`
 	}
@@ -183,10 +183,58 @@ func (a *api) payProductsList(ctx context.Context, in *payProductListInput) (*pa
 	if out.Body.Items == nil {
 		out.Body.Items = []payProductDTO{}
 	}
-	out.Body.Total = len(out.Body.Items)
+	total, terr := a.payProductVisibleCount(ctx, acc, filter)
+	if terr != nil {
+		return nil, terr
+	}
+	out.Body.Total = total
 	out.Body.Limit = limit
 	out.Body.Offset = offset
 	return out, nil
+}
+
+// payProductVisibleCount counts products matching filter within the caller's
+// app scope (all apps for admin/pay:admin; owned + assigned apps otherwise).
+func (a *api) payProductVisibleCount(ctx context.Context, acc payAccess, filter pay.ProductFilter) (int, *apierr.Error) {
+	if acc.admin || acc.hasGlobal(capPayAdmin) {
+		n, err := a.pay.CountProducts(ctx, filter)
+		if err != nil {
+			return 0, payMapError(a, "count products", err)
+		}
+		return n, nil
+	}
+	appIDs := map[string]bool{}
+	if filter.AppID != nil && strings.TrimSpace(*filter.AppID) != "" {
+		appIDs[strings.ToLower(strings.TrimSpace(*filter.AppID))] = true
+	} else {
+		ownerID := acc.snap.AccountID
+		owned, err := a.pay.ListApps(ctx, &ownerID)
+		if err != nil {
+			return 0, payMapError(a, "list owned apps", err)
+		}
+		for _, app := range owned {
+			appIDs[app.ID] = true
+		}
+		assignments, aerr := a.payAssignmentsFor(ctx, ownerID)
+		if aerr != nil {
+			return 0, aerr
+		}
+		for _, item := range assignments {
+			appIDs[item.AppID] = true
+		}
+	}
+	total := 0
+	for appID := range appIDs {
+		f := filter
+		id := appID
+		f.AppID = &id
+		n, err := a.pay.CountProducts(ctx, f)
+		if err != nil {
+			return 0, payMapError(a, "count products", err)
+		}
+		total += n
+	}
+	return total, nil
 }
 
 func (a *api) payProductGet(ctx context.Context, in *payProductIDInput) (*payProductOutput, error) {

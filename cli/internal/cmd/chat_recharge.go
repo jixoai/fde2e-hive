@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -109,5 +108,3 @@ func newChatRechargeSetCommand(a *App) *cobra.Command {
 	addYesFlag(command, &yes)
 	return command
 }
-
-var _ = json.Valid

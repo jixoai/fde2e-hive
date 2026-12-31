@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -35,7 +34,6 @@ import (
 const (
 	rechargeWSReadLimit         = 1 << 15
 	rechargeWSWriteTimeout      = 10 * time.Second
-	rechargeWSHeartbeatTimeout  = 45 * time.Second
 	rechargeWSHelloTimeout      = 10 * time.Second
 	rechargeWSCloseUnauthorized = websocket.StatusCode(4401)
 	rechargeWSClosePolicy       = websocket.StatusCode(4403)
@@ -91,9 +89,10 @@ type rechargeStatePayload struct {
 // has a buffered send channel; a slow subscriber drops frames (the next state
 // push is a full snapshot, and clients recompute on reconnect).
 type rechargeWSHub struct {
-	mu     sync.Mutex
-	subs   map[string]map[*rechargeWSSubscriber]struct{}
-	closed bool
+	mu      sync.Mutex
+	subs    map[string]map[*rechargeWSSubscriber]struct{}
+	closers map[*websocket.Conn]struct{}
+	closed  bool
 }
 
 type rechargeWSSubscriber struct {
@@ -103,7 +102,7 @@ type rechargeWSSubscriber struct {
 }
 
 func newRechargeWSHub() *rechargeWSHub {
-	return &rechargeWSHub{subs: make(map[string]map[*rechargeWSSubscriber]struct{})}
+	return &rechargeWSHub{subs: make(map[string]map[*rechargeWSSubscriber]struct{}), closers: make(map[*websocket.Conn]struct{})}
 }
 
 func (h *rechargeWSHub) subscribe(accountID, productID string) *rechargeWSSubscriber {
@@ -152,21 +151,40 @@ func (h *rechargeWSHub) activeProducts() []string {
 	return out
 }
 
-func (h *rechargeWSHub) push(productID string, state rechargeStatePayload) {
-	for _, sub := range h.subscribers(productID) {
-		select {
-		case sub.stateCh <- state:
-		default:
-			// Drop when the subscriber is full; next state (or reconnect) is a
-			// full snapshot.
-		}
+// registerConn tracks a live connection so shutdown closes hijacked sockets
+// (http.Server.Shutdown does not manage hijacked WebSocket connections).
+func (h *rechargeWSHub) registerConn(conn *websocket.Conn) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return false
 	}
+	h.closers[conn] = struct{}{}
+	return true
+}
+
+func (h *rechargeWSHub) unregisterConn(conn *websocket.Conn) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.closers, conn)
 }
 
 func (h *rechargeWSHub) shutdown() {
 	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
 	h.closed = true
+	conns := make([]*websocket.Conn, 0, len(h.closers))
+	for conn := range h.closers {
+		conns = append(conns, conn)
+	}
+	h.closers = make(map[*websocket.Conn]struct{})
 	h.mu.Unlock()
+	for _, conn := range conns {
+		_ = conn.Close(websocket.StatusGoingAway, "server shutdown")
+	}
 }
 
 func (a *api) rechargeHubRef() *rechargeWSHub {
@@ -231,6 +249,10 @@ func (a *api) rechargeStateForProduct(ctx context.Context, accountID, productID 
 	if pool.QRPoolCount == 0 {
 		state.Phase = "manual_amount"
 	}
+	// Pending orders are recycled (2min) only when a queued order waits for
+	// this product; otherwise the amount is released at the order's expiry
+	// (5min). pool_busy/queued ETA must reflect that rule (P2-9).
+	hasQueued := a.rechargeProductHasQueued(ctx, productID)
 	// Earliest time a candidate amount of this product becomes free.
 	earliestBusyRelease := func() (time.Time, bool) {
 		candidates, cerr := a.pay.ProductQRCandidates(ctx, product.AppID, product.PriceCents)
@@ -251,7 +273,13 @@ func (a *api) rechargeStateForProduct(ctx context.Context, accountID, productID 
 			var freeAt time.Time
 			if orderID != "" {
 				if activated, ok := a.rechargePendingActivatedAt(ctx, orderID); ok {
-					freeAt = activated.Add(chatRechargeRecycleSec * time.Second)
+					if hasQueued {
+						freeAt = activated.Add(chatRechargeRecycleSec * time.Second)
+					} else if expires, eerr := a.pay.PayOrderExpiresAt(ctx, orderID); eerr == nil {
+						freeAt = expires
+					} else {
+						freeAt = activated.Add(chatRechargeOrderTTLSec * time.Second)
+					}
 					if freeAt.Before(now) {
 						freeAt = now
 					}
@@ -284,9 +312,16 @@ func (a *api) rechargeStateForProduct(ctx context.Context, accountID, productID 
 			state.Phase = "order_active"
 			// Next amount release after this order: recycle or expiry point.
 			if row.ActivatedAt != nil {
-				recycle := row.ActivatedAt.Add(chatRechargeRecycleSec * time.Second)
-				state.EtaAt = &recycle
-				secs := int(time.Until(recycle).Seconds())
+				// ETA is the next amount release point for this order: recycle
+				// (activated+2min) only when a queued order waits for this
+				// product; otherwise expiry (expires_at, 5min).
+				nextFree := row.ActivatedAt.Add(chatRechargeRecycleSec * time.Second)
+				if !a.rechargeProductHasQueued(ctx, productID) && row.ExpiresAt != nil {
+					nextFree = *row.ExpiresAt
+				}
+				t := nextFree.UTC()
+				state.EtaAt = &t
+				secs := int(t.Sub(now).Seconds())
 				if secs < 0 {
 					secs = 0
 				}
@@ -374,6 +409,18 @@ func rechargeStateOrderFromDTO(dto chatRechargeOrderDTO) rechargeStateOrder {
 	}
 }
 
+// rechargeProductHasQueued reports whether at least one queued order waits for
+// the product (the condition that makes 2-minute recycling active).
+func (a *api) rechargeProductHasQueued(ctx context.Context, productID string) bool {
+	var exists bool
+	if err := a.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM chat_recharge_orders WHERE product_id = $1::uuid AND status = 'queued')`,
+		productID).Scan(&exists); err != nil {
+		return false
+	}
+	return exists
+}
+
 // rechargePendingActivatedAt returns the activated_at of the pending recharge
 // order bound to a PAY order id.
 func (a *api) rechargePendingActivatedAt(ctx context.Context, payOrderID string) (time.Time, bool) {
@@ -389,13 +436,26 @@ func (a *api) rechargePendingActivatedAt(ctx context.Context, payOrderID string)
 
 // chatRechargeWS is mounted directly on the chi router at
 // /api/chat/recharge/ws. It authenticates in the first JSON frame (`hello`
-// with the chat Bearer token), then accepts `subscribe {productId}`.
+// with the chat Bearer token), then accepts `subscribe {productId}` (which
+// replaces any previous subscription) and `ping` (answers `pong`).
+//
+// The handler has two cooperating loops: this goroutine reads client frames
+// and routes subscription changes to a writer goroutine that owns all
+// connection writes (state pushes, pong). That keeps `subscribe` replaceable
+// and `ping` reachable while pushes are in flight (P1-3).
 func (a *api) chatRechargeWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return
 	}
 	conn.SetReadLimit(rechargeWSReadLimit)
+	hub := a.rechargeHubRef()
+	if !hub.registerConn(conn) {
+		// Server is shutting down: reject new connections.
+		_ = conn.Close(websocket.StatusGoingAway, "server shutdown")
+		return
+	}
+	defer hub.unregisterConn(conn)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	defer conn.Close(websocket.StatusNormalClosure, "")
@@ -437,25 +497,73 @@ func (a *api) chatRechargeWS(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(code, reason)
 		return
 	}
-	writeMu := sync.Mutex{}
-	writeState := func(state rechargeStatePayload) error {
-		raw, jerr := json.Marshal(state)
-		if jerr != nil {
-			return jerr
-		}
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		wctx, wcancel := context.WithTimeout(ctx, rechargeWSWriteTimeout)
-		defer wcancel()
-		return conn.Write(wctx, websocket.MessageText, raw)
+
+	// Writer goroutine: sole owner of conn writes. Frames are pushed from
+	// state pushes (per active subscription) and pong replies.
+	type subscribeCmd struct {
+		productID string
 	}
-	var sub *rechargeWSSubscriber
-	defer func() {
-		if sub != nil {
-			a.rechargeHubRef().unsubscribe(sub)
+	subCmd := make(chan subscribeCmd, 4)
+	pongCh := make(chan struct{}, 4)
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		var active *rechargeWSSubscriber
+		defer func() {
+			if active != nil {
+				hub.unsubscribe(active)
+			}
+		}()
+		writeMu := sync.Mutex{}
+		writeRaw := func(raw []byte) error {
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			wctx, wcancel := context.WithTimeout(ctx, rechargeWSWriteTimeout)
+			defer wcancel()
+			return conn.Write(wctx, websocket.MessageText, raw)
+		}
+		writeState := func(state rechargeStatePayload) error {
+			raw, jerr := json.Marshal(state)
+			if jerr != nil {
+				return jerr
+			}
+			return writeRaw(raw)
+		}
+		var activeCh <-chan rechargeStatePayload
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case push := <-activeCh:
+				if werr := writeState(push); werr != nil {
+					cancel()
+					return
+				}
+			case cmd := <-subCmd:
+				if active != nil {
+					hub.unsubscribe(active)
+				}
+				active = hub.subscribe(snap.AccountID, cmd.productID)
+				activeCh = active.stateCh
+				state := a.rechargeStateForProduct(ctx, snap.AccountID, cmd.productID, time.Now().UTC())
+				if werr := writeState(state); werr != nil {
+					cancel()
+					return
+				}
+			case <-pongCh:
+				if werr := writeRaw([]byte(`{"type":"pong"}`)); werr != nil {
+					cancel()
+					return
+				}
+			}
 		}
 	}()
-	// subscribe replaces the previous subscription.
+	defer func() {
+		cancel()
+		<-writerDone
+	}()
+
+	// Reader loop: handle subscribe (replace) and ping without blocking on writes.
 	for {
 		msg, merr := readFrame(0)
 		if merr != nil {
@@ -468,38 +576,19 @@ func (a *api) chatRechargeWS(w http.ResponseWriter, r *http.Request) {
 				_ = conn.Close(rechargeWSClosePolicy, "invalid productId")
 				return
 			}
-			if sub != nil {
-				a.rechargeHubRef().unsubscribe(sub)
-				sub = nil
-			}
-			sub = a.rechargeHubRef().subscribe(snap.AccountID, productID)
-			state := a.rechargeStateForProduct(ctx, snap.AccountID, productID, time.Now().UTC())
-			if werr := writeState(state); werr != nil {
+			select {
+			case subCmd <- subscribeCmd{productID: productID}:
+			case <-ctx.Done():
 				return
 			}
-			// Pump pushes while the connection lives.
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case push, ok := <-sub.stateCh:
-					if !ok {
-						return
-					}
-					if werr := writeState(push); werr != nil {
-						return
-					}
-				}
-			}
 		case "ping":
-			wctx, wcancel := context.WithTimeout(ctx, rechargeWSWriteTimeout)
-			_ = conn.Write(wctx, websocket.MessageText, []byte(`{"type":"pong"}`))
-			wcancel()
+			select {
+			case pongCh <- struct{}{}:
+			default:
+			}
 		default:
 			_ = conn.Close(rechargeWSClosePolicy, "unknown message type")
 			return
 		}
 	}
 }
-
-var _ = sort.Strings

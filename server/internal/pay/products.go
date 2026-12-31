@@ -152,6 +152,11 @@ func validateProductInput(in *ProductInput) error {
 			return errInvalid("到账积分须在 1 到 100000000 之间")
 		}
 	}
+	// chat-points products feed the Chat recharge order state machine, whose
+	// credits_cents is NOT NULL: require credits for that category (P1-4).
+	if in.Category == "chat-points" && in.CreditsCents == nil {
+		return errInvalid("chat-points 商品必须配置到账积分")
+	}
 	in.Status = strings.TrimSpace(in.Status)
 	if in.Status == "" {
 		in.Status = ProductStatusListed
@@ -405,55 +410,35 @@ func (s *Store) ListProducts(ctx context.Context, filter ProductFilter) ([]Produ
 	return out, nil
 }
 
-// ProductQRAmounts returns the sorted candidate payable amounts (price signed
-// tail range [-10..+10], negative first) that have a per-amount QR code in
-// any of the app's enabled active channels' unified amountQrCodes library.
-// Channels are considered in binding order; the first payload wins for a
-// duplicate amount.
-func (s *Store) ProductQRAmounts(ctx context.Context, appID string, priceCents int64) ([]int64, map[int64]string, error) {
-	channelIDs, err := s.AppEnabledChannelIDs(ctx, appID)
-	if err != nil {
-		return nil, nil, err
+// CountProducts returns the total number of products matching the filter
+// (Limit/Offset are ignored).
+func (s *Store) CountProducts(ctx context.Context, filter ProductFilter) (int, error) {
+	where := []string{"TRUE"}
+	args := []any{}
+	add := func(clause string, value any) {
+		args = append(args, value)
+		where = append(where, strings.ReplaceAll(clause, "?", "$"+itoa64(int64(len(args)))))
 	}
-	codes := map[int64]string{}
-	low := priceCents + ProductTailMinSlot
-	if low < 1 {
-		low = 1
-	}
-	high := priceCents + ProductTailMaxSlot
-	for _, channelID := range channelIDs {
-		lib, cerr := s.ChannelAmountQRCodes(ctx, channelID)
-		if cerr != nil {
-			return nil, nil, cerr
+	if filter.AppID != nil && strings.TrimSpace(*filter.AppID) != "" {
+		if !isUUID(*filter.AppID) {
+			return 0, nil
 		}
-		for cents, payload := range lib {
-			if cents < low || cents > high {
-				continue
-			}
-			if _, exists := codes[cents]; !exists {
-				codes[cents] = payload
-			}
+		add("p.app_id = ?::uuid", strings.TrimSpace(*filter.AppID))
+	}
+	if c := strings.ToLower(strings.TrimSpace(filter.Category)); c != "" {
+		add("p.category = ?", c)
+	}
+	if st := strings.TrimSpace(filter.Status); st != "" {
+		if st != ProductStatusListed && st != ProductStatusUnlisted {
+			return 0, errInvalid("商品状态无效")
 		}
+		add("p.status = ?", st)
 	}
-	if len(codes) == 0 {
-		return nil, codes, nil
+	var total int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM pay_products p WHERE `+strings.Join(where, " AND "), args...).Scan(&total); err != nil {
+		return 0, errInternal("读取商品总数失败")
 	}
-	amounts := make([]int64, 0, len(codes))
-	// Ordered by signed offset: -1..-10 (largest discount first), 0, +1..+10.
-	for mag := int64(1); mag <= -ProductTailMinSlot; mag++ {
-		if _, ok := codes[priceCents-mag]; ok {
-			amounts = append(amounts, priceCents-mag)
-		}
-	}
-	if _, ok := codes[priceCents]; ok {
-		amounts = append(amounts, priceCents)
-	}
-	for mag := int64(1); mag <= ProductTailMaxSlot; mag++ {
-		if _, ok := codes[priceCents+mag]; ok {
-			amounts = append(amounts, priceCents+mag)
-		}
-	}
-	return amounts, codes, nil
+	return total, nil
 }
 
 // CountProductQRPool computes the dynamic pool counters for (appID, priceCents

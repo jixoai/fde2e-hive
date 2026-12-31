@@ -871,7 +871,7 @@ func TestCheckoutQRSVGSelectsAmountQRCode(t *testing.T) {
 	}
 }
 
-func TestCheckoutQRBlurAndClosedQRRejected(t *testing.T) {
+func TestCheckoutTailKindAndBlur(t *testing.T) {
 	env := newGWEnv(t)
 	ch := env.createChannel(t, "打码码渠道")
 	app := env.createApp(t, "打码码应用")
@@ -897,8 +897,11 @@ func TestCheckoutQRBlurAndClosedQRRejected(t *testing.T) {
 		t.Errorf("open order qrBlurred = true, want false")
 	}
 	dispOpen := dataOpen["display"].(map[string]any)
-	if dispOpen["tailCents"] != float64(-1) {
-		t.Errorf("open display tailCents = %v, want -1", dispOpen["tailCents"])
+	if dispOpen["tailCents"] != float64(-1) || dispOpen["tailKind"] != "lucky_red_packet" {
+		t.Errorf("open display tailCents/tailKind = %v/%v, want -1/lucky_red_packet", dispOpen["tailCents"], dispOpen["tailKind"])
+	}
+	if checkoutTailKind(0) != "none" || checkoutTailKind(3) != "fee" || checkoutTailKind(-2) != "lucky_red_packet" {
+		t.Errorf("checkoutTailKind mapping = %q/%q/%q", checkoutTailKind(0), checkoutTailKind(3), checkoutTailKind(-2))
 	}
 	pageOpen := doCheap(t, h, http.MethodGet, "/checkout/"+token, nil, nil)
 	if !strings.Contains(pageOpen.Body.String(), "幸运红包") || strings.Contains(pageOpen.Body.String(), "含唯一识别尾数") {

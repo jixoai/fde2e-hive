@@ -12812,7 +12812,7 @@
             "type": "integer"
           },
           "total": {
-            "description": "本页条数",
+            "description": "符合条件的商品总数（与分页无关）",
             "format": "int64",
             "type": "integer"
           }
@@ -35004,7 +35004,7 @@
     },
     "/api/chat/products": {
       "get": {
-        "description": "chat Bearer。按分类分页返回 listed 商品（category 必填；limit 默认 20 ≤50；offset）。每项含名称/描述/缩略图/价格/可选到账积分/财态二维码池计数（qrPoolCount/qrPoolAvailable：价格 ±0.10 元区间内渠道按金额收款码数）与可支付范围（minPayableCents/maxPayableCents）。缺 category 返回 400 E_VALIDATION。",
+        "description": "chat Bearer。按分类分页返回 listed 商品（category 必填；limit 默认 20 ≤50；offset）。每项含名称/描述/缩略图/价格/可选到账积分/财态二维码池计数（qrPoolCount/qrPoolAvailable：价格 ±0.10 元区间内渠道按金额收款码数）与可支付范围（minPayableCents/maxPayableCents）。category 为 required 查询参数，缺失由 schema 校验返回 422 E_VALIDATION。",
         "operationId": "chat-products-list",
         "parameters": [
           {
@@ -35012,6 +35012,7 @@
             "explode": false,
             "in": "query",
             "name": "category",
+            "required": true,
             "schema": {
               "description": "商品分类（必填）",
               "type": "string"
@@ -35023,8 +35024,11 @@
             "in": "query",
             "name": "limit",
             "schema": {
+              "default": 20,
               "description": "每页条数（默认 20，≤50）",
               "format": "int64",
+              "maximum": 50,
+              "minimum": 1,
               "type": "integer"
             }
           },
@@ -35034,8 +35038,10 @@
             "in": "query",
             "name": "offset",
             "schema": {
+              "default": 0,
               "description": "偏移量",
               "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -35213,8 +35219,11 @@
             "in": "query",
             "name": "limit",
             "schema": {
+              "default": 20,
               "description": "返回条数（默认 20，≤50）",
               "format": "int64",
+              "maximum": 50,
+              "minimum": 1,
               "type": "integer"
             }
           }

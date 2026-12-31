@@ -18,11 +18,11 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/audit"
@@ -48,12 +48,66 @@ type rechargeOrderCreateDraft struct {
 	Replace     bool
 }
 
+// keyedMutex serialises per-key work inside one process (recharge create per
+// account). Cross-instance races stay safe through the DB unique constraints
+// and the conflict handling in createPendingRechargeOrder.
+type keyedMutex struct {
+	mu    sync.Mutex
+	locks map[string]*keyedMutexEntry
+}
+
+type keyedMutexEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (k *keyedMutex) lock(key string) func() {
+	k.mu.Lock()
+	if k.locks == nil {
+		k.locks = make(map[string]*keyedMutexEntry)
+	}
+	entry := k.locks[key]
+	if entry == nil {
+		entry = &keyedMutexEntry{}
+		k.locks[key] = entry
+	}
+	entry.refs++
+	k.mu.Unlock()
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		k.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(k.locks, key)
+		}
+		k.mu.Unlock()
+	}
+}
+
+// lockChatRechargeAccount serialises recharge order mutations for one account
+// inside this process; the returned unlock is idempotent and must be deferred.
+func (a *api) lockChatRechargeAccount(_ context.Context, accountID string) (func(), *apierr.Error) {
+	unlock := a.rechargeMu.lock(accountID)
+	var once sync.Once
+	return func() { once.Do(unlock) }, nil
+}
+
 // chatRechargeOrderCreate handles POST /api/chat/recharge/orders.
 func (a *api) chatRechargeOrderCreate(ctx context.Context, in *chatRechargeOrderCreateInput) (*chatRechargeOrderCreateOutput, error) {
 	user, cfg, apiErr := a.chatRequireRechargeEnabled(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	// Serialise per-account create/cancel: concurrent same-idempotency-key
+	// requests must replay the winner (200) instead of racing into a unique
+	// conflict that could close the shared PAY order (P0-1).
+	unlock, lockErr := a.lockChatRechargeAccount(ctx, user.ID)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer unlock()
+
 	productID := strings.ToLower(strings.TrimSpace(in.Body.ProductID))
 	if productID == "" || !payUUIDPattern(productID) {
 		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "参数校验失败：商品 id 无效").
@@ -75,13 +129,7 @@ func (a *api) chatRechargeOrderCreate(ctx context.Context, in *chatRechargeOrder
 		existing, xerr := scanChatRechargeOrder(a.pool.QueryRow(ctx,
 			chatRechargeOrderSelect+` WHERE r.account_id = $1::uuid AND r.idempotency_key = $2`, user.ID, idemKey))
 		if xerr == nil {
-			if existing.ProductID != productID {
-				return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "幂等键已用于其它充值订单").
-					WithHint("同一 idempotencyKey 只能对应同一商品")
-			}
-			out := &chatRechargeOrderCreateOutput{Status: http.StatusOK, CacheControl: "no-store"}
-			out.Body.Order = a.chatRechargeOrderDTO(ctx, existing)
-			return out, nil
+			return a.replayChatRechargeOrder(ctx, existing, productID)
 		}
 		if !errors.Is(xerr, pgx.ErrNoRows) {
 			return nil, internalError(a.logger, "chat recharge lookup idempotent order", xerr)
@@ -89,6 +137,10 @@ func (a *api) chatRechargeOrderCreate(ctx context.Context, in *chatRechargeOrder
 	}
 	if product.AppID != cfg.PayAppID || product.Status != pay.ProductStatusListed {
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "商品不存在或未上架")
+	}
+	if product.CreditsCents == nil || *product.CreditsCents < 1 {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "商品未配置到账积分，无法下单").
+			WithAction("请联系管理员在 /pay/products 为该商品设置到账积分")
 	}
 	low, high := chatPayableRange(product.PriceCents)
 	if in.Body.AmountCents != nil {
@@ -109,17 +161,17 @@ func (a *api) chatRechargeOrderCreate(ctx context.Context, in *chatRechargeOrder
 			WithHint("可选择取消旧单并新建，或继续原本的充值订单").
 			WithDetailsObject(map[string]any{"activeOrder": dto})
 	}
-	if active != nil && in.Body.Replace {
-		if _, cerr := a.cancelRechargeOrder(ctx, user.ID, active.ID, rechargeClosedReplaced); cerr != nil {
-			return nil, cerr
-		}
-	}
 	now := time.Now().UTC()
 	candidates, cerr := a.pay.ProductQRCandidates(ctx, product.AppID, product.PriceCents)
 	if cerr != nil {
 		return nil, payMapError(a, "load recharge product qr pool", cerr)
 	}
-	// Pool-empty fallback: an explicit amountCents is required.
+	// Validation that must happen BEFORE cancelling an existing order on
+	// replace (P1-1): never cancel the old order only to fail with a 400/503.
+	ownPayOrderID := ""
+	if active != nil && active.PayOrderID != nil {
+		ownPayOrderID = *active.PayOrderID
+	}
 	if len(candidates) == 0 {
 		if in.Body.AmountCents == nil {
 			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "该商品未配置收款二维码，请填写支付金额").
@@ -134,12 +186,17 @@ func (a *api) chatRechargeOrderCreate(ctx context.Context, in *chatRechargeOrder
 			return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeAppNotConfigured, "收款交易应用没有可用渠道")
 		}
 		amt := *in.Body.AmountCents
-		busy, berr := a.pay.ChannelAmountBusy(ctx, channelIDs[0], amt, now)
+		busy, berr := a.rechargeAmountBusy(ctx, channelIDs[0], amt, now, ownPayOrderID)
 		if berr != nil {
 			return nil, payMapError(a, "check recharge amount", berr)
 		}
 		if busy {
 			return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "该金额正在被占用或冷却中，请稍后重试或换一个金额")
+		}
+		if active != nil && in.Body.Replace {
+			if _, cerr := a.cancelRechargeOrder(ctx, user.ID, active.ID, rechargeClosedReplaced, false); cerr != nil {
+				return nil, cerr
+			}
 		}
 		return a.createPendingRechargeOrder(ctx, rechargeOrderCreateDraft{
 			AccountID: user.ID, Username: user.Username, PayAppID: cfg.PayAppID, Product: product,
@@ -147,13 +204,14 @@ func (a *api) chatRechargeOrderCreate(ctx context.Context, in *chatRechargeOrder
 		}, channelIDs[0], amt, now)
 	}
 	// QR-pool mode: pick the first free candidate amount (negative tails first).
+	// The user's own active order is treated as free so replace reuses its amount.
 	var chosen *pay.ProductQRCandidate
 	for i := range candidates {
 		c := candidates[i]
 		if in.Body.AmountCents != nil && c.AmountCents != *in.Body.AmountCents {
 			continue
 		}
-		busy, berr := a.pay.ChannelAmountBusy(ctx, c.ChannelID, c.AmountCents, now)
+		busy, berr := a.rechargeAmountBusy(ctx, c.ChannelID, c.AmountCents, now, ownPayOrderID)
 		if berr != nil {
 			return nil, payMapError(a, "check recharge qr slot", berr)
 		}
@@ -165,13 +223,13 @@ func (a *api) chatRechargeOrderCreate(ctx context.Context, in *chatRechargeOrder
 	}
 	if chosen == nil && in.Body.AmountCents != nil {
 		// The user picked a valid amount that is not in the configured pool (or is busy):
-		// try it directly on the first enabled channel before queueing.
+		// try it directly on the enabled channels before queueing.
 		channelIDs, lerr := a.pay.AppEnabledChannelIDs(ctx, product.AppID)
 		if lerr != nil {
 			return nil, payMapError(a, "load recharge channels", lerr)
 		}
 		for _, channelID := range channelIDs {
-			busy, berr := a.pay.ChannelAmountBusy(ctx, channelID, *in.Body.AmountCents, now)
+			busy, berr := a.rechargeAmountBusy(ctx, channelID, *in.Body.AmountCents, now, ownPayOrderID)
 			if berr != nil {
 				return nil, payMapError(a, "check recharge amount", berr)
 			}
@@ -182,6 +240,11 @@ func (a *api) chatRechargeOrderCreate(ctx context.Context, in *chatRechargeOrder
 			}
 		}
 	}
+	if active != nil && in.Body.Replace {
+		if _, cerr := a.cancelRechargeOrder(ctx, user.ID, active.ID, rechargeClosedReplaced, false); cerr != nil {
+			return nil, cerr
+		}
+	}
 	if chosen != nil {
 		return a.createPendingRechargeOrder(ctx, rechargeOrderCreateDraft{
 			AccountID: user.ID, Username: user.Username, PayAppID: cfg.PayAppID, Product: product,
@@ -189,16 +252,48 @@ func (a *api) chatRechargeOrderCreate(ctx context.Context, in *chatRechargeOrder
 		}, chosen.ChannelID, chosen.AmountCents, now)
 	}
 	// Pool exhausted / every candidate amount locked: enqueue.
-	row, qerr := a.insertQueuedRechargeOrder(ctx, rechargeOrderCreateDraft{
+	row, replay, qerr := a.insertQueuedRechargeOrder(ctx, rechargeOrderCreateDraft{
 		AccountID: user.ID, Username: user.Username, PayAppID: cfg.PayAppID, Product: product,
 		IDemKey: nonEmptyPtr(idemKey),
 	})
 	if qerr != nil {
 		return nil, qerr
 	}
+	if replay {
+		return a.replayChatRechargeOrder(ctx, row, productID)
+	}
 	a.rechargeNotifyProduct(product.ID)
 	out := &chatRechargeOrderCreateOutput{Status: http.StatusCreated, CacheControl: "no-store"}
 	out.Body.Order = a.chatRechargeOrderDTO(ctx, row)
+	return out, nil
+}
+
+// rechargeAmountBusy reports whether payableCents is unavailable on channelID,
+// ignoring slots held by excludePayOrderID (the caller's own order being
+// replaced in place).
+func (a *api) rechargeAmountBusy(ctx context.Context, channelID string, payableCents int64, now time.Time, excludePayOrderID string) (bool, error) {
+	orderID, _, busy, err := a.pay.ChannelSlotForAmount(ctx, channelID, payableCents, now)
+	if err != nil {
+		return false, err
+	}
+	if !busy {
+		return false, nil
+	}
+	if excludePayOrderID != "" && orderID == excludePayOrderID {
+		return false, nil
+	}
+	return true, nil
+}
+
+// replayChatRechargeOrder returns 200 with the existing idempotent order, or
+// 409 when the same key was used for a different product.
+func (a *api) replayChatRechargeOrder(ctx context.Context, existing chatRechargeOrderRow, productID string) (*chatRechargeOrderCreateOutput, error) {
+	if existing.ProductID != productID {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "幂等键已用于其它充值订单").
+			WithHint("同一 idempotencyKey 只能对应同一商品")
+	}
+	out := &chatRechargeOrderCreateOutput{Status: http.StatusOK, CacheControl: "no-store"}
+	out.Body.Order = a.chatRechargeOrderDTO(ctx, existing)
 	return out, nil
 }
 
@@ -215,7 +310,7 @@ func nonEmptyPtr(s string) *string {
 }
 
 // insertQueuedRechargeOrder creates a queued recharge order (no PAY order yet).
-func (a *api) insertQueuedRechargeOrder(ctx context.Context, d rechargeOrderCreateDraft) (chatRechargeOrderRow, *apierr.Error) {
+func (a *api) insertQueuedRechargeOrder(ctx context.Context, d rechargeOrderCreateDraft) (row chatRechargeOrderRow, replay bool, qerr *apierr.Error) {
 	orderID := randomUUIDv4()
 	now := time.Now().UTC()
 	_, err := a.pool.Exec(ctx, `
@@ -227,26 +322,33 @@ func (a *api) insertQueuedRechargeOrder(ctx context.Context, d rechargeOrderCrea
 		d.Product.PriceCents, d.PayAppID, d.IDemKey, now)
 	if err != nil {
 		if isUniqueViolation(err) {
+			// Same idempotency key already produced an order: return it.
+			if d.IDemKey != nil {
+				if existing, xerr := scanChatRechargeOrder(a.pool.QueryRow(ctx,
+					chatRechargeOrderSelect+` WHERE r.account_id = $1::uuid AND r.idempotency_key = $2`, d.AccountID, *d.IDemKey)); xerr == nil {
+					return existing, true, nil
+				}
+			}
 			// A concurrent create/cancel changed the active order: re-check.
 			if active, aerr := a.chatActiveRechargeOrder(ctx, d.AccountID); aerr == nil && active != nil {
-				return chatRechargeOrderRow{}, apierr.New(http.StatusConflict, apierr.CodeConflict, "已有充值中的订单").
+				return chatRechargeOrderRow{}, false, apierr.New(http.StatusConflict, apierr.CodeConflict, "已有充值中的订单").
 					WithHint("可选择取消旧单并新建，或继续原本的充值订单").
 					WithDetailsObject(map[string]any{"activeOrder": a.chatRechargeOrderDTO(ctx, *active)})
 			}
 		}
-		return chatRechargeOrderRow{}, internalError(a.logger, "chat recharge insert queued order", err)
+		return chatRechargeOrderRow{}, false, internalError(a.logger, "chat recharge insert queued order", err)
 	}
-	if err := a.auditRechargeOrder(ctx, d.AccountID, d.Username, "chat.recharge.order.created", map[string]any{
+	if aerr := a.auditRechargeOrder(ctx, d.AccountID, d.Username, "chat.recharge.order.created", map[string]any{
 		"rechargeOrderId": orderID, "productId": d.Product.ID, "creditsCents": csvCreditsInt(d.Product.CreditsCents),
 		"priceCents": int(d.Product.PriceCents), "status": rechargeStatusQueued,
-	}); err != nil {
-		a.logger.Warn("chat recharge queued audit failed", "error", err)
+	}); aerr != nil {
+		a.logger.Warn("chat recharge queued audit failed", "error", aerr)
 	}
-	row, err := scanChatRechargeOrder(a.pool.QueryRow(ctx, chatRechargeOrderSelect+` WHERE r.id = $1::uuid`, orderID))
+	row, err = scanChatRechargeOrder(a.pool.QueryRow(ctx, chatRechargeOrderSelect+` WHERE r.id = $1::uuid`, orderID))
 	if err != nil {
-		return chatRechargeOrderRow{}, internalError(a.logger, "chat recharge load queued order", err)
+		return chatRechargeOrderRow{}, false, internalError(a.logger, "chat recharge load queued order", err)
 	}
-	return row, nil
+	return row, false, nil
 }
 
 // createPendingRechargeOrder creates the PAY order for (channel, payable) and
@@ -302,9 +404,14 @@ func (a *api) createPendingRechargeOrder(ctx context.Context, d rechargeOrderCre
 		existing, xerr := scanChatRechargeOrder(a.pool.QueryRow(ctx,
 			chatRechargeOrderSelect+` WHERE r.pay_order_id = $1::uuid`, created.Order.ID))
 		if xerr == nil {
-			out := &chatRechargeOrderCreateOutput{Status: http.StatusOK, CacheControl: "no-store"}
-			out.Body.Order = a.chatRechargeOrderDTO(ctx, existing)
-			return out, nil
+			return a.replayChatRechargeOrder(ctx, existing, d.Product.ID)
+		}
+		if d.IDemKey != nil {
+			existing, xerr = scanChatRechargeOrder(a.pool.QueryRow(ctx,
+				chatRechargeOrderSelect+` WHERE r.account_id = $1::uuid AND r.idempotency_key = $2`, d.AccountID, *d.IDemKey))
+			if xerr == nil {
+				return a.replayChatRechargeOrder(ctx, existing, d.Product.ID)
+			}
 		}
 	}
 	orderID := randomUUIDv4()
@@ -331,18 +438,36 @@ func (a *api) createPendingRechargeOrder(ctx context.Context, d rechargeOrderCre
 		d.Product.PriceCents, requested, payable, payOrderID, d.PayAppID, channelID, merchantNo,
 		d.IDemKey, now, activatedAt, expiresAt)
 	if err != nil {
-		// The PAY order holds the amount; close it immediately so the amount
-		// returns to the pool.
-		_ = a.pay.ReleaseOrderSlotsImmediate(ctx, payOrderID)
-		if _, cerr := a.pay.CloseOrderImmediate(ctx, payOrderID, pay.SystemActor(), "recharge insert failed"); cerr != nil {
-			a.logger.Warn("chat recharge close orphan pay order failed", "error", cerr)
-		}
 		if isUniqueViolation(err) {
+			// The PAY order may be shared with another request (idempotent
+			// replay) or the account may already have a recharge order bound to
+			// it: never close a PAY order that a recharge row references.
+			if existing, xerr := scanChatRechargeOrder(a.pool.QueryRow(ctx,
+				chatRechargeOrderSelect+` WHERE r.pay_order_id = $1::uuid`, payOrderID)); xerr == nil {
+				return a.replayChatRechargeOrder(ctx, existing, d.Product.ID)
+			}
+			if d.IDemKey != nil {
+				if existing, xerr := scanChatRechargeOrder(a.pool.QueryRow(ctx,
+					chatRechargeOrderSelect+` WHERE r.account_id = $1::uuid AND r.idempotency_key = $2`, d.AccountID, *d.IDemKey)); xerr == nil {
+					return a.replayChatRechargeOrder(ctx, existing, d.Product.ID)
+				}
+			}
 			if active, aerr := a.chatActiveRechargeOrder(ctx, d.AccountID); aerr == nil && active != nil {
+				// Only an orphan PAY order we created ourselves can be closed;
+				// the active order's PAY order must stay untouched.
+				if active.PayOrderID == nil || *active.PayOrderID != payOrderID {
+					a.closeOrphanRechargePayOrder(ctx, payOrderID)
+				}
 				return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "已有充值中的订单").
 					WithHint("可选择取消旧单并新建，或继续原本的充值订单").
 					WithDetailsObject(map[string]any{"activeOrder": a.chatRechargeOrderDTO(ctx, *active)})
 			}
+		}
+		// Insert failed for another reason (or no active order): release the
+		// amount only when nothing references the PAY order.
+		var referenced bool
+		if rerr := a.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM chat_recharge_orders WHERE pay_order_id = $1::uuid)`, payOrderID).Scan(&referenced); rerr == nil && !referenced && !replay {
+			a.closeOrphanRechargePayOrder(ctx, payOrderID)
 		}
 		return nil, internalError(a.logger, "chat recharge insert pending order", err)
 	}
@@ -361,6 +486,17 @@ func (a *api) createPendingRechargeOrder(ctx context.Context, d rechargeOrderCre
 	out := &chatRechargeOrderCreateOutput{Status: http.StatusCreated, CacheControl: "no-store"}
 	out.Body.Order = a.chatRechargeOrderDTO(ctx, row)
 	return out, nil
+}
+
+// closeOrphanRechargePayOrder closes a PAY order that was created for a
+// recharge insert that never committed, and returns its amount to the pool.
+func (a *api) closeOrphanRechargePayOrder(ctx context.Context, payOrderID string) {
+	if rerr := a.pay.ReleaseOrderSlotsImmediate(ctx, payOrderID); rerr != nil {
+		a.logger.Warn("chat recharge release orphan pay order failed", "error", rerr)
+	}
+	if _, cerr := a.pay.CloseOrderImmediate(ctx, payOrderID, pay.SystemActor(), "recharge insert failed"); cerr != nil {
+		a.logger.Warn("chat recharge close orphan pay order failed", "error", cerr)
+	}
 }
 
 func csvCredits(v *int) int {
@@ -470,7 +606,7 @@ func (a *api) chatRechargeOrderCancel(ctx context.Context, in *chatRechargeOrder
 	if orderID == "" || !payUUIDPattern(orderID) {
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "充值订单不存在")
 	}
-	row, cerr := a.cancelRechargeOrder(ctx, user.ID, orderID, rechargeClosedUserCancelled)
+	row, cerr := a.cancelRechargeOrder(ctx, user.ID, orderID, rechargeClosedUserCancelled, true)
 	if cerr != nil {
 		return nil, cerr
 	}
@@ -484,7 +620,7 @@ func (a *api) chatRechargeOrderCancel(ctx context.Context, in *chatRechargeOrder
 // pending order closes its PAY order immediately (zero cooldown) and returns
 // the amount to the pool; queued orders just flip status. After release the
 // queue is drained for the affected product.
-func (a *api) cancelRechargeOrder(ctx context.Context, accountID, orderID, reason string) (*chatRechargeOrderRow, *apierr.Error) {
+func (a *api) cancelRechargeOrder(ctx context.Context, accountID, orderID, reason string, drain bool) (*chatRechargeOrderRow, *apierr.Error) {
 	row, err := scanChatRechargeOrder(a.pool.QueryRow(ctx,
 		chatRechargeOrderSelect+` WHERE r.id = $1::uuid AND r.account_id = $2::uuid`, orderID, accountID))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -546,9 +682,9 @@ func (a *api) cancelRechargeOrder(ctx context.Context, accountID, orderID, reaso
 	if serr != nil {
 		return nil, internalError(a.logger, "chat recharge reload cancelled order", serr)
 	}
-	a.rechargeAfterRelease(ctx, row.ProductID)
-	// If a product came from a queue elsewhere with the in-progress order
-	// cancelled, the product is now free; notify its subscribers.
+	if drain {
+		a.rechargeAfterRelease(ctx, row.ProductID)
+	}
 	return &updated, nil
 }
 
@@ -605,18 +741,32 @@ func (a *api) assignQueuedForProduct(ctx context.Context, productID string, now 
 	if len(queued) == 0 {
 		return 0, nil
 	}
-	candidates, err := a.pay.ProductQRCandidates(ctx, product.AppID, product.PriceCents)
-	if err != nil {
-		return 0, err
-	}
-	if len(candidates) == 0 {
-		return 0, nil
+	// Candidates are per snapshot price: a queued order keeps the price it was
+	// created with even when the product was repriced while it waited (P1-2).
+	candidateCache := map[int64][]pay.ProductQRCandidate{}
+	candidatesFor := func(price int64) ([]pay.ProductQRCandidate, error) {
+		if c, ok := candidateCache[price]; ok {
+			return c, nil
+		}
+		c, cerr := a.pay.ProductQRCandidates(ctx, product.AppID, price)
+		if cerr != nil {
+			return nil, cerr
+		}
+		candidateCache[price] = c
+		return c, nil
 	}
 	assigned := 0
 	for _, q := range queued {
 		// Re-check the order is still queued (it may have been cancelled meanwhile).
 		var status string
 		if qerr := a.pool.QueryRow(ctx, `SELECT status FROM chat_recharge_orders WHERE id = $1::uuid`, q.id).Scan(&status); qerr != nil || status != rechargeStatusQueued {
+			continue
+		}
+		candidates, cerr := candidatesFor(q.price)
+		if cerr != nil {
+			return assigned, cerr
+		}
+		if len(candidates) == 0 {
 			continue
 		}
 		var chosen *pay.ProductQRCandidate
@@ -631,7 +781,7 @@ func (a *api) assignQueuedForProduct(ctx context.Context, productID string, now 
 			}
 		}
 		if chosen == nil {
-			break
+			continue
 		}
 		if err := a.activateQueuedOrder(ctx, product, q.id, q.accountID, q.productName, q.category, q.credits, q.price, chosen.ChannelID, chosen.AmountCents, now); err != nil {
 			if errors.Is(err, errRechargeAssignRace) {
@@ -677,10 +827,12 @@ func (a *api) activateQueuedOrder(ctx context.Context, product pay.Product, orde
 	actorID := accountID
 	exact := amountCents
 	channel := channelID
+	// RequestedCents uses the queued order's snapshot price (price), not the
+	// live product price, so the webhook's [price-10, price+10] check matches.
 	created, _, createErr := a.pay.CreateOrder(ctx, pay.OrderCreateInput{
 		AppRowID:          cfg.PayAppID,
 		MerchantOrderNo:   merchantOrderNo,
-		RequestedCents:    product.PriceCents,
+		RequestedCents:    price,
 		ExactPayableCents: &exact,
 		ChannelID:         &channel,
 		ProductName:       &productTitle,
@@ -850,10 +1002,12 @@ func (a *api) expireRechargeOrders(ctx context.Context, now time.Time) {
 }
 
 func (a *api) recycleRechargeOrders(ctx context.Context, now time.Time) {
-	// Earliest pending orders per product whose recycle point passed while at
-	// least one queued order waits for that product.
+	// Only the EARLIEST pending order per product is recycled per sweep, and
+	// only while a queued order waits for that product (spec: 最早 pending
+	// 超过 2 分钟且存在 queued 订单时回收). Further pending orders are recycled
+	// on later sweeps only if the queue still waits.
 	rows, err := a.pool.Query(ctx, `
-		SELECT id::text, account_id::text, product_id::text, pay_order_id::text
+		SELECT DISTINCT ON (r.product_id) r.id::text, r.account_id::text, r.product_id::text, r.pay_order_id::text
 		  FROM chat_recharge_orders r
 		 WHERE r.status = 'pending'
 		   AND r.activated_at IS NOT NULL
@@ -862,7 +1016,7 @@ func (a *api) recycleRechargeOrders(ctx context.Context, now time.Time) {
 		       SELECT 1 FROM chat_recharge_orders q
 		        WHERE q.product_id = r.product_id AND q.status = 'queued'
 		   )
-		 ORDER BY r.activated_at, r.id
+		 ORDER BY r.product_id, r.activated_at, r.id
 		 LIMIT 100`, now, float64(chatRechargeRecycleSec))
 	if err != nil {
 		a.logger.Warn("chat recharge recycle query failed", "error", err)
@@ -968,5 +1122,3 @@ func (a *api) StartRechargeSweeper(ctx context.Context) {
 		}
 	}
 }
-
-var _ = pgtype.Int8{}

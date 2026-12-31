@@ -349,6 +349,8 @@ var auditMetaReadAllowlist = map[string]bool{
 	"productId": true, "productName": true, "category": true, "productCategory": true,
 	"thumbnailUrl": true, "sortOrder": true, "qrPoolCount": true, "qrPoolAvailable": true,
 	"payableCents": true, "requestedAmountCents": true, "status": true,
+	// PAY 订单/应用事实（无凭据，读侧审计不再丢字）：订单/应用/商户单号/关闭原因。
+	"appId": true, "orderId": true, "merchantOrderNo": true, "closeReason": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {
