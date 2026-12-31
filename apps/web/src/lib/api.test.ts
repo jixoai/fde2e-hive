@@ -87,10 +87,6 @@ describe("apiFetch", () => {
 });
 
 describe("accounts 多账户与授权端点", () => {
-  afterEach(() => {
-    fetchMock.mockReset();
-  });
-
   it("myAccounts：GET /api/auth/accounts 解析 {items}", async () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({
@@ -145,5 +141,88 @@ describe("accounts 多账户与授权端点", () => {
       "ssoConsentDeny",
       "ssoExchange",
     ]);
+});
+
+describe("用户订单 API（/api/me/orders）", () => {
+  it("myOrders：GET /api/me/orders，limit/offset 用 URLSearchParams 编码；不传参数时无查询串", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ items: [], total: 0, limit: 20, offset: 0 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.myOrders({ limit: 20, offset: 40 });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/me/orders?limit=20&offset=40");
+    expect(init.method ?? "GET").toBe("GET");
+    expect(init.credentials).toBe("include");
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ items: [], total: 0, limit: 20, offset: 0 }),
+    );
+    await api.myOrders();
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/me/orders");
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ items: [], total: 0, limit: 20, offset: 0 }),
+    );
+    await api.myOrders({ offset: 20 });
+    expect(fetchMock.mock.calls[2][0]).toBe("/api/me/orders?offset=20");
+  });
+
+  it("cancelMyOrder：POST /api/me/orders/:id/cancel（id 编码），返回 { order }", async () => {
+    const order = {
+      id: "ro/1",
+      productId: "prod-1",
+      productName: "100 积分",
+      productCategory: "chat-points",
+      creditsCents: 10000,
+      priceCents: 1000,
+      status: "cancelled",
+      createdAt: "2026-12-31T06:08:00.000Z",
+      canCancel: false,
+      canPay: false,
+    };
+    fetchMock.mockResolvedValueOnce(jsonResponse({ order }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await api.cancelMyOrder("ro/1");
+    expect(result).toEqual({ order });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/me/orders/ro%2F1/cancel");
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("include");
+  });
+
+  it("错误映射：409 E_CONFLICT / 404 E_NOT_FOUND 映射为 ApiError（code/status/message）", async () => {
+    vi.stubGlobal("fetch", fetchMock);
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ code: "E_CONFLICT", message: "充值订单已支付，正在入账，不能取消" }, 409),
+    );
+    await expect(api.cancelMyOrder("ro-1")).rejects.toMatchObject({
+      name: "ApiError",
+      code: "E_CONFLICT",
+      status: 409,
+      message: "充值订单已支付，正在入账，不能取消",
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ code: "E_NOT_FOUND", message: "订单不存在" }, 404),
+    );
+    await expect(api.cancelMyOrder("ro-2")).rejects.toMatchObject({
+      name: "ApiError",
+      code: "E_NOT_FOUND",
+      status: 404,
+      message: "订单不存在",
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ code: "E_FORBIDDEN", message: "用户订单仅支持浏览器会话" }, 403),
+    );
+    await expect(api.myOrders({ limit: 20 })).rejects.toMatchObject({
+      name: "ApiError",
+      code: "E_FORBIDDEN",
+      status: 403,
+    });
   });
 });

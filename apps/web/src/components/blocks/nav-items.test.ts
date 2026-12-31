@@ -3,7 +3,7 @@
 // 锁定：
 // ① hive 管理端分组＝员工管理/客户管理/企业管理/应用/权限模板/系统，全部 admin-only；
 // ② 无「子账号」「账户管理」旧导航名；
-// ③ accounts 用户端扁平一级导航（首页/我的应用/账号信息/登录与安全/关联的应用/我的组织），
+// ③ accounts 用户端扁平一级导航（首页/订单/我的应用/账号信息/登录与安全/关联的应用/我的组织），
 //    不出现管理导航；「我的组织」仅组织成员可见；
 // ④ 能力门条目须 admin 或 can(capability)；
 // ⑤ 面包屑最长前缀匹配与入口覆盖。
@@ -154,19 +154,33 @@ describe("域名管理入口（主分支 domains 功能 × 双入口）", () => 
 });
 
 describe("accounts 用户端扁平导航", () => {
-  it("扁平一级导航（无分组标签）只含 6 项消费级入口", () => {
+  it("扁平一级导航（无分组标签）含 7 项消费级入口，订单位于首页之后、我的应用之前", () => {
     expect(ACCOUNTS_NAV_GROUPS).toHaveLength(1);
     expect(ACCOUNTS_NAV_GROUPS[0].hideLabel).toBe(true);
     expect(ACCOUNTS_NAV_GROUPS[0].items.map((item) => item.title)).toEqual([
       "首页",
+      "订单",
       "我的应用",
       "账号信息",
       "登录与安全",
       "关联的应用",
       "我的组织",
     ]);
+    const orders = ACCOUNTS_NAV_GROUPS[0].items[1];
+    expect(orders.url).toBe("/orders");
+    expect(orders.end).toBe(true);
+    expect(orders.keywords).toContain("订单");
+    expect(orders.keywords).toContain("orders");
     // 消费级导航不挂能力门（能力门条目已回 hive 管理端）。
     expect(ACCOUNTS_NAV_GROUPS[0].items.every((item) => item.capability === undefined)).toBe(true);
+  });
+
+  it("订单导航项对所有人类账号可见（含 admin，无组织成员关系也可见）", () => {
+    const plain = visibleNavGroups({ isAdmin: false, entry: "accounts" });
+    expect(plain.flatMap((g) => g.items.map((i) => i.title))).toContain("订单");
+    const admin = visibleNavGroups({ isAdmin: true, entry: "accounts" });
+    expect(admin.flatMap((g) => g.items.map((i) => i.title))).toContain("订单");
+    expect(matchNavItem("/orders", "accounts")?.title).toBe("订单");
   });
 
   it("组织成员才看到「我的组织」；无成员关系时隐藏", () => {
@@ -250,8 +264,9 @@ describe("ROUTE_META 与最长前缀匹配", () => {
     });
   });
 
-  it("accounts 入口路径标题（首页/我的应用/我的组织等）", () => {
+  it("accounts 入口路径标题（首页/订单/我的应用/我的组织等）", () => {
     expect(routeMetaFor("/", "accounts")).toEqual({ title: "首页", group: "首页" });
+    expect(routeMetaFor("/orders", "accounts")).toEqual({ title: "订单", group: "订单" });
     expect(routeMetaFor("/apps", "accounts")).toEqual({ title: "我的应用", group: "我的应用" });
     expect(routeMetaFor("/account", "accounts")).toEqual({ title: "账号信息", group: "账号信息" });
     expect(routeMetaFor("/account/security", "accounts")).toEqual({ title: "登录与安全", group: "登录与安全" });

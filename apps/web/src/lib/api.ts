@@ -1306,6 +1306,40 @@ export type MyApp = {
   description?: string | null;
 };
 
+/** 用户端订单状态（对齐服务端 meOrderDTO.status）。 */
+export type MeOrderStatus = "queued" | "pending" | "credited" | "cancelled" | "expired";
+
+/** `GET /api/me/orders` 的行（对齐服务端 meOrderDTO；只含当前登录用户自己的订单）。 */
+export type MeOrder = {
+  id: string;
+  productId: string;
+  productName: string;
+  productCategory: string;
+  creditsCents: number;
+  priceCents: number;
+  requestedCents?: number;
+  payableCents?: number;
+  tailCents?: number;
+  status: MeOrderStatus;
+  activatedAt?: string;
+  recycleAt?: string;
+  expiresAt?: string;
+  createdAt: string;
+  cancelledAt?: string;
+  closedReason?: string;
+  creditedAt?: string;
+  checkoutUrl?: string;
+  canCancel: boolean;
+  canPay: boolean;
+};
+
+export type MyOrderList = {
+  items: MeOrder[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
 /** 管理端应用目录条目（GET /api/admin/apps；字段对齐服务端 adminAppDTO）。 */
 export type AdminApp = {
   key: string;
@@ -1678,6 +1712,21 @@ export const api = {
 
   /** 用户端：我的应用（只返回当前账号可用的应用）。 */
   myApps: () => apiFetch<{ items: MyApp[] }>("/api/me/apps"),
+
+  /** 用户端：我的订单（只读本人订单，按创建时间倒序；limit 默认 20、最大 50）。 */
+  myOrders: (query: { limit?: number; offset?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (query.limit !== undefined) params.set("limit", String(query.limit));
+    if (query.offset !== undefined) params.set("offset", String(query.offset));
+    const search = params.toString();
+    return apiFetch<MyOrderList>(`/api/me/orders${search ? `?${search}` : ""}`);
+  },
+
+  /** 用户端：取消本人的支付中订单（queued/pending）；成功返回取消后的订单投影。 */
+  cancelMyOrder: (id: string) =>
+    apiFetch<{ order: MeOrder }>(`/api/me/orders/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+    }),
 
   /** 用户端：我所属的组织。 */
   myOrgs: () => apiFetch<{ items: OrgSummary[] }>("/api/me/orgs"),

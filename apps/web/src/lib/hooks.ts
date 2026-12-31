@@ -4,11 +4,14 @@
 // 登录、注册、改密、登出成功后统一失效 ["auth"] 命名空间，前端守卫据此重算。
 import { useEffect, useState } from "react";
 import {
+  keepPreviousData,
+  queryOptions,
   useMutation,
   useQuery,
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   api,
   isUnauthenticated,
@@ -53,6 +56,8 @@ import {
   type UsernameAvailability,
   type WebrtcIceResponse,
 } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
+import { formatCents } from "@/routes/pay/pay-format";
 
 export const queryKeys = {
   auth: ["auth"] as const,
@@ -102,6 +107,8 @@ export const queryKeys = {
   adminOIDCClients: ["admin", "oidc-clients"] as const,
   oidcConsents: ["oidc-consents"] as const,
   webauthnCredentials: ["auth", "webauthn-credentials"] as const,
+  /** 用户端订单（列出与取消成功后按此前缀失效；分页子键见 `myOrdersQueryOptions`）。 */
+  myOrders: ["me", "orders"] as const,
 };
 
 function invalidateAuth(queryClient: QueryClient): void {
@@ -845,6 +852,67 @@ export function useRevokeOIDCConsent() {
     mutationFn: (clientId: string) => api.oauthConsentRevoke(clientId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.oidcConsents });
+    },
+  });
+}
+
+// —— 用户端订单（accounts /orders；feat-account-orders W1）——
+
+export type MyOrdersParams = { limit?: number; offset?: number };
+
+/** 用户端订单每页条数（服务端缺省 20，最大 50）。 */
+export const MY_ORDERS_PAGE_SIZE = 20;
+
+/**
+ * 用户端订单单页查询选项：15s 轮询兜底 + 窗口聚焦刷新（操作后 invalidate）。
+ * `queryKey` 以 `queryKeys.myOrders` 为前缀，取消成功/列表重取共用同一前缀。
+ */
+export function myOrdersQueryOptions(params: MyOrdersParams = {}) {
+  const limit = params.limit ?? MY_ORDERS_PAGE_SIZE;
+  const offset = params.offset ?? 0;
+  return queryOptions({
+    queryKey: [...queryKeys.myOrders, { limit, offset }] as const,
+    queryFn: () => api.myOrders({ limit, offset }),
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
+    staleTime: 10_000,
+    retry: false,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** 当前登录用户的订单列表（只列本人订单；按创建时间倒序）。 */
+export function useMyOrders(params: MyOrdersParams = {}) {
+  return useQuery(myOrdersQueryOptions(params));
+}
+
+export type CancelMyOrderInput = {
+  id: string;
+  /** 取消前锁定的应付金额（分），用于回执文案「锁定的 ¥X 已释放」；缺省用响应订单金额。 */
+  amountCents?: number;
+};
+
+/**
+ * 取消本人的支付中订单：成功后 toast 回执并失效订单列表（即时刷新状态/时间/动作）；
+ * 失败 toast 可读错误（409/404 等）；对话框内可另取 mutation 错误就地展示。
+ */
+export function useCancelMyOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CancelMyOrderInput) => api.cancelMyOrder(input.id),
+    onSuccess: (result, input) => {
+      const released =
+        result?.order?.payableCents ??
+        input.amountCents ??
+        result?.order?.requestedCents ??
+        result?.order?.priceCents;
+      toast.success("订单已取消", {
+        description: `锁定的 ${formatCents(released)} 已释放`,
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.myOrders });
+    },
+    onError: (error) => {
+      toast.error(errorMessage(error));
     },
   });
 }

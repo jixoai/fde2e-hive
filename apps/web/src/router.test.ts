@@ -78,10 +78,11 @@ describe("hive 管理端路由", () => {
 });
 
 describe("accounts 用户端路由", () => {
-  it("扁平导航路由齐全（首页/我的应用/账号信息/登录与安全/关联的应用/我的组织四页）", () => {
+  it("扁平导航路由齐全（首页/订单/我的应用/账号信息/登录与安全/关联的应用/我的组织）", () => {
     const shell = shellChildPaths("accounts");
     for (const path of [
       "",
+      "orders",
       "account",
       "account/security",
       "account/authorized-apps",
