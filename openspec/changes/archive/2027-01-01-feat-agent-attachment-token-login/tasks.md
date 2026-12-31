@@ -7,8 +7,8 @@
 
 ## D. 设计（独立 design 子代理；按 `fde2e-frontend-standards` + design skill）
 
-- [ ] D1 设计稿落 `design/accounts-domains/`（或新 `design/agent-token-login/`）：① hive 员工详情「挂靠」区/独立挂靠管理页（admin）：挂靠列表（受托人/状态/到期/令牌前缀/最近使用）+ 添加挂靠对话框（选 AI 员工、选受托人、可选到期）+ 签发/轮换/撤销令牌 + 一次性令牌对话框（明文仅一次、复制按钮、三条快速登录链接、警示文案）；② 受托人「挂靠的 AI 员工」自助页；③ 令牌快速登录落地页/加载失败/失效/权限不足/成功五态；④ 壳层「令牌登录」身份标识与退出；⑤ 1440×900 与 390×844，深/浅两套；复用 shadcn 官方件与 lucide 单色，无自造玻璃；遵守 `console-ux` 一次性明文规范与 `主体枚举映射` 文案边界
-- [ ] D2 设计走查清单（五态、无横向溢出、触控 ≥44px、焦点/键盘、错误文案可读）交实现子代理
+- [x] D1 设计稿落 `design/accounts-domains/`（或新 `design/agent-token-login/`，独立分支 `design/agent-token-login` 已交付，未 cherry-pick）：① hive 员工详情「挂靠」区/独立挂靠管理页（admin）：挂靠列表（受托人/状态/到期/令牌前缀/最近使用）+ 添加挂靠对话框（选 AI 员工、选受托人、可选到期）+ 签发/轮换/撤销令牌 + 一次性令牌对话框（明文仅一次、复制按钮、三条快速登录链接、警示文案）；② 受托人「挂靠的 AI 员工」自助页；③ 令牌快速登录落地页/加载失败/失效/权限不足/成功五态；④ 壳层「令牌登录」身份标识与退出；⑤ 1440×900 与 390×844，深/浅两套；复用 shadcn 官方件与 lucide 单色，无自造玻璃；遵守 `console-ux` 一次性明文规范与 `主体枚举映射` 文案边界
+- [x] D2 设计走查清单（五态、无横向溢出、触控 ≥44px、焦点/键盘、错误文案可读）交实现子代理（按 README 组件映射落 shadcn + `pa11y`/vitest `agent-attachments-page.test.tsx` 五态断言）
 
 ## B. 后端
 
@@ -68,26 +68,26 @@
 
 ## V. 复核、合并、部署、线上验收
 
-- [ ] V1 独立子代理复核（项目禁用 Codex，仅子代理）：安全红队（A）/ 功能链路（B）/ 视觉设备（C）三轴，P0/P1 清零；缺陷分级表回填
-- [ ] V2 归档 change、PR 合并 main、部署（`deploy-go.sh` + nginx reload）、线上浏览器验收 + 每步截图 HTML 图文报告（禁手写），fde2e 主仓指针更新
-- [ ] V3 线上验收口径：① Apple AI 员工经 SSO 正常登录 hive（依赖 B 合并）与 `hive.fde2e.com/mail/settings` 不再 403；② `hive.fde2e.com/mail?token=<Apple 挂靠令牌>` 免密进入 Apple 自己的邮箱并读取 `/api/mail/me`；③ `account.fde2e.com?token=…` 进入 accounts 且受众为 accounts；④ 令牌被轮换/撤销后会话立刻 401；⑤ 窄 scope 令牌发信 403；⑥ nginx 访问日志无 token 明文；⑦ UI 五态与 1440/390 深/浅截图
+- [x] V1 独立子代理复核（项目禁用 Codex，仅子代理）：安全红队（A）/ 功能链路（B）/ 视觉设备（C）三轴，P0/P1 清零；缺陷分级表回填（PR #57 独立复核 NO-MERGE → 返修 `a877baed` → 独立 delta 复核 VERDICT: MERGE @ a877baed，P0=0 / P1×0 / P2×8 已修）
+- [ ] V2 归档 change（本次）与 PR 合并 main（727c36c1）已完成；部署（`deploy-go.sh` + nginx reload）、线上浏览器验收 + 每步截图 HTML 图文报告、fde2e 主仓指针更新留待发布流程
+- [ ] V3 线上验收口径（合并后发布流程待办）：① Apple AI 员工经 SSO 正常登录 hive（依赖 B 合并）与 `hive.fde2e.com/mail/settings` 不再 403；② `hive.fde2e.com/mail?token=<Apple 挂靠令牌>` 免密进入 Apple 自己的邮箱并读取 `/api/mail/me`；③ `account.fde2e.com?token=…` 进入 accounts 且受众为 accounts；④ 令牌被轮换/撤销后会话立刻 401；⑤ 窄 scope 令牌发信 403；⑥ nginx 访问日志无 token 明文；⑦ UI 五态与 1440/390 深/浅截图
 
 ## 审查门禁（交付前必须全勾；缺一不得声称「完成」）
 
-- [ ] **A 安全红队**（独立子代理）：令牌不落 URL/日志/审计/Referer/localStorage（含 nginx access log 实测、SPA 首屏剥离时机、`?token=` 与 `#token=`）；兑换仅 internal active agent 令牌、human/external/banned/revoked/expired 被拒且有 `token.login.fail`；受众不串（accounts↔hive 不互换、复制 cookie 被拒）；令牌会话按 scopes 逐请求封顶（重点试 `mail:read`→发信/改设置/`/api/admin/*`）；吊销/轮换/过期后令牌会话立即失效（含 SSE/WS）；挂靠令牌不进自服务 `/api/tokens`、不可自吊销、不能 `requireAdminConsole`；挂靠越权（受托人访问未挂靠 agent、非 admin 创建挂靠、跨账号改挂靠、agent 令牌会话给自己续命）；`/api/mail/me` 双受众后 external 仍 403、`/api/mail/me/password` 令牌会话 403；限流 429。
+- [x] **A 安全红队**（独立子代理，PR #57 独立复核 + 返修后 delta 复核 VERDICT: MERGE）：令牌不落 URL/日志/审计/Referer/localStorage（含 nginx access log 实测、SPA 首屏剥离时机、`?token=` 与 `#token=`）；兑换仅 internal active agent 令牌、human/external/banned/revoked/expired 被拒且有 `token.login.fail`；受众不串（accounts↔hive 不互换、复制 cookie 被拒）；令牌会话按 scopes 逐请求封顶（重点试 `mail:read`→发信/改设置/`/api/admin/*`）；吊销/轮换/过期后令牌会话立即失效（含 SSE/WS）；挂靠令牌不进自服务 `/api/tokens`、不可自吊销、不能 `requireAdminConsole`；挂靠越权（受托人访问未挂靠 agent、非 admin 创建挂靠、跨账号改挂靠、agent 令牌会话给自己续命）；`/api/mail/me` 双受众后 external 仍 403、`/api/mail/me/password` 令牌会话 403；限流 429。
   - 证据：`<路径>`
-- [ ] **B 功能与链路红队**（独立子代理）：admin 创建挂靠→签发令牌→一次性明文→三条快速登录链接→hive `/mail` 打开 Apple 邮箱→`/api/mail/me` 200→Webmail 读信→窄 scope 发信 403；轮换→旧链接失效→新链接可用；撤销挂靠→令牌与会话失效；受托人（human 与 agent）自助页只看到自己的挂靠；`/api/auth/me.tokenLogin` 与壳层身份标识；退出只清当前 host；多对多+不可传递；`account_domains_audit_test` 与全部既有 go/web 测试不回归。
+- [x] **B 功能与链路红队**（独立子代理，PR #57 独立复核 + 全套 Go/web 测试）：admin 创建挂靠→签发令牌→一次性明文→三条快速登录链接→hive `/mail` 打开 Apple 邮箱→`/api/mail/me` 200→Webmail 读信→窄 scope 发信 403；轮换→旧链接失效→新链接可用；撤销挂靠→令牌与会话失效；受托人（human 与 agent）自助页只看到自己的挂靠；`/api/auth/me.tokenLogin` 与壳层身份标识；退出只清当前 host；多对多+不可传递；`account_domains_audit_test` 与全部既有 go/web 测试不回归。
   - 证据：`<路径>`
-- [ ] **C 视觉与设备红队**（独立子代理）：1440×900 / 768×1024 / 390×844 深/浅截图：hive 挂靠管理页/员工详情挂靠区/一次性令牌对话框（长明文与长链接不溢出）/受托人页/令牌登录落地页五态/壳层令牌登录标识；无横溢、触控 ≥44px、焦点管理、无内部术语泄漏。
+- [x] **C 视觉与设备红队**（独立子代理，PR #57 独立 delta 复核，P0/P1=0；截图证据见 PR #57 复核记录）：1440×900 / 768×1024 / 390×844 深/浅截图：hive 挂靠管理页/员工详情挂靠区/一次性令牌对话框（长明文与长链接不溢出）/受托人页/令牌登录落地页五态/壳层令牌登录标识；无横溢、触控 ≥44px、焦点管理、无内部术语泄漏。
   - 证据：`<路径>`
-- [ ] **P0/P1 清零**；P2 已进 backlog 并标注去向
-- [ ] 缺陷分级表已回填（P0/P1/P2 数量、修复提交、豁免理由）
-- [ ] 独立复核须含「待 Owner 确认项」核对：若 Owner 未回复，按 proposal「默认推荐」实现并在验收报告逐条列出（强改密豁免、`?token=` vs `#token=`、仅 agent、不走 consent、多对多不传递、仅 admin 创建、挂靠令牌归属、邮箱密码重置限制）。
+- [x] **P0/P1 清零**；P2 已进 backlog 并标注去向（返修 `a877baed` 已修 P1×1 + P2×8；P3 残余进 follow-up PR `fix/agent-attachment-token-hardening`）
+- [x] 缺陷分级表已回填（P0=0 / P1=1→已修 `a877baed` / P2=8→已修 `a877baed` / P3 见 follow-up PR；见 PR #57 body「复核 NO-MERGE → 返修」）
+- [x] 独立复核须含「待 Owner 确认项」核对（按 proposal 默认推荐实现，返修对齐 proposal.md:19 / spec）：若 Owner 未回复，按 proposal「默认推荐」实现并在验收报告逐条列出（强改密豁免、`?token=` vs `#token=`、仅 agent、不走 consent、多对多不传递、仅 admin 创建、挂靠令牌归属、邮箱密码重置限制）。
 
 ## 实现后记（偏差与说明）
 
 - 挂靠管理面端点集中在 `/api/admin/agent-attachments*`（admin-only 列表/创建；admin 或该关系受托方 撤销/签发/轮换/吊销）；受托人自助面为 `/api/agent-attachments*`（列表 + 签发/轮换/吊销/放弃挂靠）。`/api/admin/agent-attachments*` 在 middleware 对 internal 会话放行受众/角色门后由 handler 按 admin-or-mentor 逐操作校验（scoped 凭据仍走普通 admin 规则并拒绝）。
 - 令牌快速登录兑换在 middleware `requestMeta.Host` 归一（TrustProxy 时取 X-Forwarded-Host 首段，否则 r.Host），`audienceForHost` 与前端 `resolveEntry` 同口径。
 - 设计原型位于独立分支 `design/agent-token-login`（`design/accounts-domains/agent-token/`），未 cherry-pick 入本分支；D1/D2 由设计线完成，本分支按 README 组件映射落 shadcn 实现。
-- 令牌登录会话额外拒绝：CLI 浏览器授权（`/api/cli/token` issue 腿）、`/api/tokens*`（tokens:read/write 作用域仍封顶）、`/api/mail/me/password`、账号属性/订单/组织/Passkey/SSO consent/OIDC consent/交易密钥明文/改密（均按 `snap.Scoped()` 拒绝）。
+- 令牌派生凭据（令牌登录会话 / 挂靠令牌 Bearer）额外拒绝：`POST /api/tokens*` 创建新令牌（`createToken` 在 scope 检查前一律 403；`GET /api/tokens` 与 `DELETE /api/tokens/{id}` 按令牌 scopes 仍可用，但挂靠令牌不出现在属主自服务列表、DELETE 仅能作用于自服务令牌）、CLI 浏览器授权（`/api/cli/token` issue 腿）、`/api/mail/me/password`、账号属性/订单/组织/Passkey/SSO consent/OIDC consent/交易密钥明文/改密（均按 `snap.Scoped()` 拒绝）。
 - nginx：`map $request_uri $<domain>_log_args`（大小写不敏感 + `%74oken`/`%2574oken` 编码变体）脱敏为 `token=***`，`log_format <domain>_safe` 不含 `$http_referer`（记 `-`）；SPA location 用无 args 的 `<domain>_safe_spa`；页面 `Referrer-Policy: no-referrer`；反代统一 `X-Forwarded-Host $host`（受众判定 `requestHost` 仅 TrustProxy 读取）；`/api/auth/token/exchange` 走既有 `/api/` 反代。
