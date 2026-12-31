@@ -12,9 +12,10 @@ Hive SHALL 提供仅管理员可调用的 `GET/PUT /api/apps/chat/config` 与 `P
 响应 MUST 只含运行时配置（含 `models: ChatModelConfig[]` 与 `groupOverrides` 空对象非 null），
 MUST NOT 含 API Key。保存 MUST 写入 `enabled`、启用 `magpieServiceId`、`showModelSelector`、
 normal 的 `model`/`models`、`groupOverrides`（仅 vip/svip）与 `systemPrompt`；模型对象字段
-`{id, displayName, thinkingEffort, maxContextTokens}` 四字段始终序列化（未设置输出 null）。
-非法输入 MUST 返回 400 `E_VALIDATION` 并带字段定位；审计 MUST 不含 Key。测试接口 MUST 按所选/
-已保存/默认服务 baseUrl 请求 `/v1/models`。
+`{id, displayName, thinkingEffort, maxContextTokens, temperature, thinkingBudgetTokens}` 六字段始终序列化
+（未设置输出 null）。`temperature` 取值 MUST 为 0..1 有限数（0 合法），`thinkingBudgetTokens` MUST 为
+1024..1000000 整数；非法值返回 400 `E_VALIDATION` 且 `location` 指向对应字段。非法输入 MUST 返回 400
+`E_VALIDATION` 并带字段定位；审计 MUST 不含 Key。测试接口 MUST 按所选/已保存/默认服务 baseUrl 请求 `/v1/models`。
 
 #### Scenario: 配置不含共享 Key
 - GIVEN 管理员调用 `GET`/`PUT /api/apps/chat/config`
@@ -44,10 +45,11 @@ normal 的 `model`/`models`、`groupOverrides`（仅 vip/svip）与 `systemPromp
 - THEN 用所选/已保存/默认服务 baseUrl 请求 `/v1/models` 并返回模型列表；未提供 Key 返回 400；PUT 不携带该 Key。
 
 #### Scenario: 保存模型配置对象与字段校验
-- GIVEN 管理员提交 `models: [{id, displayName, thinkingEffort, maxContextTokens}]`
+- GIVEN 管理员提交 `models: [{id, displayName, thinkingEffort, maxContextTokens, temperature, thinkingBudgetTokens}]`
 - WHEN 调用 `PUT /api/apps/chat/config`
-- THEN 合法对象原样存储与回显（`thinkingEffort`/`maxContextTokens` 未设置或传 0 存为 null）；id 非法或重复、
-  displayName 为空/超 64 字/含控制字符、thinkingEffort 不在 five 档、maxContextTokens <0 或 >10000000、
+- THEN 合法对象原样存储与回显（未设置或传 0 的 `thinkingEffort`/`maxContextTokens`/`thinkingBudgetTokens` 及缺省
+  `temperature` 存为 null）；id 非法或重复、displayName 为空/超 64 字/含控制字符、thinkingEffort 不在 five 档、
+  maxContextTokens <0 或 >10000000、temperature 非 0..1、thinkingBudgetTokens 非 1024..1000000 整数、
   顶层 model 不在非空 models 中，均返回 400 `E_VALIDATION` 且 `technical.details[].location` 指向对应字段。
 
 #### Scenario: 保存模型选择器开关
@@ -58,7 +60,7 @@ normal 的 `model`/`models`、`groupOverrides`（仅 vip/svip）与 `systemPromp
 #### Scenario: 旧 stored 模型列表升级
 - GIVEN settings 中 `chat.app_config` 的 `models` 为旧字符串数组（及缺失 `groupOverrides`）
 - WHEN 管理员调用 `GET /api/apps/chat/config` 或访问运行时接口
-- THEN `models` 自动升级为 `[{id, displayName:id, thinkingEffort:null, maxContextTokens:null}]`，
+- THEN `models` 自动升级为 `[{id, displayName:id, thinkingEffort:null, maxContextTokens:null, temperature:null, thinkingBudgetTokens:null}]`，
   `groupOverrides` 为 `{}`，旧 `baseUrl` 字段忽略。
 
 #### Scenario: 禁用绑定服务被拒
@@ -140,10 +142,10 @@ get|set|test` MUST 以 `--magpie-service-id`、`--show-model-selector` 取代 `-
 
 ### Requirement: 控制台模型与分组覆盖编辑
 
-Hive 控制台 MUST 以表格渲染并编辑每个模型的 displayName/thinkingEffort/maxContextTokens，
+Hive 控制台 MUST 以表格渲染并编辑每个模型的 displayName/thinkingEffort/maxContextTokens/temperature/thinkingBudgetTokens，
 允许增删模型行。分组覆盖区 MUST 支持 inherit/append/overwrite：inherit 隐藏编辑区并说明继承
 父组；append/overwrite 显示该组默认模型与模型表。overwrite 未提供非空模型、显式默认模型不在
-本组可选模型、模型行非法/重复/上下文越界时页面 MUST 就地报错并禁用保存；保存载荷 MUST 含完整
+本组可选模型、模型行非法/重复/上下文越界/温度或思考量非法时页面 MUST 就地报错并禁用保存；保存载荷 MUST 含完整
 models 对象数组与明确的 groupOverrides（vip/svip 至少发送 `{mode:"inherit"}`）。
 
 #### Scenario: 管理页选择服务并开关选择器
@@ -153,22 +155,23 @@ models 对象数组与明确的 groupOverrides（vip/svip 至少发送 `{mode:"i
 
 #### Scenario: 管理页编辑模型元数据并保存
 - GIVEN 管理员打开 `/apps/chat` 且配置含模型对象列表
-- WHEN 修改某模型 displayName/thinkingEffort/maxContextTokens 或增删行并保存
-- THEN 表格渲染 `displayName`/推理强度/最大上下文；PUT 载荷含完整 `models` 对象数组（清空上下文为 null）
-  与明确的 `groupOverrides`（vip/svip 至少发送 `{mode:"inherit"}`）；旧空 `models` 配置渲染空列表提示并可保存。
+- WHEN 修改某模型 displayName/thinkingEffort/maxContextTokens/temperature/thinkingBudgetTokens 或增删行并保存
+- THEN 表格渲染 `displayName`/推理强度/最大上下文/温度/最大思考量；PUT 载荷含完整 `models` 对象数组
+  （清空温度/思考量/上下文为 null，温度 0 合法保留）与明确的 `groupOverrides`（vip/svip 至少发送 `{mode:"inherit"}`）；
+  旧空 `models` 配置渲染空列表提示并可保存。
 
 #### Scenario: 管理页切换分组覆盖模式
 - GIVEN 管理员打开 `/apps/chat`
 - WHEN 将 VIP 切到 append 并添加模型，或将 SVIP 切到 overwrite
 - THEN append 发送 `{mode:"append", model, models:[追加条目]}`（SVIP 仍为 inherit）；overwrite 未提供非空模型、
-  显式默认模型不在本组可选模型、模型行非法/重复/上下文越界时页面就地报错并禁用保存。
+  显式默认模型不在本组可选模型、模型行非法/重复/上下文越界/温度或思考量非法时页面就地报错并禁用保存。
 
 ### Requirement: CLI chat 配置投影
 
 CLI `hive chat config get` MUST 输出 MODELS（`id(displayName)`）与 GROUPS
 （`vip:mode/svip:mode`）摘要。`set` 未改模型时 MUST 原样回写当前 models 与 groupOverrides；
-`--models` MUST 保留同 id 元数据并为新 id 补默认元数据，并支持 `--models-json` 与
-`--group-overrides-json`（接受字面量/文件/stdin，非法为用法错误）；未带 `--yes` MUST 拒绝写入。
+`--models` MUST 保留同 id 元数据并为新 id 补默认元数据（含 `temperature:null`、`thinkingBudgetTokens:null`），
+并支持 `--models-json` 与 `--group-overrides-json`（接受字面量/文件/stdin，非法为用法错误）；未带 `--yes` MUST 拒绝写入。
 
 #### Scenario: CLI 投影
 - GIVEN 管理员登录 CLI
