@@ -50,7 +50,7 @@ CLI 投影 `hive pay products list|get|create|update|delete`。商品 MUST NOT �
 #### Scenario: 上架商品与权限
 
 - **WHEN** 管理员为应用创建 `{category:"chat-points", name:"100 积分", priceCents:1000, creditsCents:100, status:"listed"}`，或非 owner 且无 pay 能力账号访问商品 API
-- **THEN** 创建 201 并写审计，列表可见；无权限列表 403/单商品 404，无 `pay:operate` 不能写；请求体带 `qrPool` 字段被拒绝为 400
+- **THEN** 创建 201 并写审计，列表可见；无权限列表 403/单商品 404，无 `pay:operate` 不能写；请求体带 `qrPool` 字段被拒绝为 422（未知字段校验）
 
 ### Requirement: 商品二维码池动态过滤
 

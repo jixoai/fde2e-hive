@@ -26,7 +26,7 @@ Hive SHALL 提供仅管理员可调的 `GET/PUT /api/apps/chat/recharge-config`�
 #### Scenario: 未启用与未知积分包
 
 - **WHEN** 充值未启用时下单/列商品，或 `productId` 不存在 / `category` 缺失
-- **THEN** 分别返回 503 `E_APP_NOT_CONFIGURED` 与 400 `E_VALIDATION`（商品不存在为 404 `E_NOT_FOUND`）
+- **THEN** 分别返回 503 `E_APP_NOT_CONFIGURED` 与 422 `E_VALIDATION`（`category` 缺失由 huma required query 校验返回 422；商品不存在为 404 `E_NOT_FOUND`）
 
 #### Scenario: 商品列表按分类分页
 

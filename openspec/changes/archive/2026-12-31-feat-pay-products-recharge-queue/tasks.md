@@ -47,7 +47,7 @@
 
 ## 7. 复核 / 集成 / 交付
 
-- [ ] 7.1 独立子代理复核 Hive（含 pay-kit 变更点）与 chat-client → 修 P0/P1/P2 → `VERDICT: MERGE`（禁 Codex）
-- [ ] 7.2 合并（rebase/squash）、部署 Hive（迁移 0056 应用到生产）、部署 chat 静态包（合并当前 UI 批次与充值包）、更新 nginx 并 reload
-- [ ] 7.3 生产 E2E（脚本 + 每步截图 + HTML 报告）：/pay/products 上架商品与池计数、/apps/chat 精简后页面、chat 商品列表/分类/去支付/充值中订单二维码（负尾数幸运红包）/倒计时/取消/替换提示/手输金额回退（本地池为空或临时配码）、WS 队列状态、收银台二维码打码
-- [ ] 7.4 归档 OpenSpec change、fde2e 指针、E2E-REPORTS 索引、alpha 报告、记忆更新
+- [x] 7.1 独立子代理复核 Hive（含 pay-kit 变更点）与 chat-client → 修 P0/P1/P2 → `VERDICT: MERGE`（禁 Codex）：Hive r2 + rebase delta 均 MERGE（PR #49 → 6a03187f）；chat-client r3 MERGE（PR #2 → cedc8f1）
+- [x] 7.2 合并（rebase/squash）、部署 Hive（迁移 0056 应用到生产）、部署 chat 静态包（合并当前 UI 批次与充值包）、更新 nginx 并 reload：prod `fde2e/hive:go-202612311709`（schema 58，0056 applied，3 packs→products）；chat bundle `main.f941617d.js`
+- [x] 7.3 生产 E2E（脚本 + 每步截图 + HTML 报告）：/pay/products 上架商品与池计数、/apps/chat 精简后页面、chat 商品列表/分类/去支付/充值中订单二维码（负尾数幸运红包）/倒计时/取消/替换提示/手输金额回退（本地池为空或临时配码）、WS 队列状态、收银台二维码打码：41 步 PASS、33 图 UNCOVERED=0 → https://alpha-hive-lucky-redpack-recharge-e2e-20261231.fde2e.com/report.html
+- [x] 7.4 归档 OpenSpec change、fde2e 指针、E2E-REPORTS 索引、alpha 报告、记忆更新
