@@ -180,6 +180,8 @@ export function AdminCapabilitiesPage() {
     setDraft({ accountId, value: next });
     setSavedNotice(null);
     setGateWarning(null);
+    /* 选择变了，破坏性授予的确认勾选需要按新集合重新确认（与 PermissionPicker 原口径一致）。 */
+    setConfirmDanger(null);
   };
 
   const goStep = (raw: string) => {
@@ -202,6 +204,7 @@ export function AdminCapabilitiesPage() {
   const commit = (next: readonly string[]) => {
     if (!accountId || !capsQuery.data) return;
     const grants = buildGrantPayload(next, capsQuery.data.items);
+    setSavedNotice(null);
     put.mutate(
       { accountId, grants },
       {
