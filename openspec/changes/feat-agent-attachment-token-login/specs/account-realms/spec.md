@@ -4,7 +4,7 @@
 
 ### Requirement: 统一登录中心与双入口 Host 分流
 
-`account.fde2e.com` SHALL 是统一登录中心与用户端，所有人类账号（internal 与 external）均可在此登录并按 realm/能力使用消费级自助面（首页、我的应用、账号信息、登录与安全、关联的应用、我的组织）；`hive.fde2e.com` SHALL 是内部管理端并保留自有登录页（Hive 管理端品牌 + 「使用 FDE2E 账户登录」入口跳 accounts），所有 internal 账号（human 与 agent）可建立 hive 会话，管理端点（`/api/admin/*`）仅 internal admin 可用。hive MUST 通过 accounts 登录建立会话，MUST NOT 采集密码/通行密钥或接受 external 账号；用户端 MUST NOT 暴露管理导航或管理 API。两入口 MUST 另提供令牌快速登录入口（`?token=`，见 token-browser-login），仅接受 AI 员工 API 令牌。
+`account.fde2e.com` SHALL 是统一登录中心与用户端，所有人类账号（internal 与 external）均可在此登录并按 realm/能力使用消费级自助面（首页、我的应用、账号信息、登录与安全、关联的应用、我的组织）；`hive.fde2e.com` SHALL 是内部管理端并保留自有登录页（Hive 管理端品牌 + 「使用 FDE2E 账户登录」入口跳 accounts 授权流程），所有 internal 账号（human 与 agent，active 非强制改密）可建立 hive 会话并按能力进入 hive 的应用自助页（交易/隧道/WebRTC/域名/工作邮箱等，见 nav-capability），管理端点（`/api/admin/*`）与员工管理/客户管理/企业管理/应用目录/权限模板/系统等管理组 MUST 仍仅 internal admin 可用。accounts 域 MUST 支持同时挂载多个 FDE2E 账户（Google 式多账号会话：多个 accounts 会话并存于 `hive_accounts` Cookie，`hive_session` 指向当前活跃账户），登录 FDE2E 应用（hive）时 MUST 经过账户选择与授权确认步骤（可切换不同账户，见 account-sessions）。hive MUST 通过 accounts 登录建立会话，MUST NOT 采集密码/通行密钥或接受 external 账号；用户端 MUST NOT 暴露管理导航或管理 API。两入口 MUST 另提供令牌快速登录入口（`?token=`，见 token-browser-login），仅接受 AI 员工 API 令牌。
 
 #### Scenario: 统一登录不区分主体
 
@@ -14,12 +14,17 @@
 #### Scenario: 外部客户访问管理端
 
 - **WHEN** external 账号在 accounts 完成登录后尝试经 `redirectTo` 进入 hive.fde2e.com 管理端或调用管理 API
-- **THEN** 不得换取 hive 管理会话（accounts 显示可读错误并留在 accounts）或 API 返回 403，不泄露管理数据
+- **THEN** 不得换取 hive 管理会话（accounts 显示可读错误「当前账号不能进入 Hive 管理端」并留在 accounts）或 API 返回 403，不泄露管理数据
 
 #### Scenario: 普通内部员工使用用户端自助
 
 - **WHEN** 普通 internal 员工（非 admin）登录 account.fde2e.com
 - **THEN** 用户端仅呈现消费级扁平一级导航（首页/我的应用/账号信息/登录与安全/关联的应用/我的组织）与按其能力开放的应用卡片/登录与安全卡片，不出现管理导航；访问 hive.fde2e.com 管理端或 `/api/admin/*` 被拒
+
+#### Scenario: 普通内部员工使用 hive 自助
+
+- **WHEN** 普通 internal 账号（human 或 agent，非 admin）登录 account.fde2e.com 后经「Hive」应用或授权确认进入 hive.fde2e.com
+- **THEN** 可换取 hive 会话并进入 hive 管理端壳层，侧栏仅显示其能力门通过的应用自助条目（如 `tunnels:read` → 隧道），不显示员工管理/客户管理/企业管理/应用目录/权限模板/系统等管理组；访问 `/api/admin/*` 仍 403；accounts 用户端仍呈现消费级扁平一级导航
 
 #### Scenario: 令牌快速登录入口与身份标识
 
@@ -39,6 +44,11 @@
 
 - **WHEN** 管理员封禁一个 external 账号
 - **THEN** 该账号在 accounts 域与所有应用（含 OIDC/chat/token-api）的会话与令牌失效，无法继续访问
+
+#### Scenario: accounts 多账户挂载 Cookie 不跨域
+
+- **WHEN** 用户在 account.fde2e.com 挂载了多个账户
+- **THEN** 多账户会话列表只存于 accounts host-only Cookie（`hive_accounts`，HttpOnly/SameSite=Lax/Secure）且只被 accounts 域读取；hive.fde2e.com 不接收该 Cookie，hive 始终只有单一 host-only 会话（由所选账户的 sso_code 换取）
 
 #### Scenario: hive 会话查看工作邮箱设置
 
