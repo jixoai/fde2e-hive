@@ -41,7 +41,7 @@ accounts 域 MUST 提供 Google 式账户选择与切换：`/switch-account` 页
 
 ### Requirement: FDE2E 应用授权确认流程与 consent 端点
 
-accounts 处理来自 FDE2E 应用（hive）的 `redirectTo` 登录请求 MUST 走刚性授权流程，禁止自动签发 `sso_code` 跳转：先选账户（可「使用其他账号登录」）再授权确认页；仅用户显式点「允许」后前端调 `POST /api/auth/sso/consent {redirectTo}` 签发一次性 `sso_code`（校验 internal human active 非 mustChange、redirectTo 白名单；写 `sso.consent.approve` 审计）。`POST /api/auth/sso/consent/deny` 写拒绝审计不签发。原 `POST /api/auth/sso/issue` MUST 删除（Alpha 零兼容）。每次 hive 登录 MUST 重新确认。
+accounts 处理来自 FDE2E 应用（hive）的 `redirectTo` 登录请求 MUST 走刚性授权流程，禁止自动签发 `sso_code` 跳转：先选账户（可「使用其他账号登录」）再授权确认页；仅用户显式点「允许」后前端调 `POST /api/auth/sso/consent {redirectTo}` 签发一次性 `sso_code`（校验 internal（human 与 agent）active 非 mustChange、redirectTo 白名单；写 `sso.consent.approve` 审计）。`POST /api/auth/sso/consent/deny` 写拒绝审计不签发。原 `POST /api/auth/sso/issue` MUST 删除（Alpha 零兼容）。每次 hive 登录 MUST 重新确认。
 
 #### Scenario: 选择已挂载账户 A 并允许
 

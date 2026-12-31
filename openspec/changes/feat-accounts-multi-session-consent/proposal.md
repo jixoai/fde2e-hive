@@ -41,15 +41,15 @@ Owner 2026-12-31 两条新要求：
 2. **FDE2E 应用登录的刚性授权确认流程（取代自动跳转）**：
    - 删除 `POST /api/auth/sso/issue`（Alpha 零兼容）；新增 `POST /api/auth/sso/consent {redirectTo}`（accounts
      浏览器会话，机器凭据 403）＝显式用户「允许」后签发 `sso_code`：校验 redirectTo 白名单（复用现有
-     `validateSSORedirectTo`）、账号 internal human active 非 mustChangePassword（否则 403「当前账号不能进入
+     `validateSSORedirectTo`）、账号 internal（human 与 agent）active 非 mustChangePassword（否则 403「当前账号不能进入
      Hive 管理端」+ `sso.issue.fail` 审计）、写 `sso.consent.approve` 审计（含 redirectTo/target/audience/
      accountId）、复用 `InsertSSOCode`（code ≥32B 随机、只存 sha256、TTL 60s、绑定 accountId+redirectTo+
      target=hive）；返回 `{ssoCode}`（no-store）。新增 `POST /api/auth/sso/consent/deny {redirectTo}`（accounts
      浏览器会话）写 `sso.consent.deny` 审计（失败/拒绝）并返回 `{ok:true}`；不签发 code。
    - `POST /api/auth/sso/exchange`：匿名白名单（保持）+ 限流 + 单次消费 + 校验账号 `realm=internal &&
-     actor_kind=human && status=active && !mustChangePassword` → 建 audience=hive 会话（与 feat-accounts-hive-app
-     的「所有 internal human 放开」一致：**与在飞 change `feat-accounts-hive-app` 同一口径**，合并时以
-     「internal human active 非 mustChange」为准，不要求 role=admin）。
+     status=active && !mustChangePassword`（human 与 agent 均可） → 建 audience=hive 会话（与 feat-accounts-hive-app
+     的「所有 internal 账号（human/agent）放开」一致：**与在飞 change `feat-accounts-hive-app` 同一口径**，合并时以
+     「internal（human/agent）active 非 mustChange」为准，不要求 role=admin）。
    - 前端授权流程（accounts 路由）：新增 `/authorize` 页（`AuthorizePage`，保留 query，如 `?redirectTo=<hive URL>&next=…`）
      展示授权确认：所选账户（头像/displayName/username）、「授权 Hive 使用你的 FDE2E 账号」、权限项
      列表（消费级白话：名字与用户名；以所选账户登录 Hive 管理端）、按钮「允许」（实心主按钮）、「取消」、
@@ -82,7 +82,7 @@ Owner 2026-12-31 两条新要求：
 - `account-sessions`: accounts 多账户挂载（`hive_accounts`）+ `/api/auth/accounts`/`/api/auth/switch`/`/switch-account` 切换界面 + FDE2E 应用授权确认流程（consent/deny 端点、`/authorize` 页）。
 
 ### Modified Capabilities
-- `account-realms`: 带 `redirectTo` 不再自动签发 `sso_code`（必须经授权确认）；`sso/issue` 删除、`sso/consent` 新增；exchange 校验 internal human（与 feat-accounts-hive-app 同口径）。
+- `account-realms`: 带 `redirectTo` 不再自动签发 `sso_code`（必须经授权确认）；`sso/issue` 删除、`sso/consent` 新增；exchange 校验 internal（human/agent，与 feat-accounts-hive-app 同口径）。
 
 ## Impact
 
@@ -94,7 +94,7 @@ Owner 2026-12-31 两条新要求：
 ## Non-Goals
 
 - 不实现真正的多会话并发（同一时刻活跃会话仍唯一：`hive_session` 单 Cookie）；`hive_accounts` 只是挂载列表。
-- 不回改 feat-accounts-hive-app 的「hive 对 internal human 开放」口径（本 change 的 consent 校验与该口径一致：internal human active 非 mustChange）。
+- 不回改 feat-accounts-hive-app 的「hive 对 internal 账号开放」口径（本 change 的 consent 校验与该口径一致：internal human/agent active 非 mustChange）。
 - 不做「记住此设备/下次免确认」：每次 hive 登录都需重新经授权确认。
 - 不做第三方 OIDC 授权页（`/oauth/authorize/consent`）的改动（仅 FDE2E 应用即 hive 的 redirectTo 流程）。
 - 不做账户头像/记住账号密码浏览器 autofill 的特殊处理；`hive_accounts` 不存账号档案。

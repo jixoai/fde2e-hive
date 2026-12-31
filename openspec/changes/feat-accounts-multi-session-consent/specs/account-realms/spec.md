@@ -4,7 +4,7 @@
 
 ### Requirement: 统一登录中心与双入口 Host 分流
 
-`account.fde2e.com` SHALL 是统一登录中心与用户端，所有人类账号（internal 与 external）均可在此登录并按 realm/能力使用消费级自助面（首页、我的应用、账号信息、登录与安全、关联的应用、我的组织）；`hive.fde2e.com` SHALL 是内部管理端并保留自有登录页（Hive 管理端品牌 + 「使用 FDE2E 账户登录」入口跳 accounts 授权流程），仅 internal 账号可建立管理会话（见「Hive 登录跳转与 SSO 换取会话」），管理端点（`/api/admin/*`）仅 internal admin 可用。accounts 域 MUST 支持同时挂载多个 FDE2E 账户（Google 式多账号会话：多个 accounts 会话并存于 `hive_accounts` Cookie，`hive_session` 指向当前活跃账户），登录 FDE2E 应用（hive）时 MUST 经过账户选择与授权确认步骤（可切换不同账户，见 account-sessions）。hive MUST 通过 accounts 登录建立会话，MUST NOT 采集密码/通行密钥或接受 external 账号；用户端 MUST NOT 暴露管理导航或管理 API。
+`account.fde2e.com` SHALL 是统一登录中心与用户端，所有人类账号（internal 与 external）均可在此登录并按 realm/能力使用消费级自助面（首页、我的应用、账号信息、登录与安全、关联的应用、我的组织）；`hive.fde2e.com` SHALL 是内部管理端并保留自有登录页（Hive 管理端品牌 + 「使用 FDE2E 账户登录」入口跳 accounts 授权流程），所有 internal 账号（human 与 agent，active 非强制改密）可建立 hive 会话（见「Hive 登录跳转与 SSO 换取会话」），管理端点（`/api/admin/*`）仅 internal admin 可用。accounts 域 MUST 支持同时挂载多个 FDE2E 账户（Google 式多账号会话：多个 accounts 会话并存于 `hive_accounts` Cookie，`hive_session` 指向当前活跃账户），登录 FDE2E 应用（hive）时 MUST 经过账户选择与授权确认步骤（可切换不同账户，见 account-sessions）。hive MUST 通过 accounts 登录建立会话，MUST NOT 采集密码/通行密钥或接受 external 账号；用户端 MUST NOT 暴露管理导航或管理 API。
 
 #### Scenario: 统一登录不区分主体
 
@@ -23,7 +23,7 @@
 
 ### Requirement: Hive 登录跳转与 SSO 换取会话
 
-hive.fde2e.com 未登录 MUST 渲染 Hive 登录页（Hive 管理端品牌）并提供「使用 FDE2E 账户登录」跳转 `https://account.fde2e.com/login?redirectTo=<当前 hive URL 编码>`；nginx MUST NOT 对 hive 页面请求强制 302 到 accounts；hive 域 MUST NOT 采集密码/通行密钥，`/api/auth/login` 等仍 404。accounts 访问带 `redirectTo` 地址时 MUST 进入账户选择 + 授权确认流程（不得自动签发 `sso_code` 直接跳转）：已挂载账户存在时先展示账户选择（可「使用其他账号登录」），选定或登录账户后展示授权确认页（所选账户、请求项、切换账号、取消/允许），用户显式点击「允许」后服务端 MUST 经 `POST /api/auth/sso/consent` 按白名单校验并签发一次性 `sso_code` 回跳 `<redirectTo>?sso_code=<code>`；点击「取消」MUST NOT 签发 code（写拒绝审计并回 hive 登录页提示「已取消授权」）。hive MUST 以 `POST /api/auth/sso/exchange` 换取 host-only 管理会话；code MUST 单次、短时、绑定账号与 redirect，非 internal 或非 admin 权限的 internal 账号 MUST NOT 换取（仅 internal human active 非 mustChangePassword 可换取，external/agent/banned/mustChangePassword 一律拒绝并审计）。
+hive.fde2e.com 未登录 MUST 渲染 Hive 登录页（Hive 管理端品牌）并提供「使用 FDE2E 账户登录」跳转 `https://account.fde2e.com/login?redirectTo=<当前 hive URL 编码>`；nginx MUST NOT 对 hive 页面请求强制 302 到 accounts；hive 域 MUST NOT 采集密码/通行密钥，`/api/auth/login` 等仍 404。accounts 访问带 `redirectTo` 地址时 MUST 进入账户选择 + 授权确认流程（不得自动签发 `sso_code` 直接跳转）：已挂载账户存在时先展示账户选择（可「使用其他账号登录」），选定或登录账户后展示授权确认页（所选账户、请求项、切换账号、取消/允许），用户显式点击「允许」后服务端 MUST 经 `POST /api/auth/sso/consent` 按白名单校验并签发一次性 `sso_code` 回跳 `<redirectTo>?sso_code=<code>`；点击「取消」MUST NOT 签发 code（写拒绝审计并回 hive 登录页提示「已取消授权」）。hive MUST 以 `POST /api/auth/sso/exchange` 换取 host-only 管理会话；code MUST 单次、短时、绑定账号与 redirect，仅 internal（human 与 agent）active 且非 mustChangePassword 可换取；external、banned、mustChangePassword 一律拒绝并审计。
 
 #### Scenario: Hive 登录跳转与一次性 code 换取会话
 
