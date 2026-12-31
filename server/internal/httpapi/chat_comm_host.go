@@ -12,6 +12,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -139,6 +140,25 @@ func (a *api) hostGatewayServe(w http.ResponseWriter, r *http.Request, username 
 		writeHostGatewayError(w, r, http.StatusNotFound, "ACCOUNT_NOT_FOUND")
 		return
 	}
+	// Offline fast path BEFORE reading/buffering the request body: no host
+	// connection means there is nobody to forward to, so do not spend up to
+	// 1MiB of body memory first.
+	if !a.commHub.hostOnline(account.ID) {
+		writeHostGatewayError(w, r, http.StatusServiceUnavailable, "HOST_OFFLINE")
+		return
+	}
+	// Per-account (8) / process-wide (16) in-flight host request gate: bounds
+	// concurrent body buffers + host.request frames + pending responses.
+	if !a.commHub.acquireHostInflight(account.ID) {
+		writeHostGatewayError(w, r, http.StatusServiceUnavailable, "HOST_BUSY")
+		return
+	}
+	defer a.commHub.releaseHostInflight(account.ID)
+	clientGone := r.Context()
+	stopWatch := context.AfterFunc(clientGone, func() {
+		_ = r.Body.Close()
+	})
+	defer stopWatch()
 
 	// Request body ≤1MiB.
 	body, readErr := io.ReadAll(io.LimitReader(r.Body, hostGatewayMaxRequestBytes+1))
@@ -182,6 +202,11 @@ func (a *api) hostGatewayServe(w http.ResponseWriter, r *http.Request, username 
 		Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery,
 		Headers: forwardHeaders, Body: body,
 	})
+	// The request bytes are now inside reqJSON; drop the separate body backing
+	// array before waiting so the 1MiB body + base64 + JSON peak is not held
+	// alongside the queued frame for the whole 10s wait.
+	body = nil
+	_ = body
 	if encErr != nil {
 		writeHostGatewayError(w, r, http.StatusInternalServerError, "HOST_UNAVAILABLE")
 		return
@@ -190,10 +215,17 @@ func (a *api) hostGatewayServe(w http.ResponseWriter, r *http.Request, username 
 	waitCtx, waitCancel := context.WithTimeout(r.Context(), timeout)
 	defer waitCancel()
 	res, code := a.commHub.dispatchHostRequest(waitCtx, account.ID, reqID, reqJSON, timeout)
+	// reqJSON is enqueued (shared slice references); dropping the local header
+	// lets GC release it once every connection writer dequeues the frame.
+	reqJSON = nil
+	_ = reqJSON
 	switch code {
 	case "":
 	case "OFFLINE":
 		writeHostGatewayError(w, r, http.StatusServiceUnavailable, "HOST_OFFLINE")
+		return
+	case "BUSY":
+		writeHostGatewayError(w, r, http.StatusServiceUnavailable, "HOST_BUSY")
 		return
 	case "TIMEOUT":
 		writeHostGatewayError(w, r, http.StatusGatewayTimeout, "HOST_TIMEOUT")
@@ -251,23 +283,43 @@ type hostGatewayWireRequest struct {
 }
 
 // encodeHostRequest builds the host.request wire JSON shared by the gateway
-// middleware and tests.
+// middleware and tests. It writes the envelope and streams the base64 body
+// straight into the output buffer, avoiding an intermediate base64 string and
+// struct copy of the full 1MiB payload.
 func encodeHostRequest(reqID string, req hostGatewayWireRequest) ([]byte, error) {
-	bodyB64 := ""
-	if len(req.Body) > 0 {
-		bodyB64 = base64.StdEncoding.EncodeToString(req.Body)
-	}
-	return json.Marshal(struct {
-		Type       string            `json:"type"`
-		ReqID      string            `json:"reqId"`
-		Method     string            `json:"method"`
-		Path       string            `json:"path"`
-		Query      string            `json:"query"`
-		Headers    map[string]string `json:"headers"`
-		BodyBase64 string            `json:"bodyBase64"`
+	head := struct {
+		Type    string            `json:"type"`
+		ReqID   string            `json:"reqId"`
+		Method  string            `json:"method"`
+		Path    string            `json:"path"`
+		Query   string            `json:"query"`
+		Headers map[string]string `json:"headers"`
 	}{
 		Type: "host.request", ReqID: reqID,
 		Method: req.Method, Path: req.Path, Query: req.Query,
-		Headers: req.Headers, BodyBase64: bodyB64,
-	})
+		Headers: req.Headers,
+	}
+	headJSON, err := json.Marshal(head)
+	if err != nil {
+		return nil, err
+	}
+	// Strip the trailing '}' to append the bodyBase64 member.
+	if len(headJSON) == 0 || headJSON[len(headJSON)-1] != '}' {
+		return nil, errors.New("encodeHostRequest: unexpected head encoding")
+	}
+	bodyLen := base64.StdEncoding.EncodedLen(len(req.Body)) + len(req.Body) + 256
+	buf := bytes.NewBuffer(make([]byte, 0, len(headJSON)-1+bodyLen))
+	buf.Write(headJSON[:len(headJSON)-1])
+	buf.WriteString(`,"bodyBase64":"`)
+	if len(req.Body) > 0 {
+		enc := base64.NewEncoder(base64.StdEncoding, buf)
+		if _, werr := enc.Write(req.Body); werr != nil {
+			return nil, werr
+		}
+		if cerr := enc.Close(); cerr != nil {
+			return nil, cerr
+		}
+	}
+	buf.WriteString(`"}`)
+	return buf.Bytes(), nil
 }

@@ -65,6 +65,9 @@ const AUDIT_TYPE_META: Record<string, AuditTypeMeta> = {
   "token.revoke": { label: "吊销令牌", tone: "danger" },
   "cli.authorize": { label: "CLI 授权", tone: "neutral" },
   "cli.token.exchange": { label: "CLI 换取令牌", tone: "neutral" },
+  "points.transfer.create": { label: "发起积分转账", tone: "neutral" },
+  "points.transfer.confirm": { label: "确认积分转账并结算", tone: "neutral" },
+  "points.transfer.cancel": { label: "取消积分转账", tone: "neutral" },
 };
 
 /** StatusTone → 旧 Badge variant（仅兼容未迁移的 Badge 调用点，语义与 StatusBadge 同源）。 */

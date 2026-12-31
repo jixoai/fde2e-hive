@@ -314,12 +314,16 @@ test("api.chat conf: 零存储通讯面 /api/chat/ 与 /channel/ 反代 8804（W
   assert.match(apiChat, /proxy_set_header Connection\s+\$api_chat_connection_upgrade;/);
   assert.match(apiChat, /proxy_buffering off;/);
   assert.match(apiChat, /proxy_read_timeout\s+3600s;/);
+  // 零存储通讯面边缘并发帽（P0-1）：WS/SSE 长连接单独计数
+  assert.match(apiChat, /limit_conn prod_api_chat_conn 6;/);
+  assert.match(active(conf), /limit_conn_zone \$binary_remote_addr zone=prod_api_chat_conn:10m;/);
 
   const channel = locationBlock(conf, "location ^~ /channel/");
   assert.ok(channel, "缺少 location ^~ /channel/");
   assert.match(channel, /rewrite \^\/channel\/\(\.\*\)\$ \/api\/chat\/channel\/\$1 break;/);
   assert.match(channel, /proxy_pass http:\/\/127\.0\.0\.1:8804;/);
   assert.match(channel, /proxy_buffering off;/);
+  assert.match(channel, /limit_conn prod_api_chat_conn 6;/);
 
   // 原有 /ledger/ /v1/ /healthz 保留；边缘仍只服务 API
   for (const header of ["location /ledger/", "location /v1/", "location = /healthz"]) {
@@ -351,6 +355,13 @@ test("user.chat conf: 用户子域泛 vhost 反代 8804 保 Host / 专用证书 
   // CORS 交给 Hive 网关（按 chat 允许源回显/`*`），边缘不改写 Origin
   assert.doesNotMatch(uc, /proxy_set_header\s+Origin\b/i);
   assert.doesNotMatch(uc, /add_header\s+Access-Control-/i);
+  // 边缘限流（P0-2）：公开数据面每 IP 请求/并发帽
+  assert.match(uc, /limit_req_zone \$binary_remote_addr zone=user_chat_req:10m rate=120r\/m;/);
+  assert.match(uc, /limit_conn_zone \$binary_remote_addr zone=user_chat_conn:10m;/);
+  const root = locationBlock(conf, "location / {");
+  assert.ok(root, "缺少 user.chat 兜底 location /");
+  assert.match(root, /limit_req zone=user_chat_req burst=20 nodelay;/);
+  assert.match(root, /limit_conn user_chat_conn 16;/);
 });
 
 test("hive conf: 零存储通讯 /api/chat/ws 与 /api/chat/channel/ 长连接 location", () => {
@@ -360,8 +371,11 @@ test("hive conf: 零存储通讯 /api/chat/ws 与 /api/chat/channel/ 长连接 l
   assert.match(ws, /proxy_pass http:\/\/127\.0\.0\.1:8804;/);
   assert.match(ws, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(ws, /proxy_set_header Connection \$hive_connection_upgrade;/);
+  assert.match(ws, /limit_conn hive_chat_conn 6;/);
+  assert.match(active(conf), /limit_conn_zone \$binary_remote_addr zone=hive_chat_conn:10m;/);
   const channel = locationBlock(conf, "location ^~ /api/chat/channel/");
   assert.ok(channel, "缺少 /api/chat/channel/ location");
   assert.match(channel, /proxy_buffering off;/);
   assert.match(channel, /proxy_read_timeout 3600s;/);
+  assert.match(channel, /limit_conn hive_chat_conn 6;/);
 });

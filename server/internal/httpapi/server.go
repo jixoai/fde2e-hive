@@ -147,6 +147,19 @@ type Config struct {
 	// 10 minutes; tests shorten it to exercise expiry).
 	CommIntentTTL time.Duration
 
+	// CommHelloTimeout overrides the WebSocket hello handshake deadline
+	// (default 10s; tests shorten it).
+	CommHelloTimeout time.Duration
+
+	// CommChannelHeartbeat overrides the SSE keep-alive interval (default
+	// 15s; tests shorten it).
+	CommChannelHeartbeat time.Duration
+
+	// PointsAuditTestHook is a test-only audit failure injection point
+	// (nil in production). When non-nil, points.transfer audit writes call
+	// the hook with the event type and return its error instead of writing.
+	PointsAuditTestHook func(ctx context.Context, eventType, intentID string) error
+
 	// WebAuthN configures the Relying Party for Passkeys. WebAuthNRPID empty
 	// (or an unusable config, or an empty AuthSecret) disables the passkey
 	// endpoints (readable 503 E_UNAVAILABLE).
@@ -270,12 +283,19 @@ type api struct {
 	// commHub is the zero-storage in-memory WebSocket hub (relay, channel
 	// pub/sub, host gateway request/response).
 	commHub *commHub
-	// commRelayLimiter bounds WS relay frames per sender account (per-minute,
-	// burst). nil in directly constructed test api values.
+	// commRelayLimiter bounds WS relay and channel.publish frames (WS + REST)
+	// per sender account (per-minute, burst). nil in directly constructed
+	// test api values.
 	commRelayLimiter *oidcRateLimiter
+	// commGateSlots is the process-wide capacity-1 gate for the 6MiB relay,
+	// channel.publish and channel SSE paths (lazy-initialized).
+	commGateSlots chan struct{}
 	// pointsIntents is the in-memory pending transfer store (one per sender,
 	// 10-minute TTL, lost on process restart).
 	pointsIntents *pointsIntentStore
+	// pointsAuditHook is a test-only audit failure injection point (nil in
+	// production). When set, pointsAudit calls it instead of audit.Insert.
+	pointsAuditHook func(ctx context.Context, eventType, intentID string) error
 	// payEvents is the shared LISTEN hub for /api/pay/events/stream (one DB
 	// connection per API process, fanned out to all browser streams).
 	payEvents *payEventHub
@@ -363,12 +383,13 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	a.payEvents = newPayEventHub()
 	a.commHub = newCommHub()
 	a.pointsIntents = newPointsIntentStore()
+	a.pointsAuditHook = cfg.PointsAuditTestHook
 	relayPerMinute, relayBurst := cfg.CommRelayRateLimitPerMinute, cfg.CommRelayRateLimitBurst
 	if relayPerMinute <= 0 {
-		relayPerMinute = commMaxRelayRatePerMinute
+		relayPerMinute = commMaxRatePerMinute
 	}
 	if relayBurst <= 0 {
-		relayBurst = commMaxRelayRateBurst
+		relayBurst = commMaxRateBurst
 	}
 	a.commRelayLimiter = newOIDCRateLimiter(relayPerMinute, relayBurst)
 	a.tokenAPIUsageLimiter = newOIDCRateLimiter(120, 20)

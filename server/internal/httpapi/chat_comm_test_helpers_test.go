@@ -3,9 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,9 +20,10 @@ func randomUUIDv7Style(t *testing.T) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", buf[0:4], buf[4:6], buf[6:8], buf[8:10], buf[10:16])
 }
 
-// resetTradeTables clears the zero-storage ledger/accounts state between tests
-// (no trade_* / event_log tables exist after migration 0055).
-func resetTradeTables(t *testing.T, pool *pgxpool.Pool) {
+// resetPointsLedgerTable clears the zero-storage points ledger between tests
+// (no trade_* / event_log tables exist after migration 0055). It is shared by
+// the chat recharge and zero-storage comm test fixtures.
+func resetPointsLedgerTable(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	cleanup := func() {
 		ctx := context.Background()
@@ -60,18 +59,6 @@ func tradeBalance(t *testing.T, pool *pgxpool.Pool, accountID string) int {
 		t.Fatalf("read balance %s: %v", accountID, err)
 	}
 	return balance
-}
-
-// mustJSONNoHTMLEscape encodes v like mustJSON but without HTML escaping
-func mustJSONNoHTMLEscape(t *testing.T, value any) string {
-	t.Helper()
-	var buf strings.Builder
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(value); err != nil {
-		t.Fatalf("encode JSON: %v", err)
-	}
-	return strings.TrimRight(buf.String(), "\n")
 }
 
 func itoa64(v int64) string {

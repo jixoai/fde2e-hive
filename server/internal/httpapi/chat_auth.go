@@ -133,7 +133,13 @@ func (a *api) chatRequireSession(ctx context.Context) (session.Snapshot, *apierr
 			WithAction("请先登录 account.fde2e.com 修改初始密码")
 	}
 	if snap.Account.Realm != "internal" {
-		if gateErr := a.chatExternalAppGate(ctx, snap.AccountID, snap.Account.Username, snap.Account.Realm); gateErr != nil {
+		// The WS hello path swaps the audit entry surface by attaching a
+		// chatGateSurface to the context before calling chatRequireSession.
+		via, clientID := "chat_session", chatOIDCClientID
+		if surface, ok := ctx.Value(chatGateSurfaceKey{}).(chatGateSurface); ok {
+			via, clientID = surface.via, surface.clientID
+		}
+		if gateErr := a.chatExternalAppGate(ctx, snap.AccountID, snap.Account.Username, snap.Account.Realm, via, clientID); gateErr != nil {
 			return session.Snapshot{}, gateErr
 		}
 	}

@@ -28,6 +28,20 @@ import (
 
 const chatOIDCClientID = "chat-web"
 
+// chatGateSurfaceKey carries the audit entry surface (via/clientId) used by
+// chatRequireSession when the external app gate denies access. Defined here so
+// the WS hello path and the REST session path share the gate and audit shape.
+type chatGateSurfaceKey struct{}
+
+type chatGateSurface struct {
+	via      string
+	clientID string
+}
+
+func withChatGateSurface(ctx context.Context, via, clientID string) context.Context {
+	return context.WithValue(ctx, chatGateSurfaceKey{}, chatGateSurface{via: via, clientID: clientID})
+}
+
 type chatAuthOIDCExchangeInput struct {
 	Authorization string `header:"Authorization" doc:"Bearer <OIDC opaque access_token>（chat-web 公共客户端签发）"`
 	// Body is optional: the chat client posts an empty JSON object.
@@ -92,7 +106,10 @@ func (a *api) chatOIDCAuditFailure(ctx context.Context, accountID *string, actor
 // chatExternalAppGate enforces Chat app status for external accounts at OIDC
 // exchange: public_off stop service (readable 403 + failed audit), beta list
 // membership, or public_on with an active app authorization / capability.
-func (a *api) chatExternalAppGate(ctx context.Context, accountID, username, realm string) *apierr.Error {
+// via/clientId record the entry surface in the chat.login.fail audit meta
+// ("oidc"/"chat-web" for the OIDC exchange; "chat_ws"/"chat-ws" for WebSocket
+// hello; "chat_session"/"chat-web" for REST chat sessions).
+func (a *api) chatExternalAppGate(ctx context.Context, accountID, username, realm, via, clientID string) *apierr.Error {
 	app, err := a.queries.GetApplicationByKey(ctx, "chat")
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -107,7 +124,7 @@ func (a *api) chatExternalAppGate(ctx context.Context, accountID, username, real
 			Summary: audit.Summary("chat.login.fail", reason), Severity: audit.SeverityWarning,
 			IP: meta.IP, UserAgent: meta.UserAgent, Result: audit.ResultFailed,
 			TargetKind: "application", TargetID: &app.Key,
-			Meta: map[string]any{"via": "oidc", "clientId": chatOIDCClientID, "appKey": "chat", "reason": reason, "realm": realm},
+			Meta: map[string]any{"via": via, "clientId": clientID, "appKey": "chat", "reason": reason, "realm": realm},
 		})
 		return apierr.New(status, code, message).WithAction("请联系管理员或稍后再试")
 	}
@@ -256,7 +273,7 @@ func (a *api) chatAuthOIDCExchange(ctx context.Context, in *chatAuthOIDCExchange
 	// Chat product app stop-service/beta gate for external accounts: public_off
 	// or beta-not-in-list rejects exchange with a readable reason + failed audit.
 	if account.Realm != "internal" {
-		if appGateErr := a.chatExternalAppGate(ctx, account.ID, account.Username, account.Realm); appGateErr != nil {
+		if appGateErr := a.chatExternalAppGate(ctx, account.ID, account.Username, account.Realm, "oidc", chatOIDCClientID); appGateErr != nil {
 			return nil, appGateErr
 		}
 	}

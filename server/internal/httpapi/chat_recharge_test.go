@@ -66,7 +66,7 @@ func newRechargeFixture(t *testing.T, suffix string) *rechargeFixture {
 	pool := requireDatabase(t)
 	resetChatRechargeState(t, pool)
 	resetMagpieTables(t, pool)
-	resetTradeTables(t, pool)
+	resetPointsLedgerTable(t, pool)
 	env := rechargeEnv(t, pool)
 	adminEnv := rechargeEnv(t, pool)
 	_, adminName := paySeedAccount(t, pool, "radm", true)

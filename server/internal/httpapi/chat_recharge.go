@@ -8,7 +8,7 @@
 // 积分语义：chat 的积分即 magpie_user_keys.balance_cents（Magpie total cost 上限，分）。
 // 充值流程：用户下单 → PAY 生成订单与收银台链接 → 用户付款 → PAY scheduler 对账确认并
 // 以 PAYMENT_CONFIRMED webhook 回调本服务 → 验签后在同一事务内提高 Magpie cost 上限 +
-// 写 points_ledger(reason=recharge) + 记审计 + 发 account:<id> 事件。同一充值订单只入账
+// 写 points_ledger(reason=recharge) + 记审计。同一充值订单只入账
 // 一次（chat_recharge_orders.status credited + points_ledger 唯一索引兜底），重复回调幂等 ACK。
 package httpapi
 

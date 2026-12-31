@@ -1,0 +1,876 @@
+package httpapi_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha3"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
+)
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+// dialRawWS opens a WebSocket without sending hello (handshake timeout tests).
+func dialRawWS(t *testing.T, serverURL string) *websocket.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL(serverURL, "/api/chat/ws"), &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": {"https://chat.fde2e.com"}},
+	})
+	if err != nil {
+		t.Fatalf("dial raw ws: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	return conn
+}
+
+// prettyFrame builds a signed channel frame with top-level and payload
+// newlines/indentation so the SSE data-line framing is exercised.
+func (k commKey) prettyFrame(t *testing.T, payloadRaw string, seq, ts int64) []byte {
+	t.Helper()
+	channel := k.channelID(t)
+	payloadBytes := []byte(payloadRaw)
+	payloadHash := sha3.Sum256(payloadBytes)
+	canonical := "fde2e-channel-v1\n" + channel + "\n" +
+		itoa64(seq) + "\n" + itoa64(ts) + "\n" +
+		base64.RawURLEncoding.EncodeToString(payloadHash[:])
+	sig, err := k.signPriv.Sign(nil, []byte(canonical), nil)
+	if err != nil {
+		t.Fatalf("sign pretty channel frame: %v", err)
+	}
+	// Manual pretty JSON keeps the signed payload bytes verbatim while adding
+	// top-level formatting whitespace/newlines.
+	var buf bytes.Buffer
+	buf.WriteString("{\n  \"v\": 1,\n  \"channel\": \"")
+	buf.WriteString(channel)
+	buf.WriteString("\",\n  \"seq\": ")
+	buf.WriteString(itoa64(seq))
+	buf.WriteString(",\n  \"ts\": ")
+	buf.WriteString(itoa64(ts))
+	buf.WriteString(",\n  \"payload\": ")
+	buf.Write(payloadBytes)
+	buf.WriteString(",\n  \"signPubKey\": \"")
+	buf.WriteString(k.pubSign)
+	buf.WriteString("\",\n  \"sig\": \"")
+	buf.WriteString(base64.RawURLEncoding.EncodeToString(sig))
+	buf.WriteString("\"\n}\n")
+	return buf.Bytes()
+}
+
+// sseReadEvent reads one complete SSE event (lines up to the blank line) and
+// returns (eventName, dataJoined). Per the SSE spec multiple data: lines are
+// joined with LF; a CR inside a line is kept as-is if present (the server
+// rejects frames containing raw CR).
+func sseReadEvent(r *bufio.Reader, timeout time.Duration) (string, string, error) {
+	type res struct {
+		event string
+		data  string
+		err   error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		var event string
+		var dataLines []string
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				ch <- res{err: err}
+				return
+			}
+			line = strings.TrimSuffix(line, "\n")
+			line = strings.TrimSuffix(line, "\r")
+			if line == "" {
+				ch <- res{event: event, data: strings.Join(dataLines, "\n")}
+				return
+			}
+			if strings.HasPrefix(line, "event:") {
+				event = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+			} else if strings.HasPrefix(line, "data:") {
+				v := strings.TrimPrefix(line, "data:")
+				v = strings.TrimPrefix(v, " ")
+				dataLines = append(dataLines, v)
+			} else if strings.HasPrefix(line, "id:") {
+				ch <- res{err: fmt.Errorf("unexpected id line: %q", line)}
+				return
+			}
+		}
+	}()
+	select {
+	case out := <-ch:
+		return out.event, out.data, out.err
+	case <-time.After(timeout):
+		return "", "", fmt.Errorf("timeout waiting for SSE event")
+	}
+}
+
+// openChannelSSE opens the SSE subscription and returns a buffered reader that
+// has already consumed the initial ": connected" comment flush.
+func openChannelSSE(t *testing.T, env *testEnv, token, channel string) (*bufio.Reader, context.CancelFunc, *http.Response) {
+	t.Helper()
+	sseCtx, sseCancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(sseCtx, http.MethodGet,
+		env.server.URL+"/api/chat/channel/"+channel+"/subscribe", nil)
+	if err != nil {
+		t.Fatalf("build sse req: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		sseCancel()
+		t.Fatalf("sse open: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		sseCancel()
+		t.Fatalf("sse status = %d (%s)", resp.StatusCode, body)
+	}
+	reader := bufio.NewReaderSize(resp.Body, 1<<20)
+	// The first SSE event is the ": connected\n\n" comment flush.
+	line, err := reader.ReadString('\n')
+	if err != nil || line != ": connected\n" {
+		resp.Body.Close()
+		sseCancel()
+		t.Fatalf("sse connect line = %q err %v", line, err)
+	}
+	line, err = reader.ReadString('\n')
+	if err != nil || line != "\n" {
+		resp.Body.Close()
+		sseCancel()
+		t.Fatalf("sse connect terminator = %q err %v", line, err)
+	}
+	t.Cleanup(func() {
+		sseCancel()
+		resp.Body.Close()
+	})
+	return reader, sseCancel, resp
+}
+
+// ---------------------------------------------------------------------------
+// P1-1: hello timeout closes 4001
+// ---------------------------------------------------------------------------
+
+func TestChatWSHelloTimeout4001(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	shortEnv := newTestEnv(t, f.pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = testAuthSecret
+		cfg.ChatClientOrigins = []string{"https://chat.fde2e.com", "http://localhost:8090"}
+		cfg.OIDC = f.env.oidc
+		cfg.HostGatewaySuffix = ".user.chat.fde2e.localhost"
+		cfg.CommHelloTimeout = 120 * time.Millisecond
+	})
+	conn := dialRawWS(t, shortEnv.server.URL)
+	// Send nothing: the hello deadline must close with 4001 (not a bare EOF).
+	readCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, _, readErr := conn.Read(readCtx)
+	if status := websocket.CloseStatus(readErr); status != websocket.StatusCode(4001) {
+		t.Errorf("hello timeout close status = %v, want 4001 (err %v)", status, readErr)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// P1-2: expired intent after prune (GET /intents) still returns EXPIRED
+// ---------------------------------------------------------------------------
+
+func TestPointsTransferExpiredAfterIntentsPrune(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	alice := seedCommUser(t, f, "pzca"+suffix, 100)
+	bob := seedCommUser(t, f, "pzcb"+suffix, 0)
+	env := newTestEnv(t, f.pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = testAuthSecret
+		cfg.ChatClientOrigins = []string{"https://chat.fde2e.com", "http://localhost:8090"}
+		cfg.OIDC = f.env.oidc
+		cfg.CommIntentTTL = 40 * time.Millisecond
+	})
+	create := env.doAnon(t, http.MethodPost, "/api/chat/points/transfers", mustJSON(t, map[string]any{
+		"toAccountId": bob.id, "amountCents": 10, "idempotencyKey": "exp-prune-" + suffix,
+	}), tradeAuthHeaders(alice.token))
+	if create.status != http.StatusCreated {
+		t.Fatalf("create status = %d (body %s)", create.status, create.body)
+	}
+	intentID := stringField(t, objectField(t, decode(t, create.body), "intent"), "id")
+	time.Sleep(80 * time.Millisecond)
+
+	// GET /intents prunes the expired pending intent to status "expired".
+	list := env.doAnon(t, http.MethodGet, "/api/chat/points/intents", "", tradeAuthHeaders(alice.token))
+	if list.status != http.StatusOK {
+		t.Fatalf("intents status = %d (body %s)", list.status, list.body)
+	}
+	if items, _ := decode(t, list.body)["items"].([]any); len(items) != 0 {
+		t.Errorf("intents after expiry = %v, want empty", items)
+	}
+
+	// Confirm must still map to 409 E_TRADE_INTENT_EXPIRED (not INVALID_STATE).
+	confirm := env.doAnon(t, http.MethodPost, "/api/chat/points/transfers/"+intentID+"/confirm", "{}", tradeAuthHeaders(alice.token))
+	if confirm.status != http.StatusConflict || stringField(t, decode(t, confirm.body), "code") != "E_TRADE_INTENT_EXPIRED" {
+		t.Errorf("expired-after-prune confirm = %d (body %s), want 409 E_TRADE_INTENT_EXPIRED", confirm.status, confirm.body)
+	}
+	// Cancel of the same expired intent also reports expired (not invalid-state).
+	cancel := env.doAnon(t, http.MethodPost, "/api/chat/points/transfers/"+intentID+"/cancel", "{}", tradeAuthHeaders(alice.token))
+	if cancel.status != http.StatusConflict || stringField(t, decode(t, cancel.body), "code") != "E_TRADE_INTENT_EXPIRED" {
+		t.Errorf("expired cancel = %d (body %s), want 409 E_TRADE_INTENT_EXPIRED", cancel.status, cancel.body)
+	}
+	if bal := tradeBalance(t, f.pool, alice.id); bal != 100 {
+		t.Errorf("alice balance after expired confirm/cancel = %d, want 100", bal)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// P1-3: pretty (multi-line) frame through REST publish to SSE + CR rejection
+// ---------------------------------------------------------------------------
+
+func TestChannelPrettyFrameRESTToSSE(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	a := seedCommUser(t, f, "prta"+suffix, 0)
+	b := seedCommUser(t, f, "prtb"+suffix, 0)
+	key := newCommSignKey(t)
+	channel := key.channelID(t)
+
+	reader, _, _ := openChannelSSE(t, f.env, b.token, channel)
+	time.Sleep(80 * time.Millisecond)
+
+	payload := `{
+  "type": "chat.message",
+  "body": "pretty\nline two"
+}`
+	frame := key.prettyFrame(t, payload, 7, time.Now().UnixMilli())
+	if !strings.Contains(string(frame), "\n") {
+		t.Fatal("pretty frame has no newlines")
+	}
+	res := f.env.doAnon(t, http.MethodPost, "/api/chat/channel/"+channel, string(frame), tradeAuthHeaders(a.token))
+	if res.status != http.StatusOK {
+		t.Fatalf("pretty publish status = %d (body %s)", res.status, res.body)
+	}
+	if body := decode(t, res.body); body["delivered"] != true || body["online"] != true {
+		t.Errorf("pretty publish result = %v", body)
+	}
+	event, data, err := sseReadEvent(reader, 3*time.Second)
+	if err != nil {
+		t.Fatalf("pretty SSE event: %v", err)
+	}
+	if event != "channel-frame" {
+		t.Errorf("event = %q, want channel-frame", event)
+	}
+	// The data lines re-join to the exact JSON the publisher sent inside
+	// {"frame": ...}, so the payload bytes (which the signature covers) survive.
+	var envelope struct {
+		Frame json.RawMessage `json:"frame"`
+	}
+	if err := json.Unmarshal([]byte(data), &envelope); err != nil {
+		t.Fatalf("SSE data is not valid JSON after rejoining lines (err %v): %q", err, data)
+	}
+	if !strings.Contains(string(envelope.Frame), "\n  \"type\": \"chat.message\"") {
+		t.Errorf("SSE frame lost pretty formatting: %s", envelope.Frame)
+	}
+	var parsed struct {
+		Payload json.RawMessage `json:"payload"`
+	}
+	if err := json.Unmarshal(envelope.Frame, &parsed); err != nil {
+		t.Fatalf("SSE frame unmarshal: %v", err)
+	}
+	if string(parsed.Payload) != payload {
+		t.Errorf("SSE payload bytes changed:\n got: %q\nwant: %q", string(parsed.Payload), payload)
+	}
+
+	// A frame containing a raw CR is rejected 400 E_VALIDATION (cannot be
+	// represented byte-exactly in SSE data lines).
+	crFrame := key.buildFrame(t, payload, 8, time.Now().UnixMilli())
+	// A raw CR between top-level members is valid JSON whitespace and does not
+	// change the signed payload bytes, so only the CR rejection can fail it.
+	crFrame = []byte(strings.Replace(string(crFrame), "{", "{\r", 1))
+	if !json.Valid(crFrame) {
+		t.Fatal("CR frame is not valid JSON whitespace")
+	}
+	if res := f.env.doAnon(t, http.MethodPost, "/api/chat/channel/"+channel, string(crFrame), tradeAuthHeaders(a.token)); res.status != http.StatusBadRequest {
+		t.Errorf("CR frame status = %d, want 400 (body %s)", res.status, res.body)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// P2-3 / P2-4: store cleanup & idempotency index bounds, audit readback
+// ---------------------------------------------------------------------------
+
+func TestPointsAuditReadbackMeta(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	alice := seedCommUser(t, f, "auda"+suffix, 300)
+	bob := seedCommUser(t, f, "audb"+suffix, 0)
+	create := f.env.doAnon(t, http.MethodPost, "/api/chat/points/transfers", mustJSON(t, map[string]any{
+		"toAccountId": bob.id, "amountCents": 100, "memo": "audit-memo", "kind": "payment", "idempotencyKey": "aud-" + suffix,
+	}), tradeAuthHeaders(alice.token))
+	if create.status != http.StatusCreated {
+		t.Fatalf("create status = %d (body %s)", create.status, create.body)
+	}
+	intentID := stringField(t, objectField(t, decode(t, create.body), "intent"), "id")
+	if res := f.env.doAnon(t, http.MethodPost, "/api/chat/points/transfers/"+intentID+"/confirm", "{}", tradeAuthHeaders(alice.token)); res.status != http.StatusOK {
+		t.Fatalf("confirm status = %d (body %s)", res.status, res.body)
+	}
+
+	// /api/audit (admin, all=1) readback must retain kind/amountCents (allowlist).
+	auditRes := f.adminEnv.do(t, http.MethodGet, "/api/audit?type=points.transfer.&all=1&pageSize=50", "", nil)
+	if auditRes.status != http.StatusOK {
+		t.Fatalf("audit list status = %d (body %s)", auditRes.status, auditRes.body)
+	}
+	items := arrayField(t, decode(t, auditRes.body), "items")
+	var confirmItem map[string]any
+	for _, raw := range items {
+		item := raw.(map[string]any)
+		if item["type"] == "points.transfer.confirm" {
+			confirmItem = item
+			break
+		}
+	}
+	if confirmItem == nil {
+		t.Fatalf("points.transfer.confirm audit row missing from readback: %v", items)
+	}
+	meta := confirmItem["meta"].(map[string]any)
+	if meta["kind"] != "payment" {
+		t.Errorf("audit meta kind = %v, want payment", meta["kind"])
+	}
+	if meta["amountCents"] != float64(100) {
+		t.Errorf("audit meta amountCents = %v, want 100", meta["amountCents"])
+	}
+	if meta["intentId"] != intentID {
+		t.Errorf("audit meta intentId = %v, want %s", meta["intentId"], intentID)
+	}
+}
+
+func TestPointsTransferNonSenderCancel(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	alice := seedCommUser(t, f, "nsca"+suffix, 100)
+	bob := seedCommUser(t, f, "nscb"+suffix, 0)
+	create := f.env.doAnon(t, http.MethodPost, "/api/chat/points/transfers", mustJSON(t, map[string]any{
+		"toAccountId": bob.id, "amountCents": 10, "idempotencyKey": "nsc-" + suffix,
+	}), tradeAuthHeaders(alice.token))
+	if create.status != http.StatusCreated {
+		t.Fatalf("create status = %d (body %s)", create.status, create.body)
+	}
+	intentID := stringField(t, objectField(t, decode(t, create.body), "intent"), "id")
+	// Recipient cannot cancel: 404 and the intent stays pending.
+	if res := f.env.doAnon(t, http.MethodPost, "/api/chat/points/transfers/"+intentID+"/cancel", "{}", tradeAuthHeaders(bob.token)); res.status != http.StatusNotFound {
+		t.Errorf("non-sender cancel status = %d, want 404 (body %s)", res.status, res.body)
+	}
+	// The sender can still cancel afterwards.
+	if res := f.env.doAnon(t, http.MethodPost, "/api/chat/points/transfers/"+intentID+"/cancel", "{}", tradeAuthHeaders(alice.token)); res.status != http.StatusOK {
+		t.Errorf("sender cancel after non-sender attempt = %d, want 200 (body %s)", res.status, res.body)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// P0-1: connection caps and queue budget (internal package tests)
+// ---------------------------------------------------------------------------
+
+func TestChatWSConnectionCap(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	user := seedCommUser(t, f, "capw"+randomSuffix(t)[:4], 0)
+
+	// Per-account cap is 4 WebSocket connections (plus 4 SSE connections).
+	clients := make([]*wsClient, 0, 4)
+	for i := 0; i < 4; i++ {
+		c, _, _, _ := dialChatWS(t, f.env, user.token)
+		clients = append(clients, c)
+	}
+	_ = clients
+	// Fifth connection is rejected after hello with E_CONNECTION_LIMIT and
+	// close status 4429.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL(f.env.server.URL, "/api/chat/ws"), &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": {"https://chat.fde2e.com"}},
+	})
+	if err != nil {
+		t.Fatalf("dial 5th: %v", err)
+	}
+	hello := mustJSON(t, map[string]any{"type": "hello", "token": user.token})
+	if err := conn.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
+		t.Fatalf("write hello: %v", err)
+	}
+	_, data, readErr := conn.Read(ctx)
+	if readErr != nil {
+		t.Fatalf("read limit frame: %v", readErr)
+	}
+	var limitFrame map[string]any
+	if err := json.Unmarshal(data, &limitFrame); err != nil || limitFrame["code"] != "E_CONNECTION_LIMIT" {
+		t.Errorf("5th connection frame = %s, want error E_CONNECTION_LIMIT", data)
+	}
+	_, _, closeErr := conn.Read(ctx)
+	if status := websocket.CloseStatus(closeErr); status != websocket.StatusCode(4429) {
+		t.Errorf("5th connection close status = %v, want 4429 (err %v)", status, closeErr)
+	}
+}
+
+func TestChatWSChannelSubscribeIdempotent(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	a := seedCommUser(t, f, "dup"+"a"+suffix[:3], 0)
+	key := newCommSignKey(t)
+	channel := key.channelID(t)
+
+	wsA, _, _, _ := dialChatWS(t, f.env, a.token)
+	// Subscribe three times on the same connection.
+	for i := 0; i < 3; i++ {
+		wsA.send(map[string]any{"type": "channel.subscribe", "reqId": fmt.Sprintf("s%d", i), "channel": channel})
+		res := wsA.next("channel.subscribe.result", 3*time.Second)
+		if res["ok"] != true {
+			t.Fatalf("subscribe %d result = %v", i, res)
+		}
+	}
+	// Publish once: the same connection receives exactly ONE frame.
+	frame := key.buildFrame(t, `{"n":1}`, 1, time.Now().UnixMilli())
+	wsA.send(map[string]any{"type": "channel.publish", "reqId": "p1", "frame": json.RawMessage(frame)})
+	wsA.next("channel.publish.result", 3*time.Second)
+	first := wsA.next("channel.frame", 3*time.Second)
+	if first["frame"] == nil {
+		t.Fatalf("missing channel.frame: %v", first)
+	}
+	select {
+	case msg := <-wsA.read:
+		var obj map[string]any
+		if err := json.Unmarshal(msg, &obj); err == nil && obj["type"] == "channel.frame" {
+			t.Errorf("duplicate subscription delivered duplicate channel.frame: %v", obj)
+		}
+	case <-time.After(250 * time.Millisecond):
+	}
+	// Unsubscribe twice: the second is still ok:true and publish becomes offline.
+	for i := 0; i < 2; i++ {
+		wsA.send(map[string]any{"type": "channel.unsubscribe", "reqId": fmt.Sprintf("u%d", i), "channel": channel})
+		if res := wsA.next("channel.unsubscribe.result", 3*time.Second); res["ok"] != true {
+			t.Errorf("unsubscribe %d result = %v", i, res)
+		}
+	}
+	wsA.send(map[string]any{"type": "channel.publish", "reqId": "p2", "frame": json.RawMessage(key.buildFrame(t, `{"n":2}`, 2, time.Now().UnixMilli()))})
+	if pub := wsA.next("channel.publish.result", 3*time.Second); pub["online"] != false || pub["delivered"] != false {
+		t.Errorf("publish after double unsubscribe = %v", pub)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// P2-10: SSE multi-frame + heartbeat + disconnect cleanup
+// ---------------------------------------------------------------------------
+
+func TestChannelSSEMultiFrameHeartbeatDisconnect(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	sender := seedCommUser(t, f, "ssa"+suffix, 0)
+	subscriber := seedCommUser(t, f, "ssb"+suffix, 0)
+	key := newCommSignKey(t)
+	channel := key.channelID(t)
+
+	env := newTestEnv(t, f.pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = testAuthSecret
+		cfg.ChatClientOrigins = []string{"https://chat.fde2e.com", "http://localhost:8090"}
+		cfg.OIDC = f.env.oidc
+		cfg.CommChannelHeartbeat = 80 * time.Millisecond
+	})
+	reader, cancel, resp := openChannelSSE(t, env, subscriber.token, channel)
+	time.Sleep(60 * time.Millisecond)
+
+	// Two publishes produce two events in order (no replay, no batching loss).
+	for seq := int64(1); seq <= 2; seq++ {
+		frame := key.buildFrame(t, fmt.Sprintf(`{"seq":%d}`, seq), seq, time.Now().UnixMilli())
+		res := env.doAnon(t, http.MethodPost, "/api/chat/channel/"+channel, string(frame), tradeAuthHeaders(sender.token))
+		if res.status != http.StatusOK {
+			t.Fatalf("publish %d status = %d (body %s)", seq, res.status, res.body)
+		}
+		event, data, err := sseReadEvent(reader, 3*time.Second)
+		if err != nil {
+			t.Fatalf("event %d read: %v", seq, err)
+		}
+		if event != "channel-frame" || !strings.Contains(data, fmt.Sprintf(`"seq":%d`, seq)) {
+			t.Errorf("event %d = %q %q", seq, event, data)
+		}
+	}
+
+	// Heartbeat: with an 80ms period a keep-alive comment must arrive; read
+	// lines until one is ": keep-alive".
+	gotHeartbeat := false
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !gotHeartbeat {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("heartbeat read: %v", err)
+		}
+		if strings.TrimSpace(line) == ": keep-alive" {
+			gotHeartbeat = true
+		}
+	}
+	if !gotHeartbeat {
+		t.Error("SSE heartbeat : keep-alive not observed")
+	}
+
+	// Disconnect: cancel the client context; the server stream (and its hub
+	// registration/queue budget) must be released so a new subscription for
+	// the same account works and publish reports offline once no subscriber remains.
+	cancel()
+	_ = resp.Body.Close()
+	deadline = time.Now().Add(3 * time.Second)
+	offline := false
+	for time.Now().Before(deadline) {
+		frame := key.buildFrame(t, `{"probe":1}`, 3, time.Now().UnixMilli())
+		res := env.doAnon(t, http.MethodPost, "/api/chat/channel/"+channel, string(frame), tradeAuthHeaders(sender.token))
+		if res.status == http.StatusOK && decode(t, res.body)["online"] == false {
+			offline = true
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !offline {
+		t.Error("SSE disconnect did not unregister the channel subscriber")
+	}
+	// New SSE subscription after cleanup succeeds.
+	reader2, _, _ := openChannelSSE(t, env, subscriber.token, channel)
+	time.Sleep(60 * time.Millisecond)
+	frame := key.buildFrame(t, `{"seq":9}`, 9, time.Now().UnixMilli())
+	if res := env.doAnon(t, http.MethodPost, "/api/chat/channel/"+channel, string(frame), tradeAuthHeaders(sender.token)); res.status != http.StatusOK {
+		t.Fatalf("publish after reconnect status = %d", res.status)
+	}
+	if ev, data, err := sseReadEvent(reader2, 3*time.Second); err != nil || ev != "channel-frame" || !strings.Contains(data, `"seq":9`) {
+		t.Errorf("reconnected SSE event = %q %q (err %v)", ev, data, err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// P2-10: 6MiB boundary frame + host response >4MiB / late response
+// ---------------------------------------------------------------------------
+
+func TestChatWSRelay6MiBBoundary(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	a := seedCommUser(t, f, "bnd"+"a"+suffix[:3], 0)
+	b := seedCommUser(t, f, "bnd"+"b"+suffix[:3], 0)
+	wsA, _, _, _ := dialChatWS(t, f.env, a.token)
+	wsB, _, _, _ := dialChatWS(t, f.env, b.token)
+
+	// Build a frame whose serialized JSON is exactly <= 6MiB (frame cap is on
+	// the frame member bytes, a JSON object). {"type":"x","data":"<pad>"}
+	const overhead = len(`{"type":"x","data":""}`)
+	pad := 6*1024*1024 - overhead
+	frame := map[string]any{"type": "x", "data": strings.Repeat("a", pad)}
+	raw, err := json.Marshal(frame)
+	if err != nil {
+		t.Fatalf("marshal boundary frame: %v", err)
+	}
+	if len(raw) != 6*1024*1024 {
+		t.Fatalf("boundary frame size = %d, want exactly %d", len(raw), 6*1024*1024)
+	}
+	wsA.send(map[string]any{"type": "relay", "reqId": "r-6mib", "toAccountId": b.id, "frame": json.RawMessage(raw)})
+	res := wsA.next("relay.result", 15*time.Second)
+	if res["delivered"] != true || res["online"] != true {
+		t.Errorf("6MiB boundary relay result = %v, want delivered=true online=true", res)
+	}
+	// Recipient sees the frame (a 6MiB write may take a moment).
+	got := wsB.next("relay", 15*time.Second)
+	frameObj, _ := got["frame"].(map[string]any)
+	if frameObj["type"] != "x" {
+		t.Errorf("6MiB relay frame type = %v", frameObj["type"])
+	}
+}
+
+func TestHostGatewayResponseTooLargeAndLateResponse(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	seller := seedCommUser(t, f, "hbiga"+suffix[:3], 0)
+	seller2 := seedCommUser(t, f, "hbigb"+suffix[:3], 0)
+
+	ws, _, _, _ := dialChatWS(t, f.env, seller.token)
+	ws.send(map[string]any{"type": "host.register"})
+	if reg := ws.next("host.register.result", 3*time.Second); reg["ok"] != true {
+		t.Fatalf("host.register result = %v", reg)
+	}
+
+	// Response body > 4MiB (base64 of 4MiB+1 bytes) -> 502 HOST_BAD_RESPONSE.
+	go func() {
+		msg := ws.next("host.request", 5*time.Second)
+		reqID, _ := msg["reqId"].(string)
+		big := base64.StdEncoding.EncodeToString(make([]byte, 4*1024*1024+1))
+		ws.send(map[string]any{
+			"type": "host.response", "reqId": reqID, "status": 200,
+			"headers": map[string]any{"Content-Type": "application/json"}, "bodyBase64": big,
+		})
+	}()
+	req := hostGatewayRequest(t, f.env, seller.username+".user.chat.fde2e.localhost", http.MethodGet, "/goods/", map[string]string{"Origin": "https://chat.fde2e.com"})
+	doHostReq(t, f.env, req)
+	if req.status != http.StatusBadGateway || !strings.Contains(string(req.body), "HOST_BAD_RESPONSE") {
+		t.Errorf(">4MiB host response status = %d (body %s), want 502 HOST_BAD_RESPONSE", req.status, req.body)
+	}
+
+	// Late response after timeout: first request times out 504; the late
+	// response must be ignored (not deliver to any pending request).
+	shortEnv := newTestEnv(t, f.pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = testAuthSecret
+		cfg.ChatClientOrigins = []string{"https://chat.fde2e.com", "http://localhost:8090"}
+		cfg.OIDC = f.env.oidc
+		cfg.HostGatewaySuffix = ".user.chat.fde2e.localhost"
+		cfg.HostGatewayTimeout = 250 * time.Millisecond
+	})
+	ws2, _, _, _ := dialChatWS(t, shortEnv, seller2.token)
+	ws2.send(map[string]any{"type": "host.register"})
+	if reg := ws2.next("host.register.result", 3*time.Second); reg["ok"] != true {
+		t.Fatalf("host.register (short env) result = %v", reg)
+	}
+	// Capture the request id and send a response after the gateway has timed out.
+	reqIDCh := make(chan string, 1)
+	go func() {
+		if msg := ws2.next("host.request", 5*time.Second); msg != nil {
+			reqID, _ := msg["reqId"].(string)
+			reqIDCh <- reqID
+		}
+	}()
+	lateReq := hostGatewayRequest(t, shortEnv, seller2.username+".user.chat.fde2e.localhost", http.MethodGet, "/goods/", map[string]string{"Origin": "https://chat.fde2e.com"})
+	doHostReq(t, shortEnv, lateReq)
+	if lateReq.status != http.StatusGatewayTimeout {
+		t.Fatalf("timeout status = %d (body %s)", lateReq.status, lateReq.body)
+	}
+	reqID := <-reqIDCh
+	// Send late response after timeout.
+	ws2.send(map[string]any{
+		"type": "host.response", "reqId": reqID, "status": 200,
+		"headers":    map[string]any{"Content-Type": "application/json"},
+		"bodyBase64": base64.StdEncoding.EncodeToString([]byte(`{"late":true}`)),
+	})
+	// A second request must succeed independently (hub still healthy, no
+	// cross-talk from the late response).
+	go func() {
+		msg := ws2.next("host.request", 5*time.Second)
+		secondID, _ := msg["reqId"].(string)
+		if secondID == reqID {
+			t.Errorf("second request reused timed-out reqId %s", secondID)
+		}
+		ws2.send(map[string]any{
+			"type": "host.response", "reqId": secondID, "status": 200,
+			"headers":    map[string]any{"Content-Type": "application/json"},
+			"bodyBase64": base64.StdEncoding.EncodeToString([]byte(`{"ok":true}`)),
+		})
+	}()
+	second := hostGatewayRequest(t, shortEnv, seller2.username+".user.chat.fde2e.localhost", http.MethodGet, "/goods/", map[string]string{"Origin": "https://chat.fde2e.com"})
+	doHostReq(t, shortEnv, second)
+	if second.status != http.StatusOK || !strings.Contains(string(second.body), `"ok":true`) {
+		t.Errorf("request after late response status = %d (body %s)", second.status, second.body)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// P2-6 / P2-5: concurrent confirm/cancel and audit failure rollback
+// ---------------------------------------------------------------------------
+
+func TestPointsConcurrentConfirmAndCancel(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	alice := seedCommUser(t, f, "ccca"+suffix, 500)
+	bob := seedCommUser(t, f, "cccb"+suffix, 0)
+	create := f.env.doAnon(t, http.MethodPost, "/api/chat/points/transfers", mustJSON(t, map[string]any{
+		"toAccountId": bob.id, "amountCents": 120, "idempotencyKey": "ccc-" + suffix,
+	}), tradeAuthHeaders(alice.token))
+	if create.status != http.StatusCreated {
+		t.Fatalf("create status = %d (body %s)", create.status, create.body)
+	}
+	intentID := stringField(t, objectField(t, decode(t, create.body), "intent"), "id")
+
+	// Fire confirm and cancel concurrently; exactly one may win.
+	var wg sync.WaitGroup
+	results := make([]httpResult, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		results[0] = f.env.doAnon(t, http.MethodPost, "/api/chat/points/transfers/"+intentID+"/confirm", "{}", tradeAuthHeaders(alice.token))
+	}()
+	go func() {
+		defer wg.Done()
+		results[1] = f.env.doAnon(t, http.MethodPost, "/api/chat/points/transfers/"+intentID+"/cancel", "{}", tradeAuthHeaders(alice.token))
+	}()
+	wg.Wait()
+
+	okCount := 0
+	for _, r := range results {
+		switch r.status {
+		case http.StatusOK:
+			okCount++
+		case http.StatusConflict:
+		default:
+			t.Errorf("concurrent confirm/cancel unexpected status = %d (body %s)", r.status, r.body)
+		}
+	}
+	if okCount != 1 {
+		t.Errorf("concurrent confirm/cancel successes = %d, want exactly 1 (results %+v)", okCount, results)
+	}
+	// Ledger holds either 2 rows (confirm won) or 0 rows (cancel won); never 4
+	// and never a debit without its matching credit.
+	rows := countRows(t, f.pool, `SELECT count(*) FROM points_ledger WHERE ref_id = '`+intentID+`'`)
+	if rows != 0 && rows != 2 {
+		t.Errorf("ledger rows after concurrent confirm/cancel = %d, want 0 or 2", rows)
+	}
+	if rows == 0 {
+		if bal := tradeBalance(t, f.pool, alice.id); bal != 500 {
+			t.Errorf("alice balance after cancel-won = %d, want 500", bal)
+		}
+	} else {
+		if bal := tradeBalance(t, f.pool, alice.id); bal != 380 {
+			t.Errorf("alice balance after confirm-won = %d, want 380", bal)
+		}
+		if bal := tradeBalance(t, f.pool, bob.id); bal != 120 {
+			t.Errorf("bob balance after confirm-won = %d, want 120", bal)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// P0-1: channel.publish rate limiting (WS + REST share the per-account budget)
+// ---------------------------------------------------------------------------
+
+func TestChannelPublishRateLimit(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	a := seedCommUser(t, f, "prla"+suffix, 0)
+	key := newCommSignKey(t)
+	channel := key.channelID(t)
+	env := newTestEnv(t, f.pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = testAuthSecret
+		cfg.ChatClientOrigins = []string{"https://chat.fde2e.com", "http://localhost:8090"}
+		cfg.OIDC = f.env.oidc
+		cfg.CommRelayRateLimitPerMinute = 1
+		cfg.CommRelayRateLimitBurst = 2
+	})
+	wsA, _, _, _ := dialChatWS(t, env, a.token)
+	// Two publishes within burst succeed.
+	for i := 0; i < 2; i++ {
+		frame := key.buildFrame(t, `{"n":1}`, int64(i+1), time.Now().UnixMilli())
+		wsA.send(map[string]any{"type": "channel.publish", "reqId": fmt.Sprintf("p%d", i), "frame": json.RawMessage(frame)})
+		res := wsA.next("channel.publish.result", 3*time.Second)
+		if res["reqId"] != fmt.Sprintf("p%d", i) {
+			t.Fatalf("publish %d result = %v", i, res)
+		}
+	}
+	// Third WS publish hits E_RATE_LIMITED.
+	frame := key.buildFrame(t, `{"n":3}`, 3, time.Now().UnixMilli())
+	wsA.send(map[string]any{"type": "channel.publish", "reqId": "p2", "frame": json.RawMessage(frame)})
+	if errObj := wsA.next("error", 3*time.Second); errObj["code"] != "E_RATE_LIMITED" {
+		t.Errorf("rate-limited channel.publish error = %v, want E_RATE_LIMITED", errObj)
+	}
+	// REST publish shares the same per-account budget and returns 429.
+	restFrame := key.buildFrame(t, `{"n":4}`, 4, time.Now().UnixMilli())
+	res := env.doAnon(t, http.MethodPost, "/api/chat/channel/"+channel, string(restFrame), tradeAuthHeaders(a.token))
+	if res.status != http.StatusTooManyRequests {
+		t.Errorf("rate-limited REST channel publish status = %d, want 429 (body %s)", res.status, res.body)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// P2-9: external app gate denial during WS hello audits via chat_ws with IP/UA
+// ---------------------------------------------------------------------------
+
+func TestChatWSExternalGateAuditSurface(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	user := seedCommUser(t, f, "wsur"+suffix, 0)
+	// Put chat app into beta without adding this account: the external app gate
+	// denies the WS hello (403 -> close 4401).
+	patch := f.adminEnv.do(t, http.MethodPatch, "/api/admin/apps/chat", mustJSON(t, map[string]any{"state": "beta"}), nil)
+	if patch.status != http.StatusOK {
+		t.Fatalf("set chat beta status = %d (body %s)", patch.status, patch.body)
+	}
+	t.Cleanup(func() {
+		_ = f.adminEnv.do(t, http.MethodPatch, "/api/admin/apps/chat", mustJSON(t, map[string]any{"state": "public_on"}), nil)
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL(f.env.server.URL, "/api/chat/ws"), &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": {"https://chat.fde2e.com"}, "User-Agent": {"ws-gate-audit-agent/1.0"}},
+	})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.CloseNow()
+	hello := mustJSON(t, map[string]any{"type": "hello", "token": user.token})
+	if err := conn.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
+		t.Fatalf("write hello: %v", err)
+	}
+	_, _, readErr := conn.Read(ctx)
+	if status := websocket.CloseStatus(readErr); status != websocket.StatusCode(4401) {
+		t.Errorf("gate-denied hello close status = %v, want 4401 (err %v)", status, readErr)
+	}
+	// Audit row must carry via=chat_ws (not oidc) and the request IP/UA.
+	var meta string
+	var ip string
+	if err := f.pool.QueryRow(context.Background(), `
+		SELECT meta::text, COALESCE(host(ip), '')
+		FROM audit_events
+		WHERE event_type = 'chat.login.fail' AND account_id = $1::uuid
+		ORDER BY created_at DESC LIMIT 1`, user.id).Scan(&meta, &ip); err != nil {
+		t.Fatalf("load chat.login.fail audit: %v", err)
+	}
+	if !strings.Contains(meta, `"via": "chat_ws"`) && !strings.Contains(meta, `"via":"chat_ws"`) {
+		t.Errorf("gate denial audit meta = %s, want via=chat_ws", meta)
+	}
+	if strings.Contains(meta, `"via": "oidc"`) || strings.Contains(meta, `"via":"oidc"`) {
+		t.Errorf("gate denial audit meta still marked oidc: %s", meta)
+	}
+	if ip == "" {
+		t.Error("gate denial audit missing client IP")
+	}
+	// audit_events persists IP (user agent is not a column of the table; the
+	// meta carries the WS surface and clientId).
+	if n := countRows(t, f.pool, `SELECT count(*) FROM audit_events WHERE event_type = 'chat.login.fail' AND account_id = $1::uuid AND ip IS NOT NULL`, user.id); n != 1 {
+		t.Errorf("gate denial audit rows with WS client IP = %d, want 1", n)
+	}
+}
+
+// TestChannelSSEConnectionCap verifies per-account SSE connection cap (4):
+// the 5th subscription is rejected with 429 rather than registering.
+func TestChannelSSEConnectionCap(t *testing.T) {
+	f := newCommFixture(t, randomSuffix(t))
+	suffix := randomSuffix(t)
+	user := seedCommUser(t, f, "ssc"+suffix[:4], 0)
+	key := newCommSignKey(t)
+	channel := key.channelID(t)
+
+	cancels := make([]context.CancelFunc, 0, 4)
+	bodies := make([]io.Closer, 0, 4)
+	for i := 0; i < 4; i++ {
+		_, cancel, resp := openChannelSSE(t, f.env, user.token, channel)
+		cancels = append(cancels, cancel)
+		bodies = append(bodies, resp.Body)
+	}
+	defer func() {
+		for _, c := range cancels {
+			c()
+		}
+		for _, b := range bodies {
+			_ = b.Close()
+		}
+	}()
+	// 5th subscription -> 429.
+	req, err := http.NewRequest(http.MethodGet, f.env.server.URL+"/api/chat/channel/"+channel+"/subscribe", nil)
+	if err != nil {
+		t.Fatalf("build req: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+user.token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("5th sse: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		body, _ := io.ReadAll(resp.Body)
+		t.Errorf("5th SSE status = %d (body %s), want 429", resp.StatusCode, body)
+	}
+}

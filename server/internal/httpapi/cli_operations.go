@@ -74,11 +74,6 @@ const (
 	reasonAppCatalogConsole = "应用目录的 beta 名单与应用授权是控制台应用目录页维护面，CLI 仅提供应用列表/show/set-status 与 beta 单主体维护，不暴露名单与授权全量面"
 	reasonMyAppsBrowser     = "用户端我的应用页数据面按应用状态×realm 动态裁剪，CLI 走各自产品应用命令（dive/chat/token-api）"
 	reasonOrgGrantSet       = "PUT 整套替换组织能力是控制台企业管理页的批量治理动作，CLI 提供 grants grant/revoke/apply-template 等价命令"
-	// Message public keys are derived client-side from the account's E2EE
-	// password and registered from the chat browser session; a machine
-	// credential must not stand in for the browser-held key material.
-	// DM relay is a transient browser-to-browser SSE channel (in-memory only,
-	// no persistence); the CLI has no long-lived consumer to receive frames.
 	// Chat points recharge orders belong to the chat browser session and end in
 	// a PAY checkout redirect; a machine credential must not stand in for it.
 	reasonChatPointsBrowser   = "chat.fde2e.com 浏览器站点的积分账本（转账/确认/流水）：交易密码与本地确认口令只在浏览器持有，CLI 不得代持确认"

@@ -186,7 +186,7 @@ go run ./cmd/hive spec check
 | `capabilities_catalog.sql` | capability_definitions | `ListCapabilityDefinitions`, `ListCapabilityDefinitionsByGroup`, `GetCapabilityDefinition` | 能力字典（全量/按组/单条） |
 | `audit_read.sql` | audit_events | `ListAuditEventsRead`, `GetAuditEventReadByID` | 审计读面：游标 + 账号/类型/操作者/时间过滤 + 详情 |
 | `settings.sql` | settings | `GetSetting`, `ListSettings`, `UpsertSetting`, `GetAuthSettings` | 注册策略 / 初始密码 TTL 读写，通用键值读写 |
-| `trade.sql` | points_ledger, accounts, magpie_user_keys | `SearchChatUsers`, `GetChatAccountByUsername`, `InsertPointsLedger`, `ListPointsLedgerForAccount`, `CountPointsLedgerForAccount`, `ListPointsAccountsAdmin`, `ListPointsTransactionsAdmin`, `GetPointsStats` | 零存储积分账本（唯一写库）与管理员积分只读投影；积分转账 pending 意图只在进程内存 |
+| `points.sql` | points_ledger, accounts, magpie_user_keys | `SearchChatUsers`, `GetChatAccountByUsername`, `InsertPointsLedger`, `ListPointsLedgerForAccount`, `CountPointsLedgerForAccount`, `ListPointsAccountsAdmin`, `ListPointsTransactionsAdmin`, `GetPointsStats` | 零存储积分账本（唯一写库）与管理员积分只读投影；积分转账 pending 意图只在进程内存 |
 | `usage.sql` | audit_events | `ListDailyUsageEvents` | 近 N 天用量占位曲线（按日聚合域名/通道/TURN 签发事实，可选按账号过滤；无数据返回空集） |
 
 约定与边界：

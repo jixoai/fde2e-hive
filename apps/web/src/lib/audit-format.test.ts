@@ -8,6 +8,7 @@ import {
   auditActorLabel,
   auditIpLabel,
   auditSummaryFact,
+  auditTypeLabel,
   auditTypeStatusTone,
   formatAuditRelative,
   formatAuditTime,
@@ -161,5 +162,17 @@ describe("formatAuditRelative（相对时间）", () => {
 
   it("非法时间返回破折号", () => {
     expect(formatAuditRelative("bad-input")).toBe("—");
+  });
+});
+
+
+describe("points.transfer.* 展示映射（零存储积分转账）", () => {
+  it("三条事件有中文标签且为 neutral 语义色", () => {
+    expect(auditTypeLabel("points.transfer.create")).toBe("发起积分转账");
+    expect(auditTypeLabel("points.transfer.confirm")).toBe("确认积分转账并结算");
+    expect(auditTypeLabel("points.transfer.cancel")).toBe("取消积分转账");
+    expect(auditTypeStatusTone("points.transfer.create")).toBe("neutral");
+    expect(auditTypeStatusTone("points.transfer.confirm")).toBe("neutral");
+    expect(auditTypeStatusTone("points.transfer.cancel")).toBe("neutral");
   });
 });

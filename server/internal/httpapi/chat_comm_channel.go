@@ -13,6 +13,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/mldsa"
 	"crypto/sha3"
@@ -52,15 +53,27 @@ type channelFrame struct {
 // expectPublicKey is non-empty it must equal frame.channel AND the derived
 // channel. Error codes: "E_VALIDATION" (shape/hash/ts/channel mismatch) or
 // "E_CHANNEL_SIGNATURE_INVALID" (signature invalid).
+//
+// Parsing uses a zero-copy top-level scanner so the 6MiB payload is never
+// copied into a RawMessage before hashing/verification (json.Valid has already
+// validated the full frame syntax).
 func validateChannelFrame(frameRaw []byte, now time.Time, expectPublicKey string) (channelFrame, string) {
 	var frame channelFrame
 	if len(frameRaw) == 0 || len(frameRaw) > channelMaxFrameBytes || !json.Valid(frameRaw) {
 		return frame, "E_VALIDATION"
 	}
-	if err := json.Unmarshal(frameRaw, &frame); err != nil {
+	// SSE data lines cannot carry CR (EventSource treats CR/CRLF as line
+	// terminators and the envelope would not round-trip byte-exactly), so a
+	// frame containing a raw CR is rejected as a validation error.
+	if bytes.IndexByte(frameRaw, '\r') >= 0 {
 		return frame, "E_VALIDATION"
 	}
-	if frame.V != 1 {
+	vRaw, ok := commFindMemberRaw(frameRaw, "v")
+	if !ok || json.Unmarshal(vRaw, &frame.V) != nil || frame.V != 1 {
+		return frame, "E_VALIDATION"
+	}
+	channelRaw, ok := commFindMemberRaw(frameRaw, "channel")
+	if !ok || json.Unmarshal(channelRaw, &frame.Channel) != nil {
 		return frame, "E_VALIDATION"
 	}
 	if frame.Channel == "" || !channelKeyPattern.MatchString(frame.Channel) {
@@ -69,19 +82,32 @@ func validateChannelFrame(frameRaw []byte, now time.Time, expectPublicKey string
 	if expectPublicKey != "" && frame.Channel != expectPublicKey {
 		return frame, "E_VALIDATION"
 	}
-	seq, ok := parseJSONInt64(frame.Seq)
+	seqRaw, ok := commFindMemberRaw(frameRaw, "seq")
 	if !ok {
 		return frame, "E_VALIDATION"
 	}
-	ts, ok := parseJSONInt64(frame.Ts)
+	seqVal, seqOK := parseJSONInt64(seqRaw)
+	if !seqOK {
+		return frame, "E_VALIDATION"
+	}
+	tsRaw, ok := commFindMemberRaw(frameRaw, "ts")
 	if !ok {
 		return frame, "E_VALIDATION"
 	}
-	if len(frame.Payload) == 0 {
+	tsVal, tsOK := parseJSONInt64(tsRaw)
+	if !tsOK {
 		return frame, "E_VALIDATION"
 	}
-	tsTime := time.UnixMilli(ts)
+	payloadRaw, ok := commFindMemberRaw(frameRaw, "payload")
+	if !ok || len(payloadRaw) == 0 {
+		return frame, "E_VALIDATION"
+	}
+	tsTime := time.UnixMilli(tsVal)
 	if tsTime.Sub(now).Abs() > channelMaxSkewDefault {
+		return frame, "E_VALIDATION"
+	}
+	signRawKey, ok := commFindMemberRaw(frameRaw, "signPubKey")
+	if !ok || json.Unmarshal(signRawKey, &frame.SignPubKey) != nil {
 		return frame, "E_VALIDATION"
 	}
 	signRaw, ok := base64URLDecode(frame.SignPubKey)
@@ -97,33 +123,38 @@ func validateChannelFrame(frameRaw []byte, now time.Time, expectPublicKey string
 	if frame.Channel != base64.RawURLEncoding.EncodeToString(channelHash[:]) {
 		return frame, "E_VALIDATION"
 	}
+	sigRawMember, ok := commFindMemberRaw(frameRaw, "sig")
+	if !ok || json.Unmarshal(sigRawMember, &frame.Sig) != nil {
+		return frame, "E_CHANNEL_SIGNATURE_INVALID"
+	}
 	sig, ok := base64URLDecode(frame.Sig)
 	if !ok || len(sig) != mldsa.MLDSA65SignatureSize {
 		return frame, "E_CHANNEL_SIGNATURE_INVALID"
 	}
-	payloadHash := sha3.Sum256(frame.Payload)
-	canonical := channelCanonical(frame.Channel, seq, ts, base64.RawURLEncoding.EncodeToString(payloadHash[:]))
+	payloadHash := sha3.Sum256(payloadRaw)
+	canonical := channelCanonical(frame.Channel, seqVal, tsVal, base64.RawURLEncoding.EncodeToString(payloadHash[:]))
 	if mldsa.Verify(pub, []byte(canonical), sig, nil) != nil {
 		return frame, "E_CHANNEL_SIGNATURE_INVALID"
 	}
+	frame.Payload = payloadRaw
 	return frame, ""
+}
+
+func parseJSONInt64(raw []byte) (int64, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(string(trimmed), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return v, true
 }
 
 func channelCanonical(channel string, seq, ts int64, payloadHashB64 string) string {
 	return channelCanonicalPrefix + "\n" + channel + "\n" +
 		strconv.FormatInt(seq, 10) + "\n" + strconv.FormatInt(ts, 10) + "\n" + payloadHashB64
-}
-
-func parseJSONInt64(raw json.RawMessage) (int64, bool) {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" {
-		return 0, false
-	}
-	v, err := strconv.ParseInt(trimmed, 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return v, true
 }
 
 // ---------------------------------------------------------------------------
@@ -150,14 +181,21 @@ func registerChatChannelOperations(humaAPI huma.API, a *api) {
 
 // chatChannelPublishFrame documents the signed channel frame request body.
 type chatChannelPublishFrame struct {
-	V          int             `json:"v" doc:"协议版本，固定 1"`
-	Channel    string          `json:"channel" doc:"base64url(sha3_256(signPubRaw))，须等于路径 publicKey"`
-	Seq        json.RawMessage `json:"seq" doc:"unixms 或单调数"`
-	Ts         json.RawMessage `json:"ts" doc:"unixms；与服务器时间差 > 5min 拒绝"`
-	Payload    json.RawMessage `json:"payload" doc:"任意 JSON（原始字节参与哈希）"`
-	SignPubKey string          `json:"signPubKey" doc:"ML-DSA-65 公钥 base64url（无 padding）"`
-	Sig        string          `json:"sig" doc:"ML-DSA-65 签名 base64url（无 padding）"`
+	V          int    `json:"v" doc:"协议版本，固定 1"`
+	Channel    string `json:"channel" doc:"base64url(sha3_256(signPubRaw))，须等于路径 publicKey"`
+	Seq        any    `json:"seq" doc:"unixms 或单调数"`
+	Ts         any    `json:"ts" doc:"unixms；与服务器时间差 > 5min 拒绝"`
+	Payload    any    `json:"payload" doc:"任意 JSON（原始字节参与哈希）"`
+	SignPubKey string `json:"signPubKey" doc:"ML-DSA-65 公钥 base64url（无 padding）"`
+	Sig        string `json:"sig" doc:"ML-DSA-65 签名 base64url（无 padding）"`
 }
+
+// UnmarshalJSON is a deliberate no-op: the exact frame bytes are read from
+// RawBody by the handler and verified by validateChannelFrame. Skipping the
+// reflection decode here avoids duplicating the 6MiB payload into RawMessage
+// copies on every REST publish. The struct fields remain the OpenAPI schema
+// source (Body is documented but never used at runtime).
+func (*chatChannelPublishFrame) UnmarshalJSON([]byte) error { return nil }
 
 type chatChannelPublishInput struct {
 	PublicKey string `path:"publicKey" doc:"频道公钥指纹：base64url(sha3_256(signPubRaw))"`
@@ -176,17 +214,29 @@ type chatChannelPublishOutput struct {
 }
 
 func (a *api) chatChannelPublish(ctx context.Context, in *chatChannelPublishInput) (*chatChannelPublishOutput, error) {
-	if _, apiErr := a.chatRequireSession(ctx); apiErr != nil {
+	snap, apiErr := a.chatRequireSession(ctx)
+	if apiErr != nil {
 		return nil, apiErr
 	}
 	publicKey := strings.TrimSpace(in.PublicKey)
 	if !channelKeyPattern.MatchString(publicKey) {
 		return nil, pointsValidationError("publicKey 非法", "path.publicKey")
 	}
+	if !a.commRateAllowed(snap.AccountID) {
+		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "发布频率过高，请稍后再试")
+	}
 	if len(in.RawBody) > channelMaxFrameBytes {
 		return nil, apierr.New(http.StatusRequestEntityTooLarge, apierr.CodeValidation, "频道帧超过大小上限")
 	}
-	frame, code := validateChannelFrame(in.RawBody, time.Now(), publicKey)
+	gate := a.commGate()
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	case <-time.After(commGateWait):
+		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "服务繁忙，请稍后重试")
+	}
+	frameRaw := bytes.TrimSpace(in.RawBody)
+	frame, code := validateChannelFrame(frameRaw, time.Now(), publicKey)
 	switch code {
 	case "":
 	case "E_CHANNEL_SIGNATURE_INVALID":
@@ -195,7 +245,7 @@ func (a *api) chatChannelPublish(ctx context.Context, in *chatChannelPublishInpu
 	default:
 		return nil, pointsValidationError("频道帧校验失败（channel/ts/格式）", "body")
 	}
-	online, delivered := a.commHub.publishChannel(frame.Channel, []byte(strings.TrimSpace(string(in.RawBody))))
+	online, delivered := a.commHub.publishChannel(frame.Channel, frameRaw)
 	out := &chatChannelPublishOutput{CacheControl: "no-store"}
 	out.Body.Delivered = delivered
 	out.Body.Online = online
@@ -234,17 +284,21 @@ type chatChannelSubscribeInput struct {
 }
 
 func (a *api) chatChannelSSESubscribe(ctx context.Context, in *chatChannelSubscribeInput) (*huma.StreamResponse, error) {
-	if _, apiErr := a.chatRequireSession(ctx); apiErr != nil {
+	snap, apiErr := a.chatRequireSession(ctx)
+	if apiErr != nil {
 		return nil, apiErr
 	}
 	publicKey := strings.TrimSpace(in.PublicKey)
 	if !channelKeyPattern.MatchString(publicKey) {
 		return nil, pointsValidationError("publicKey 非法", "path.publicKey")
 	}
-	sub := newSSESubscriber()
+	sub := newSSESubscriber(a.commHub, snap.AccountID)
+	if !a.commHub.registerSSE(snap.AccountID, sub) {
+		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "频道订阅连接数已达上限")
+	}
 	a.commHub.subscribeChannel(publicKey, sub)
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
-		defer a.commHub.removeSubscriber(sub)
+		defer a.commHub.removeSSE(sub)
 		hctx.SetHeader("Content-Type", "text/event-stream; charset=utf-8")
 		hctx.SetHeader("Cache-Control", "no-store")
 		hctx.SetHeader("X-Accel-Buffering", "no")
@@ -254,7 +308,7 @@ func (a *api) chatChannelSSESubscribe(ctx context.Context, in *chatChannelSubscr
 			return
 		}
 		flushWriter(writer)
-		heartbeat := time.NewTicker(commChannelHeartbeatPeriod)
+		heartbeat := time.NewTicker(a.commChannelHeartbeatValue())
 		defer heartbeat.Stop()
 		for {
 			select {
@@ -263,19 +317,17 @@ func (a *api) chatChannelSSESubscribe(ctx context.Context, in *chatChannelSubscr
 			case <-sub.closed:
 				return
 			case payload := <-sub.sse:
-				sub.sseQueued.Add(-int64(len(payload)))
 				// Only frames whose channel matches publicKey are delivered
 				// (subscription is keyed by channel, and we double-check here).
-				if !sseFrameMatchesChannel(payload, publicKey) {
+				matched := sseFrameMatchesChannel(payload, publicKey)
+				sub.dequeue(payload)
+				if !matched {
 					continue
 				}
-				if _, err := io.WriteString(writer, "event: "+channelFrameEventName+"\ndata: "); err != nil {
-					return
-				}
-				if _, err := writer.Write(payload); err != nil {
-					return
-				}
-				if _, err := io.WriteString(writer, "\n\n"); err != nil {
+				// EventSource joins consecutive data: lines with a single LF and
+				// yields the payload text unchanged. Splitting on LF keeps the
+				// exact JSON bytes (including pretty-printed multi-line frames).
+				if writeSSEEvent(writer, channelFrameEventName, payload) != nil {
 					return
 				}
 				flushWriter(writer)
@@ -290,6 +342,54 @@ func (a *api) chatChannelSSESubscribe(ctx context.Context, in *chatChannelSubscr
 }
 
 const channelFrameEventName = "channel-frame"
+
+// writeSSEEvent writes one SSE event per the event-stream framing rules: every
+// line of the payload is emitted as its own "data: " field, so multi-line JSON
+// (pretty-printed frames) round-trips byte-exactly after EventSource joins the
+// data lines with LF. Returns the first write error, if any.
+func writeSSEEvent(w io.Writer, event string, payload []byte) error {
+	if _, err := io.WriteString(w, "event: "+event+"\n"); err != nil {
+		return err
+	}
+	if len(payload) == 0 {
+		_, err := io.WriteString(w, "data: \n\n")
+		return err
+	}
+	start := 0
+	for start <= len(payload) {
+		end := bytes.IndexByte(payload[start:], '\n')
+		var line []byte
+		last := false
+		if end < 0 {
+			line = payload[start:]
+			last = true
+		} else {
+			line = payload[start : start+end]
+		}
+		if _, err := io.WriteString(w, "data: "); err != nil {
+			return err
+		}
+		if _, err := w.Write(line); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(w, "\n"); err != nil {
+			return err
+		}
+		if last {
+			break
+		}
+		start += end + 1
+	}
+	_, err := io.WriteString(w, "\n")
+	return err
+}
+
+func (a *api) commChannelHeartbeatValue() time.Duration {
+	if a != nil && a.cfg.CommChannelHeartbeat > 0 {
+		return a.cfg.CommChannelHeartbeat
+	}
+	return commChannelHeartbeatPeriod
+}
 
 func sseFrameMatchesChannel(payload []byte, publicKey string) bool {
 	var envelope struct {

@@ -139,11 +139,32 @@ type pointsIntent struct {
 	idempotencyKey  string
 }
 
+const (
+	// pointsIntentRetainPerAccount bounds completed/cancelled/expired records
+	// kept per sender for idempotent replay and GET /intents visibility.
+	pointsIntentRetainPerAccount = 64
+	// Note: idemBy is bounded indirectly: each sender's idempotency keys are
+	// removed together with their intent when the retention pass evicts it, so
+	// idemBy never exceeds retained/pending intents per sender
+	// (pointsIntentRetainPerAccount + 1).
+	// pointsCleanupInterval throttles opportunistic global cleanup passes.
+	pointsCleanupInterval = 30 * time.Second
+)
+
 type pointsIntentStore struct {
-	mu        sync.Mutex
-	byID      map[string]*pointsIntent
-	pendingBy map[string]string // fromAccountID -> intent id
-	idemBy    map[string]string // fromAccountID + "\x00" + idempotencyKey -> intent id
+	mu          sync.Mutex
+	byID        map[string]*pointsIntent
+	pendingBy   map[string]string   // fromAccountID -> intent id
+	idemBy      map[string]string   // fromAccountID + "\x00" + idempotencyKey -> intent id
+	byAccount   map[string][]string // fromAccountID -> intent ids in creation order
+	idemOrder   map[string][]string // fromAccountID -> idempotency keys in creation order
+	lastCleanup time.Time
+}
+
+func (s *pointsIntentStore) sizes() (byID, idemBy int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.byID), len(s.idemBy)
 }
 
 func newPointsIntentStore() *pointsIntentStore {
@@ -151,6 +172,8 @@ func newPointsIntentStore() *pointsIntentStore {
 		byID:      map[string]*pointsIntent{},
 		pendingBy: map[string]string{},
 		idemBy:    map[string]string{},
+		byAccount: map[string][]string{},
+		idemOrder: map[string][]string{},
 	}
 }
 
@@ -159,22 +182,6 @@ func (s *pointsIntentStore) get(id string) (*pointsIntent, bool) {
 	defer s.mu.Unlock()
 	it, ok := s.byID[id]
 	if !ok {
-		return nil, false
-	}
-	cp := *it
-	return &cp, true
-}
-
-func (s *pointsIntentStore) pendingFor(fromID string) (*pointsIntent, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	id, ok := s.pendingBy[fromID]
-	if !ok {
-		return nil, false
-	}
-	it, ok := s.byID[id]
-	if !ok {
-		delete(s.pendingBy, fromID)
 		return nil, false
 	}
 	cp := *it
@@ -197,12 +204,125 @@ func (s *pointsIntentStore) byIdempotency(fromID, key string) (*pointsIntent, bo
 }
 
 func (s *pointsIntentStore) pruneExpiredLocked(now time.Time) {
+	changed := false
 	for id, it := range s.byID {
 		if it.Status == "pending" && !it.ExpiresAt.After(now) {
 			it.Status = "expired"
+			changed = true
 			if s.pendingBy[it.FromAccountID] == id {
 				delete(s.pendingBy, it.FromAccountID)
 			}
+		}
+	}
+	if changed || len(s.byID) >= pointsPendingMaxSize || now.Sub(s.lastCleanup) >= pointsCleanupInterval {
+		s.cleanupGlobalLocked(now)
+	}
+}
+
+// deleteIntentLocked removes one record and its indexes (pendingBy/idemBy/
+// account order lists).
+func (s *pointsIntentStore) deleteIntentLocked(id string) {
+	it, ok := s.byID[id]
+	if !ok {
+		return
+	}
+	delete(s.byID, id)
+	if s.pendingBy[it.FromAccountID] == id {
+		delete(s.pendingBy, it.FromAccountID)
+	}
+	key := it.FromAccountID + "\x00" + it.idempotencyKey
+	if s.idemBy[key] == id {
+		delete(s.idemBy, key)
+	}
+	s.removeOrderLocked(s.byAccount, it.FromAccountID, id)
+	s.removeOrderLocked(s.idemOrder, it.FromAccountID, it.idempotencyKey)
+}
+
+func (s *pointsIntentStore) removeOrderLocked(order map[string][]string, owner, value string) {
+	list := order[owner]
+	for i, v := range list {
+		if v == value {
+			order[owner] = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(order[owner]) == 0 {
+		delete(order, owner)
+	}
+}
+
+// cleanupGlobalLocked is the process-wide sweep: non-pending records older
+// than the recall window are dropped, every account is trimmed to
+// pointsIntentRetainPerAccount non-pending records (oldest first), and any
+// orphaned idempotency keys / order entries are removed. Deleting an intent
+// also removes its idempotency key, so idemBy stays bounded by
+// (retained + pending) intents per sender.
+func (s *pointsIntentStore) cleanupGlobalLocked(now time.Time) {
+	s.lastCleanup = now
+	for id, it := range s.byID {
+		if it.Status != "pending" && now.Sub(it.CreatedAt) > pointsIntentRecallTTL {
+			s.deleteIntentLocked(id)
+		}
+	}
+	s.trimAccountsLocked()
+	// Defensive pass: if a record was removed by any other path, drop orphaned
+	// idempotency keys and order entries.
+	for key, id := range s.idemBy {
+		if _, ok := s.byID[id]; !ok {
+			delete(s.idemBy, key)
+		}
+	}
+	for accountID, keys := range s.idemOrder {
+		kept := keys[:0]
+		for _, key := range keys {
+			if id, ok := s.idemBy[key]; ok {
+				if _, exists := s.byID[id]; exists {
+					kept = append(kept, key)
+				}
+			}
+		}
+		if len(kept) == 0 {
+			delete(s.idemOrder, accountID)
+		} else {
+			s.idemOrder[accountID] = kept
+		}
+	}
+}
+
+// cleanupAccountLocked enforces the per-sender retention limit for one account
+// on every create, so a tight create/cancel loop cannot grow memory even
+// between global sweeps.
+func (s *pointsIntentStore) cleanupAccountLocked(accountID string) {
+	ids := s.byAccount[accountID]
+	if len(ids) <= pointsIntentRetainPerAccount {
+		return
+	}
+	nonPending := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if it, ok := s.byID[id]; ok && it.Status != "pending" {
+			nonPending = append(nonPending, id)
+		}
+	}
+	excess := len(nonPending) - pointsIntentRetainPerAccount
+	for i := 0; i < excess; i++ {
+		s.deleteIntentLocked(nonPending[i])
+	}
+}
+
+func (s *pointsIntentStore) trimAccountsLocked() {
+	for accountID, ids := range s.byAccount {
+		nonPending := make([]string, 0, len(ids))
+		for _, id := range ids {
+			if it, ok := s.byID[id]; ok && it.Status != "pending" {
+				nonPending = append(nonPending, id)
+			}
+		}
+		excess := len(nonPending) - pointsIntentRetainPerAccount
+		for i := 0; i < excess; i++ {
+			s.deleteIntentLocked(nonPending[i])
+		}
+		if len(s.byAccount[accountID]) == 0 {
+			delete(s.byAccount, accountID)
 		}
 	}
 }
@@ -215,11 +335,13 @@ func (s *pointsIntentStore) create(it *pointsIntent) (*pointsIntent, *pointsInte
 	defer s.mu.Unlock()
 	now := time.Now()
 	s.pruneExpiredLocked(now)
-	if id, ok := s.idemBy[it.FromAccountID+"\x00"+it.idempotencyKey]; ok {
+	itKey := it.FromAccountID + "\x00" + it.idempotencyKey
+	if id, ok := s.idemBy[itKey]; ok {
 		if existing, ok := s.byID[id]; ok {
 			cp := *existing
 			return &cp, nil, "existing"
 		}
+		delete(s.idemBy, itKey)
 	}
 	if pendingID, ok := s.pendingBy[it.FromAccountID]; ok {
 		if pending, ok := s.byID[pendingID]; ok && pending.Status == "pending" {
@@ -228,18 +350,13 @@ func (s *pointsIntentStore) create(it *pointsIntent) (*pointsIntent, *pointsInte
 		}
 		delete(s.pendingBy, it.FromAccountID)
 	}
-	// Keep memory bounded: prune non-pending records older than the recall window.
-	if len(s.byID) >= pointsPendingMaxSize {
-		for id, old := range s.byID {
-			if old.Status != "pending" && now.Sub(old.CreatedAt) > pointsIntentRecallTTL {
-				delete(s.byID, id)
-			}
-		}
-	}
 	cp := *it
 	s.byID[it.ID] = &cp
 	s.pendingBy[it.FromAccountID] = it.ID
-	s.idemBy[it.FromAccountID+"\x00"+it.idempotencyKey] = it.ID
+	s.idemBy[itKey] = it.ID
+	s.byAccount[it.FromAccountID] = append(s.byAccount[it.FromAccountID], it.ID)
+	s.idemOrder[it.FromAccountID] = append(s.idemOrder[it.FromAccountID], it.idempotencyKey)
+	s.cleanupAccountLocked(it.FromAccountID)
 	out := *it
 	return &out, nil, ""
 }
@@ -248,19 +365,21 @@ func (s *pointsIntentStore) listPending(fromID string) []*pointsIntent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneExpiredLocked(time.Now())
-	out := make([]*pointsIntent, 0)
-	for _, it := range s.byID {
-		if it.FromAccountID == fromID && it.Status == "pending" {
-			cp := *it
-			out = append(out, &cp)
-		}
+	out := make([]*pointsIntent, 0, 1)
+	// Only the intent registered in pendingBy is exposed: after a failed
+	// confirm restore the old record may still be pending in byID while a new
+	// pending was created, and exposing both would allow two concurrent
+	// confirmations.
+	id, ok := s.pendingBy[fromID]
+	if !ok {
+		return out
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
-			return out[i].ID > out[j].ID
-		}
-		return out[i].CreatedAt.After(out[j].CreatedAt)
-	})
+	it, ok := s.byID[id]
+	if !ok || it.FromAccountID != fromID || it.Status != "pending" {
+		return out
+	}
+	cp := *it
+	out = append(out, &cp)
 	return out
 }
 
@@ -286,8 +405,60 @@ func (s *pointsIntentStore) transitionPending(id, fromID, newStatus string, at t
 	if s.pendingBy[fromID] == id {
 		delete(s.pendingBy, fromID)
 	}
+	s.cleanupAccountLocked(fromID)
 	cp := *it
 	return &cp, ""
+}
+
+// rollbackTransition reverts a status change (used when the accompanying audit
+// write fails and the API returns 500 so the caller can retry cleanly).
+func (s *pointsIntentStore) rollbackTransition(id, fromID, previousStatus string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it, ok := s.byID[id]
+	if !ok || it.FromAccountID != fromID {
+		return false
+	}
+	it.Status = previousStatus
+	it.CompletedAt = nil
+	it.CancelledAt = nil
+	if _, busy := s.pendingBy[fromID]; !busy {
+		s.pendingBy[fromID] = it.ID
+	}
+	return true
+}
+
+// rollbackCreate removes an intent whose create audit failed so no ghost
+// pending remains after the 500 response.
+func (s *pointsIntentStore) rollbackCreate(id, fromID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it, ok := s.byID[id]
+	if !ok || it.FromAccountID != fromID || it.Status != "pending" {
+		return
+	}
+	s.deleteIntentLocked(id)
+}
+
+// transitionCompletedBackToPending restores the in-memory pending state after
+// a DB commit/audit failure so the client can retry. When a concurrent create
+// already owns pendingBy for this sender, the old intent is NOT restored to
+// pending (leaving it completed) and false is returned: two pending intents
+// must never coexist.
+func (s *pointsIntentStore) transitionCompletedBackToPending(before *pointsIntent) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it, ok := s.byID[before.ID]
+	if !ok || it.Status != "completed" {
+		return false
+	}
+	if _, hasPending := s.pendingBy[it.FromAccountID]; hasPending {
+		return false
+	}
+	it.Status = "pending"
+	it.CompletedAt = nil
+	s.pendingBy[it.FromAccountID] = it.ID
+	return true
 }
 
 // ---------------------------------------------------------------------------
@@ -568,6 +739,7 @@ func (a *api) chatPointsTransferCreate(ctx context.Context, in *chatPointsTransf
 		"amountCents": created.AmountCents,
 		"memoLen":     utf8.RuneCountInString(created.Memo),
 	}); err != nil {
+		a.pointsIntents.rollbackCreate(created.ID, fromID)
 		return nil, internalError(a.logger, "points transfer audit", err)
 	}
 	out := &chatPointsTransferCreateOutput{Status: http.StatusCreated, CacheControl: "no-store"}
@@ -610,15 +782,23 @@ func (a *api) chatPointsTransferConfirm(ctx context.Context, in *chatPointsTrans
 	if !ok || intent.FromAccountID != snap.AccountID {
 		return nil, pointsNotFound("转账意图不存在")
 	}
+	// Expired is checked before invalid-state: pruneExpiredLocked may already
+	// have flipped an expired pending intent to status "expired" (via a prior
+	// list/create), and the contract maps that case to E_TRADE_INTENT_EXPIRED
+	// regardless of call ordering.
+	expired := intent.Status == "expired" ||
+		(intent.Status == "pending" && !intent.ExpiresAt.After(time.Now()))
+	if expired {
+		if intent.Status == "pending" {
+			_, _ = a.pointsIntents.transitionPending(intent.ID, snap.AccountID, "expired", time.Now())
+		}
+		return nil, apierr.New(http.StatusConflict, apierr.CodeTradeIntentExpired, "转账已过期，请重新发起").
+			WithAction("请发起一笔新的转账")
+	}
 	if intent.Status != "pending" {
 		return nil, apierr.New(http.StatusConflict, apierr.CodeTradeInvalidState, "转账当前状态不可确认").
 			WithHint("状态为 " + intent.Status + " 的转账不能再次确认").
 			WithAction("如需新转账请发起一笔新的转账")
-	}
-	if !intent.ExpiresAt.After(time.Now()) {
-		_, _ = a.pointsIntents.transitionPending(intent.ID, snap.AccountID, "expired", time.Now())
-		return nil, apierr.New(http.StatusConflict, apierr.CodeTradeIntentExpired, "转账已过期，请重新发起").
-			WithAction("请发起一笔新的转账")
 	}
 
 	amount := int64(intent.AmountCents)
@@ -755,12 +935,19 @@ func (a *api) chatPointsTransferConfirm(ctx context.Context, in *chatPointsTrans
 		UserAgent:  meta.UserAgent,
 		Meta:       auditMeta,
 	}); err != nil {
-		// Restore the in-memory intent to pending on audit failure.
-		a.pointsIntents.transitionCompletedBackToPending(intent)
+		// Restore the in-memory intent to pending on audit failure. If a
+		// concurrent create already claimed pendingBy, the intent stays
+		// completed and the caller gets the error (never two pending intents).
+		restored := a.pointsIntents.transitionCompletedBackToPending(intent)
+		if !restored {
+			a.logger.Error("points confirm rollback: another pending intent already exists", "intentId", intent.ID)
+		}
 		return failAfterGateway("points confirm audit", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		a.pointsIntents.transitionCompletedBackToPending(intent)
+		if !a.pointsIntents.transitionCompletedBackToPending(intent) {
+			a.logger.Error("points confirm commit rollback: another pending intent already exists", "intentId", intent.ID)
+		}
 		a.settlementGatewayRollback(ctx, gateway)
 		return nil, internalError(a.logger, "points confirm commit", err)
 	}
@@ -770,22 +957,6 @@ func (a *api) chatPointsTransferConfirm(ctx context.Context, in *chatPointsTrans
 	out.Body.Points.BalanceCents = int(newFrom)
 	out.Body.Ledger = []chatPointsLedgerEntryDTO{chatLedgerEntryFromInsert(fromLedger)}
 	return out, nil
-}
-
-// transitionCompletedBackToPending restores the in-memory pending state after
-// a DB commit/audit failure so the client can retry.
-func (s *pointsIntentStore) transitionCompletedBackToPending(before *pointsIntent) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	it, ok := s.byID[before.ID]
-	if !ok || it.Status != "completed" {
-		return
-	}
-	it.Status = "pending"
-	it.CompletedAt = nil
-	if _, hasPending := s.pendingBy[it.FromAccountID]; !hasPending {
-		s.pendingBy[it.FromAccountID] = it.ID
-	}
 }
 
 func chatLedgerEntryFromInsert(row sqlcgen.InsertPointsLedgerRow) chatPointsLedgerEntryDTO {
@@ -839,6 +1010,19 @@ func (a *api) chatPointsTransferCancel(ctx context.Context, in *chatPointsTransf
 	if !pointsIDPattern.MatchString(intentID) {
 		return nil, pointsNotFound("转账意图不存在")
 	}
+	// Expired pending intents are reported as expired (not invalid-state), and
+	// only a pending intent can be cancelled.
+	prev, ok := a.pointsIntents.get(intentID)
+	if !ok || prev.FromAccountID != snap.AccountID {
+		return nil, pointsNotFound("转账意图不存在")
+	}
+	if prev.Status == "expired" || (prev.Status == "pending" && !prev.ExpiresAt.After(time.Now())) {
+		if prev.Status == "pending" {
+			_, _ = a.pointsIntents.transitionPending(intentID, snap.AccountID, "expired", time.Now().UTC())
+		}
+		return nil, apierr.New(http.StatusConflict, apierr.CodeTradeIntentExpired, "转账已过期，请重新发起").
+			WithAction("请发起一笔新的转账")
+	}
 	cancelled, code := a.pointsIntents.transitionPending(intentID, snap.AccountID, "cancelled", time.Now().UTC())
 	switch code {
 	case "notfound":
@@ -851,6 +1035,9 @@ func (a *api) chatPointsTransferCancel(ctx context.Context, in *chatPointsTransf
 		"intentId": intentID,
 		"kind":     cancelled.Kind,
 	}); err != nil {
+		// The audit write failed and the caller sees 500: put the intent back
+		// to pending so a retry of cancel succeeds instead of returning 409.
+		a.pointsIntents.rollbackTransition(intentID, snap.AccountID, "pending")
 		return nil, internalError(a.logger, "points cancel audit", err)
 	}
 	out := &chatPointsTransferCancelOutput{CacheControl: "no-store"}
@@ -909,6 +1096,9 @@ func (a *api) chatPointsLedgerList(ctx context.Context, in *chatPointsLedgerList
 }
 
 func (a *api) pointsAudit(ctx context.Context, snap session.Snapshot, eventType, targetID string, meta map[string]any) error {
+	if a.pointsAuditHook != nil {
+		return a.pointsAuditHook(ctx, eventType, targetID)
+	}
 	rm := requestMetaFrom(ctx)
 	accountID := snap.AccountID
 	return audit.Insert(ctx, a.queries, audit.Event{

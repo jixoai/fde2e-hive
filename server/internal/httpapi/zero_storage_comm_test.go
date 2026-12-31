@@ -118,17 +118,19 @@ func newCommFixture(t *testing.T, suffix string) *commFixture {
 	return &commFixture{pool: pool, env: env, adminEnv: adminEnv, fake: fake}
 }
 
+// resetPointsTables clears the zero-storage points ledger and the audit rows
+// written by this slice (chat.login.* and points.transfer.* — the only types
+// the zero-storage comm and points tests produce) so assertions on audit
+// readback see only the test's own events.
 func resetPointsTables(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	cleanup := func() {
 		ctx := context.Background()
-		for _, table := range []string{"points_ledger", "audit_events"} {
-			// audit_events are global; only clear test rows written by this slice.
-			if table == "points_ledger" {
-				if _, err := pool.Exec(ctx, "DELETE FROM "+table); err != nil {
-					t.Errorf("reset %s: %v", table, err)
-				}
-			}
+		if _, err := pool.Exec(ctx, "DELETE FROM points_ledger"); err != nil {
+			t.Errorf("reset points_ledger: %v", err)
+		}
+		if _, err := pool.Exec(ctx, "DELETE FROM audit_events WHERE event_type LIKE 'points.transfer.%'"); err != nil {
+			t.Errorf("reset points.transfer audit_events: %v", err)
 		}
 	}
 	cleanup()
@@ -200,6 +202,7 @@ func dialChatWS(t *testing.T, env *testEnv, token string) (*wsClient, *websocket
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return nil, nil, resp.StatusCode, string(body)
 	}
+	conn.SetReadLimit(8 << 20)
 	hello := mustJSON(t, map[string]any{"type": "hello", "token": token})
 	if err := conn.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
 		t.Fatalf("write hello: %v", err)
@@ -306,10 +309,21 @@ func (c *wsClient) next(wantType string, timeout time.Duration) map[string]any {
 	}
 }
 
-func waitOnlineAccount(t *testing.T, id string) {
+// waitWSClosed waits until the server-side hub no longer reports any live
+// connection for accountID by polling a relay probe until it reports OFFLINE.
+func waitWSClosed(t *testing.T, sender *wsClient, targetID string) {
 	t.Helper()
-	_ = id
-	time.Sleep(30 * time.Millisecond)
+	deadline := time.Now().Add(3 * time.Second)
+	for i := 0; time.Now().Before(deadline); i++ {
+		reqID := fmt.Sprintf("probe-off-%d", i)
+		sender.send(map[string]any{"type": "relay", "reqId": reqID, "toAccountId": targetID, "frame": map[string]any{"type": "x"}})
+		res := sender.next("relay.result", 2*time.Second)
+		if res["reqId"] == reqID && res["online"] == false && res["reason"] == "OFFLINE" {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("account %s still online after close", targetID)
 }
 
 // ---------------------------------------------------------------------------
@@ -358,8 +372,6 @@ func TestChatWSRelay(t *testing.T) {
 	b := seedCommUser(t, f, "relb"+randomSuffix(t)[:4], 0)
 	wsA, _, _, _ := dialChatWS(t, f.env, a.token)
 	wsB, _, _, _ := dialChatWS(t, f.env, b.token)
-	waitOnlineAccount(t, b.id)
-	_ = wsA
 
 	// Unknown account -> relay.result delivered=false online=false E_VALIDATION.
 	offlineID := randomUUIDv7Style(t)
@@ -390,9 +402,9 @@ func TestChatWSRelay(t *testing.T) {
 		t.Errorf("online relay result = %v", result)
 	}
 
-	// Target connected then closed -> offline result.
-	wsB.conn.Close(websocket.StatusNormalClosure, "")
-	time.Sleep(50 * time.Millisecond)
+	// Target connected then closed -> offline result (poll until unregistered).
+	_ = wsB.conn.Close(websocket.StatusNormalClosure, "")
+	waitWSClosed(t, wsA, b.id)
 	wsA.send(map[string]any{
 		"type": "relay", "reqId": "r-gone", "toAccountId": b.id,
 		"frame": map[string]any{"type": "x"},
@@ -513,10 +525,23 @@ func TestChatWSChannelPublishAndSubscribe(t *testing.T) {
 	if pushed["frame"] == nil {
 		t.Errorf("channel.frame missing frame: %v", pushed)
 	}
-	// Non-subscriber does not get the frame; it gets an error-free quiet socket.
-	wsC.send(map[string]any{"type": "relay", "reqId": "probe", "toAccountId": a.id, "frame": map[string]any{"type": "x"}})
-	if probe := wsC.next("relay.result", 3*time.Second); probe["reason"] != "OFFLINE" && probe["delivered"] != true {
-		t.Errorf("probe relay result = %v", probe)
+	// Non-subscriber C must NOT receive the channel.frame (short-window check).
+	select {
+	case msg := <-wsC.read:
+		var obj map[string]any
+		if err := json.Unmarshal(msg, &obj); err == nil && obj["type"] == "channel.frame" {
+			t.Errorf("non-subscriber C received channel.frame: %v", obj)
+		}
+	default:
+	}
+	time.Sleep(150 * time.Millisecond)
+	select {
+	case msg := <-wsC.read:
+		var obj map[string]any
+		if err := json.Unmarshal(msg, &obj); err == nil && obj["type"] == "channel.frame" {
+			t.Errorf("non-subscriber C received channel.frame: %v", obj)
+		}
+	default:
 	}
 
 	// Unsubscribe stops further fan-out.
