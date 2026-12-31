@@ -735,3 +735,112 @@ func TestModelsWebSocketEnforcesGateCapabilityAndAudience(t *testing.T) {
 		// ensure the refusal is the audience gate, not a missing capability/app
 	}
 }
+
+// /api/models/ws is mounted outside mustChangeGate; its standalone gate must
+// share the same exemption predicate: a must_change AI employee's
+// attachment-issued Bearer token passes (like HTTP and like the same token's
+// token-login cookie session), while a self-service PAT of the same account
+// stays 403 E_PASSWORD_CHANGE_REQUIRED.
+func TestModelsWebSocketMustChangeExemptsAttachmentBearer(t *testing.T) {
+	pool := requireDatabase(t)
+	env := modelsEnv(t, pool)
+	suffix := randomSuffix(t)
+	password := "models ws mustchange 123"
+	_, adminName, agentID, _ := seedAdminAndAgent(t, pool, suffix, password)
+	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET must_change_password = true WHERE id = $1::uuid`, agentID); err != nil {
+		t.Fatalf("set must_change_password: %v", err)
+	}
+	for _, slug := range []string{"models:read", "models:write"} {
+		grantCapability(t, pool, agentID, slug, nil)
+	}
+	mentorID := seedAccount(t, pool, accountSeed{Username: "mntws" + suffix, Password: password})
+	adminEnv := newTestEnv(t, pool, nil)
+	loginAccountsSession(t, adminEnv, adminName, password)
+	exchangeHiveSession(t, adminEnv, "/users")
+	create := adminEnv.do(t, http.MethodPost, "/api/admin/agent-attachments",
+		mustJSON(t, map[string]any{"agentAccountId": agentID, "mentorAccountId": mentorID}), nil)
+	if create.status != http.StatusCreated {
+		t.Fatalf("attachment create status = %d, body %s", create.status, create.body)
+	}
+	attID := attachmentIDFromResponse(t, decode(t, create.body))
+	issue := adminEnv.do(t, http.MethodPost, "/api/admin/agent-attachments/"+attID+"/token",
+		mustJSON(t, map[string]any{"scopes": []string{"models:read", "models:write"}}), nil)
+	if issue.status != http.StatusCreated {
+		t.Fatalf("issue attachment token status = %d, body %s", issue.status, issue.body)
+	}
+	attachmentBearer := stringField(t, decode(t, issue.body), "token")
+
+	device := "ws-mc-" + suffix
+	secret := "ws-mc-secret-" + suffix
+	register := doBearer(t, env, http.MethodPost, "/api/models/devices/register",
+		fmt.Sprintf(`{"deviceId":%q,"name":"ws-mc","platform":"macOS","secretHash":%q}`, device, sha256HexOf(secret)), attachmentBearer)
+	if register.status != http.StatusOK {
+		t.Fatalf("mustChange attachment bearer register status = %d, body %s", register.status, register.body)
+	}
+
+	wsURL := "ws" + strings.TrimPrefix(env.server.URL, "http") + "/api/models/ws?deviceId=" + device
+	dial := func(header http.Header) (*websocket.Conn, *http.Response, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: header})
+	}
+
+	// 1. Attachment Bearer (must_change AI employee) passes the WS gate.
+	conn, _, err := dial(http.Header{
+		"Authorization":         []string{"Bearer " + attachmentBearer},
+		"X-Model-Device-Secret": []string{secret},
+	})
+	if err != nil {
+		t.Fatalf("ws dial with mustChange attachment bearer: %v", err)
+	}
+	readCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_, data, readErr := conn.Read(readCtx)
+	cancel()
+	_ = conn.CloseNow()
+	if readErr != nil {
+		t.Fatalf("read ws first message with attachment bearer: %v", readErr)
+	}
+	var first map[string]any
+	if err := json.Unmarshal(data, &first); err != nil || first["type"] != "revision" {
+		t.Fatalf("ws first message with attachment bearer = %s, want revision", data)
+	}
+
+	// 2. A self-service PAT of the SAME must_change AI employee stays gated.
+	selfPAT := "hive_ws_self_mc_" + suffix
+	seedPAT(t, pool, agentID, selfPAT, "{models:read}")
+	if _, resp, err := dial(http.Header{
+		"Authorization":         []string{"Bearer " + selfPAT},
+		"X-Model-Device-Secret": []string{secret},
+	}); err == nil {
+		t.Fatal("ws with mustChange self-service PAT accepted")
+	} else if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("ws mustChange self-service PAT status = %v, want 403", resp)
+	}
+
+	// 3. Token-login cookie session built from the same attachment token passes
+	// (accounts audience cookie; snapshot already exempts token sessions).
+	loginEnv := newTestEnv(t, pool, nil)
+	ex := loginEnv.doHost(t, "account.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
+		mustJSON(t, map[string]any{"token": attachmentBearer}), nil)
+	if ex.status != http.StatusOK {
+		t.Fatalf("token exchange status = %d, body %s", ex.status, ex.body)
+	}
+	tokenSession := sessionTokenFromSetCookie(t, ex)
+	conn, _, err = dial(http.Header{
+		"Cookie":                []string{session.CookieName + "=" + tokenSession},
+		"X-Model-Device-Secret": []string{secret},
+	})
+	if err != nil {
+		t.Fatalf("ws dial with token-login cookie session: %v", err)
+	}
+	readCtx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
+	_, data, readErr = conn.Read(readCtx2)
+	cancel2()
+	_ = conn.CloseNow()
+	if readErr != nil {
+		t.Fatalf("read ws first message with token-login session: %v", readErr)
+	}
+	if err := json.Unmarshal(data, &first); err != nil || first["type"] != "revision" {
+		t.Fatalf("ws first message with token-login session = %s, want revision", data)
+	}
+}

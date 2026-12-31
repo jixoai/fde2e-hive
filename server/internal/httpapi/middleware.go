@@ -419,15 +419,19 @@ func SessionFromContext(ctx context.Context) (session.Snapshot, bool) {
 	return v, ok
 }
 
+// mustChangeExempt reports whether a principal skips the forced
+// password-change gate: token quick-login browser sessions (scoped, cannot
+// change a password) and attachment-issued machine Bearer tokens (the same
+// provisioned credential as the token-login session). Every other principal —
+// browser sessions, self-service PATs, CLI tokens — stays gated. Shared by
+// mustChangeGate and the standalone /api/models/ws handler.
+func mustChangeExempt(snap session.Snapshot) bool {
+	return snap.TokenSession() || (snap.Machine() && snap.TokenIssuedVia == session.IssuedViaAttachment)
+}
+
 // mustChangeGate blocks business operations until an initial password is
-// changed. me/logout/password stay reachable (accounts spec).
-//
-// Exempt principals: token quick-login browser sessions (TokenSession: they
-// are already capped by the origin token's scopes and cannot change a
-// password) and attachment-issued machine Bearer tokens (an AI employee's
-// attachment token is provisioned by an admin/mentor and must stay usable
-// like its token-login session, which shares the same exemption). Every other
-// principal — browser sessions, self-service PATs, CLI tokens — keeps the gate.
+// changed. me/logout/password stay reachable (accounts spec). Exempt
+// principals are defined once in mustChangeExempt.
 func mustChangeGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/") || mustChangeAllowlist[r.URL.Path] {
@@ -435,8 +439,7 @@ func mustChangeGate(next http.Handler) http.Handler {
 			return
 		}
 		snap, ok := SessionFromContext(r.Context())
-		if ok && snap.Account.MustChangePassword && !snap.TokenSession() &&
-			!(snap.Machine() && snap.TokenIssuedVia == session.IssuedViaAttachment) {
+		if ok && snap.Account.MustChangePassword && !mustChangeExempt(snap) {
 			apierr.Write(w, apierr.New(http.StatusForbidden, apierr.CodePasswordChangeRequired,
 				"首次登录须先修改初始密码，之后才能使用其它功能").
 				WithAction("请先修改初始密码"))
