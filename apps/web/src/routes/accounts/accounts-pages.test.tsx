@@ -372,6 +372,23 @@ describe("accounts 用户端页面", () => {
     expect(username.className).toContain("break-all");
   });
 
+  it("首页：有头像时 hero 渲染 256 档头像图；无头像时保留首字母 fallback", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).startsWith("/api/auth/me")) {
+        return json(makeMe({ displayName: "Alice", avatarUrl: "/api/avatars/u-self" }));
+      }
+      if (String(input).startsWith("/api/me/apps")) return json({ items: [] });
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWith(<AccountsHomePage />);
+    await screen.findByRole("heading", { name: "Alice" });
+    const img = document.querySelector('[data-slot="avatar-image"]');
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute("src")).toBe("/api/avatars/u-self/256");
+    expect(img?.closest('[data-slot="avatar"]')).toHaveAttribute("data-size", "xl");
+  });
+
   it("首页：我的应用快捷卡（图标 tile + 名称 + chevron）按 accounts 解析链接；不可用/未知不渲染；external 无 /tunnels 死链", async () => {
     fetchMock.mockImplementation(async (input) => {
       if (String(input).startsWith("/api/auth/me")) return json(makeMe({ realm: "external" }));

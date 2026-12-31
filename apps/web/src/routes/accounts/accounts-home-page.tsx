@@ -17,12 +17,13 @@ import { AppIcon } from "@/components/blocks/app-icon";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { StatusBadge } from "@/components/blocks/status-badge";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, type AppState, type MyApp } from "@/lib/api";
 import { resolveAppEntry, safeExternalHref } from "@/lib/app-entry";
+import { avatarImageUrl, initialsOf } from "@/lib/avatar";
 import { useEntry } from "@/lib/entry-context";
 import { errorMessage } from "@/lib/errors";
 import { useMe } from "@/lib/hooks";
@@ -33,11 +34,6 @@ const TOUCH_BUTTON = "max-md:h-11 pointer-coarse:h-11";
 const SHORTCUT_CLASS =
   "flex min-h-14 items-center gap-3 rounded-xl bg-card p-4 text-left ring-1 ring-foreground/10 transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-14 pointer-coarse:min-h-14";
 
-function initialsOf(name: string): string {
-  return Array.from(name.trim())[0]?.toUpperCase() ?? "?";
-}
-
-/** 快捷卡的状态徽标：beta → 尝鲜；停止服务 → 停止服务；其余不显示。 */
 function ShortcutBadge({ state }: { state: AppState }) {
   if (state === "beta") return <StatusBadge tone="info" label="尝鲜" />;
   if (state === "public_off") return <StatusBadge tone="warning" label="停止服务" />;
@@ -128,6 +124,7 @@ export function AccountsHomePage() {
   const isInternalAdmin = isAdminAccount(account.role);
   const isInternal = canAccessHive(account);
   const displayName = account.displayName || account.username || "朋友";
+  const avatarSrc = avatarImageUrl(account.avatarUrl, 256);
   const items = apps.data?.items ?? [];
   const shortcuts = linkableApps(items, entry, isInternalAdmin, isInternal);
 
@@ -135,6 +132,14 @@ export function AccountsHomePage() {
     <div className="flex flex-col gap-6">
       <div className="flex w-full max-w-full min-w-0 flex-col items-center gap-1.5 px-2 py-6 pb-2 text-center">
         <Avatar size="xl">
+          {avatarSrc ? (
+            <AvatarImage
+              src={avatarSrc}
+              alt="头像"
+              keepMounted
+              className="absolute inset-0 data-error:hidden"
+            />
+          ) : null}
           <AvatarFallback className="font-medium">{initialsOf(displayName)}</AvatarFallback>
         </Avatar>
         <h1 className="cn-font-heading max-w-full min-w-0 text-2xl leading-snug font-semibold break-words">

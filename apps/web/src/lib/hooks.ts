@@ -361,6 +361,24 @@ export function useChangePassword() {
   });
 }
 
+/** 上传头像（原始 WebP Blob）；成功后刷新 /me 缓存（账号页/菜单/首页头像即时更新）。 */
+export function useUploadAvatar() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (blob: Blob) => api.uploadAvatar(blob),
+    onSuccess: () => invalidateAuth(queryClient),
+  });
+}
+
+/** 移除头像（幂等）；成功后刷新 /me 缓存，各处回退首字母占位。 */
+export function useRemoveAvatar() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.removeAvatar(),
+    onSuccess: () => invalidateAuth(queryClient),
+  });
+}
+
 // —— 管理面 hooks ——
 
 export function useAdminAccounts(

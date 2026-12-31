@@ -92,6 +92,10 @@ export type Account = {
   workMailbox?: string | null;
   /** 密码凭证最近更新时间（ISO RFC3339；无密码凭证时为 null，仅 /api/auth/me 填充）。 */
   passwordUpdatedAt?: string | null;
+  /** 头像基础路径（`/api/avatars/{accountId}`，拼 `/64`、`/128`、`/256` 取图）；无头像为 null。 */
+  avatarUrl?: string | null;
+  /** 头像最近更新时间（ISO RFC3339）；无头像为 null。 */
+  avatarUpdatedAt?: string | null;
 };
 
 export type Capability = {
@@ -2087,6 +2091,22 @@ export const api = {
     apiFetch<{ ok: true; mustChangePassword: false }>("/api/auth/password", {
       method: "POST",
       body: JSON.stringify(input),
+    }),
+
+  // —— 账号头像（本人；原始二进制 WebP ≤ 50 KiB / 256×256）——
+
+  /** 上传头像：请求体为原始 WebP Blob（显式 Content-Type，不走 JSON）。 */
+  uploadAvatar: (blob: Blob) =>
+    apiFetch<{ ok: true; avatarUrl: string; avatarUpdatedAt: string }>("/api/me/avatar", {
+      method: "PUT",
+      headers: { "Content-Type": "image/webp" },
+      body: blob,
+    }),
+
+  /** 移除头像（幂等）：成功后 /me 的 avatarUrl/avatarUpdatedAt 为 null。 */
+  removeAvatar: () =>
+    apiFetch<{ ok: true; avatarUrl: null; avatarUpdatedAt: null }>("/api/me/avatar", {
+      method: "DELETE",
     }),
 
   // —— Passkeys / WebAuthn（本人账号；浏览器安全面）——
