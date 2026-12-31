@@ -8,9 +8,10 @@ import (
 	"hash"
 	"image"
 	"image/color"
-	"image/draw"
 	"image/png"
+	"io"
 	"math"
+	"os"
 	"runtime"
 )
 
@@ -76,28 +77,46 @@ func ProcessIconForUpload(raw []byte) (*GeneratedIcon, error) {
 	return processIcon(raw, map[int]bool{128: true})
 }
 
-func processIcon(raw []byte, keep map[int]bool) (*GeneratedIcon, error) {
+func validateMasterBytes(raw []byte) (image.Config, error) {
 	if len(raw) == 0 {
-		return nil, ErrIconEmpty
+		return image.Config{}, ErrIconEmpty
 	}
 	if len(raw) > MaxIconBytes {
-		return nil, ErrIconTooLarge
+		return image.Config{}, ErrIconTooLarge
 	}
 	if !bytes.HasPrefix(raw, []byte("\x89PNG\r\n\x1a\n")) {
-		return nil, ErrIconNotPNG
+		return image.Config{}, ErrIconNotPNG
 	}
-	cfg, err := png.DecodeConfig(bytes.NewReader(raw))
+	return validateMasterReader(bytes.NewReader(raw))
+}
+
+// validateMasterReader runs the DecodeConfig-level checks (signature, IHDR
+// dimensions, 16-bit rejection) on a PNG stream without buffering the image.
+func validateMasterReader(r io.Reader) (image.Config, error) {
+	sig := make([]byte, 8)
+	if _, err := io.ReadFull(r, sig); err != nil || string(sig) != "\x89PNG\r\n\x1a\n" {
+		return image.Config{}, ErrIconNotPNG
+	}
+	cfg, err := png.DecodeConfig(io.MultiReader(bytes.NewReader(sig), r))
 	if err != nil {
-		return nil, ErrIconNotPNG
+		return image.Config{}, ErrIconNotPNG
 	}
 	if cfg.Width != cfg.Height || cfg.Width < MinMasterPx || cfg.Width > MaxMasterPx {
-		return nil, ErrIconDimensions
+		return image.Config{}, ErrIconDimensions
 	}
 	if is16BitPNGModel(cfg.ColorModel) {
 		// 16-bit masters decode to *image.RGBA64/*image.NRGBA64 (18.9 MiB for
 		// 1536²): the decode alone exceeds the 48 MiB api container budget.
 		// The main-repo/design masters are all 8-bit, so reject early.
-		return nil, ErrIconBitDepth
+		return image.Config{}, ErrIconBitDepth
+	}
+	return cfg, nil
+}
+
+func processIcon(raw []byte, keep map[int]bool) (*GeneratedIcon, error) {
+	cfg, err := validateMasterBytes(raw)
+	if err != nil {
+		return nil, err
 	}
 	src, width, height, decErr := decodePNGToBase(raw)
 	if decErr != nil {
@@ -106,28 +125,74 @@ func processIcon(raw []byte, keep map[int]bool) (*GeneratedIcon, error) {
 	if width != cfg.Width || height != cfg.Height {
 		return nil, ErrIconNotPNG
 	}
-
 	masterSum := sha256.Sum256(raw)
+	out, err := deriveLadder(src, hex.EncodeToString(masterSum[:]), cfg.Width, cfg.Height, keep)
+	if err != nil {
+		return nil, err
+	}
+	out.MasterPNG = raw
+	return out, nil
+}
+
+// ProcessIconFile is ProcessIcon for a master spooled to a file (the upload
+// endpoint spools the ≤8 MiB request body to a temp file so the bytes live in
+// the page cache instead of Go heap). It validates, decodes row by row and
+// derives the same ladder and hashes as ProcessIcon(raw), but MasterPNG is nil:
+// callers stream the file into the DB in 1 MiB chunks.
+func ProcessIconFile(path string, keep map[int]bool) (*GeneratedIcon, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, ErrIconNotPNG
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || fi.Size() == 0 {
+		return nil, ErrIconEmpty
+	}
+	if fi.Size() > MaxIconBytes {
+		return nil, ErrIconTooLarge
+	}
+	cfg, err := validateMasterReader(f)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, ErrIconNotPNG
+	}
+	src, width, height, decErr := decodePNGReaderToBase(f)
+	if decErr != nil {
+		return nil, decErr
+	}
+	if width != cfg.Width || height != cfg.Height {
+		return nil, ErrIconNotPNG
+	}
+	hasher := sha256.New()
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, ErrIconNotPNG
+	}
+	if _, err := io.CopyBuffer(hasher, f, make([]byte, 64<<10)); err != nil {
+		return nil, ErrIconNotPNG
+	}
+	return deriveLadder(src, hex.EncodeToString(hasher.Sum(nil)), cfg.Width, cfg.Height, keep)
+}
+
+// deriveLadder derives the seven-size ladder and IconSet hash from a decoded
+// ≤1024 base image. Retained steps are returned as PNG bytes in out.Sizes;
+// non-retained steps are encoded straight into the chunk-filtering hash writer
+// so their PNG bytes are never materialised.
+//
+// Memory: src is the 1024 base (box-filtered during decode when the master was
+// larger) or the master itself when ≤1024. Ladder steps are processed in
+// ascending size order; sizes equal to src are encoded directly, smaller ones
+// use box downsampling, and a 1024 step on a ≤1024 master upsamples with
+// resizeSquare (same rule as before).
+func deriveLadder(src *image.NRGBA, masterSha string, width, height int, keep map[int]bool) (*GeneratedIcon, error) {
 	out := &GeneratedIcon{
-		MasterPNG:    raw,
-		MasterSha256: hex.EncodeToString(masterSum[:]),
-		Width:        cfg.Width,
-		Height:       cfg.Height,
+		MasterSha256: masterSha,
+		Width:        width,
+		Height:       height,
 		Sizes:        make(map[int][]byte, len(Sizes)),
 	}
-
-	// src is the 1024 base (box-filtered during decode when the master was
-	// larger) or the master itself when ≤1024. Ladder steps are derived and
-	// hashed in ascending size order: sizes equal to src are encoded
-	// directly, smaller ones use box downsampling, and a 1024 step on a ≤1024
-	// master upsamples with resizeSquare (same rule as before).
-	//
-	// Memory: steps that are NOT retained (upload keeps only the 128px
-	// preview) are encoded straight into the chunk-filtering hash writer, so
-	// their PNG bytes are never materialised — the 1024px noise step is ~4 MiB
-	// and would otherwise sit on the heap next to the decode base inside the
-	// 48 MiB container budget. Retained steps are encoded to bytes for
-	// persistence, then hashed by streaming chunk slices.
 	hash := sha256.New()
 	for _, size := range Sizes {
 		var img *image.NRGBA
@@ -171,54 +236,6 @@ func processIcon(raw []byte, keep map[int]bool) (*GeneratedIcon, error) {
 func is16BitPNGModel(m color.Model) bool {
 	return m == color.Gray16Model || m == color.RGBA64Model || m == color.NRGBA64Model
 }
-
-// toNRGBA normalises a decoded 8-bit PNG image into non-premultiplied RGBA so
-// the sampler reads Pix directly. It is zero-copy wherever possible:
-//   - *image.NRGBA is already straight-alpha (the png reader's cbTCA8 output).
-//   - *image.RGBA (cbTC8, possibly tRNS) shares its Pix with an NRGBA view;
-//     premultiplied pixels are un-premultiplied in place (same 4-byte layout,
-//     the image belongs to this call), so no second 9.4 MiB buffer is allocated.
-//   - *image.Paletted / *image.Gray are small and converted into one NRGBA
-//     buffer; the original image is dropped by the caller right after.
-func toNRGBA(src image.Image) *image.NRGBA {
-	switch typed := src.(type) {
-	case *image.NRGBA:
-		return typed
-	case *image.RGBA:
-		if !opaqueRGBA(typed) {
-			pix := typed.Pix
-			for i := 0; i+4 <= len(pix); i += 4 {
-				a := pix[i+3]
-				if a == 0 || a == 0xff {
-					continue
-				}
-				pix[i] = uint8(uint32(pix[i]) * 255 / uint32(a))
-				pix[i+1] = uint8(uint32(pix[i+1]) * 255 / uint32(a))
-				pix[i+2] = uint8(uint32(pix[i+2]) * 255 / uint32(a))
-			}
-		}
-		return &image.NRGBA{Pix: typed.Pix, Stride: typed.Stride, Rect: typed.Rect}
-	}
-	b := src.Bounds()
-	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-	draw.Draw(dst, dst.Bounds(), src, b.Min, draw.Src)
-	return dst
-}
-
-// opaqueRGBA reports whether every pixel has alpha 0xff (local helper so the
-// image/stdlib import stays minimal; equivalent to image.Opaque for *image.RGBA).
-func opaqueRGBA(img *image.RGBA) bool {
-	for i := 3; i < len(img.Pix); i += 4 {
-		if img.Pix[i] != 0xff {
-			return false
-		}
-	}
-	return true
-}
-
-// Is16BitPNGConfig reports whether cfg describes a 16-bit PNG (exported for
-// the HTTP layer's validation tests).
-func Is16BitPNGConfig(cfg image.Config) bool { return is16BitPNGModel(cfg.ColorModel) }
 
 // resizeSquare returns a size×size box-filtered view of src: src itself when
 // it is already size×size (no copy), otherwise a new NRGBA buffer.
@@ -327,11 +344,17 @@ func encodePNG(img *image.NRGBA) ([]byte, error) {
 // to writeFilteredPNGTo(h, encodePNG(img)) without allocating the PNG bytes.
 func encodePNGToHash(h hash.Hash, img *image.NRGBA) error {
 	fw := &pngFilterHashWriter{h: h}
-	enc := png.Encoder{CompressionLevel: png.DefaultCompression}
-	if err := enc.Encode(fw, img); err != nil {
+	if err := encodePNGToWriter(fw, img); err != nil {
 		return err
 	}
 	return fw.Close()
+}
+
+// encodePNGToWriter encodes img with the canonical encoder settings straight to
+// w (a file or a hash filter), never materialising the PNG bytes in memory.
+func encodePNGToWriter(w io.Writer, img *image.NRGBA) error {
+	enc := png.Encoder{CompressionLevel: png.DefaultCompression}
+	return enc.Encode(w, img)
 }
 
 // pngFilterHashWriter parses the PNG stream written by png.Encoder and feeds

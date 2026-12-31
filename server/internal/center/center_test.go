@@ -11,6 +11,7 @@ import (
 	"hash/crc32"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+	"time"
 )
 
 func fixturePNG(t *testing.T, w, h int) []byte {
@@ -104,9 +106,14 @@ func TestProcessIconRejectsBadInputs(t *testing.T) {
 		{"interlaced-8bit", fixtureInterlacedPNG(t, 1024, 1024), ErrIconInterlaced},
 		// Oversize dimensions (not a 1-8 MiB noise file, just > MaxMasterPx).
 		{"too-large-dims", fixturePNG(t, 2048, 2048), ErrIconDimensions},
+		// Truncated PNG: strip the IEND chunk (and trailing bytes). stdlib
+		// png.Decode rejects it as unexpected EOF; the streaming decoder must
+		// also reject it (it reads and validates every chunk through IEND).
+		{"truncated-no-iend", truncatePNG(t, fixturePNG(t, 512, 512), 12), ErrIconNotPNG},
+		{"truncated-mid-idat", truncatePNG(t, fixturePNG(t, 512, 512), 200), ErrIconNotPNG},
 	}
 	for _, tc := range cases {
-		if _, err := ProcessIcon(tc.raw); err != tc.want {
+		if _, err := ProcessIcon(tc.raw); !errors.Is(err, tc.want) {
 			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.want)
 		}
 	}
@@ -116,6 +123,28 @@ func TestProcessIconRejectsBadInputs(t *testing.T) {
 // (truecolor, truecolor+alpha, palette, palette+tRNS, gray, gray+alpha) and
 // checks that the streaming decoder agrees byte-for-byte with the old stdlib
 // decode path on a 512² master (where no on-the-fly box filter is involved).
+// TestDecodePNGReaderRejectsTruncated pins the reader-based decoder (publish
+// streaming path) against truncated input: no IEND, cut inside the last IDAT,
+// or cut in the CRC must all be rejected, matching decodePNGToBase and stdlib.
+func TestDecodePNGReaderRejectsTruncated(t *testing.T) {
+	full := fixturePNG(t, 512, 512)
+	if _, _, _, err := decodePNGReaderToBase(bytes.NewReader(full)); err != nil {
+		t.Fatalf("full PNG rejected: %v", err)
+	}
+	if _, _, _, err := decodePNGToBase(full); err != nil {
+		t.Fatalf("full PNG rejected by slice decoder: %v", err)
+	}
+	for _, cut := range []int{1, 4, 12, 40, 200} {
+		raw := append([]byte(nil), full[:len(full)-cut]...)
+		if _, _, _, err := decodePNGReaderToBase(bytes.NewReader(raw)); err == nil {
+			t.Errorf("truncated reader PNG (-%d bytes) accepted", cut)
+		}
+		if _, _, _, err := decodePNGToBase(raw); err == nil {
+			t.Errorf("truncated slice PNG (-%d bytes) accepted", cut)
+		}
+	}
+}
+
 func TestProcessIconAccepts8BitColorTypes(t *testing.T) {
 	type tc struct {
 		name string
@@ -124,7 +153,7 @@ func TestProcessIconAccepts8BitColorTypes(t *testing.T) {
 	pal := color.Palette{
 		color.NRGBA{R: 0x10, G: 0x20, B: 0x30, A: 0xff},
 		color.NRGBA{R: 0xf0, G: 0x40, B: 0x80, A: 0xff},
-		color.NRGBA{R: 0x00, G: 0xff, B: 0x00, A: 0x80},
+		color.NRGBA{R: 0x01, G: 0xfe, B: 0x07, A: 37},
 		color.NRGBA{R: 0xaa, G: 0xbb, B: 0xcc, A: 0x00},
 	}
 	paletted := image.NewPaletted(image.Rect(0, 0, 512, 512), pal)
@@ -231,6 +260,16 @@ func TestProcessIconUploadRetainsOnlyPreview(t *testing.T) {
 	}
 }
 
+// truncatePNG returns raw with the last n bytes removed, producing a
+// truncated file (no IEND when n>=12).
+func truncatePNG(t *testing.T, raw []byte, n int) []byte {
+	t.Helper()
+	if n >= len(raw) {
+		t.Fatalf("truncate %d from %d bytes", n, len(raw))
+	}
+	return append([]byte(nil), raw[:len(raw)-n]...)
+}
+
 func fixturePNG16(t *testing.T, w, h int) []byte {
 	t.Helper()
 	img := image.NewNRGBA64(image.Rect(0, 0, w, h))
@@ -307,14 +346,59 @@ func encodeFixture(t *testing.T, img image.Image) []byte {
 	return buf.Bytes()
 }
 
-// TestProcessIconMemoryBudgetWorstCase runs the worst-case accepted master
-// (1536² 8-bit random-noise PNG, several MiB) under a 24 MiB soft memory limit
-// and GOGC=50 and asserts the pipeline completes with a bounded live heap.
-// The threshold is deliberately loose (peak HeapAlloc <= 40 MiB) because the
-// real gate is the 48 MiB container measurement recorded in tasks.md; this test
-// guards against regressions that reintroduce the full-size RGBA64/decode
-// buffers (which push heap well above 60 MiB).
-func TestProcessIconMemoryBudgetWorstCase(t *testing.T) {
+// peakHeapSampler polls runtime.MemStats every 1ms in the background and
+// records the maximum HeapAlloc observed, so tests assert a PEAK (not a
+// post-GC live heap).
+type peakHeapSampler struct {
+	stop chan struct{}
+	done chan struct{}
+	peak uint64
+}
+
+func startPeakHeapSampler() *peakHeapSampler {
+	s := &peakHeapSampler{stop: make(chan struct{}), done: make(chan struct{})}
+	go func() {
+		defer close(s.done)
+		var m runtime.MemStats
+		for {
+			select {
+			case <-s.stop:
+				return
+			default:
+			}
+			runtime.ReadMemStats(&m)
+			if m.HeapAlloc > s.peak {
+				s.peak = m.HeapAlloc
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	return s
+}
+
+func (s *peakHeapSampler) Stop() uint64 {
+	close(s.stop)
+	<-s.done
+	return s.peak
+}
+
+// TestIconUploadThenPublishMemoryPeakWorstCase runs the real admin sequence
+// (upload pipeline -> publish pipeline) in the same process on the worst-case
+// accepted master (1536² 8-bit random-noise PNG, ~7 MiB) under a 24 MiB soft
+// memory limit + GOGC=50, and asserts the PEAK HeapAlloc stays bounded while a
+// background sampler polls MemStats every 1ms.
+//
+// The master is spooled to a temp file (page cache) as the HTTP middleware
+// does: production upload reads the body into a file and publish streams the
+// DB bytea back in 1 MiB chunks, so the master never exists as a Go heap slice
+// during either phase. The heap therefore holds only the ≤4 MiB decoded base
+// plus per-step encode buffers.
+//
+// A legacy-style retention (keeping every ladder PNG []byte in memory, the
+// pre-fix publish behaviour) adds ~4.2 MiB of PNG bytes plus their encode
+// buffers; the legacy check at the end of this test demonstrates the
+// difference and guards the assertion from becoming vacuous.
+func TestIconUploadThenPublishMemoryPeakWorstCase(t *testing.T) {
 	if testing.Short() {
 		t.Skip("short mode skips the 1536² noise memory test")
 	}
@@ -324,19 +408,131 @@ func TestProcessIconMemoryBudgetWorstCase(t *testing.T) {
 	defer debug.SetGCPercent(oldGC)
 
 	raw := noisePNG(t, 1536, 1536)
-	up, err := ProcessIconForUpload(raw)
+	if len(raw) < 6<<20 {
+		t.Fatalf("noise fixture too small (%d bytes); worst-case needs a multi-MiB noise PNG", len(raw))
+	}
+	spool, err := os.CreateTemp(t.TempDir(), "master-*.png")
 	if err != nil {
-		t.Fatalf("ProcessIconForUpload: %v", err)
+		t.Fatal(err)
+	}
+	if _, err := spool.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := spool.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw = nil // production: body lives in the spool file, not the heap
+	runtime.GC()
+	debug.FreeOSMemory()
+
+	root := t.TempDir()
+	pub := NewPublisher(root)
+	sampler := startPeakHeapSampler()
+
+	// Phase 1: upload pipeline (spooled-file decode + 128px preview only).
+	up, err := ProcessIconFile(spool.Name(), map[int]bool{128: true})
+	if err != nil {
+		t.Fatalf("ProcessIconFile: %v", err)
 	}
 	if up.IconSha256 == "" || len(up.Sizes[128]) == 0 {
 		t.Fatal("upload result incomplete")
 	}
+	up.Sizes = nil
 	runtime.GC()
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-	if m.HeapAlloc > 40<<20 {
-		t.Fatalf("HeapAlloc after upload pipeline = %d MiB, want <= 40 MiB", m.HeapAlloc>>20)
+	debug.FreeOSMemory()
+
+	// Phase 2: publish pipeline (same process, immediately after upload):
+	// streams the master from a reader (standing in for the chunked DB read),
+	// decodes row by row and writes each ladder step straight to disk.
+	f, err := os.Open(spool.Name())
+	if err != nil {
+		t.Fatal(err)
 	}
+	published, iconSha, _, err := pub.PublishIconReader("noise-app", "Noise App", f, fileSize(t, spool.Name()))
+	f.Close()
+	peak := sampler.Stop()
+	if err != nil {
+		t.Fatalf("PublishIconReader: %v", err)
+	}
+	if iconSha != up.IconSha256 {
+		t.Fatalf("publish hash %s != upload hash %s", iconSha, up.IconSha256)
+	}
+	if published.Bytes == 0 {
+		t.Fatal("publish wrote no bytes")
+	}
+	const peakBudget = 16 << 20
+	if peak > peakBudget {
+		t.Fatalf("upload+publish PEAK HeapAlloc = %d MiB, want <= %d MiB", peak>>20, peakBudget>>20)
+	}
+	t.Logf("upload+publish sequence peak HeapAlloc = %d MiB (budget %d MiB), icon ladder bytes = %d", peak>>20, peakBudget>>20, published.Bytes)
+
+	// Guard against a vacuous assertion: the pre-fix implementation ran
+	// ProcessIcon(keep every step) for upload and again for publish, holding
+	// the full master + all seven ladder PNG slices + encode buffers on the
+	// heap. Reproduce that sequence here (raw master in heap + full ladder)
+	// and assert it exceeds the same budget — i.e. this test WOULD fail on the
+	// old implementation.
+	legacySampler := startPeakHeapSampler()
+	legacyRaw := rawFromFile(t, spool.Name())
+	legacyUp, err := ProcessIcon(legacyRaw) // keeps all seven sizes
+	if err != nil {
+		t.Fatalf("legacy upload ProcessIcon: %v", err)
+	}
+	if legacyUp.IconSha256 == "" {
+		t.Fatal("legacy upload incomplete")
+	}
+	legacyPub, err := pub2LegacyPublish(t, legacyRaw)
+	if err != nil {
+		t.Fatalf("legacy publish: %v", err)
+	}
+	legacyPeak := legacySampler.Stop()
+	if legacyPeak <= peakBudget {
+		t.Fatalf("legacy full-ladder upload+publish peak %d MiB did not exceed budget %d MiB; the peak assertion cannot detect the regression it guards against", legacyPeak>>20, peakBudget>>20)
+	}
+	t.Logf("legacy full-ladder upload+publish peak = %d MiB (exceeds budget %d MiB) vs streaming %d MiB; legacy ladder bytes = %d",
+		legacyPeak>>20, peakBudget>>20, peak>>20, legacyPub)
+}
+
+// pub2LegacyPublish mimics the pre-fix publish memory profile: keep the full
+// ladder from ProcessIcon in memory and write all seven steps as byte slices
+// (the old PublishIcon path).
+func pub2LegacyPublish(t *testing.T, raw []byte) (int, error) {
+	t.Helper()
+	gen, err := ProcessIcon(raw)
+	if err != nil {
+		return 0, err
+	}
+	root := t.TempDir()
+	pub := NewPublisher(root)
+	if _, err := pub.PublishIcon("legacy-app", "Legacy App", gen); err != nil {
+		return 0, err
+	}
+	total := 0
+	for _, size := range Sizes {
+		total += len(gen.Sizes[size])
+	}
+	// Keep references alive across the sampler stop to model the retained
+	// ladder the old handler held until its response was written.
+	runtime.KeepAlive(gen)
+	return total, nil
+}
+
+func fileSize(t *testing.T, path string) int64 {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi.Size()
+}
+
+func rawFromFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 func noisePNG(t *testing.T, w, h int) []byte {
@@ -760,4 +956,44 @@ func itoa(v int) string {
 		v /= 10
 	}
 	return string(buf[i:])
+}
+
+// toNRGBA is the TEST-ONLY reference conversion (stdlib decode -> NRGBA) used
+// to compare against the production streaming decoder. Production code no
+// longer uses it (it would allocate the full-size image the streaming path
+// avoids).
+func toNRGBA(src image.Image) *image.NRGBA {
+	switch typed := src.(type) {
+	case *image.NRGBA:
+		return typed
+	case *image.RGBA:
+		if !opaqueRGBA(typed) {
+			pix := typed.Pix
+			for i := 0; i+4 <= len(pix); i += 4 {
+				a := pix[i+3]
+				if a == 0 || a == 0xff {
+					continue
+				}
+				pix[i] = uint8(uint32(pix[i]) * 255 / uint32(a))
+				pix[i+1] = uint8(uint32(pix[i+1]) * 255 / uint32(a))
+				pix[i+2] = uint8(uint32(pix[i+2]) * 255 / uint32(a))
+			}
+		}
+		return &image.NRGBA{Pix: typed.Pix, Stride: typed.Stride, Rect: typed.Rect}
+	}
+	b := src.Bounds()
+	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(dst, dst.Bounds(), src, b.Min, draw.Src)
+	return dst
+}
+
+// opaqueRGBA reports whether every pixel has alpha 0xff (local helper so the
+// image/stdlib import stays minimal; equivalent to image.Opaque for *image.RGBA).
+func opaqueRGBA(img *image.RGBA) bool {
+	for i := 3; i < len(img.Pix); i += 4 {
+		if img.Pix[i] != 0xff {
+			return false
+		}
+	}
+	return true
 }

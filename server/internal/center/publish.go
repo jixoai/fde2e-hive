@@ -1,13 +1,17 @@
 package center
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -176,18 +180,60 @@ func (p *Publisher) PublishApp(doc PublicAppDocument) (*PublishedApp, error) {
 
 // PublishIcon writes the name-route ladder, the content-addressed ladder, and
 // merges the key into icons/index.json. Generated is the output of ProcessIcon.
+// It delegates to PublishIconStream using generated.MasterPNG and verifies the
+// derived hash matches, so the streaming implementation is exercised by every
+// test that uses ProcessIcon + PublishIcon.
 func (p *Publisher) PublishIcon(key, name string, generated *GeneratedIcon) (*PublishedApp, error) {
-	if err := p.checkRoot(); err != nil {
-		return nil, err
-	}
-	if err := ValidateAppKey(key); err != nil {
-		return nil, err
-	}
-	if err := ValidateIconName(name); err != nil {
-		return nil, err
-	}
 	if generated == nil || len(generated.Sizes) != len(Sizes) || generated.IconSha256 == "" {
 		return nil, errors.New("center: generated icon is incomplete")
+	}
+	published, iconSha, _, err := p.PublishIconStream(key, name, generated.MasterPNG)
+	if err != nil {
+		return nil, err
+	}
+	if iconSha != generated.IconSha256 {
+		return nil, fmt.Errorf("center: streaming publish hash %s differs from ProcessIcon hash %s", iconSha, generated.IconSha256)
+	}
+	return published, nil
+}
+
+// PublishIconStream derives the seven-size ladder from master and writes the
+// additive center bundle without ever materialising the full ladder in memory:
+//
+//   - decodePNGToBase decodes the master row by row into one ≤1024×1024 NRGBA
+//     base (≤4 MiB; 1536² masters box-filter on the fly, no 9.4 MiB buffer);
+//   - each ladder step is encoded straight to a temp file through a chunk-
+//     filtering writer that feeds the IconSet hash (sha256 over key-chunk
+//     filtered PNG bytes in ascending size order — same rule as
+//     FilterPNGForHash, golden vector pinned);
+//   - after the hash is known the temp files are renamed to icons/<sha>/ and
+//     hard-linked to icons/<key>/ (immutable hash route first, then name
+//     route), so no PNG bytes are ever held as a []byte in memory.
+//
+// Returns the PublishedApp, the Hive-namespace IconSha256 and MasterSha256.
+func (p *Publisher) PublishIconStream(key, name string, master []byte) (*PublishedApp, string, string, error) {
+	return p.PublishIconReader(key, name, bytes.NewReader(master), int64(len(master)))
+}
+
+// PublishIconReader is PublishIconStream with the master supplied as a
+// sequential reader (used by the HTTP layer to stream the ≤8 MiB bytea out of
+// Postgres in chunks). The whole master is never buffered in memory: the
+// reader is first spooled to a temp file in the publish root (64 KiB copy
+// buffer), then decoded from that file while its sha256 is computed, then
+// reused for the heal/publish sha checks. sizeHint is the expected byte length
+// (from the DB row) and is validated against the bytes actually read.
+func (p *Publisher) PublishIconReader(key, name string, master io.Reader, sizeHint int64) (*PublishedApp, string, string, error) {
+	if err := p.checkRoot(); err != nil {
+		return nil, "", "", err
+	}
+	if err := ValidateAppKey(key); err != nil {
+		return nil, "", "", err
+	}
+	if err := ValidateIconName(name); err != nil {
+		return nil, "", "", err
+	}
+	if sizeHint <= 0 || sizeHint > MaxIconBytes {
+		return nil, "", "", ErrIconTooLarge
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -196,53 +242,192 @@ func (p *Publisher) PublishIcon(key, name string, generated *GeneratedIcon) (*Pu
 	// never overwritten, and a CI-generated key is never replaced.
 	index, err := p.loadIconIndex()
 	if err != nil {
-		return nil, err
+		return nil, "", "", err
 	}
 	if existing, owned := index.Apps[key]; owned && !isHivePublishedEntry(existing) {
-		return nil, ErrIconOwnedByCI
+		return nil, "", "", ErrIconOwnedByCI
 	}
 	if err := index.Validate(); err != nil {
-		return nil, &ErrIndexInvalid{Path: filepath.Join(p.dir, "icons", "index.json"), Err: err}
+		return nil, "", "", &ErrIndexInvalid{Path: filepath.Join(p.dir, "icons", "index.json"), Err: err}
 	}
 
-	// Validate the whole ladder before writing anything.
-	for _, size := range Sizes {
-		if len(generated.Sizes[size]) == 0 {
-			return nil, fmt.Errorf("center: missing %d px icon", size)
-		}
+	// Spool the master to a temp file while hashing it: memory stays at one
+	// 64 KiB copy buffer instead of a ≤8 MiB master slice.
+	spoolDir := filepath.Join(p.dir, "icons")
+	if err := os.MkdirAll(spoolDir, 0o755); err != nil {
+		return nil, "", "", err
 	}
-	// Write content-addressed ladder first (immutable), then the stable name
-	// route so readers never observe a name route pointing at missing bytes.
-	for _, size := range Sizes {
-		hashPath := filepath.Join(p.dir, "icons", generated.IconSha256, fmt.Sprintf("%d.png", size))
-		if err := writeFileAtomic(hashPath, generated.Sizes[size], 0o644); err != nil {
-			return nil, err
-		}
+	spool, err := os.CreateTemp(spoolDir, ".tmp-master-*")
+	if err != nil {
+		return nil, "", "", err
 	}
+	spoolName := spool.Name()
+	defer func() {
+		_ = spool.Close()
+		_ = os.Remove(spoolName)
+	}()
+	hasher := sha256.New()
+	limited := io.LimitReader(master, MaxIconBytes+1)
+	written, copyErr := io.CopyBuffer(io.MultiWriter(spool, hasher), limited, make([]byte, 64<<10))
+	if copyErr != nil {
+		return nil, "", "", copyErr
+	}
+	if written > MaxIconBytes {
+		return nil, "", "", ErrIconTooLarge
+	}
+	if written != sizeHint {
+		return nil, "", "", fmt.Errorf("center: master size %d differs from expected %d", written, sizeHint)
+	}
+	masterSha := hex.EncodeToString(hasher.Sum(nil))
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		return nil, "", "", err
+	}
+
+	// Validate config from the spooled bytes (reads only the first chunks).
+	cfg, err := validateMasterReader(io.NewSectionReader(spool, 0, written))
+	if err != nil {
+		return nil, "", "", err
+	}
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		return nil, "", "", err
+	}
+	base, width, height, decErr := decodePNGReaderToBase(spool)
+	if decErr != nil {
+		return nil, "", "", decErr
+	}
+	if width != cfg.Width || height != cfg.Height {
+		return nil, "", "", ErrIconNotPNG
+	}
+
+	// Encode every ladder step to a temp file next to the name route while
+	// streaming key-chunk filtered bytes into the IconSet hash.
+	nameDir := filepath.Join(p.dir, "icons", key)
+	if err := os.MkdirAll(nameDir, 0o755); err != nil {
+		return nil, "", "", err
+	}
+	temps := make([]string, len(Sizes))
+	defer func() {
+		for _, t := range temps {
+			if t != "" {
+				_ = os.Remove(t)
+			}
+		}
+	}()
+	hash := sha256.New()
 	total := 0
-	for _, size := range Sizes {
-		namePath := filepath.Join(p.dir, "icons", key, fmt.Sprintf("%d.png", size))
-		if err := writeFileAtomic(namePath, generated.Sizes[size], 0o644); err != nil {
-			return nil, err
+	for i, size := range Sizes {
+		var img *image.NRGBA
+		if base.Bounds().Dx() == size && base.Bounds().Dy() == size {
+			img = base
+		} else {
+			resized, rsErr := resizeSquare(base, size)
+			if rsErr != nil {
+				return nil, "", "", rsErr
+			}
+			img = resized
 		}
-		total += len(generated.Sizes[size])
+		tmp, tmpErr := os.CreateTemp(nameDir, ".publish-"+fmt.Sprintf("%d", size)+"-*")
+		if tmpErr != nil {
+			return nil, "", "", tmpErr
+		}
+		temps[i] = tmp.Name()
+		fw := &pngFilterHashWriter{h: hash}
+		mw := io.MultiWriter(tmp, fw)
+		encErr := encodePNGToWriter(mw, img)
+		if encErr == nil {
+			encErr = fw.Close()
+		}
+		if encErr == nil {
+			encErr = tmp.Chmod(0o644)
+		}
+		if encErr == nil {
+			encErr = tmp.Sync()
+		}
+		closeErr := tmp.Close()
+		if encErr != nil {
+			return nil, "", "", encErr
+		}
+		if closeErr != nil {
+			return nil, "", "", closeErr
+		}
+		if fi, statErr := os.Stat(temps[i]); statErr == nil {
+			total += int(fi.Size())
+		}
+		img = nil
+		// The 1024 step holds the largest temporaries; collect before the
+		// smaller steps so the full publish stays inside the 48 MiB budget.
+		if size == Sizes[len(Sizes)-1] {
+			runtime.GC()
+		}
+	}
+	base = nil
+	iconSha := hex.EncodeToString(hash.Sum(nil))
+
+	// Place immutable hash route first, then stable name route (hard link to
+	// the same inode; copy fallback with a fixed buffer if link is unsupported).
+	hashDir := filepath.Join(p.dir, "icons", iconSha)
+	if err := os.MkdirAll(hashDir, 0o755); err != nil {
+		return nil, "", "", err
+	}
+	for i, size := range Sizes {
+		hashPath := filepath.Join(hashDir, fmt.Sprintf("%d.png", size))
+		if err := os.Rename(temps[i], hashPath); err != nil {
+			return nil, "", "", err
+		}
+		temps[i] = ""
+		namePath := filepath.Join(nameDir, fmt.Sprintf("%d.png", size))
+		if linkErr := linkOrCopyAtomic(hashPath, namePath); linkErr != nil {
+			return nil, "", "", linkErr
+		}
 	}
 	index.Apps[key] = IconEntry{
 		Name:         strings.TrimSpace(name),
-		Sha256:       generated.IconSha256,
-		MasterSha256: generated.MasterSha256,
+		Sha256:       iconSha,
+		MasterSha256: masterSha,
 		Sizes:        append([]int(nil), Sizes...),
 		Namespace:    HiveIconHashNamespace,
 	}
 	if err := p.writeIconIndex(index); err != nil {
-		return nil, err
+		return nil, "", "", err
 	}
 	return &PublishedApp{
 		Key:       key,
-		Path:      fmt.Sprintf("/icons/%s/{16..1024}.png (%s)", key, generated.IconSha256[:12]),
+		Path:      fmt.Sprintf("/icons/%s/{16..1024}.png (%s)", key, iconSha[:12]),
 		Bytes:     total,
 		UpdatedAt: p.now().Format(time.RFC3339),
-	}, nil
+	}, iconSha, masterSha, nil
+}
+
+// linkOrCopyAtomic makes dst an atomic reference to the complete file at src
+// (hard link when the filesystem supports it, otherwise a temp-file + rename
+// copy using a fixed 64 KiB buffer).
+func linkOrCopyAtomic(src, dst string) error {
+	if err := os.Link(src, dst); err == nil {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".tmp-link-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if _, err := io.CopyBuffer(tmp, in, make([]byte, 64<<10)); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, dst)
 }
 
 // rebuildPublicIndex reads every app-public JSON into a sorted index.

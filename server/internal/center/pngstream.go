@@ -1,10 +1,12 @@
 package center
 
 import (
+	"bufio"
 	"compress/zlib"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash"
 	"hash/crc32"
 	"image"
 	"io"
@@ -44,6 +46,7 @@ func decodePNGToBase(raw []byte) (*image.NRGBA, int, int, error) {
 	var trnsGray byte
 	var trnsRGB [3]byte
 	var hasTRNS bool
+	var base *image.NRGBA
 
 	for pos < len(raw) && !seenIEND {
 		typ, data, next, cErr := pngChunkAt(raw, pos)
@@ -118,14 +121,15 @@ func decodePNGToBase(raw []byte) (*image.NRGBA, int, int, error) {
 			}
 			seenIDAT = true
 			reader := &idatReader{raw: raw, pos: pos}
-			base, decErr := decodePNGStream(reader, hdr, palette, paletteAlpha, hasTRNS, trnsGray, trnsRGB)
+			decoded, decErr := decodePNGStream(reader, hdr, palette, paletteAlpha, hasTRNS, trnsGray, trnsRGB)
 			if decErr != nil {
 				return nil, 0, 0, decErr
 			}
-			// idatReader leaves pos at the first non-IDAT chunk; anything
-			// after the image (IEND, ancillary chunks) is validated below.
+			base = decoded
+			// idatReader leaves pos at the first non-IDAT chunk. Keep parsing
+			// so trailing chunks are CRC-checked and IEND is required (a
+			// truncated PNG without IEND must be rejected like stdlib does).
 			pos = reader.pos
-			return base, hdr.width, hdr.height, nil
 		case "IEND":
 			if len(data) != 0 {
 				return nil, 0, 0, fmt.Errorf("%w: bad IEND", ErrIconNotPNG)
@@ -139,10 +143,10 @@ func decodePNGToBase(raw []byte) (*image.NRGBA, int, int, error) {
 			pos = next
 		}
 	}
-	if !seenIHDR || !seenIDAT || !seenIEND {
-		return nil, 0, 0, ErrIconNotPNG
+	if !seenIHDR || !seenIDAT || !seenIEND || base == nil {
+		return nil, 0, 0, fmt.Errorf("%w: missing IHDR, IDAT or IEND", ErrIconNotPNG)
 	}
-	return nil, 0, 0, ErrIconNotPNG
+	return base, hdr.width, hdr.height, nil
 }
 
 type pngHeaderInfo struct {
@@ -213,6 +217,28 @@ func parsePNGHeader(data []byte) (pngHeaderInfo, error) {
 	return pngHeaderInfo{width: w, height: h, depth: depth, colorType: colorType, bpp: bpp}, nil
 }
 
+// nrgbaThroughStdlibPremul reproduces the stdlib conversion of a paletted
+// entry into *image.NRGBA (draw.Draw): color.NRGBA.RGBA() premultiplies into a
+// 16-bit value (r*0x101*a/0xff), then color.NRGBA64Model.Convert() un-premultiplies
+// and shifts back to 8 bits. For alpha 0xff or 0 the result is unchanged.
+func nrgbaThroughStdlibPremul(p [4]uint8) [4]uint8 {
+	r, g, b, a := p[0], p[1], p[2], p[3]
+	if a == 0 || a == 0xff {
+		return p
+	}
+	premul := func(c uint8) uint32 {
+		v := uint32(c) * 0x101
+		v *= uint32(a)
+		v /= 0xff
+		return v
+	}
+	unpremul := func(c uint32) uint8 {
+		v := (c * 0xffff) / (uint32(a) * 0x101)
+		return uint8(v >> 8)
+	}
+	return [4]uint8{unpremul(premul(r)), unpremul(premul(g)), unpremul(premul(b)), a}
+}
+
 func pngGrayTransparentByte(depth int, raw byte) byte {
 	switch depth {
 	case 1:
@@ -243,6 +269,275 @@ func pngChunkAt(raw []byte, pos int) (typ string, data []byte, next int, err err
 		return "", nil, 0, fmt.Errorf("%w: bad chunk checksum", ErrIconNotPNG)
 	}
 	return typ, data, end + 4, nil
+}
+
+// decodePNGReaderToBase decodes a non-interlaced 8-bit PNG from a sequential
+// io.Reader (used by publish to stream the master straight out of the DB in
+// chunks, without ever holding the ≤8 MiB master buffer in memory). It applies
+// the same validation as decodePNGToBase: PNG signature, IHDR dimensions/bit
+// depth/interlace, chunk CRCs, and a required IEND (truncated files rejected).
+// The streaming IDAT path is shared with decodePNGToBase.
+func decodePNGReaderToBase(r io.Reader) (*image.NRGBA, int, int, error) {
+	br := bufio.NewReaderSize(r, 64<<10)
+	sig := make([]byte, 8)
+	if _, err := io.ReadFull(br, sig); err != nil || string(sig) != "\x89PNG\r\n\x1a\n" {
+		return nil, 0, 0, ErrIconNotPNG
+	}
+	var hdr pngHeaderInfo
+	seenIHDR, seenPLTE, seenIDAT, seenIEND := false, false, false, false
+	var palette [][4]uint8
+	var paletteAlpha []byte
+	var trnsGray byte
+	var trnsRGB [3]byte
+	var hasTRNS bool
+	var base *image.NRGBA
+
+	for !seenIEND {
+		var head [8]byte
+		if _, err := io.ReadFull(br, head[:]); err != nil {
+			return nil, 0, 0, fmt.Errorf("%w: truncated chunk", ErrIconNotPNG)
+		}
+		length := binary.BigEndian.Uint32(head[0:4])
+		typ := string(head[4:8])
+		if length > 0x7fffffff {
+			return nil, 0, 0, fmt.Errorf("%w: bad chunk length", ErrIconNotPNG)
+		}
+		crc := crc32.NewIEEE()
+		crc.Write(head[4:8])
+		readChunkData := func(n int) ([]byte, error) {
+			buf := make([]byte, n)
+			if _, err := io.ReadFull(br, buf); err != nil {
+				return nil, fmt.Errorf("%w: truncated chunk data", ErrIconNotPNG)
+			}
+			crc.Write(buf)
+			return buf, nil
+		}
+		verifyChunkCRC := func() error {
+			var want [4]byte
+			if _, err := io.ReadFull(br, want[:]); err != nil {
+				return fmt.Errorf("%w: truncated chunk crc", ErrIconNotPNG)
+			}
+			if binary.BigEndian.Uint32(want[:]) != crc.Sum32() {
+				return fmt.Errorf("%w: bad chunk checksum", ErrIconNotPNG)
+			}
+			return nil
+		}
+		switch typ {
+		case "IHDR":
+			if seenIHDR || seenIDAT {
+				return nil, 0, 0, fmt.Errorf("%w: misplaced IHDR", ErrIconNotPNG)
+			}
+			if length != 13 {
+				return nil, 0, 0, fmt.Errorf("%w: bad IHDR length", ErrIconNotPNG)
+			}
+			data, dErr := readChunkData(13)
+			if dErr != nil {
+				return nil, 0, 0, dErr
+			}
+			if cErr := verifyChunkCRC(); cErr != nil {
+				return nil, 0, 0, cErr
+			}
+			info, parseErr := parsePNGHeader(data)
+			if parseErr != nil {
+				return nil, 0, 0, parseErr
+			}
+			hdr = info
+			seenIHDR = true
+		case "PLTE":
+			if !seenIHDR || seenIDAT {
+				return nil, 0, 0, fmt.Errorf("%w: misplaced PLTE", ErrIconNotPNG)
+			}
+			if length > 256*3 || length%3 != 0 {
+				return nil, 0, 0, fmt.Errorf("%w: bad PLTE length", ErrIconNotPNG)
+			}
+			data, dErr := readChunkData(int(length))
+			if dErr != nil {
+				return nil, 0, 0, dErr
+			}
+			if cErr := verifyChunkCRC(); cErr != nil {
+				return nil, 0, 0, cErr
+			}
+			if hdr.colorType == 3 {
+				palette = make([][4]uint8, len(data)/3)
+				for i := range palette {
+					palette[i] = [4]uint8{data[3*i], data[3*i+1], data[3*i+2], 0xff}
+				}
+			}
+			seenPLTE = true
+		case "tRNS":
+			if !seenIHDR || seenIDAT {
+				return nil, 0, 0, fmt.Errorf("%w: misplaced tRNS", ErrIconNotPNG)
+			}
+			if length > 256 {
+				return nil, 0, 0, fmt.Errorf("%w: bad tRNS length", ErrIconNotPNG)
+			}
+			data, dErr := readChunkData(int(length))
+			if dErr != nil {
+				return nil, 0, 0, dErr
+			}
+			if cErr := verifyChunkCRC(); cErr != nil {
+				return nil, 0, 0, cErr
+			}
+			switch hdr.colorType {
+			case 0:
+				if len(data) != 2 {
+					return nil, 0, 0, fmt.Errorf("%w: bad tRNS length", ErrIconNotPNG)
+				}
+				trnsGray = pngGrayTransparentByte(hdr.depth, data[1])
+				hasTRNS = true
+			case 2:
+				if len(data) != 6 {
+					return nil, 0, 0, fmt.Errorf("%w: bad tRNS length", ErrIconNotPNG)
+				}
+				trnsRGB = [3]byte{data[1], data[3], data[5]}
+				hasTRNS = true
+			case 3:
+				if !seenPLTE {
+					return nil, 0, 0, fmt.Errorf("%w: tRNS before PLTE", ErrIconNotPNG)
+				}
+				paletteAlpha = data
+				hasTRNS = true
+			default:
+				return nil, 0, 0, fmt.Errorf("%w: tRNS on color type %d", ErrIconNotPNG, hdr.colorType)
+			}
+		case "IDAT":
+			if !seenIHDR {
+				return nil, 0, 0, fmt.Errorf("%w: IDAT before IHDR", ErrIconNotPNG)
+			}
+			if hdr.colorType == 6 || hdr.colorType == 3 || hdr.colorType == 0 {
+				// palette needs PLTE; checked at decode below for clarity
+			}
+			if hdr.colorType == 3 && !seenPLTE {
+				return nil, 0, 0, fmt.Errorf("%w: palette image without PLTE", ErrIconNotPNG)
+			}
+			seenIDAT = true
+			reader := &streamIDATReader{
+				br: br, crc: crc, first: head, firstLen: length,
+			}
+			decoded, decErr := decodePNGStream(reader, hdr, palette, paletteAlpha, hasTRNS, trnsGray, trnsRGB)
+			if decErr != nil {
+				return nil, 0, 0, decErr
+			}
+			// Drain any remaining IDAT data (zlib may stop before the chunk
+			// end) so every IDAT chunk CRC is validated and br is left at the
+			// next chunk header.
+			if _, drainErr := io.Copy(io.Discard, reader); drainErr != nil {
+				return nil, 0, 0, drainErr
+			}
+			base = decoded
+		case "IEND":
+			if length != 0 {
+				return nil, 0, 0, fmt.Errorf("%w: bad IEND", ErrIconNotPNG)
+			}
+			if cErr := verifyChunkCRC(); cErr != nil {
+				return nil, 0, 0, cErr
+			}
+			seenIEND = true
+		default:
+			if !seenIHDR {
+				return nil, 0, 0, fmt.Errorf("%w: chunk before IHDR", ErrIconNotPNG)
+			}
+			if typ == "IDAT" {
+				return nil, 0, 0, fmt.Errorf("%w: unexpected IDAT", ErrIconNotPNG)
+			}
+			if length > 0 {
+				if _, dErr := readChunkData(int(length)); dErr != nil {
+					return nil, 0, 0, dErr
+				}
+			}
+			if cErr := verifyChunkCRC(); cErr != nil {
+				return nil, 0, 0, cErr
+			}
+		}
+	}
+	if !seenIHDR || !seenIDAT || !seenIEND || base == nil {
+		return nil, 0, 0, fmt.Errorf("%w: missing IHDR, IDAT or IEND", ErrIconNotPNG)
+	}
+	return base, hdr.width, hdr.height, nil
+}
+
+// streamIDATReader exposes the data of consecutive IDAT chunks as one stream
+// (for zlib), validating each chunk CRC as chunks complete and stopping before
+// the next non-IDAT chunk header. It starts from the already-read first IDAT
+// header.
+type streamIDATReader struct {
+	br       *bufio.Reader
+	crc      hash.Hash32
+	first    [8]byte
+	firstLen uint32
+	remain   uint32
+	curCRC   hash.Hash32
+	started  bool
+	done     bool
+}
+
+func (r *streamIDATReader) Read(p []byte) (int, error) {
+	for {
+		if r.remain > 0 {
+			n := len(p)
+			if uint32(n) > r.remain {
+				n = int(r.remain)
+			}
+			got, err := r.br.Read(p[:n])
+			if got > 0 {
+				r.crc.Write(p[:got])
+				r.remain -= uint32(got)
+			}
+			if err != nil {
+				return got, err
+			}
+			if got > 0 {
+				return got, nil
+			}
+			continue
+		}
+		if r.done {
+			return 0, io.EOF
+		}
+		if r.started {
+			// Finish the current IDAT chunk: read its 4-byte CRC and verify.
+			var want [4]byte
+			if _, err := io.ReadFull(r.br, want[:]); err != nil {
+				return 0, fmt.Errorf("%w: truncated IDAT crc", ErrIconNotPNG)
+			}
+			if binary.BigEndian.Uint32(want[:]) != r.crc.Sum32() {
+				return 0, fmt.Errorf("%w: bad IDAT checksum", ErrIconNotPNG)
+			}
+			// Peek the next chunk header; continue only if it is another IDAT.
+			peek, err := r.br.Peek(8)
+			if err != nil {
+				return 0, fmt.Errorf("%w: truncated chunk", ErrIconNotPNG)
+			}
+			if string(peek[4:8]) != "IDAT" {
+				r.done = true
+				return 0, io.EOF
+			}
+			var head [8]byte
+			if _, err := io.ReadFull(r.br, head[:]); err != nil {
+				return 0, fmt.Errorf("%w: truncated chunk", ErrIconNotPNG)
+			}
+			r.started = true
+			r.remain = binary.BigEndian.Uint32(head[0:4])
+			r.crc.Reset()
+			r.crc.Write(head[4:8])
+			if r.remain == 0 {
+				continue
+			}
+			continue
+		}
+		// First IDAT chunk from the already-read header.
+		length := r.firstLen
+		if length > 0x7fffffff {
+			return 0, fmt.Errorf("%w: bad chunk length", ErrIconNotPNG)
+		}
+		r.started = true
+		r.remain = length
+		r.crc.Reset()
+		r.crc.Write(r.first[4:8])
+		if length == 0 {
+			continue
+		}
+	}
 }
 
 // idatReader streams the payload of consecutive IDAT chunks, validating each
@@ -295,6 +590,16 @@ func decodePNGStream(idat io.Reader, hdr pngHeaderInfo, palette [][4]uint8, pale
 		for i := 0; i < len(paletteAlpha) && i < len(palette); i++ {
 			palette[i][3] = paletteAlpha[i]
 		}
+	}
+	// Normalise palette entries through the exact stdlib path the reference
+	// implementation uses (png.Decode returns *image.Paletted; draw.Draw into
+	// *image.NRGBA converts each entry color.NRGBA -> premultiplied RGBA64 via
+	// RGBA() then back via NRGBA64Model, which rounds low-alpha channels down).
+	// Doing the same rounding once per palette entry keeps the streaming
+	// decoder byte-identical to the stdlib reference for palette+tRNS images,
+	// including low alpha values (e.g. R=1, A=37 -> 0).
+	for i := range palette {
+		palette[i] = nrgbaThroughStdlibPremul(palette[i])
 	}
 	zr, err := zlib.NewReader(idat)
 	if err != nil {

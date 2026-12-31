@@ -3,7 +3,9 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -13,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -145,6 +148,33 @@ func centerTestPNG16(t *testing.T, w, h int) []byte {
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
 		t.Fatalf("encode png16: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func centerTestNoisePNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	state := uint32(0x1234567)
+	next := func() uint8 {
+		state ^= state << 13
+		state ^= state >> 17
+		state ^= state << 5
+		return uint8(state)
+	}
+	for y := 0; y < h; y++ {
+		row := img.Pix[y*img.Stride : y*img.Stride+w*4]
+		for x := 0; x < w; x++ {
+			row[4*x] = next()
+			row[4*x+1] = next()
+			row[4*x+2] = next()
+			row[4*x+3] = 0xff
+		}
+	}
+	var buf bytes.Buffer
+	enc := png.Encoder{CompressionLevel: png.NoCompression}
+	if err := enc.Encode(&buf, img); err != nil {
+		t.Fatalf("encode noise png: %v", err)
 	}
 	return buf.Bytes()
 }
@@ -935,4 +965,115 @@ func TestCenterFetchCacheAndInvalidate(t *testing.T) {
 	if payload := centerJSON(t, res); len(payload["degraded"].([]any)) != 0 {
 		t.Fatalf("recovered degraded = %v, want empty", payload["degraded"])
 	}
+}
+
+// TestCenterChunkedMasterRoundTrip exercises the >1MiB chunked master write
+// (UpsertCenterIconMeta first chunk + AppendCenterIconMaster rest), chunked
+// publish read (GetCenterIconMasterChunk) and derived-column-only heal on a
+// standalone admin env (own rate-limiter budget), using a ~3 MiB noise master
+// that spans at least three 1 MiB chunks.
+func TestCenterChunkedMasterRoundTrip(t *testing.T) {
+	pool := centerTempDB(t)
+	fc := newFakeCenter(t)
+	publishRoot := t.TempDir()
+	adminPassword := "center chunk admin password 123"
+	adminID := seedAdminAccount(t, pool, "chunkadmin"+randomSuffix(t), adminPassword)
+	var adminUser string
+	if err := pool.QueryRow(context.Background(), `SELECT username FROM accounts WHERE id = $1::text::uuid`, adminID).Scan(&adminUser); err != nil {
+		t.Fatalf("lookup admin username: %v", err)
+	}
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.CenterOrigin = fc.URL
+		cfg.CenterPublishDir = publishRoot
+	})
+	loginOK(t, env, adminUser, adminPassword)
+
+	// A ~2.5-3 MiB noise master spans at least three 1 MiB DB chunks
+	// (UpsertCenterIconMeta first chunk + AppendCenterIconMaster rest).
+	// This guards the chunked write/read/heal path: skipping a byte or a
+	// middle chunk would change the stored sha256 and fail the round-trip.
+	master := centerTestNoisePNG(t, 1024, 1024)
+	if len(master) < 2<<20 {
+		t.Fatalf("noise master only %d bytes; need >= 2 MiB to span >1 chunks", len(master))
+	}
+	wantSum := sha256.Sum256(master)
+	res := env.doRaw(t, http.MethodPost, "/api/admin/center/icons/chunked-app", master, map[string]string{"Content-Type": "image/png"})
+	if res.status != http.StatusOK {
+		t.Fatalf("upload status = %d, body %s", res.status, res.body)
+	}
+	var storedMaster []byte
+	var storedWidth, storedHeight int
+	var masterSha, iconSha string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT master_png, master_sha256, icon_sha256, width, height FROM center_icons WHERE key = 'chunked-app'`).
+		Scan(&storedMaster, &masterSha, &iconSha, &storedWidth, &storedHeight); err != nil {
+		t.Fatalf("read chunked row: %v", err)
+	}
+	if len(storedMaster) != len(master) {
+		t.Fatalf("stored master len = %d, want %d", len(storedMaster), len(master))
+	}
+	if !bytes.Equal(storedMaster, master) {
+		t.Fatal("stored master bytes differ from uploaded bytes (chunk append dropped/reordered bytes)")
+	}
+	gotSum := sha256.Sum256(storedMaster)
+	if gotSum != wantSum || masterSha != hex.EncodeToString(wantSum[:]) {
+		t.Fatalf("stored master sha = %s, want %s", masterSha, hex.EncodeToString(wantSum[:]))
+	}
+	// Publish reads the master back in 1 MiB chunks and streams the ladder
+	// to disk; the published hash must equal the upload hash.
+	pubRes := env.do(t, http.MethodPost, "/api/admin/center/icons/chunked-app/publish", "", nil)
+	if pubRes.status != http.StatusOK {
+		t.Fatalf("publish status = %d, body %s", pubRes.status, pubRes.body)
+	}
+	var publishedSha sql.NullString
+	if err := pool.QueryRow(context.Background(),
+		`SELECT published_sha256 FROM center_icons WHERE key = 'chunked-app'`).Scan(&publishedSha); err != nil {
+		t.Fatalf("read published hash: %v", err)
+	}
+	if !publishedSha.Valid || publishedSha.String != iconSha {
+		t.Fatalf("published sha = %v, want %s", publishedSha, iconSha)
+	}
+	// Published indexed bytes round-trip: icons/index.json entry + files.
+	idxRaw, err := os.ReadFile(filepath.Join(publishRoot, "icons", "index.json"))
+	if err != nil {
+		t.Fatalf("read icons index: %v", err)
+	}
+	var idx center.IconIndex
+	if err := json.Unmarshal(idxRaw, &idx); err != nil {
+		t.Fatalf("decode icons index: %v", err)
+	}
+	entry, ok := idx.Apps["chunked-app"]
+	if !ok || entry.Sha256 != iconSha || entry.MasterSha256 != masterSha {
+		t.Fatalf("index entry = %+v", entry)
+	}
+	for _, size := range center.Sizes {
+		b, readErr := os.ReadFile(filepath.Join(publishRoot, "icons", "chunked-app", fmt.Sprintf("%d.png", size)))
+		if readErr != nil || len(b) == 0 {
+			t.Fatalf("published %d.png missing: %v", size, readErr)
+		}
+	}
+	// Heal path with a >1 MiB master: corrupt the stored hash, publish
+	// again, and confirm the SQL chunk-copy heal restores the row without
+	// changing the master bytes.
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE center_icons SET icon_sha256 = repeat('0', 64) WHERE key = 'chunked-app'`); err != nil {
+		t.Fatalf("corrupt chunked hash: %v", err)
+	}
+	healRes := env.do(t, http.MethodPost, "/api/admin/center/icons/chunked-app/publish", "", nil)
+	if healRes.status != http.StatusOK {
+		t.Fatalf("heal status = %d, body %s", healRes.status, healRes.body)
+	}
+	var healedMaster []byte
+	var healedSha string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT master_png, icon_sha256 FROM center_icons WHERE key = 'chunked-app'`).Scan(&healedMaster, &healedSha); err != nil {
+		t.Fatalf("read healed chunked row: %v", err)
+	}
+	if healedSha != iconSha {
+		t.Fatalf("healed sha = %s, want %s", healedSha, iconSha)
+	}
+	if !bytes.Equal(healedMaster, master) {
+		t.Fatal("healed master bytes differ after SQL chunk-copy heal")
+	}
+
 }

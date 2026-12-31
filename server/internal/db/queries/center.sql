@@ -133,3 +133,41 @@ RETURNING key, name, master_sha256, icon_sha256, width, height, sizes,
 UPDATE center_icons
 SET master_png = master_png || sqlc.arg('chunk')::bytea
 WHERE key = sqlc.arg('key')::text;
+
+-- name: GetCenterIconMeta :one
+-- center_icons metadata without the master bytes: publish reads master_png in
+-- 1 MiB chunks (GetCenterIconMasterChunk) so pgx never buffers an 8 MiB
+-- DataRow (pgx's chunk reader pools a large message buffer per big row).
+SELECT key, name, preview_png, master_sha256, icon_sha256, width, height, sizes,
+       updated_by, published_at, published_sha256, created_at, updated_at
+FROM center_icons
+WHERE key = sqlc.arg('key')::text;
+
+-- name: GetCenterIconMasterLength :one
+SELECT octet_length(master_png)::bigint
+FROM center_icons
+WHERE key = sqlc.arg('key')::text;
+
+-- name: GetCenterIconMasterChunk :one
+-- Reads a byte range of master_png. Publish streams the master in ~1 MiB
+-- chunks straight into the spooled decoder.
+SELECT (substring(master_png from sqlc.arg('start')::int + 1 for sqlc.arg('length')::int))::bytea AS chunk
+FROM center_icons
+WHERE key = sqlc.arg('key')::text;
+
+-- name: UpdateCenterIconDerived :one
+-- Heal path: rewrites the derived columns (hashes/preview/name/dimensions)
+-- after a derivation change WITHOUT touching master_png, so the ≤8 MiB master
+-- is never re-read or copied by SQL or Go.
+UPDATE center_icons
+SET name = sqlc.arg('name')::text,
+    preview_png = sqlc.arg('preview_png')::bytea,
+    master_sha256 = sqlc.arg('master_sha256')::text,
+    icon_sha256 = sqlc.arg('icon_sha256')::text,
+    width = sqlc.arg('width')::integer,
+    height = sqlc.arg('height')::integer,
+    updated_by = sqlc.arg('updated_by')::text,
+    updated_at = now()
+WHERE key = sqlc.arg('key')::text
+RETURNING key, name, master_sha256, icon_sha256, width, height, sizes,
+          updated_by, published_at, published_sha256, created_at, updated_at;

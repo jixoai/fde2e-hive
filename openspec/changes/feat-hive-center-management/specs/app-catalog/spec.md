@@ -51,14 +51,18 @@ Hive 管理端 SHALL 支持图标母图登记与发布：上传非隔行 8-bit `
 
 图标输入 MUST 为非隔行 8-bit PNG 正方形 512..1536 px、≤8 MiB；16-bit 与 Adam7 隔行母图 MUST 在
 解码前拒绝（400 `E_VALIDATION`，提示导出 8-bit）。图标处理 MUST 在 48 MiB api 容器
-（`GOMEMLIMIT=24MiB`、`GOGC=50`）内以有界内存完成：按行流式解码、非保留阶梯流式过滤哈希、上传只
-保留 128px 预览、母图分块写库。
+（`GOMEMLIMIT=24MiB`、`GOGC=50`）内以有界内存完成：上传体落临时文件、按行流式解码（palette 条目
+按 stdlib 合并路径舍入以与参考解码逐字节一致）、非保留阶梯流式过滤哈希、上传只保留 128px 预览、
+母图分块写库/分块读回、发布逐档编码直写文件且不保留整批阶梯字节；截断 PNG 与坏 CRC MUST 拒绝。
 
 #### Scenario: 16-bit 拒绝与 8-bit 噪声有界内存
 
-- **WHEN** 管理员上传 1536² 16-bit PNG（~7-8 MiB）或 1536² 8-bit 随机噪声 PNG（~7 MiB）
+- **WHEN** 管理员上传 1536² 16-bit PNG（~7-8 MiB），或上传 1536² 8-bit 随机噪声 PNG（~7 MiB）
+  后立即在同一进程发布图标
 - **THEN** 16-bit 返回 400 `E_VALIDATION`（「图标母图须为 8-bit PNG」）且服务不 OOM；8-bit 噪声
-  返回 200，四十八兆容器内处理峰值 cgroup anon ≤~40 MB、无 OOM
+  上传 200、立即发布 200，四十八兆容器 `memory.events` max/oom 为 0；上传体落临时文件、发布按
+  1 MiB SQL 分块流式读母图、逐档编码直写文件（不保留整批阶梯字节）；截断 PNG（无 IEND）与
+  16-bit 均被拒绝
 
 ### Requirement: 拒绝覆盖中心 CI 生成的图标
 

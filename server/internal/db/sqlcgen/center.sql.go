@@ -83,6 +83,87 @@ func (q *Queries) GetCenterIconMaster(ctx context.Context, key string) (CenterIc
 	return i, err
 }
 
+const getCenterIconMasterChunk = `-- name: GetCenterIconMasterChunk :one
+SELECT (substring(master_png from $1::int + 1 for $2::int))::bytea AS chunk
+FROM center_icons
+WHERE key = $3::text
+`
+
+type GetCenterIconMasterChunkParams struct {
+	Start  int32  `json:"start"`
+	Length int32  `json:"length"`
+	Key    string `json:"key"`
+}
+
+// Reads a byte range of master_png. Publish streams the master in ~1 MiB
+// chunks straight into the spooled decoder.
+func (q *Queries) GetCenterIconMasterChunk(ctx context.Context, arg GetCenterIconMasterChunkParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getCenterIconMasterChunk, arg.Start, arg.Length, arg.Key)
+	var chunk []byte
+	err := row.Scan(&chunk)
+	return chunk, err
+}
+
+const getCenterIconMasterLength = `-- name: GetCenterIconMasterLength :one
+SELECT octet_length(master_png)::bigint
+FROM center_icons
+WHERE key = $1::text
+`
+
+func (q *Queries) GetCenterIconMasterLength(ctx context.Context, key string) (int64, error) {
+	row := q.db.QueryRow(ctx, getCenterIconMasterLength, key)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const getCenterIconMeta = `-- name: GetCenterIconMeta :one
+SELECT key, name, preview_png, master_sha256, icon_sha256, width, height, sizes,
+       updated_by, published_at, published_sha256, created_at, updated_at
+FROM center_icons
+WHERE key = $1::text
+`
+
+type GetCenterIconMetaRow struct {
+	Key             string             `json:"key"`
+	Name            string             `json:"name"`
+	PreviewPng      []byte             `json:"preview_png"`
+	MasterSha256    string             `json:"master_sha256"`
+	IconSha256      string             `json:"icon_sha256"`
+	Width           int32              `json:"width"`
+	Height          int32              `json:"height"`
+	Sizes           []int32            `json:"sizes"`
+	UpdatedBy       string             `json:"updated_by"`
+	PublishedAt     pgtype.Timestamptz `json:"published_at"`
+	PublishedSha256 *string            `json:"published_sha256"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+// center_icons metadata without the master bytes: publish reads master_png in
+// 1 MiB chunks (GetCenterIconMasterChunk) so pgx never buffers an 8 MiB
+// DataRow (pgx's chunk reader pools a large message buffer per big row).
+func (q *Queries) GetCenterIconMeta(ctx context.Context, key string) (GetCenterIconMetaRow, error) {
+	row := q.db.QueryRow(ctx, getCenterIconMeta, key)
+	var i GetCenterIconMetaRow
+	err := row.Scan(
+		&i.Key,
+		&i.Name,
+		&i.PreviewPng,
+		&i.MasterSha256,
+		&i.IconSha256,
+		&i.Width,
+		&i.Height,
+		&i.Sizes,
+		&i.UpdatedBy,
+		&i.PublishedAt,
+		&i.PublishedSha256,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getCenterIconPreview = `-- name: GetCenterIconPreview :one
 SELECT preview_png
 FROM center_icons
@@ -237,6 +318,79 @@ type SetCenterIconPublishedRow struct {
 func (q *Queries) SetCenterIconPublished(ctx context.Context, arg SetCenterIconPublishedParams) (SetCenterIconPublishedRow, error) {
 	row := q.db.QueryRow(ctx, setCenterIconPublished, arg.IconSha256, arg.Key)
 	var i SetCenterIconPublishedRow
+	err := row.Scan(
+		&i.Key,
+		&i.Name,
+		&i.MasterSha256,
+		&i.IconSha256,
+		&i.Width,
+		&i.Height,
+		&i.Sizes,
+		&i.UpdatedBy,
+		&i.PublishedAt,
+		&i.PublishedSha256,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateCenterIconDerived = `-- name: UpdateCenterIconDerived :one
+UPDATE center_icons
+SET name = $1::text,
+    preview_png = $2::bytea,
+    master_sha256 = $3::text,
+    icon_sha256 = $4::text,
+    width = $5::integer,
+    height = $6::integer,
+    updated_by = $7::text,
+    updated_at = now()
+WHERE key = $8::text
+RETURNING key, name, master_sha256, icon_sha256, width, height, sizes,
+          updated_by, published_at, published_sha256, created_at, updated_at
+`
+
+type UpdateCenterIconDerivedParams struct {
+	Name         string `json:"name"`
+	PreviewPng   []byte `json:"preview_png"`
+	MasterSha256 string `json:"master_sha256"`
+	IconSha256   string `json:"icon_sha256"`
+	Width        int32  `json:"width"`
+	Height       int32  `json:"height"`
+	UpdatedBy    string `json:"updated_by"`
+	Key          string `json:"key"`
+}
+
+type UpdateCenterIconDerivedRow struct {
+	Key             string             `json:"key"`
+	Name            string             `json:"name"`
+	MasterSha256    string             `json:"master_sha256"`
+	IconSha256      string             `json:"icon_sha256"`
+	Width           int32              `json:"width"`
+	Height          int32              `json:"height"`
+	Sizes           []int32            `json:"sizes"`
+	UpdatedBy       string             `json:"updated_by"`
+	PublishedAt     pgtype.Timestamptz `json:"published_at"`
+	PublishedSha256 *string            `json:"published_sha256"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+// Heal path: rewrites the derived columns (hashes/preview/name/dimensions)
+// after a derivation change WITHOUT touching master_png, so the ≤8 MiB master
+// is never re-read or copied by SQL or Go.
+func (q *Queries) UpdateCenterIconDerived(ctx context.Context, arg UpdateCenterIconDerivedParams) (UpdateCenterIconDerivedRow, error) {
+	row := q.db.QueryRow(ctx, updateCenterIconDerived,
+		arg.Name,
+		arg.PreviewPng,
+		arg.MasterSha256,
+		arg.IconSha256,
+		arg.Width,
+		arg.Height,
+		arg.UpdatedBy,
+		arg.Key,
+	)
+	var i UpdateCenterIconDerivedRow
 	err := row.Scan(
 		&i.Key,
 		&i.Name,

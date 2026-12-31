@@ -26,7 +26,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,15 +93,20 @@ func registerCenterAdmin(humaAPI huma.API, a *api) {
 	registerCenterOperations(humaAPI, svc)
 }
 
-// centerIconBodyKey carries the uploaded PNG bytes read by
-// centerIconUploadMiddleware from the middleware into uploadIcon without a
-// second copy. The upload input struct intentionally has no RawBody field so
-// huma performs no body read; the OpenAPI requestBody (image/png, binary,
-// required) is attached to the operation right after registration.
+// centerIconBodyKey carries the spooled upload file from
+// centerIconUploadMiddleware to uploadIcon. The upload input struct
+// intentionally has no RawBody field so huma performs no body read; the
+// OpenAPI requestBody (image/png, binary, required) is attached to the
+// operation right after registration.
 type centerIconBodyKey struct{}
 
+// centerIconBody is the middleware's spooled upload: the request body is
+// written to a temp file while counting bytes (the ≤8 MiB master lives in the
+// page cache, not the Go heap) and the handler streams it from the file,
+// removing it when done. size is the exact byte length (≤ MaxIconBytes).
 type centerIconBody struct {
-	data []byte
+	path string
+	size int64
 }
 
 // centerIconUploadMiddleware runs before huma dispatch: it enforces the admin
@@ -160,15 +167,25 @@ func (s *centerAPI) centerIconUploadMiddleware(ctx huma.Context, next func(huma.
 	if reader == nil {
 		reader = bytes.NewReader(nil)
 	}
-	// LimitReader stops at MaxIconBytes+1: a body over the 8 MiB budget is
-	// detected without reading the rest. Content-Length (when sane) sizes the
-	// buffer once so no incremental bytes.Buffer growth occurs.
+	// Spool the body to a temp file while enforcing the 8 MiB budget: the
+	// master bytes stay in the page cache (file-backed, reclaimable) instead
+	// of a heap slice, which is what keeps a worst-case upload inside the
+	// 48 MiB container together with the 4 MiB decoded base. LimitReader stops
+	// at MaxIconBytes+1 so an over-limit body is detected without the rest.
 	limit := int64(center.MaxIconBytes) + 1
-	var buf bytes.Buffer
-	if req, _ := humachi.Unwrap(ctx); req != nil && req.ContentLength > 0 && req.ContentLength <= limit {
-		buf.Grow(int(req.ContentLength))
+	spool, spoolErr := os.CreateTemp("", "hive-center-icon-*.png")
+	if spoolErr != nil {
+		apierr.Write(w, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "服务暂时不可用，请稍后重试"))
+		return
 	}
-	if _, readErr := buf.ReadFrom(io.LimitReader(reader, limit)); readErr != nil {
+	spoolPath := spool.Name()
+	cleanup := func() {
+		_ = spool.Close()
+		_ = os.Remove(spoolPath)
+	}
+	written, readErr := io.CopyBuffer(spool, io.LimitReader(reader, limit), make([]byte, 64<<10))
+	if readErr != nil {
+		cleanup()
 		var nErr net.Error
 		if errors.As(readErr, &nErr) && nErr.Timeout() {
 			apierr.Write(w, centerIconTimeoutError())
@@ -178,23 +195,31 @@ func (s *centerAPI) centerIconUploadMiddleware(ctx huma.Context, next func(huma.
 			WithHint("请求体在读取过程中中断（60 秒读超时）").WithAction("请重试上传"))
 		return
 	}
-	data := buf.Bytes()
-	if len(data) > center.MaxIconBytes {
+	if closeErr := spool.Close(); closeErr != nil {
+		_ = os.Remove(spoolPath)
+		apierr.Write(w, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "服务暂时不可用，请稍后重试"))
+		return
+	}
+	if written > center.MaxIconBytes {
+		_ = os.Remove(spoolPath)
 		apierr.Write(w, centerIconTooLargeError())
 		return
 	}
-	ctx3 := context.WithValue(ctx2, centerIconBodyKey{}, &centerIconBody{data: data})
+	ctx3 := context.WithValue(ctx2, centerIconBodyKey{}, &centerIconBody{path: spoolPath, size: written})
 	next(huma.WithContext(ctx, ctx3))
+	if err := os.Remove(spoolPath); err != nil && !os.IsNotExist(err) {
+		s.api.logger.Warn("remove center icon spool", "error", err)
+	}
 }
 
-// centerIconBodyFromContext returns the uploaded master bytes placed in the
-// request context by centerIconUploadMiddleware.
-func centerIconBodyFromContext(ctx context.Context) ([]byte, bool) {
+// centerIconBodyFromContext returns the spooled upload placed in the request
+// context by centerIconUploadMiddleware.
+func centerIconBodyFromContext(ctx context.Context) (*centerIconBody, bool) {
 	body, ok := ctx.Value(centerIconBodyKey{}).(*centerIconBody)
 	if !ok || body == nil {
 		return nil, false
 	}
-	return body.data, true
+	return body, true
 }
 
 // centerRateLimit applies a per-admin-account budget; returns the typed 429
@@ -986,11 +1011,11 @@ func (s *centerAPI) uploadIcon(ctx context.Context, in *centerIconUploadInput) (
 	if vErr := center.ValidateAppKey(in.Key); vErr != nil {
 		return nil, centerValidationError(vErr)
 	}
-	master, ok := centerIconBodyFromContext(ctx)
+	body, ok := centerIconBodyFromContext(ctx)
 	if !ok {
 		return nil, internalError(s.api.logger, "center icon body missing from middleware", errors.New("upload body not in context"))
 	}
-	if len(master) > center.MaxIconBytes {
+	if body.size > center.MaxIconBytes {
 		return nil, centerIconTooLarge()
 	}
 	// Rate budget and the capacity-1 gate are both enforced once by
@@ -1001,7 +1026,11 @@ func (s *centerAPI) uploadIcon(ctx context.Context, in *centerIconUploadInput) (
 			return nil, internalError(s.api.logger, "center icon process hook", hookErr)
 		}
 	}
-	generated, genErr := center.ProcessIconForUpload(master)
+	var generated *center.GeneratedIcon
+	var genErr error
+	withLowGC(func() {
+		generated, genErr = center.ProcessIconFile(body.path, map[int]bool{128: true})
+	})
 	if genErr != nil {
 		return nil, centerIconProcessError(genErr)
 	}
@@ -1016,20 +1045,17 @@ func (s *centerAPI) uploadIcon(ctx context.Context, in *centerIconUploadInput) (
 	if len(preview) == 0 {
 		return nil, internalError(s.api.logger, "center icon preview missing", errors.New("no 128px variant"))
 	}
-	// ProcessIconForUpload retained only the 128px preview; the full ladder is
-	// re-derived at publish time, so the request holds just master+preview
-	// while the DB transaction copies the master into pgx's wire buffer. One
-	// forced GC reclaims the decode/encode garbage first so the upload peak
-	// stays inside the 48 MiB container budget for worst-case 8 MiB masters.
-	runtime.GC()
+	// ProcessIconFile retained only the 128px preview; the full ladder is
+	// re-derived at publish time. Upload leaves encode/decode garbage plus
+	// freed pages; reclaim both before the chunked DB write and return cached
+	// pages to the OS (see reclaimMemory).
+	reclaimMemory()
 	meta := requestMetaFrom(ctx)
 	var saved sqlcgen.UpsertCenterIconMetaRow
 	txErr := db.WithTx(ctx, s.api.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
-		first, rest := splitCenterIconMaster(generated.MasterPNG)
-		row, upsertErr := q.UpsertCenterIconMeta(ctx, sqlcgen.UpsertCenterIconMetaParams{
+		row, streamErr := writeSpooledCenterIconMaster(ctx, q, in.Key, body.path, sqlcgen.UpsertCenterIconMetaParams{
 			Key:          in.Key,
 			Name:         name,
-			MasterChunk:  first,
 			PreviewPng:   preview,
 			MasterSha256: generated.MasterSha256,
 			IconSha256:   generated.IconSha256,
@@ -1037,11 +1063,8 @@ func (s *centerAPI) uploadIcon(ctx context.Context, in *centerIconUploadInput) (
 			Height:       int32(generated.Height),
 			UpdatedBy:    snap.Account.Username,
 		})
-		if upsertErr != nil {
-			return upsertErr
-		}
-		if appendErr := appendCenterIconMaster(ctx, q, in.Key, rest); appendErr != nil {
-			return appendErr
+		if streamErr != nil {
+			return streamErr
 		}
 		saved = row
 		return audit.Insert(ctx, q, audit.Event{
@@ -1059,7 +1082,7 @@ func (s *centerAPI) uploadIcon(ctx context.Context, in *centerIconUploadInput) (
 				"name":         name,
 				"masterSha256": generated.MasterSha256,
 				"iconSha256":   generated.IconSha256,
-				"bytes":        len(generated.MasterPNG),
+				"bytes":        int(body.size),
 				"pixelWidth":   generated.Width,
 				"pixelHeight":  generated.Height,
 			},
@@ -1072,6 +1095,9 @@ func (s *centerAPI) uploadIcon(ctx context.Context, in *centerIconUploadInput) (
 		}
 		return nil, internalError(s.api.logger, "save center icon", txErr)
 	}
+	// Hand freed pages back to the OS before the response, so a follow-up
+	// publish in the same process starts from a low RSS baseline.
+	reclaimMemory()
 	dto := centerIconDTOFromRow(saved.Key, saved.Name, saved.IconSha256, saved.MasterSha256,
 		int(saved.Width), int(saved.Height), saved.Sizes, saved.UpdatedBy, saved.UpdatedAt.Time, saved.PublishedAt, saved.PublishedSha256)
 	dto.PreviewURL = "/api/admin/center/icons/" + saved.Key + "/preview"
@@ -1096,7 +1122,7 @@ func (s *centerAPI) publishIcon(ctx context.Context, in *centerIconPublishInput)
 	if apiErr, wait := s.centerRateLimit(ctx, s.api.centerPublishLimiter, "发布应用中心内容"); apiErr != nil {
 		return nil, huma.ErrorWithHeaders(withNoStore(apiErr), http.Header{"Retry-After": {strconv.Itoa(int(wait.Seconds()))}})
 	}
-	row, err := s.api.queries.GetCenterIconMaster(ctx, in.Key)
+	row, err := s.api.queries.GetCenterIconMeta(ctx, in.Key)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "该应用尚未在 Hive 登记图标").
 			WithHint("请先在应用中心管理页上传图标母图再发布").
@@ -1105,14 +1131,32 @@ func (s *centerAPI) publishIcon(ctx context.Context, in *centerIconPublishInput)
 	if err != nil {
 		return nil, internalError(s.api.logger, "load center icon", err)
 	}
+	// Stream the master straight out of Postgres in 1 MiB SQL chunks into the
+	// publisher (which spools it to a file and decodes row by row): neither
+	// the 8 MiB master slice nor pgx's pooled multi-MiB DataRow buffer is ever
+	// held in memory, so a publish right after an upload in the same process
+	// stays inside the 48 MiB container.
+	masterLen, lenErr := s.api.queries.GetCenterIconMasterLength(ctx, in.Key)
+	if lenErr != nil {
+		return nil, internalError(s.api.logger, "load center icon master length", lenErr)
+	}
+	if masterLen <= 0 || masterLen > int64(center.MaxIconBytes) {
+		return nil, internalError(s.api.logger, "center icon master length out of range", errors.New("master length out of range"))
+	}
+	masterReader := &centerIconMasterReader{ctx: ctx, svc: s, key: in.Key, total: masterLen}
 	// Refuse before running the expensive pipeline: if center already has a CI-
 	// generated icon for this key (icons/index.json or catalog manifest), Hive
 	// must not overwrite it (different hash namespace; update apps-catalog).
 	if apiErr := s.ensureIconNotCIFlag(ctx, row.Key); apiErr != nil {
 		return nil, apiErr
 	}
-	runtime.GC()
-	// Capacity-1 gate around the re-derivation (memory protection; see upload).
+	// The previous request (typically the upload right before this publish in
+	// the admin console) left decode/encode garbage on the heap and freed
+	// pages mapped in the 48 MiB container; reclaim both before the heavy
+	// derivation and DB read so consecutive same-process operations do not
+	// accumulate.
+	reclaimMemory()
+	// Capacity-1 gate around the streaming derivation (memory protection; see upload).
 	release, gateErr := s.acquireIconGate(ctx)
 	if gateErr != nil {
 		return nil, gateErr
@@ -1120,43 +1164,38 @@ func (s *centerAPI) publishIcon(ctx context.Context, in *centerIconPublishInput)
 	if s.processHook != nil {
 		_ = s.processHook(ctx)
 	}
-	generated, genErr := center.ProcessIcon(row.MasterPng)
+	// PublishIconStream decodes the master straight into the ≤1024 base and
+	// streams each ladder step to its temp file while feeding the IconSet
+	// hash: the seven PNG byte slices are never held in memory.
+	var published *center.PublishedApp
+	var iconSha, masterSha string
+	var pubErr error
+	withLowGC(func() {
+		published, iconSha, masterSha, pubErr = s.publisher.PublishIconReader(row.Key, row.Name, masterReader, masterLen)
+	})
 	release()
-	if genErr != nil {
-		return nil, s.publishFailure(ctx, "regenerate center icon", genErr)
-	}
-	// The derivation garbage (decoded base, per-step temporaries) must go
-	// before writing the static bundle and the DB tx: publish holds the full
-	// seven-step ladder (up to ~4 MiB for a noise master) plus the ≤8 MiB
-	// master row, so the 48 MiB container needs the decoded base reclaimed.
-	runtime.GC()
-	// Order: write the static bundle first, then one DB tx (heal if the hash
-	// drifted + published_at/published_sha256 + audit). Audit failure rolls
-	// back the published mark; the bundle bytes are identical on retry.
-	published, pubErr := s.publisher.PublishIcon(row.Key, row.Name, generated)
 	if pubErr != nil {
 		return nil, s.publishFailure(ctx, "publish center icon", pubErr)
 	}
+	reclaimMemory()
 	meta := requestMetaFrom(ctx)
 	txErr := db.WithTx(ctx, s.api.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
-		if generated.IconSha256 != row.IconSha256 || generated.MasterSha256 != row.MasterSha256 {
+		if iconSha != row.IconSha256 || masterSha != row.MasterSha256 {
 			// Heal path: the master and hash were persisted together, so a
-			// mismatch means the derivation changed (code upgrade). Keep the
-			// row in the same tx as the audit so no partial state survives.
-			first, rest := splitCenterIconMaster(row.MasterPng)
-			if _, updErr := q.UpsertCenterIconMeta(ctx, sqlcgen.UpsertCenterIconMetaParams{
-				Key: row.Key, Name: row.Name, MasterChunk: first, PreviewPng: row.PreviewPng,
-				MasterSha256: generated.MasterSha256, IconSha256: generated.IconSha256,
-				Width: int32(generated.Width), Height: int32(generated.Height), UpdatedBy: snap.Account.Username,
+			// mismatch means the derivation changed (code upgrade). Rewrite
+			// only the derived columns (hashes/preview/name/dimensions); the
+			// master bytes are untouched, so nothing re-reads or copies the
+			// ≤8 MiB bytea. Same tx as audit so no partial state survives.
+			if _, updErr := q.UpdateCenterIconDerived(ctx, sqlcgen.UpdateCenterIconDerivedParams{
+				Key: row.Key, Name: row.Name, PreviewPng: row.PreviewPng,
+				MasterSha256: masterSha, IconSha256: iconSha,
+				Width: row.Width, Height: row.Height, UpdatedBy: snap.Account.Username,
 			}); updErr != nil {
 				return updErr
 			}
-			if appendErr := appendCenterIconMaster(ctx, q, row.Key, rest); appendErr != nil {
-				return appendErr
-			}
 		}
 		if _, err := q.SetCenterIconPublished(ctx, sqlcgen.SetCenterIconPublishedParams{
-			IconSha256: generated.IconSha256, Key: row.Key,
+			IconSha256: iconSha, Key: row.Key,
 		}); err != nil {
 			return err
 		}
@@ -1172,11 +1211,11 @@ func (s *centerAPI) publishIcon(ctx context.Context, in *centerIconPublishInput)
 			UserAgent:  meta.UserAgent,
 			Meta: map[string]any{
 				"appKey":       row.Key,
-				"iconSha256":   generated.IconSha256,
-				"masterSha256": generated.MasterSha256,
+				"iconSha256":   iconSha,
+				"masterSha256": masterSha,
 				"bytes":        published.Bytes,
 				"publishPath":  published.Path,
-				"healed":       generated.IconSha256 != row.IconSha256,
+				"healed":       iconSha != row.IconSha256,
 			},
 		})
 	})
@@ -1247,7 +1286,7 @@ func (s *centerAPI) resolveIconName(ctx context.Context, key, explicit string) (
 	if row, err := s.api.queries.GetCenterApp(ctx, key); err == nil && strings.TrimSpace(row.Name) != "" {
 		return row.Name, nil
 	}
-	if row, err := s.api.queries.GetCenterIconMaster(ctx, key); err == nil && strings.TrimSpace(row.Name) != "" {
+	if row, err := s.api.queries.GetCenterIconMeta(ctx, key); err == nil && strings.TrimSpace(row.Name) != "" {
 		return row.Name, nil
 	}
 	if manifest, mErr := s.client.Manifest(ctx); mErr == nil {
@@ -1290,34 +1329,117 @@ func centerIconDTOFromRow(key, name, sha, masterSha string, width, height int, s
 	return dto
 }
 
+// centerIconMasterReader streams center_icons.master_png in 1 MiB SQL chunks
+// as an io.Reader. Each chunk is fetched by the next Read call (bounded
+// lookahead), so the ≤8 MiB master never exists as a single slice in memory.
+type centerIconMasterReader struct {
+	ctx   context.Context
+	svc   *centerAPI
+	key   string
+	total int64
+	off   int64
+	buf   []byte
+	eof   bool
+}
+
+func (r *centerIconMasterReader) Read(p []byte) (int, error) {
+	for len(r.buf) == 0 {
+		if r.eof || r.off >= r.total {
+			r.eof = true
+			return 0, io.EOF
+		}
+		n := int64(centerIconMasterChunkBytes)
+		if rem := r.total - r.off; rem < n {
+			n = rem
+		}
+		chunk, err := r.svc.api.queries.GetCenterIconMasterChunk(r.ctx, sqlcgen.GetCenterIconMasterChunkParams{
+			Start: int32(r.off), Length: int32(n), Key: r.key,
+		})
+		if err != nil {
+			return 0, err
+		}
+		if int64(len(chunk)) != n {
+			return 0, errors.New("center icon master chunk size mismatch")
+		}
+		r.buf = chunk
+		r.off += n
+	}
+	n := copy(p, r.buf)
+	r.buf = r.buf[n:]
+	return n, nil
+}
+
+// withLowGC runs fn with a tighter GC target (GOGC=20 instead of the process
+// default 50) and restores the previous value afterwards. The icon pipeline
+// is short and allocation-heavy (decode base + encode buffers + PNG row
+// temporaries); at GOGC=50 the heap goal grows to ~1.5× live and pushes the
+// 48 MiB container's cgroup anon close to the limit. A temporary lower target
+// keeps heap ~1.2× live during the heavy call only, without changing global
+// state permanently.
+func withLowGC(fn func()) {
+	prev := debug.SetGCPercent(20)
+	defer debug.SetGCPercent(prev)
+	fn()
+}
+
+// reclaimMemory returns freed heap pages to the OS right away. The api
+// container runs with a 48 MiB cap and Go's scavenger otherwise returns pages
+// lazily, so two heavy operations in the same process (upload then publish)
+// could stack on retained-but-free pages. debug.FreeOSMemory runs a GC and an
+// immediate scavenge.
+func reclaimMemory() {
+	runtime.GC()
+	debug.FreeOSMemory()
+}
+
 // centerIconMasterChunkBytes bounds each bytea query parameter when writing the
 // uploaded master: a single ≤8 MiB parameter makes pgx's cached extended-query
 // buffer grow to 16 MiB, which pushes a worst-case upload over the 48 MiB api
 // container cap. Appending 1 MiB chunks keeps each parameter allocation small.
 const centerIconMasterChunkBytes = 1 << 20
 
-// splitCenterIconMaster splits the master into the first chunk (written by
-// UpsertCenterIconMeta; must be non-empty) and the remainder.
-func splitCenterIconMaster(master []byte) (first, rest []byte) {
-	if len(master) <= centerIconMasterChunkBytes {
-		return master, nil
+// writeSpooledCenterIconMaster writes the spooled upload file into the
+// center_icons row in 1 MiB chunks, reading one chunk at a time: no chunk
+// list or full master is held in memory. The first chunk goes through
+// UpsertCenterIconMeta (which must be non-empty for the octet_length CHECK),
+// the rest are appended in order by AppendCenterIconMaster.
+func writeSpooledCenterIconMaster(ctx context.Context, q *sqlcgen.Queries, key, path string, params sqlcgen.UpsertCenterIconMetaParams) (sqlcgen.UpsertCenterIconMetaRow, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return sqlcgen.UpsertCenterIconMetaRow{}, err
 	}
-	return master[:centerIconMasterChunkBytes], master[centerIconMasterChunkBytes:]
-}
-
-// appendCenterIconMaster appends the remaining master chunks inside the
-// caller's transaction.
-func appendCenterIconMaster(ctx context.Context, q *sqlcgen.Queries, key string, master []byte) error {
-	for off := 0; off < len(master); off += centerIconMasterChunkBytes {
-		end := off + centerIconMasterChunkBytes
-		if end > len(master) {
-			end = len(master)
+	defer f.Close()
+	buf := make([]byte, centerIconMasterChunkBytes)
+	n, readErr := io.ReadFull(f, buf)
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return sqlcgen.UpsertCenterIconMetaRow{}, readErr
+	}
+	if n == 0 {
+		return sqlcgen.UpsertCenterIconMetaRow{}, errors.New("center icon master is empty")
+	}
+	params.MasterChunk = buf[:n]
+	row, err := q.UpsertCenterIconMeta(ctx, params)
+	if err != nil {
+		return sqlcgen.UpsertCenterIconMetaRow{}, err
+	}
+	for {
+		n, readErr = io.ReadFull(f, buf)
+		if readErr == io.EOF {
+			break
 		}
-		if err := q.AppendCenterIconMaster(ctx, sqlcgen.AppendCenterIconMasterParams{Key: key, Chunk: master[off:end]}); err != nil {
-			return err
+		if readErr != nil && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+			return sqlcgen.UpsertCenterIconMetaRow{}, readErr
+		}
+		if n > 0 {
+			if err := q.AppendCenterIconMaster(ctx, sqlcgen.AppendCenterIconMasterParams{Key: key, Chunk: buf[:n]}); err != nil {
+				return sqlcgen.UpsertCenterIconMetaRow{}, err
+			}
+		}
+		if errors.Is(readErr, io.ErrUnexpectedEOF) {
+			break
 		}
 	}
-	return nil
+	return row, nil
 }
 
 // ---------------------------------------------------------------------------

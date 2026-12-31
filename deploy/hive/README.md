@@ -297,7 +297,9 @@ sudo docker compose ... run --rm -T --no-deps \
 - **图标输入限制**：`POST /api/admin/center/icons/{key}` 接受非隔行 8-bit PNG 母图，正方形
   512..1536 px，≤8 MiB，60 秒读超时；16-bit 与隔行 PNG 返回 400（提示导出 8-bit）。管线
   单并发（429 `E_RATE_LIMITED` + `Retry-After: 1`），每管理员 20 次/分（burst 10）；后台上传
-  与发布共用容量 1 门禁，内存峰值由 48 MiB api 容器预算约束。
+  与发布共用容量 1 门禁。内存峰值由 48 MiB api 容器预算约束：上传体落临时文件（页缓存）、
+  publish 以 1 MiB SQL 分块流式读母图并逐档编码直写文件，同进程「上传→立即发布」在 48m
+  容器实测 `memory.events max/oom=0`（`memory.peak` ~38–42 MB）。详见 `server/docs/contract.md` §5.3。
 - 上线增量：新增 pg 迁移 0060（`center_apps` / `center_icons`）；可选挂载发布目录 + 配
   `CENTER_PUBLISH_DIR`；重建 api 镜像（新源码）。未配 `CENTER_PUBLISH_DIR` 也可先上只读
   登记模式。
