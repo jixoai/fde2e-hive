@@ -8,7 +8,7 @@
 - [x] 1.6 `server/docs/contract.md`：CORS 头对齐 `setChatCORS`；补无效 cookie 回退语义段落
 - [x] 1.7 门禁：`go build ./... && go vet ./...`；`go test ./internal/httpapi -run TestAccountAttributes -count=1`（临时库）；
       `spec check` / `lint-cli` / `gen --check`；`openspec validate account-attributes-hardening --strict --json`
-- [ ] 1.8 独立子代理复核（禁 Codex）→ `VERDICT: MERGE`
+- [x] 1.8 独立子代理复核（禁 Codex）→ `VERDICT: MERGE`（0 P0/P1；残余 3 项非阻断 P2：多层 %25 解码轮次上限、少量边角用例、413 复用 E_VALIDATION；verdict `/private/tmp/hive-review-account-attributes-hardening-verdict.md`；rebase fc528445 后 build/vet/target+short 测试/spec check/lint-cli/gen 全绿）
 
 ## 已实跑门禁
 
