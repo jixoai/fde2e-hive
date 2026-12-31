@@ -57,7 +57,7 @@ func TestAuditReadAllowlistAccountDomainKeys(t *testing.T) {
 // Chat recharge config/audit facts (no secrets): enabled flag + pay app id
 // written by chat.recharge.config.update must survive read-side sanitization.
 func TestAuditReadAllowlistChatRechargeKeys(t *testing.T) {
-	for _, key := range []string{"enabled", "payAppId", "rechargeOrderId", "packId", "creditsCents", "priceCents", "balanceAfterCents"} {
+	for _, key := range []string{"enabled", "payAppId", "rechargeOrderId", "packId", "creditsCents", "priceCents", "balanceAfterCents", "productId", "productName", "category", "status", "payableCents", "requestedAmountCents"} {
 		if !auditMetaReadAllowlist[key] {
 			t.Errorf("audit read allowlist missing chat recharge key %q", key)
 		}

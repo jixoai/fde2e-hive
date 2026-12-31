@@ -348,7 +348,7 @@ var auditMetaReadAllowlist = map[string]bool{
 	// 商品货架事实（无凭据）：商品/分类/名称/排序/池计数。
 	"productId": true, "productName": true, "category": true, "productCategory": true,
 	"thumbnailUrl": true, "sortOrder": true, "qrPoolCount": true, "qrPoolAvailable": true,
-	"payableCents": true, "requestedAmountCents": true,
+	"payableCents": true, "requestedAmountCents": true, "status": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {
