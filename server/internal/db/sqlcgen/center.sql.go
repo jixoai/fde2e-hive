@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const appendCenterIconMaster = `-- name: AppendCenterIconMaster :exec
+UPDATE center_icons
+SET master_png = master_png || $1::bytea
+WHERE key = $2::text
+`
+
+type AppendCenterIconMasterParams struct {
+	Chunk []byte `json:"chunk"`
+	Key   string `json:"key"`
+}
+
+func (q *Queries) AppendCenterIconMaster(ctx context.Context, arg AppendCenterIconMasterParams) error {
+	_, err := q.db.Exec(ctx, appendCenterIconMaster, arg.Chunk, arg.Key)
+	return err
+}
+
 const getCenterApp = `-- name: GetCenterApp :one
 SELECT key, name, summary, description, category, keywords, kind, publisher_id,
        updated_by, published_at, created_at, updated_at
@@ -376,6 +392,96 @@ func (q *Queries) UpsertCenterIcon(ctx context.Context, arg UpsertCenterIconPara
 		arg.UpdatedBy,
 	)
 	var i UpsertCenterIconRow
+	err := row.Scan(
+		&i.Key,
+		&i.Name,
+		&i.MasterSha256,
+		&i.IconSha256,
+		&i.Width,
+		&i.Height,
+		&i.Sizes,
+		&i.UpdatedBy,
+		&i.PublishedAt,
+		&i.PublishedSha256,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const upsertCenterIconMeta = `-- name: UpsertCenterIconMeta :one
+INSERT INTO center_icons (key, name, master_png, preview_png, master_sha256, icon_sha256, width, height, updated_by, updated_at)
+VALUES (
+  $1::text,
+  $2::text,
+  $3::bytea,
+  $4::bytea,
+  $5::text,
+  $6::text,
+  $7::integer,
+  $8::integer,
+  $9::text,
+  now()
+)
+ON CONFLICT (key) DO UPDATE
+  SET name = EXCLUDED.name,
+      master_png = EXCLUDED.master_png,
+      preview_png = EXCLUDED.preview_png,
+      master_sha256 = EXCLUDED.master_sha256,
+      icon_sha256 = EXCLUDED.icon_sha256,
+      width = EXCLUDED.width,
+      height = EXCLUDED.height,
+      updated_by = EXCLUDED.updated_by,
+      updated_at = now()
+RETURNING key, name, master_sha256, icon_sha256, width, height, sizes,
+          updated_by, published_at, published_sha256, created_at, updated_at
+`
+
+type UpsertCenterIconMetaParams struct {
+	Key          string `json:"key"`
+	Name         string `json:"name"`
+	MasterChunk  []byte `json:"master_chunk"`
+	PreviewPng   []byte `json:"preview_png"`
+	MasterSha256 string `json:"master_sha256"`
+	IconSha256   string `json:"icon_sha256"`
+	Width        int32  `json:"width"`
+	Height       int32  `json:"height"`
+	UpdatedBy    string `json:"updated_by"`
+}
+
+type UpsertCenterIconMetaRow struct {
+	Key             string             `json:"key"`
+	Name            string             `json:"name"`
+	MasterSha256    string             `json:"master_sha256"`
+	IconSha256      string             `json:"icon_sha256"`
+	Width           int32              `json:"width"`
+	Height          int32              `json:"height"`
+	Sizes           []int32            `json:"sizes"`
+	UpdatedBy       string             `json:"updated_by"`
+	PublishedAt     pgtype.Timestamptz `json:"published_at"`
+	PublishedSha256 *string            `json:"published_sha256"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+// Writes every center_icons column with the FIRST master chunk (≥1 byte so
+// the octet_length CHECK holds); remaining master chunks are appended with
+// AppendCenterIconMaster so a ≤8 MiB bytea never becomes a single pgx query
+// parameter (pgx's cached param buffer would grow to 16 MiB on the 48 MiB api
+// container).
+func (q *Queries) UpsertCenterIconMeta(ctx context.Context, arg UpsertCenterIconMetaParams) (UpsertCenterIconMetaRow, error) {
+	row := q.db.QueryRow(ctx, upsertCenterIconMeta,
+		arg.Key,
+		arg.Name,
+		arg.MasterChunk,
+		arg.PreviewPng,
+		arg.MasterSha256,
+		arg.IconSha256,
+		arg.Width,
+		arg.Height,
+		arg.UpdatedBy,
+	)
+	var i UpsertCenterIconMetaRow
 	err := row.Scan(
 		&i.Key,
 		&i.Name,

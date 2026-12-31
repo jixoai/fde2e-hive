@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -80,21 +81,28 @@ type fakeCenter struct {
 	*httptest.Server
 	manifestFail bool
 	iconsFail    bool
+	// hits counts manifest/icons requests (atomic) and revision lets a test
+	// change the upstream revision to observe cache refresh.
+	manifestHits atomic.Int32
+	iconsHits    atomic.Int32
+	revision     atomic.Value // string
 }
 
 func newFakeCenter(t *testing.T) *fakeCenter {
 	t.Helper()
 	fc := &fakeCenter{}
+	fc.revision.Store("rev-center-1")
 	fc.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/manifest":
+			fc.manifestHits.Add(1)
 			if fc.manifestFail {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{
-			  "revision":"rev-center-1",
+			  "revision":"` + fc.revision.Load().(string) + `",
 			  "generatedAt":"2026-12-20T06:39:44Z",
 			  "marketplace":{"id":"official","name":"FDE2E 应用中心","website":"https://center.fde2e.com"},
 			  "publishers":[{"id":"fde2e","name":"FDE2E（米薯科技）","verified":true}],
@@ -104,6 +112,7 @@ func newFakeCenter(t *testing.T) *fakeCenter {
 			  ]
 			}`))
 		case "/icons/index.json":
+			fc.iconsHits.Add(1)
 			if fc.iconsFail {
 				w.WriteHeader(http.StatusBadGateway)
 				return
@@ -123,6 +132,21 @@ func newFakeCenter(t *testing.T) *fakeCenter {
 	}))
 	t.Cleanup(fc.Close)
 	return fc
+}
+
+func centerTestPNG16(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewNRGBA64(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetNRGBA64(x, y, color.NRGBA64{R: uint16(x * 37), G: uint16(y * 53), B: 0x8888, A: 0xffff})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png16: %v", err)
+	}
+	return buf.Bytes()
 }
 
 func centerTestPNG(t *testing.T, w, h int) []byte {
@@ -474,6 +498,21 @@ func TestCenterAdminContract(t *testing.T) {
 		if code := centerJSON(t, res)["code"]; code != "E_CENTER_ICON_TOO_LARGE" {
 			t.Fatalf("8MiB+ code = %v", code)
 		}
+		// 16-bit PNG master: rejected before decode with a readable 400
+		// (decode of 1536² RGBA64 alone is 18.9 MiB, over the 48 MiB budget).
+		res = env.doRaw(t, http.MethodPost, "/api/admin/center/icons/account", centerTestPNG16(t, 1024, 1024), map[string]string{"Content-Type": "image/png"})
+		if res.status != http.StatusBadRequest {
+			t.Fatalf("16-bit status = %d, body %s", res.status, res.body)
+		}
+		payload16 := centerJSON(t, res)
+		if payload16["code"] != "E_VALIDATION" || !strings.Contains(fmt.Sprint(payload16["message"]), "8-bit") {
+			t.Fatalf("16-bit payload = %v", payload16)
+		}
+		// Non-interlaced 8-bit master of the same dimensions is accepted.
+		res = env.doRaw(t, http.MethodPost, "/api/admin/center/icons/sixteen-ok", centerTestPNG(t, 1024, 1024), map[string]string{"Content-Type": "image/png"})
+		if res.status != http.StatusOK {
+			t.Fatalf("8-bit 1024 status = %d, body %s", res.status, res.body)
+		}
 	})
 
 	t.Run("icon upload stores master, preview, hash and audit", func(t *testing.T) {
@@ -812,5 +851,88 @@ func TestCenterIconGateAndRateLimit(t *testing.T) {
 	}
 	if got := limited.header.Get("Retry-After"); got == "" {
 		t.Fatalf("rate-limited Retry-After missing")
+	}
+}
+
+// TestCenterFetchCacheAndInvalidate pins the 5s manifest/icons memo:
+//   - two list calls inside the TTL issue one manifest + one icons upstream
+//     request (shared between the apps and icons tabs);
+//   - a degraded read is never memoised (recovery is immediate);
+//   - publishing invalidates the memo so the next read sees the new upstream
+//     revision without waiting for the TTL.
+func TestCenterFetchCacheAndInvalidate(t *testing.T) {
+	pool := centerTempDB(t)
+	fc := newFakeCenter(t)
+	publishRoot := t.TempDir()
+	adminPassword := "center cache admin password 123"
+	adminID := seedAdminAccount(t, pool, "cacheadmin"+randomSuffix(t), adminPassword)
+	var username string
+	if err := pool.QueryRow(context.Background(), `SELECT username FROM accounts WHERE id = $1::text::uuid`, adminID).Scan(&username); err != nil {
+		t.Fatalf("lookup admin username: %v", err)
+	}
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.CenterOrigin = fc.URL
+		cfg.CenterPublishDir = publishRoot
+	})
+	loginOK(t, env, username, adminPassword)
+
+	// First read: one manifest + one icons call.
+	if res := env.do(t, http.MethodGet, "/api/admin/center/apps", "", nil); res.status != http.StatusOK {
+		t.Fatalf("apps status = %d, body %s", res.status, res.body)
+	}
+	if fc.manifestHits.Load() != 1 || fc.iconsHits.Load() != 1 {
+		t.Fatalf("after first read hits manifest=%d icons=%d, want 1/1", fc.manifestHits.Load(), fc.iconsHits.Load())
+	}
+	// Second read (both endpoints) inside the 5s TTL: no new upstream calls.
+	if res := env.do(t, http.MethodGet, "/api/admin/center/apps", "", nil); res.status != http.StatusOK {
+		t.Fatalf("apps2 status = %d, body %s", res.status, res.body)
+	}
+	if res := env.do(t, http.MethodGet, "/api/admin/center/icons", "", nil); res.status != http.StatusOK {
+		t.Fatalf("icons status = %d, body %s", res.status, res.body)
+	}
+	if fc.manifestHits.Load() != 1 || fc.iconsHits.Load() != 1 {
+		t.Fatalf("within TTL hits manifest=%d icons=%d, want 1/1", fc.manifestHits.Load(), fc.iconsHits.Load())
+	}
+
+	// Publish invalidates: change the upstream revision, publish an app row,
+	// and expect the next list to fetch again and see the new revision.
+	fc.revision.Store("rev-center-2")
+	if res := env.do(t, http.MethodPut, "/api/admin/center/apps/cache-app",
+		`{"name":"Cache App","summary":"缓存测试","description":"缓存测试描述。","category":"hub","keywords":["cache"]}`, nil); res.status != http.StatusOK {
+		t.Fatalf("put status = %d, body %s", res.status, res.body)
+	}
+	if res := env.do(t, http.MethodPost, "/api/admin/center/apps/cache-app/publish", "", nil); res.status != http.StatusOK {
+		t.Fatalf("publish status = %d, body %s", res.status, res.body)
+	}
+	res := env.do(t, http.MethodGet, "/api/admin/center/apps", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("apps after publish status = %d, body %s", res.status, res.body)
+	}
+	if fc.manifestHits.Load() != 2 || fc.iconsHits.Load() != 2 {
+		t.Fatalf("after publish hits manifest=%d icons=%d, want 2/2", fc.manifestHits.Load(), fc.iconsHits.Load())
+	}
+	if payload := centerJSON(t, res); payload["revision"] != "rev-center-2" {
+		t.Fatalf("revision after invalidate = %v, want rev-center-2", payload["revision"])
+	}
+
+	// Degraded reads are not memoised: a failing upstream must be retried on
+	// the very next request (even inside the 5s window).
+	fc.manifestFail = true
+	downEnv := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.CenterOrigin = fc.URL; cfg.CenterPublishDir = publishRoot })
+	loginOK(t, downEnv, username, adminPassword)
+	if res := downEnv.do(t, http.MethodGet, "/api/admin/center/apps", "", nil); res.status != http.StatusOK {
+		t.Fatalf("degraded status = %d, body %s", res.status, res.body)
+	}
+	before := fc.manifestHits.Load()
+	fc.manifestFail = false
+	res = downEnv.do(t, http.MethodGet, "/api/admin/center/apps", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("recovered status = %d, body %s", res.status, res.body)
+	}
+	if fc.manifestHits.Load() <= before {
+		t.Fatal("degraded read was memoised; recovery after upstream heals requires a new fetch")
+	}
+	if payload := centerJSON(t, res); len(payload["degraded"].([]any)) != 0 {
+		t.Fatalf("recovered degraded = %v, want empty", payload["degraded"])
 	}
 }

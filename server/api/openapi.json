@@ -9129,7 +9129,8 @@
               "E_AVATAR_TOO_LARGE",
               "E_CENTER_PUBLISH_UNCONFIGURED",
               "E_CENTER_ICON_TOO_LARGE",
-              "E_CENTER_ICON_OWNED_BY_CI"
+              "E_CENTER_ICON_OWNED_BY_CI",
+              "E_CENTER_ICON_TIMEOUT"
             ],
             "type": "string"
           },
@@ -22720,7 +22721,7 @@
     },
     "/api/admin/center/icons/{key}": {
       "post": {
-        "description": "原始二进制 PNG（Content-Type: image/png；正方形 512..1536 px，≤8 MiB；60 秒读超时）。服务端校验 PNG 签名与尺寸，派生 16/32/64/128/256/512/1024 七档 PNG 并计算 Hive 命名空间图标集哈希，保存母图与 128px 预览到 Hive DB 并写 center.icon.update 审计。非法图/尺寸/Content-Type 400 E_VALIDATION；超限 413 E_CENTER_ICON_TOO_LARGE；图标管线同一时间只跑一个，占用中 429 E_RATE_LIMITED；不直接改 center 静态站（发布走 POST .../publish）。",
+        "description": "原始二进制 8-bit PNG（Content-Type: image/png；非隔行；正方形 512..1536 px，≤8 MiB；60 秒读超时）。服务端先校验会话/频率/Content-Type 并占住容量 1 的图标管线，再读取请求体一次（≤8 MiB），按行流式解码（\u003e1024px 母图解码时即盒式滤波到 1024 基图，16-bit 与隔行 PNG 直接拒绝），派生 16/32/64/128/256/512/1024 七档 PNG 并计算 Hive 命名空间图标集哈希，保存母图与 128px 预览到 Hive DB 并写 center.icon.update 审计。非法图/尺寸/16-bit/隔行/Content-Type 400 E_VALIDATION；超限 413 E_CENTER_ICON_TOO_LARGE；读超时 408 E_CENTER_ICON_TIMEOUT；管线占用中或频率超限 429 E_RATE_LIMITED；不直接改 center 静态站（发布走 POST .../publish）。",
         "operationId": "admin-center-icon-upload",
         "parameters": [
           {
@@ -22803,6 +22804,16 @@
               }
             },
             "description": "Forbidden"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Request Timeout"
           },
           "413": {
             "content": {

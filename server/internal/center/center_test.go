@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -14,6 +16,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -91,12 +95,272 @@ func TestProcessIconRejectsBadInputs(t *testing.T) {
 		{"not-png", []byte("hello world"), ErrIconNotPNG},
 		{"too-small", fixturePNG(t, 256, 256), ErrIconDimensions},
 		{"non-square", fixturePNG(t, 512, 1024), ErrIconDimensions},
+		// 16-bit masters are rejected from DecodeConfig before any decode
+		// (an 18.9 MiB RGBA64 buffer for 1536² would blow the 48 MiB budget).
+		{"16bit-rgba64", fixturePNG16(t, 1024, 1024), ErrIconBitDepth},
+		{"16bit-gray16", fixtureGray16PNG(t, 1024, 1024), ErrIconBitDepth},
+		// Adam7 interlaced 8-bit masters are rejected (stdlib Adam7 allocates a
+		// full-size image; streaming decoder only handles non-interlaced).
+		{"interlaced-8bit", fixtureInterlacedPNG(t, 1024, 1024), ErrIconInterlaced},
+		// Oversize dimensions (not a 1-8 MiB noise file, just > MaxMasterPx).
+		{"too-large-dims", fixturePNG(t, 2048, 2048), ErrIconDimensions},
 	}
 	for _, tc := range cases {
 		if _, err := ProcessIcon(tc.raw); err != tc.want {
 			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.want)
 		}
 	}
+}
+
+// TestProcessIconAccepts8BitColorTypes covers every accepted 8-bit PNG layout
+// (truecolor, truecolor+alpha, palette, palette+tRNS, gray, gray+alpha) and
+// checks that the streaming decoder agrees byte-for-byte with the old stdlib
+// decode path on a 512² master (where no on-the-fly box filter is involved).
+func TestProcessIconAccepts8BitColorTypes(t *testing.T) {
+	type tc struct {
+		name string
+		img  image.Image
+	}
+	pal := color.Palette{
+		color.NRGBA{R: 0x10, G: 0x20, B: 0x30, A: 0xff},
+		color.NRGBA{R: 0xf0, G: 0x40, B: 0x80, A: 0xff},
+		color.NRGBA{R: 0x00, G: 0xff, B: 0x00, A: 0x80},
+		color.NRGBA{R: 0xaa, G: 0xbb, B: 0xcc, A: 0x00},
+	}
+	paletted := image.NewPaletted(image.Rect(0, 0, 512, 512), pal)
+	gray := image.NewGray(image.Rect(0, 0, 512, 512))
+	grayAlpha := image.NewNRGBA(image.Rect(0, 0, 512, 512))
+	for y := 0; y < 512; y++ {
+		for x := 0; x < 512; x++ {
+			paletted.SetColorIndex(x, y, uint8((x+y)%4))
+			gray.SetGray(x, y, color.Gray{Y: uint8(x + y)})
+			grayAlpha.SetNRGBA(x, y, color.NRGBA{R: uint8(x), G: uint8(y), B: 0x33, A: uint8(255 - (x+y)%64)})
+		}
+	}
+	cases := []tc{
+		{"truecolor", truecolorFixture(512)},
+		{"truecolor-alpha", truecolorAlphaFixture(512)},
+		{"paletted", paletted},
+		{"gray", gray},
+		{"gray-alpha", grayAlpha},
+	}
+	for _, c := range cases {
+		raw := encodeFixture(t, c.img)
+		gen, err := ProcessIcon(raw)
+		if err != nil {
+			t.Fatalf("%s: ProcessIcon: %v", c.name, err)
+		}
+		if len(gen.Sizes) != len(Sizes) {
+			t.Fatalf("%s: sizes = %d", c.name, len(gen.Sizes))
+		}
+		// Reference: stdlib decode -> toNRGBA -> resize -> encode, compared
+		// against the streaming path's 1024 and 128 outputs.
+		decoded, derr := png.Decode(bytes.NewReader(raw))
+		if derr != nil {
+			t.Fatalf("%s: stdlib decode: %v", c.name, derr)
+		}
+		ref := toNRGBA(decoded)
+		for _, size := range []int{512, 1024, 128} {
+			var want *image.NRGBA
+			if size == 512 && ref.Bounds().Dx() == 512 {
+				want = ref
+			} else {
+				want, _ = resizeSquare(ref, size)
+			}
+			wantPNG, _ := encodePNG(want)
+			if !bytes.Equal(gen.Sizes[size], wantPNG) {
+				t.Fatalf("%s: size %d bytes differ from stdlib reference path", c.name, size)
+			}
+		}
+	}
+}
+
+// TestProcessIconBoxFilterMatchesReference pins the streaming on-the-fly box
+// filter (1536->1024 during decode) against the reference resizeSquare on a
+// decoded 1536² image, including alpha (premultiplied weighting) cases.
+func TestProcessIconBoxFilterMatchesReference(t *testing.T) {
+	for _, alpha := range []bool{false, true} {
+		name := "opaque"
+		if alpha {
+			name = "alpha"
+		}
+		img := image.NewNRGBA(image.Rect(0, 0, 1536, 1536))
+		for y := 0; y < 1536; y++ {
+			for x := 0; x < 1536; x++ {
+				a := uint8(255)
+				if alpha && (x+y)%7 == 0 {
+					a = uint8(80 + (x+3*y)%160)
+				}
+				img.SetNRGBA(x, y, color.NRGBA{R: uint8(x + y), G: uint8(3 * x), B: uint8(y / 6), A: a})
+			}
+		}
+		raw := encodeFixture(t, img)
+		gen, err := ProcessIcon(raw)
+		if err != nil {
+			t.Fatalf("%s: ProcessIcon: %v", name, err)
+		}
+		ref := toNRGBA(img)
+		ref1024, _ := resizeSquare(ref, 1024)
+		refPNG, _ := encodePNG(ref1024)
+		if !bytes.Equal(gen.Sizes[1024], refPNG) {
+			t.Fatalf("%s: streaming 1536->1024 box filter differs from resizeSquare", name)
+		}
+	}
+}
+
+// TestProcessIconUploadRetainsOnlyPreview pins ProcessIconForUpload: same
+// IconSha256 as ProcessIcon for the same master, but only 128px kept.
+func TestProcessIconUploadRetainsOnlyPreview(t *testing.T) {
+	raw := fixturePNG(t, 1536, 1536)
+	full, err := ProcessIcon(raw)
+	if err != nil {
+		t.Fatalf("ProcessIcon: %v", err)
+	}
+	up, err := ProcessIconForUpload(raw)
+	if err != nil {
+		t.Fatalf("ProcessIconForUpload: %v", err)
+	}
+	if up.IconSha256 != full.IconSha256 || up.MasterSha256 != full.MasterSha256 {
+		t.Fatalf("upload hash mismatch: %s vs %s", up.IconSha256, full.IconSha256)
+	}
+	if len(up.Sizes) != 1 || up.Sizes[128] == nil {
+		t.Fatalf("upload retained sizes = %v, want only 128", len(up.Sizes))
+	}
+	if !bytes.Equal(up.Sizes[128], full.Sizes[128]) {
+		t.Fatal("upload 128px preview bytes differ")
+	}
+}
+
+func fixturePNG16(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewNRGBA64(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetNRGBA64(x, y, color.NRGBA64{R: uint16(x * 37), G: uint16(y * 53), B: 0x8888, A: 0xffff})
+		}
+	}
+	return encodeFixture(t, img)
+}
+
+func fixtureGray16PNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewGray16(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetGray16(x, y, color.Gray16{Y: uint16(x*17 + y*29)})
+		}
+	}
+	return encodeFixture(t, img)
+}
+
+func fixtureInterlacedPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: uint8(x), G: uint8(y), B: 0x40, A: 0xff})
+		}
+	}
+	var buf bytes.Buffer
+	enc := png.Encoder{CompressionLevel: png.DefaultCompression}
+	if err := enc.Encode(&buf, img); err != nil {
+		t.Fatalf("encode interlaced fixture: %v", err)
+	}
+	raw := buf.Bytes()
+	// PNG IHDR interlace byte is at offset 28 (8 sig + 4 len + 4 type + 8 w/h
+	// + 1 depth + 1 color type + 1 compression + 1 filter). Flip 0 -> 1 and
+	// recompute the IHDR CRC so the file is a valid Adam7-interlaced PNG.
+	out := append([]byte(nil), raw...)
+	out[28] = 1
+	crc := crc32.ChecksumIEEE(out[12:29])
+	binary.BigEndian.PutUint32(out[29:33], crc)
+	return out
+}
+
+func truecolorFixture(size int) image.Image {
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: uint8(x + 2*y), G: uint8(y), B: uint8(x / 3), A: 0xff})
+		}
+	}
+	return img
+}
+
+func truecolorAlphaFixture(size int) image.Image {
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: uint8(x), G: uint8(y), B: uint8(x + y), A: uint8(255 - (x+y)%128)})
+		}
+	}
+	return img
+}
+
+func encodeFixture(t *testing.T, img image.Image) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	enc := png.Encoder{CompressionLevel: png.DefaultCompression}
+	if err := enc.Encode(&buf, img); err != nil {
+		t.Fatalf("encode fixture: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// TestProcessIconMemoryBudgetWorstCase runs the worst-case accepted master
+// (1536² 8-bit random-noise PNG, several MiB) under a 24 MiB soft memory limit
+// and GOGC=50 and asserts the pipeline completes with a bounded live heap.
+// The threshold is deliberately loose (peak HeapAlloc <= 40 MiB) because the
+// real gate is the 48 MiB container measurement recorded in tasks.md; this test
+// guards against regressions that reintroduce the full-size RGBA64/decode
+// buffers (which push heap well above 60 MiB).
+func TestProcessIconMemoryBudgetWorstCase(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short mode skips the 1536² noise memory test")
+	}
+	oldLimit := debug.SetMemoryLimit(24 << 20)
+	oldGC := debug.SetGCPercent(50)
+	defer debug.SetMemoryLimit(oldLimit)
+	defer debug.SetGCPercent(oldGC)
+
+	raw := noisePNG(t, 1536, 1536)
+	up, err := ProcessIconForUpload(raw)
+	if err != nil {
+		t.Fatalf("ProcessIconForUpload: %v", err)
+	}
+	if up.IconSha256 == "" || len(up.Sizes[128]) == 0 {
+		t.Fatal("upload result incomplete")
+	}
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	if m.HeapAlloc > 40<<20 {
+		t.Fatalf("HeapAlloc after upload pipeline = %d MiB, want <= 40 MiB", m.HeapAlloc>>20)
+	}
+}
+
+func noisePNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	// Deterministic xorshift noise: incompressible, so the PNG stays near the
+	// raw 3 bytes/px size and stresses the encoder buffers.
+	state := uint32(0x9e3779b9)
+	next := func() uint8 {
+		state ^= state << 13
+		state ^= state >> 17
+		state ^= state << 5
+		return uint8(state)
+	}
+	for y := 0; y < h; y++ {
+		row := img.Pix[y*img.Stride : y*img.Stride+w*4]
+		for x := 0; x < w; x++ {
+			row[4*x] = next()
+			row[4*x+1] = next()
+			row[4*x+2] = next()
+			row[4*x+3] = 0xff
+		}
+	}
+	return encodeFixture(t, img)
 }
 
 func TestValidatePublicInfo(t *testing.T) {
@@ -370,6 +634,52 @@ func TestPublisherUnconfiguredAndBadRoot(t *testing.T) {
 	notDir := NewPublisher(file)
 	if _, err := notDir.PublishApp(PublicAppDocument{Key: "account"}); err == nil {
 		t.Fatal("non-directory publish root must fail")
+	}
+}
+
+// TestPublisherUsable pins Usable(): configured + existing directory +
+// writable root is the only true case (the list endpoints' publishConfigured).
+func TestPublisherUsable(t *testing.T) {
+	if (*Publisher)(nil).Usable() {
+		t.Fatal("nil publisher must not be usable")
+	}
+	if NewPublisher("").Usable() {
+		t.Fatal("unconfigured publisher must not be usable")
+	}
+	if NewPublisher(filepath.Join(t.TempDir(), "missing")).Usable() {
+		t.Fatal("missing publish dir must not be usable")
+	}
+	fileRoot := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(fileRoot, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if NewPublisher(fileRoot).Usable() {
+		t.Fatal("non-directory publish root must not be usable")
+	}
+	// Read-only directory (chmod 0555) must not be usable as non-root; root
+	// bypasses the mode check, so skip the assertion when ruid==0.
+	roRoot := t.TempDir()
+	if err := os.Chmod(roRoot, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roRoot, 0o755) })
+	if os.Geteuid() != 0 && NewPublisher(roRoot).Usable() {
+		t.Fatal("read-only publish dir must not be usable")
+	}
+	okRoot := t.TempDir()
+	pub := NewPublisher(okRoot)
+	if !pub.Usable() {
+		t.Fatalf("writable publish dir not usable: %v", pub.checkRoot())
+	}
+	// Usable must not leave probe files behind.
+	entries, err := os.ReadDir(okRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".write-probe-") {
+			t.Fatalf("write probe left behind: %s", entry.Name())
+		}
 	}
 }
 

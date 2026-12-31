@@ -126,6 +126,8 @@ const (
 	// main-repo center CI pipeline (catalog/library entry); Hive's local ladder
 	// is a different hash namespace and must not overwrite it.
 	CodeCenterIconOwnedByCI Code = "E_CENTER_ICON_OWNED_BY_CI"
+	// Center icon upload body read timed out (huma BodyReadTimeout 60s).
+	CodeCenterIconTimeout Code = "E_CENTER_ICON_TIMEOUT"
 )
 
 // AllCodes is the published catalog (order is the order shown in OpenAPI).
@@ -197,6 +199,7 @@ var AllCodes = []Code{
 	CodeCenterPublishUnconfigured,
 	CodeCenterIconTooLarge,
 	CodeCenterIconOwnedByCI,
+	CodeCenterIconTimeout,
 }
 
 // Detail is one machine-readable validation/structure detail.

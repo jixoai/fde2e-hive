@@ -312,6 +312,13 @@ describe("AdminCenterPage", () => {
           revision: "rev-1",
           generatedAt: "",
         }),
+      icons: () =>
+        json({
+          items: [ICON, CENTER_ICON],
+          degraded: [],
+          centerOrigin: "https://center.fde2e.com",
+          publishConfigured: false,
+        }),
     });
     renderPage();
     expect(await screen.findByText("当前部署只读：未挂载应用中心发布目录")).toBeInTheDocument();
@@ -324,6 +331,65 @@ describe("AdminCenterPage", () => {
     }
     // Editing local rows remains possible.
     expect(screen.getAllByRole("button", { name: /编辑信息/ }).some((b) => !(b as HTMLButtonElement).disabled)).toBe(true);
+  });
+
+  it("publishConfigured 按 tab 独立：apps 未配置但 icons 可用时，图标发布按钮仍可用", async () => {
+    mockApi({
+      apps: () =>
+        json({
+          items: [APP, CENTER_APP],
+          degraded: [],
+          centerOrigin: "https://center.fde2e.com",
+          publishConfigured: false,
+          revision: "rev-1",
+          generatedAt: "",
+        }),
+      icons: () =>
+        json({
+          items: [ICON, CENTER_ICON],
+          degraded: [],
+          centerOrigin: "https://center.fde2e.com",
+          publishConfigured: true,
+        }),
+    });
+    renderPage();
+    expect(await screen.findByText("FDE2E 账号")).toBeInTheDocument();
+    // Wait for the icons query to settle too (query runs in parallel).
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: /发布图标/ }).length).toBeGreaterThan(0),
+    );
+    // Apps publish is disabled (apps list says not configured)...
+    for (const button of screen.getAllByRole("button", { name: /发布信息/ })) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
+    // ...but icon publish stays enabled (icons list reports publishConfigured).
+    expect(
+      screen.getAllByRole("button", { name: /发布图标/ }).some((b) => !(b as HTMLButtonElement).disabled),
+    ).toBe(true);
+    // Global read-only banner is hidden because at least the icons tab can publish.
+    expect(screen.queryByText("当前部署只读：未挂载应用中心发布目录")).toBeNull();
+  });
+
+  it("publishConfigured 按 tab 独立：icons 查询失败时错误态不影响 apps 发布按钮", async () => {
+    mockApi({
+      apps: () =>
+        json({
+          items: [APP, CENTER_APP],
+          degraded: [],
+          centerOrigin: "https://center.fde2e.com",
+          publishConfigured: true,
+          revision: "rev-1",
+          generatedAt: "",
+        }),
+      icons: () => json({ code: "E_INTERNAL", message: "服务暂时不可用" }, 500),
+    });
+    renderPage();
+    expect(await screen.findByText("FDE2E 账号")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("button", { name: /发布信息/ }).some((b) => !(b as HTMLButtonElement).disabled),
+      ).toBe(true),
+    );
   });
 
   it("编辑公开信息：保存 PUT body 字段并刷新", async () => {

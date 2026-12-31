@@ -22,12 +22,11 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"io"
-	"mime/multipart"
+	"net"
 	"net/http"
-	"net/url"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,45 +47,12 @@ import (
 )
 
 const (
-	centerMaxIconRequestBytes = center.MaxIconBytes + 1024
 	// centerIconBodyReadTimeout bounds how long a client may take to send the
-	// icon upload body (production http.Server sets ReadHeaderTimeout only).
+	// icon upload body (set as the connection read deadline by
+	// centerIconUploadMiddleware; production http.Server sets ReadHeaderTimeout
+	// only).
 	centerIconBodyReadTimeout = 60 * time.Second
 )
-
-// centerIconBodyContext replaces the consumed request body with the bytes read
-// by centerIconUploadMiddleware so huma's RawBody binding sees them (same shape
-// as avatarBodyContext; the huma.Context interface is forwarded explicitly
-// because the embedded field would shadow Context()).
-type centerIconBodyContext struct {
-	inner huma.Context
-	body  []byte
-}
-
-func (c *centerIconBodyContext) Operation() *huma.Operation         { return c.inner.Operation() }
-func (c *centerIconBodyContext) Context() context.Context           { return c.inner.Context() }
-func (c *centerIconBodyContext) TLS() *tls.ConnectionState          { return c.inner.TLS() }
-func (c *centerIconBodyContext) Version() huma.ProtoVersion         { return c.inner.Version() }
-func (c *centerIconBodyContext) Method() string                     { return c.inner.Method() }
-func (c *centerIconBodyContext) Host() string                       { return c.inner.Host() }
-func (c *centerIconBodyContext) RemoteAddr() string                 { return c.inner.RemoteAddr() }
-func (c *centerIconBodyContext) URL() url.URL                       { return c.inner.URL() }
-func (c *centerIconBodyContext) Param(name string) string           { return c.inner.Param(name) }
-func (c *centerIconBodyContext) Query(name string) string           { return c.inner.Query(name) }
-func (c *centerIconBodyContext) Header(name string) string          { return c.inner.Header(name) }
-func (c *centerIconBodyContext) EachHeader(cb func(name, v string)) { c.inner.EachHeader(cb) }
-func (c *centerIconBodyContext) BodyReader() io.Reader              { return bytes.NewReader(c.body) }
-func (c *centerIconBodyContext) GetMultipartForm() (*multipart.Form, error) {
-	return c.inner.GetMultipartForm()
-}
-func (c *centerIconBodyContext) SetReadDeadline(deadline time.Time) error {
-	return c.inner.SetReadDeadline(deadline)
-}
-func (c *centerIconBodyContext) SetStatus(code int)              { c.inner.SetStatus(code) }
-func (c *centerIconBodyContext) Status() int                     { return c.inner.Status() }
-func (c *centerIconBodyContext) SetHeader(name, value string)    { c.inner.SetHeader(name, value) }
-func (c *centerIconBodyContext) AppendHeader(name, value string) { c.inner.AppendHeader(name, value) }
-func (c *centerIconBodyContext) BodyWriter() io.Writer           { return c.inner.BodyWriter() }
 
 type centerAPI struct {
 	api         *api
@@ -125,11 +91,25 @@ func registerCenterAdmin(humaAPI huma.API, a *api) {
 	registerCenterOperations(humaAPI, svc)
 }
 
-// centerIconUploadMiddleware runs before huma reads the upload body: it
-// enforces the admin browser-session boundary, the per-admin upload budget,
-// the 8 MiB hard limit (typed 413 E_CENTER_ICON_TOO_LARGE), Content-Type:
-// image/png, and a 60s read deadline. Accepted bytes are handed to huma via a
-// replaced BodyReader so huma's own 5s/limit defaults do not race the upload.
+// centerIconBodyKey carries the uploaded PNG bytes read by
+// centerIconUploadMiddleware from the middleware into uploadIcon without a
+// second copy. The upload input struct intentionally has no RawBody field so
+// huma performs no body read; the OpenAPI requestBody (image/png, binary,
+// required) is attached to the operation right after registration.
+type centerIconBodyKey struct{}
+
+type centerIconBody struct {
+	data []byte
+}
+
+// centerIconUploadMiddleware runs before huma dispatch: it enforces the admin
+// browser-session boundary, the per-admin upload budget and Content-Type:
+// image/png, takes the capacity-1 icon gate BEFORE buffering the body, then
+// reads the body itself once under a 60s read deadline with an exact 8 MiB
+// hard limit. The bytes travel to uploadIcon in the request context
+// (centerIconBodyKey), so the request body is allocated exactly once (sized
+// from Content-Length when present) and huma never buffers a second copy.
+// The gate is held until the handler finishes (defer release below).
 func (s *centerAPI) centerIconUploadMiddleware(ctx huma.Context, next func(huma.Context)) {
 	_, w := humachi.Unwrap(ctx)
 	ctx2 := ctx.Context()
@@ -157,25 +137,64 @@ func (s *centerAPI) centerIconUploadMiddleware(ctx huma.Context, next func(huma.
 			WithAction("请以 PNG 原始字节上传母图"))
 		return
 	}
-	reader := ctx.BodyReader()
-	if reader == nil {
-		reader = bytes.NewReader(nil)
+	// Capacity-1 gate before buffering the body: a 48 MiB container must not
+	// hold a second 8 MiB upload buffer while a derivation is running. A
+	// concurrent upload is refused with 429 Retry-After before its body is read.
+	release, gateErr := s.acquireIconGate(ctx2)
+	if gateErr != nil {
+		var busy *apierr.Error
+		if errors.As(gateErr, &busy) {
+			w.Header().Set("Retry-After", "1")
+			apierr.Write(w, busy)
+		} else {
+			apierr.Write(w, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "图标处理繁忙，请稍后再试"))
+		}
+		return
 	}
+	defer release()
 	if rc := http.NewResponseController(w); rc != nil {
 		_ = rc.SetReadDeadline(time.Now().Add(centerIconBodyReadTimeout))
 		defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
 	}
-	data, err := io.ReadAll(io.LimitReader(reader, centerMaxIconRequestBytes))
-	if err != nil {
+	reader := ctx.BodyReader()
+	if reader == nil {
+		reader = bytes.NewReader(nil)
+	}
+	// LimitReader stops at MaxIconBytes+1: a body over the 8 MiB budget is
+	// detected without reading the rest. Content-Length (when sane) sizes the
+	// buffer once so no incremental bytes.Buffer growth occurs.
+	limit := int64(center.MaxIconBytes) + 1
+	var buf bytes.Buffer
+	if req, _ := humachi.Unwrap(ctx); req != nil && req.ContentLength > 0 && req.ContentLength <= limit {
+		buf.Grow(int(req.ContentLength))
+	}
+	if _, readErr := buf.ReadFrom(io.LimitReader(reader, limit)); readErr != nil {
+		var nErr net.Error
+		if errors.As(readErr, &nErr) && nErr.Timeout() {
+			apierr.Write(w, centerIconTimeoutError())
+			return
+		}
 		apierr.Write(w, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "读取上传内容失败").
-			WithHint("请求体在读取过程中中断或超时（60 秒）").WithAction("请重试上传"))
+			WithHint("请求体在读取过程中中断（60 秒读超时）").WithAction("请重试上传"))
 		return
 	}
+	data := buf.Bytes()
 	if len(data) > center.MaxIconBytes {
 		apierr.Write(w, centerIconTooLargeError())
 		return
 	}
-	next(&centerIconBodyContext{inner: ctx, body: data})
+	ctx3 := context.WithValue(ctx2, centerIconBodyKey{}, &centerIconBody{data: data})
+	next(huma.WithContext(ctx, ctx3))
+}
+
+// centerIconBodyFromContext returns the uploaded master bytes placed in the
+// request context by centerIconUploadMiddleware.
+func centerIconBodyFromContext(ctx context.Context) ([]byte, bool) {
+	body, ok := ctx.Value(centerIconBodyKey{}).(*centerIconBody)
+	if !ok || body == nil {
+		return nil, false
+	}
+	return body.data, true
 }
 
 // centerRateLimit applies a per-admin-account budget; returns the typed 429
@@ -355,10 +374,12 @@ type centerAppPublishOutput struct {
 	}
 }
 
+// centerIconUploadInput has no RawBody field on purpose: the upload body is
+// read once by centerIconUploadMiddleware into the request context. The
+// OpenAPI requestBody is attached to the operation after registration.
 type centerIconUploadInput struct {
-	Key     string `path:"key" doc:"应用标识（slug）"`
-	Name    string `query:"name" doc:"图标显示名（缺省取应用名）"`
-	RawBody []byte `contentType:"image/png" doc:"PNG 母图（正方形 512..1536 px，≤8 MiB）"`
+	Key  string `path:"key" doc:"应用标识（slug）"`
+	Name string `query:"name" doc:"图标显示名（缺省取应用名）"`
 }
 
 type centerIconUploadOutput struct {
@@ -429,17 +450,31 @@ func registerCenterOperations(humaAPI huma.API, svc *centerAPI) {
 
 	// hive-cli:ignore: 应用中心管理面是控制台图像与表单交互：图标为 PNG 原始上传与预览、公开信息为控制台编辑表单，CLI 无等价图像处理与预览面
 	huma.Register(humaAPI, huma.Operation{
-		OperationID:     "admin-center-icon-upload",
-		Method:          http.MethodPost,
-		Path:            "/api/admin/center/icons/{key}",
-		MaxBodyBytes:    centerMaxIconRequestBytes + 1,
-		BodyReadTimeout: centerIconBodyReadTimeout,
-		Middlewares:     huma.Middlewares{svc.centerIconUploadMiddleware},
-		Summary:         "上传应用图标母图（管理员）",
-		Description:     "原始二进制 PNG（Content-Type: image/png；正方形 512..1536 px，≤8 MiB；60 秒读超时）。服务端校验 PNG 签名与尺寸，派生 16/32/64/128/256/512/1024 七档 PNG 并计算 Hive 命名空间图标集哈希，保存母图与 128px 预览到 Hive DB 并写 center.icon.update 审计。非法图/尺寸/Content-Type 400 E_VALIDATION；超限 413 E_CENTER_ICON_TOO_LARGE；图标管线同一时间只跑一个，占用中 429 E_RATE_LIMITED；不直接改 center 静态站（发布走 POST .../publish）。",
-		Tags:            []string{"admin", "center"},
-		Errors:          []int{400, 401, 403, 413, 429, 500, 503},
+		OperationID: "admin-center-icon-upload",
+		Method:      http.MethodPost,
+		Path:        "/api/admin/center/icons/{key}",
+		// No MaxBodyBytes/BodyReadTimeout: the body is read once by
+		// centerIconUploadMiddleware (8 MiB hard limit, 60s read deadline)
+		// with success/errors written as typed Hive errors. Attach the
+		// OpenAPI requestBody right below for documentation.
+		Middlewares: huma.Middlewares{svc.centerIconUploadMiddleware},
+		Summary:     "上传应用图标母图（管理员）",
+		Description: "原始二进制 8-bit PNG（Content-Type: image/png；非隔行；正方形 512..1536 px，≤8 MiB；60 秒读超时）。服务端先校验会话/频率/Content-Type 并占住容量 1 的图标管线，再读取请求体一次（≤8 MiB），按行流式解码（>1024px 母图解码时即盒式滤波到 1024 基图，16-bit 与隔行 PNG 直接拒绝），派生 16/32/64/128/256/512/1024 七档 PNG 并计算 Hive 命名空间图标集哈希，保存母图与 128px 预览到 Hive DB 并写 center.icon.update 审计。非法图/尺寸/16-bit/隔行/Content-Type 400 E_VALIDATION；超限 413 E_CENTER_ICON_TOO_LARGE；读超时 408 E_CENTER_ICON_TIMEOUT；管线占用中或频率超限 429 E_RATE_LIMITED；不直接改 center 静态站（发布走 POST .../publish）。",
+		Tags:        []string{"admin", "center"},
+		Errors:      []int{400, 401, 403, 408, 413, 429, 500, 503},
 	}, svc.uploadIcon)
+	// The input struct has no RawBody (body travels in the request context),
+	// so huma cannot derive the requestBody; attach it for the contract.
+	if item := humaAPI.OpenAPI().Paths["/api/admin/center/icons/{key}"]; item != nil && item.Post != nil {
+		item.Post.RequestBody = &huma.RequestBody{
+			Required: true,
+			Content: map[string]*huma.MediaType{
+				"image/png": {
+					Schema: &huma.Schema{Type: "string", Format: "binary"},
+				},
+			},
+		}
+	}
 
 	// hive-cli:ignore: 应用中心管理面是控制台图像与表单交互：图标为 PNG 原始上传与预览、公开信息为控制台编辑表单，CLI 无等价图像处理与预览面
 	huma.Register(humaAPI, huma.Operation{
@@ -951,25 +986,22 @@ func (s *centerAPI) uploadIcon(ctx context.Context, in *centerIconUploadInput) (
 	if vErr := center.ValidateAppKey(in.Key); vErr != nil {
 		return nil, centerValidationError(vErr)
 	}
-	if len(in.RawBody) > center.MaxIconBytes {
+	master, ok := centerIconBodyFromContext(ctx)
+	if !ok {
+		return nil, internalError(s.api.logger, "center icon body missing from middleware", errors.New("upload body not in context"))
+	}
+	if len(master) > center.MaxIconBytes {
 		return nil, centerIconTooLarge()
 	}
-	// Rate budget is enforced once in centerIconUploadMiddleware (before the
-	// body is read), so the handler does not consume a second token.
-	// Capacity-1 gate: a 1536px derivation peaks at ~20-30 MiB heap; two
-	// concurrent runs exceed the 48 MiB api container cap.
-	release, gateErr := s.acquireIconGate(ctx)
-	if gateErr != nil {
-		return nil, gateErr
-	}
+	// Rate budget and the capacity-1 gate are both enforced once by
+	// centerIconUploadMiddleware (rate before reading the body; gate held
+	// across the read and this handler, released when the middleware returns).
 	if s.processHook != nil {
 		if hookErr := s.processHook(ctx); hookErr != nil {
-			release()
 			return nil, internalError(s.api.logger, "center icon process hook", hookErr)
 		}
 	}
-	generated, genErr := center.ProcessIcon(in.RawBody)
-	release()
+	generated, genErr := center.ProcessIconForUpload(master)
 	if genErr != nil {
 		return nil, centerIconProcessError(genErr)
 	}
@@ -984,13 +1016,20 @@ func (s *centerAPI) uploadIcon(ctx context.Context, in *centerIconUploadInput) (
 	if len(preview) == 0 {
 		return nil, internalError(s.api.logger, "center icon preview missing", errors.New("no 128px variant"))
 	}
+	// ProcessIconForUpload retained only the 128px preview; the full ladder is
+	// re-derived at publish time, so the request holds just master+preview
+	// while the DB transaction copies the master into pgx's wire buffer. One
+	// forced GC reclaims the decode/encode garbage first so the upload peak
+	// stays inside the 48 MiB container budget for worst-case 8 MiB masters.
+	runtime.GC()
 	meta := requestMetaFrom(ctx)
-	var saved sqlcgen.UpsertCenterIconRow
+	var saved sqlcgen.UpsertCenterIconMetaRow
 	txErr := db.WithTx(ctx, s.api.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
-		row, upsertErr := q.UpsertCenterIcon(ctx, sqlcgen.UpsertCenterIconParams{
+		first, rest := splitCenterIconMaster(generated.MasterPNG)
+		row, upsertErr := q.UpsertCenterIconMeta(ctx, sqlcgen.UpsertCenterIconMetaParams{
 			Key:          in.Key,
 			Name:         name,
-			MasterPng:    generated.MasterPNG,
+			MasterChunk:  first,
 			PreviewPng:   preview,
 			MasterSha256: generated.MasterSha256,
 			IconSha256:   generated.IconSha256,
@@ -1000,6 +1039,9 @@ func (s *centerAPI) uploadIcon(ctx context.Context, in *centerIconUploadInput) (
 		})
 		if upsertErr != nil {
 			return upsertErr
+		}
+		if appendErr := appendCenterIconMaster(ctx, q, in.Key, rest); appendErr != nil {
+			return appendErr
 		}
 		saved = row
 		return audit.Insert(ctx, q, audit.Event{
@@ -1069,6 +1111,7 @@ func (s *centerAPI) publishIcon(ctx context.Context, in *centerIconPublishInput)
 	if apiErr := s.ensureIconNotCIFlag(ctx, row.Key); apiErr != nil {
 		return nil, apiErr
 	}
+	runtime.GC()
 	// Capacity-1 gate around the re-derivation (memory protection; see upload).
 	release, gateErr := s.acquireIconGate(ctx)
 	if gateErr != nil {
@@ -1082,6 +1125,11 @@ func (s *centerAPI) publishIcon(ctx context.Context, in *centerIconPublishInput)
 	if genErr != nil {
 		return nil, s.publishFailure(ctx, "regenerate center icon", genErr)
 	}
+	// The derivation garbage (decoded base, per-step temporaries) must go
+	// before writing the static bundle and the DB tx: publish holds the full
+	// seven-step ladder (up to ~4 MiB for a noise master) plus the ≤8 MiB
+	// master row, so the 48 MiB container needs the decoded base reclaimed.
+	runtime.GC()
 	// Order: write the static bundle first, then one DB tx (heal if the hash
 	// drifted + published_at/published_sha256 + audit). Audit failure rolls
 	// back the published mark; the bundle bytes are identical on retry.
@@ -1095,12 +1143,16 @@ func (s *centerAPI) publishIcon(ctx context.Context, in *centerIconPublishInput)
 			// Heal path: the master and hash were persisted together, so a
 			// mismatch means the derivation changed (code upgrade). Keep the
 			// row in the same tx as the audit so no partial state survives.
-			if _, updErr := q.UpsertCenterIcon(ctx, sqlcgen.UpsertCenterIconParams{
-				Key: row.Key, Name: row.Name, MasterPng: row.MasterPng, PreviewPng: row.PreviewPng,
+			first, rest := splitCenterIconMaster(row.MasterPng)
+			if _, updErr := q.UpsertCenterIconMeta(ctx, sqlcgen.UpsertCenterIconMetaParams{
+				Key: row.Key, Name: row.Name, MasterChunk: first, PreviewPng: row.PreviewPng,
 				MasterSha256: generated.MasterSha256, IconSha256: generated.IconSha256,
 				Width: int32(generated.Width), Height: int32(generated.Height), UpdatedBy: snap.Account.Username,
 			}); updErr != nil {
 				return updErr
+			}
+			if appendErr := appendCenterIconMaster(ctx, q, row.Key, rest); appendErr != nil {
+				return appendErr
 			}
 		}
 		if _, err := q.SetCenterIconPublished(ctx, sqlcgen.SetCenterIconPublishedParams{
@@ -1238,6 +1290,36 @@ func centerIconDTOFromRow(key, name, sha, masterSha string, width, height int, s
 	return dto
 }
 
+// centerIconMasterChunkBytes bounds each bytea query parameter when writing the
+// uploaded master: a single ≤8 MiB parameter makes pgx's cached extended-query
+// buffer grow to 16 MiB, which pushes a worst-case upload over the 48 MiB api
+// container cap. Appending 1 MiB chunks keeps each parameter allocation small.
+const centerIconMasterChunkBytes = 1 << 20
+
+// splitCenterIconMaster splits the master into the first chunk (written by
+// UpsertCenterIconMeta; must be non-empty) and the remainder.
+func splitCenterIconMaster(master []byte) (first, rest []byte) {
+	if len(master) <= centerIconMasterChunkBytes {
+		return master, nil
+	}
+	return master[:centerIconMasterChunkBytes], master[centerIconMasterChunkBytes:]
+}
+
+// appendCenterIconMaster appends the remaining master chunks inside the
+// caller's transaction.
+func appendCenterIconMaster(ctx context.Context, q *sqlcgen.Queries, key string, master []byte) error {
+	for off := 0; off < len(master); off += centerIconMasterChunkBytes {
+		end := off + centerIconMasterChunkBytes
+		if end > len(master) {
+			end = len(master)
+		}
+		if err := q.AppendCenterIconMaster(ctx, sqlcgen.AppendCenterIconMasterParams{Key: key, Chunk: master[off:end]}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ---------------------------------------------------------------------------
 // error helpers
 // ---------------------------------------------------------------------------
@@ -1259,6 +1341,12 @@ func centerIconTooLargeError() *apierr.Error {
 
 func centerIconTooLarge() error { return centerIconTooLargeError() }
 
+func centerIconTimeoutError() *apierr.Error {
+	return apierr.New(http.StatusRequestTimeout, apierr.CodeCenterIconTimeout, "读取上传内容超时").
+		WithHint("上传体读取超过 60 秒；请检查网络后重试").
+		WithAction("请重试上传")
+}
+
 func centerIconProcessError(err error) error {
 	switch {
 	case errors.Is(err, center.ErrIconEmpty):
@@ -1270,9 +1358,13 @@ func centerIconProcessError(err error) error {
 		return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "图标尺寸不符合要求").
 			WithHint("母图须为正方形，宽高 512..1536 px").
 			WithAction("请上传 1024×1024 的 PNG 母图")
+	case errors.Is(err, center.ErrIconBitDepth):
+		return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "图标母图须为 8-bit PNG").
+			WithHint("16-bit PNG 解码后单缓冲即超过服务内存预算；请导出 8-bit（RGB/RGBA）PNG").
+			WithAction("请在图像工具中导出 8-bit PNG 母图后重试")
 	case errors.Is(err, center.ErrIconNotPNG):
 		return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "无法识别的 PNG 图片").
-			WithHint("仅支持有效的 PNG 文件；内容损坏或不是 PNG").
+			WithHint("仅支持有效的 8-bit PNG 文件；内容损坏或不是 PNG").
 			WithAction("请重新导出 PNG 后上传")
 	default:
 		return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "图标处理失败").

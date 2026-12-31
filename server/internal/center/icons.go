@@ -5,10 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"hash"
 	"image"
+	"image/color"
 	"image/draw"
 	"image/png"
 	"math"
+	"runtime"
 )
 
 // Icon errors. Callers map them to 400 E_VALIDATION / 413.
@@ -16,6 +19,7 @@ var (
 	ErrIconTooLarge   = errors.New("center: icon master exceeds byte budget")
 	ErrIconNotPNG     = errors.New("center: icon master is not a valid PNG")
 	ErrIconDimensions = errors.New("center: icon master must be square 512..1536 px")
+	ErrIconBitDepth   = errors.New("center: icon master must be an 8-bit PNG")
 	ErrIconEmpty      = errors.New("center: empty icon body")
 )
 
@@ -46,9 +50,33 @@ type GeneratedIcon struct {
 }
 
 // ProcessIcon validates an uploaded PNG master and derives the canonical icon
-// ladder. It never writes to disk. Memory stays bounded (~2 source RGBA
-// buffers) because the container runs under a 48 MiB cap.
+// ladder. It never writes to disk.
+//
+// Memory strategy (48 MiB api container, GOGC=50, GOMEMLIMIT=24MiB):
+//   - 16-bit masters are rejected from png.DecodeConfig (their decode alone
+//     is an 18.9 MiB RGBA64 buffer for 1536²);
+//   - interlaced masters are rejected (stdlib's Adam7 path allocates a
+//     full-size image); the accepted format is non-interlaced 8-bit PNG;
+//   - the master is decoded row by row straight into the 1024×1024 base image
+//     (box-filtered on the fly when the master is larger than 1024 px), so
+//     no 1536² RGBA buffer (~9.4 MiB) is ever allocated;
+//   - the ladder is derived from that base (1024 first), each step encoded and
+//     hashed by streaming chunk slices (no copy of the PNG bytes), and only
+//     kept sizes are retained.
 func ProcessIcon(raw []byte) (*GeneratedIcon, error) {
+	return processIcon(raw, nil)
+}
+
+// ProcessIconForUpload is ProcessIcon for the upload endpoint: it derives the
+// same ladder and the same IconSha256 but retains only the 128px preview (the
+// upload persists just master + preview + hashes; the full ladder is
+// re-derived at publish time). Dropping the other six steps keeps the worst
+// case (≤8 MiB noise master) well inside the 48 MiB container budget.
+func ProcessIconForUpload(raw []byte) (*GeneratedIcon, error) {
+	return processIcon(raw, map[int]bool{128: true})
+}
+
+func processIcon(raw []byte, keep map[int]bool) (*GeneratedIcon, error) {
 	if len(raw) == 0 {
 		return nil, ErrIconEmpty
 	}
@@ -65,15 +93,19 @@ func ProcessIcon(raw []byte) (*GeneratedIcon, error) {
 	if cfg.Width != cfg.Height || cfg.Width < MinMasterPx || cfg.Width > MaxMasterPx {
 		return nil, ErrIconDimensions
 	}
-	decoded, err := png.Decode(bytes.NewReader(raw))
-	if err != nil {
+	if is16BitPNGModel(cfg.ColorModel) {
+		// 16-bit masters decode to *image.RGBA64/*image.NRGBA64 (18.9 MiB for
+		// 1536²): the decode alone exceeds the 48 MiB api container budget.
+		// The main-repo/design masters are all 8-bit, so reject early.
+		return nil, ErrIconBitDepth
+	}
+	src, width, height, decErr := decodePNGToBase(raw)
+	if decErr != nil {
+		return nil, decErr
+	}
+	if width != cfg.Width || height != cfg.Height {
 		return nil, ErrIconNotPNG
 	}
-	if decoded.Bounds().Dx() != cfg.Width || decoded.Bounds().Dy() != cfg.Height {
-		return nil, ErrIconNotPNG
-	}
-	src := toNRGBA(decoded)
-	decoded = nil
 
 	masterSum := sha256.Sum256(raw)
 	out := &GeneratedIcon{
@@ -84,26 +116,88 @@ func ProcessIcon(raw []byte) (*GeneratedIcon, error) {
 		Sizes:        make(map[int][]byte, len(Sizes)),
 	}
 
-	// Hash input: key chunks of each encoded PNG in ascending size order.
+	// src is the 1024 base (box-filtered during decode when the master was
+	// larger) or the master itself when ≤1024. Ladder steps are derived and
+	// hashed in ascending size order: sizes equal to src are encoded
+	// directly, smaller ones use box downsampling, and a 1024 step on a ≤1024
+	// master upsamples with resizeSquare (same rule as before).
+	//
+	// Memory: steps that are NOT retained (upload keeps only the 128px
+	// preview) are encoded straight into the chunk-filtering hash writer, so
+	// their PNG bytes are never materialised — the 1024px noise step is ~4 MiB
+	// and would otherwise sit on the heap next to the decode base inside the
+	// 48 MiB container budget. Retained steps are encoded to bytes for
+	// persistence, then hashed by streaming chunk slices.
 	hash := sha256.New()
 	for _, size := range Sizes {
-		encoded, encErr := encodeSquarePNG(src, size)
-		if encErr != nil {
-			return nil, encErr
+		var img *image.NRGBA
+		if src.Bounds().Dx() == size && src.Bounds().Dy() == size {
+			img = src
+		} else {
+			resized, rsErr := resizeSquare(src, size)
+			if rsErr != nil {
+				return nil, rsErr
+			}
+			img = resized
 		}
-		out.Sizes[size] = encoded
-		hash.Write(FilterPNGForHash(encoded))
+		if keep != nil && !keep[size] {
+			if encErr := encodePNGToHash(hash, img); encErr != nil {
+				return nil, encErr
+			}
+		} else {
+			encoded, encErr := encodePNG(img)
+			if encErr != nil {
+				return nil, encErr
+			}
+			out.Sizes[size] = encoded
+			writeFilteredPNGTo(hash, encoded)
+		}
+		img = nil
+		// The 1024 step is the largest temporaries; collect immediately so the
+		// remaining steps (and, on publish, the static bundle write + DB tx)
+		// stay inside the 48 MiB budget. A non-retained step's encode buffer is
+		// already gone (streamed to the hash).
+		if size == Sizes[len(Sizes)-1] {
+			runtime.GC()
+		}
 	}
 	out.IconSha256 = hex.EncodeToString(hash.Sum(nil))
 	return out, nil
 }
 
-// toNRGBA normalises any decoded PNG image into 8-bit non-premultiplied RGBA
-// so the sampler reads Pix directly and a 16-bit source does not keep a
-// 8-byte-per-pixel buffer alive for the whole ladder.
+// is16BitPNGModel reports whether png.DecodeConfig's color model is a 16-bit
+// model (Gray16/RGBA64/NRGBA64). The png reader maps every 16-bit color type
+// to one of these; 8-bit models are Gray/NRGBA/RGBA/palette.
+func is16BitPNGModel(m color.Model) bool {
+	return m == color.Gray16Model || m == color.RGBA64Model || m == color.NRGBA64Model
+}
+
+// toNRGBA normalises a decoded 8-bit PNG image into non-premultiplied RGBA so
+// the sampler reads Pix directly. It is zero-copy wherever possible:
+//   - *image.NRGBA is already straight-alpha (the png reader's cbTCA8 output).
+//   - *image.RGBA (cbTC8, possibly tRNS) shares its Pix with an NRGBA view;
+//     premultiplied pixels are un-premultiplied in place (same 4-byte layout,
+//     the image belongs to this call), so no second 9.4 MiB buffer is allocated.
+//   - *image.Paletted / *image.Gray are small and converted into one NRGBA
+//     buffer; the original image is dropped by the caller right after.
 func toNRGBA(src image.Image) *image.NRGBA {
-	if n, ok := src.(*image.NRGBA); ok {
-		return n
+	switch typed := src.(type) {
+	case *image.NRGBA:
+		return typed
+	case *image.RGBA:
+		if !opaqueRGBA(typed) {
+			pix := typed.Pix
+			for i := 0; i+4 <= len(pix); i += 4 {
+				a := pix[i+3]
+				if a == 0 || a == 0xff {
+					continue
+				}
+				pix[i] = uint8(uint32(pix[i]) * 255 / uint32(a))
+				pix[i+1] = uint8(uint32(pix[i+1]) * 255 / uint32(a))
+				pix[i+2] = uint8(uint32(pix[i+2]) * 255 / uint32(a))
+			}
+		}
+		return &image.NRGBA{Pix: typed.Pix, Stride: typed.Stride, Rect: typed.Rect}
 	}
 	b := src.Bounds()
 	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
@@ -111,98 +205,224 @@ func toNRGBA(src image.Image) *image.NRGBA {
 	return dst
 }
 
-// encodeSquarePNG area-averages src into a size×size NRGBA image and encodes
-// it as PNG. Box filtering is deterministic and allocates only the destination.
-func encodeSquarePNG(src *image.NRGBA, size int) ([]byte, error) {
+// opaqueRGBA reports whether every pixel has alpha 0xff (local helper so the
+// image/stdlib import stays minimal; equivalent to image.Opaque for *image.RGBA).
+func opaqueRGBA(img *image.RGBA) bool {
+	for i := 3; i < len(img.Pix); i += 4 {
+		if img.Pix[i] != 0xff {
+			return false
+		}
+	}
+	return true
+}
+
+// Is16BitPNGConfig reports whether cfg describes a 16-bit PNG (exported for
+// the HTTP layer's validation tests).
+func Is16BitPNGConfig(cfg image.Config) bool { return is16BitPNGModel(cfg.ColorModel) }
+
+// resizeSquare returns a size×size box-filtered view of src: src itself when
+// it is already size×size (no copy), otherwise a new NRGBA buffer.
+func resizeSquare(src *image.NRGBA, size int) (*image.NRGBA, error) {
 	b := src.Bounds()
 	sw, sh := b.Dx(), b.Dy()
-	dst := image.NewNRGBA(image.Rect(0, 0, size, size))
 	if sw == size && sh == size {
-		// Same size: copy pixels (alpha-preserving) without resampling.
-		for y := 0; y < size; y++ {
-			copy(dst.Pix[y*dst.Stride:y*dst.Stride+size*4], src.Pix[(b.Min.Y+y)*src.Stride+b.Min.X*4:(b.Min.Y+y)*src.Stride+b.Min.X*4+size*4])
+		return src, nil
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, size, size))
+	scaleX := float64(sw) / float64(size)
+	scaleY := float64(sh) / float64(size)
+	sum := make([]float64, size*4)
+	weight := make([]float64, size)
+	for dy := 0; dy < size; dy++ {
+		y0 := float64(dy) * scaleY
+		y1 := float64(dy+1) * scaleY
+		for i := range sum {
+			sum[i] = 0
 		}
-	} else {
-		scaleX := float64(sw) / float64(size)
-		scaleY := float64(sh) / float64(size)
-		sum := make([]float64, size*4)
-		weight := make([]float64, size)
-		for dy := 0; dy < size; dy++ {
-			y0 := float64(dy) * scaleY
-			y1 := float64(dy+1) * scaleY
-			for i := range sum {
-				sum[i] = 0
+		for i := range weight {
+			weight[i] = 0
+		}
+		for sy := int(math.Floor(y0)); sy < int(math.Ceil(y1)) && sy < sh; sy++ {
+			if sy < 0 {
+				continue
 			}
-			for i := range weight {
-				weight[i] = 0
+			wy := math.Min(y1, float64(sy+1)) - math.Max(y0, float64(sy))
+			if wy <= 0 {
+				continue
 			}
-			for sy := int(math.Floor(y0)); sy < int(math.Ceil(y1)) && sy < sh; sy++ {
-				if sy < 0 {
-					continue
-				}
-				wy := math.Min(y1, float64(sy+1)) - math.Max(y0, float64(sy))
-				if wy <= 0 {
-					continue
-				}
-				rowOff := (b.Min.Y + sy) * src.Stride
-				for dx := 0; dx < size; dx++ {
-					x0 := float64(dx) * scaleX
-					x1 := float64(dx+1) * scaleX
-					var r, g, bl, a, w float64
-					for sx := int(math.Floor(x0)); sx < int(math.Ceil(x1)) && sx < sw; sx++ {
-						if sx < 0 {
-							continue
-						}
-						wx := math.Min(x1, float64(sx+1)) - math.Max(x0, float64(sx))
-						if wx <= 0 {
-							continue
-						}
-						pw := wx * wy
-						// NRGBA pixels are non-premultiplied; weighted averages must be
-						// computed on premultiplied values to avoid dark fringes.
-						off := rowOff + (b.Min.X+sx)*4
-						pa := float64(src.Pix[off+3]) / 255.0
-						r += float64(src.Pix[off]) * pa * pw
-						g += float64(src.Pix[off+1]) * pa * pw
-						bl += float64(src.Pix[off+2]) * pa * pw
-						a += float64(src.Pix[off+3]) * pw
-						w += pw
-					}
-					if w == 0 {
+			rowOff := (b.Min.Y + sy) * src.Stride
+			for dx := 0; dx < size; dx++ {
+				x0 := float64(dx) * scaleX
+				x1 := float64(dx+1) * scaleX
+				var r, g, bl, a, w float64
+				for sx := int(math.Floor(x0)); sx < int(math.Ceil(x1)) && sx < sw; sx++ {
+					if sx < 0 {
 						continue
 					}
-					sum[dx*4] += r
-					sum[dx*4+1] += g
-					sum[dx*4+2] += bl
-					sum[dx*4+3] += a
-					weight[dx] += w
+					wx := math.Min(x1, float64(sx+1)) - math.Max(x0, float64(sx))
+					if wx <= 0 {
+						continue
+					}
+					pw := wx * wy
+					// NRGBA pixels are non-premultiplied; weighted averages must be
+					// computed on premultiplied values to avoid dark fringes.
+					off := rowOff + (b.Min.X+sx)*4
+					pa := float64(src.Pix[off+3]) / 255.0
+					r += float64(src.Pix[off]) * pa * pw
+					g += float64(src.Pix[off+1]) * pa * pw
+					bl += float64(src.Pix[off+2]) * pa * pw
+					a += float64(src.Pix[off+3]) * pw
+					w += pw
 				}
-			}
-			rowOff := dy * dst.Stride
-			for dx := 0; dx < size; dx++ {
-				w := weight[dx]
 				if w == 0 {
 					continue
 				}
-				aSum := sum[dx*4+3]
-				if aSum <= 0 {
-					continue
-				}
-				off := rowOff + dx*4
-				aWeighted := aSum / 255.0
-				dst.Pix[off] = clamp8(sum[dx*4] / aWeighted)
-				dst.Pix[off+1] = clamp8(sum[dx*4+1] / aWeighted)
-				dst.Pix[off+2] = clamp8(sum[dx*4+2] / aWeighted)
-				dst.Pix[off+3] = clamp8(aSum / w)
+				sum[dx*4] += r
+				sum[dx*4+1] += g
+				sum[dx*4+2] += bl
+				sum[dx*4+3] += a
+				weight[dx] += w
 			}
 		}
+		rowOff := dy * dst.Stride
+		for dx := 0; dx < size; dx++ {
+			w := weight[dx]
+			if w == 0 {
+				continue
+			}
+			aSum := sum[dx*4+3]
+			if aSum <= 0 {
+				continue
+			}
+			off := rowOff + dx*4
+			aWeighted := aSum / 255.0
+			dst.Pix[off] = clamp8(sum[dx*4] / aWeighted)
+			dst.Pix[off+1] = clamp8(sum[dx*4+1] / aWeighted)
+			dst.Pix[off+2] = clamp8(sum[dx*4+2] / aWeighted)
+			dst.Pix[off+3] = clamp8(aSum / w)
+		}
 	}
-	var buf bytes.Buffer
+	return dst, nil
+}
+
+// encodePNG encodes img (a square NRGBA) as PNG with DefaultCompression.
+// The output buffer is pre-grown to the worst-case raw scanline size
+// (4 bytes/px + row filters + chunk overhead) so incompressible (noise) icons
+// never trigger bytes.Buffer's doubling copies, which would otherwise hold two
+// multi-MiB buffers at once inside the 48 MiB container budget.
+func encodePNG(img *image.NRGBA) ([]byte, error) {
+	b := img.Bounds()
+	estimate := b.Dx()*b.Dy()*4 + b.Dy()*8 + 4096
+	buf := bytes.NewBuffer(make([]byte, 0, estimate))
 	enc := png.Encoder{CompressionLevel: png.DefaultCompression}
-	if err := enc.Encode(&buf, dst); err != nil {
+	if err := enc.Encode(buf, img); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// encodePNGToHash encodes img with the same png.Encoder settings as encodePNG
+// but streams the PNG chunk bytes through a filter that forwards only
+// IHDR/PLTE/IDAT/IEND chunks to h. The resulting hash input is byte-identical
+// to writeFilteredPNGTo(h, encodePNG(img)) without allocating the PNG bytes.
+func encodePNGToHash(h hash.Hash, img *image.NRGBA) error {
+	fw := &pngFilterHashWriter{h: h}
+	enc := png.Encoder{CompressionLevel: png.DefaultCompression}
+	if err := enc.Encode(fw, img); err != nil {
+		return err
+	}
+	return fw.Close()
+}
+
+// pngFilterHashWriter parses the PNG stream written by png.Encoder and feeds
+// only the chunks that FilterPNGForHash keeps to the hash. It streams data in
+// whatever fragments the encoder produces (bufio 32 KiB writes).
+type pngFilterHashWriter struct {
+	h      hash.Hash
+	stage  int // 0 = signature, 1 = chunk header (len+type), 2 = data, 3 = crc
+	buf    []byte
+	remain int
+	keep   bool
+	skip   int
+}
+
+func (w *pngFilterHashWriter) Write(p []byte) (int, error) {
+	total := len(p)
+	for len(p) > 0 {
+		switch w.stage {
+		case 0:
+			n := 8 - len(w.buf)
+			if n > len(p) {
+				n = len(p)
+			}
+			w.buf = append(w.buf, p[:n]...)
+			p = p[n:]
+			if len(w.buf) == 8 {
+				// FilterPNGForHash always keeps the 8-byte signature.
+				_, _ = w.h.Write(w.buf)
+				w.buf = w.buf[:0]
+				w.stage = 1
+			}
+		case 1:
+			n := 8 - len(w.buf)
+			if n > len(p) {
+				n = len(p)
+			}
+			w.buf = append(w.buf, p[:n]...)
+			p = p[n:]
+			if len(w.buf) == 8 {
+				length := int(uint32(w.buf[0])<<24 | uint32(w.buf[1])<<16 | uint32(w.buf[2])<<8 | uint32(w.buf[3]))
+				typ := string(w.buf[4:8])
+				w.keep = typ == "IHDR" || typ == "PLTE" || typ == "IDAT" || typ == "IEND"
+				if w.keep {
+					_, _ = w.h.Write(w.buf)
+				}
+				w.buf = w.buf[:0]
+				w.remain = length
+				w.stage = 2
+				if length == 0 {
+					w.stage = 3
+				}
+			}
+		case 2:
+			n := w.remain
+			if n > len(p) {
+				n = len(p)
+			}
+			if w.keep {
+				_, _ = w.h.Write(p[:n])
+			}
+			p = p[n:]
+			w.remain -= n
+			if w.remain == 0 {
+				w.stage = 3
+				w.buf = w.buf[:0]
+			}
+		case 3:
+			n := 4 - len(w.buf)
+			if n > len(p) {
+				n = len(p)
+			}
+			w.buf = append(w.buf, p[:n]...)
+			p = p[n:]
+			if len(w.buf) == 4 {
+				if w.keep {
+					_, _ = w.h.Write(w.buf)
+				}
+				w.buf = w.buf[:0]
+				w.stage = 1
+			}
+		}
+	}
+	return total, nil
+}
+
+// Close verifies the stream ended on a chunk boundary (sanity check only).
+func (w *pngFilterHashWriter) Close() error {
+	if w.stage != 1 || len(w.buf) != 0 {
+		return errors.New("center: png stream ended mid-chunk")
+	}
+	return nil
 }
 
 func clamp8(v float64) uint8 {
@@ -238,4 +458,29 @@ func FilterPNGForHash(buf []byte) []byte {
 		o = end
 	}
 	return out
+}
+
+// writeFilteredPNGTo writes the same chunk subset as FilterPNGForHash directly
+// to h without allocating a copy of the PNG bytes: the 1024px ladder step of a
+// noise master is several MiB, and hashing must not hold a second copy.
+func writeFilteredPNGTo(h hash.Hash, buf []byte) {
+	if len(buf) < 8 || buf[0] != 0x89 || buf[1] != 'P' || buf[2] != 'N' || buf[3] != 'G' {
+		_, _ = h.Write(buf)
+		return
+	}
+	_, _ = h.Write(buf[:8])
+	o := 8
+	for o+12 <= len(buf) {
+		length := int(uint32(buf[o])<<24 | uint32(buf[o+1])<<16 | uint32(buf[o+2])<<8 | uint32(buf[o+3]))
+		typ := string(buf[o+4 : o+8])
+		end := o + 12 + length
+		if length < 0 || end > len(buf) {
+			break
+		}
+		switch typ {
+		case "IHDR", "PLTE", "IDAT", "IEND":
+			_, _ = h.Write(buf[o:end])
+		}
+		o = end
+	}
 }

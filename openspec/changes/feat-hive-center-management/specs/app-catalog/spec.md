@@ -21,10 +21,10 @@ MUST 返回 503 `E_APP_NOT_CONFIGURED`。
 
 ### Requirement: 应用中心图标母图登记与七档发布
 
-Hive 管理端 SHALL 支持图标母图登记与发布：上传 `image/png` 母图（正方形 512..1536 px、≤8 MiB）后
-校验并派生 16..1024 七档与 Hive 命名空间图标集哈希（`hive-local-v1`），保存母图与 128px 预览；发布写
-`icons/<key>/<size>.png`、`icons/<sha256>/<size>.png` 并合并 `icons/index.json`。登记与发布写审计；
-未配置发布目录 503。
+Hive 管理端 SHALL 支持图标母图登记与发布：上传非隔行 8-bit `image/png` 母图（正方形 512..1536 px、
+≤8 MiB）后校验并派生 16..1024 七档与 Hive 命名空间图标集哈希（`hive-local-v1`），保存母图与 128px
+预览；发布写 `icons/<key>/<size>.png`、`icons/<sha256>/<size>.png` 并合并 `icons/index.json`。登记
+与发布写审计；未配置发布目录 503。
 
 #### Scenario: 上传图标母图并发布七档阶梯
 
@@ -34,18 +34,31 @@ Hive 管理端 SHALL 支持图标母图登记与发布：上传 `image/png` 母�
   `icons/account/<size>.png` 与 `icons/<sha256>/<size>.png`（名称路由与哈希路由字节一致），并在
   `icons/index.json` 中合并 `account` 条目（带 `namespace:hive-local-v1`；保留既有 `chat` 等 CI 条目）
 
-### Requirement: 图标管线内存门禁与上传边界
+### Requirement: 图标管线并发门与上传边界
 
-图标派生 MUST 以 capacity-1 门串行化：占用中 429 `E_RATE_LIMITED` + Retry-After；上传/发布按管理员
-限流。上传体 MUST 在 huma 读体前限长：超 8 MiB 413 `E_CENTER_ICON_TOO_LARGE`，Content-Type 非
-`image/png` 400。
+图标派生 MUST 以 capacity-1 门串行化（上传读体前占门、发布重派生时占门，占用中 429
+`E_RATE_LIMITED` + Retry-After）；上传（20/分 burst 10）与发布（30/分 burst 10）按管理员限流。
+上传体 MUST 只读一次且 ≤8 MiB、60s 读截止，Content-Type 须为 `image/png`。
 
 #### Scenario: 图标管线并发与上传限制
 
-- **WHEN** 第一个图标派生占用 capacity-1 门时第二个上传到达；或同一管理员超过上传预算；
-  或上传体超过 8 MiB；或 Content-Type 不是 image/png
+- **WHEN** 第一个图标派生占用 capacity-1 门时第二个上传到达；或同一管理员超过上传预算；或上传体
+  超过 8 MiB / 读超时；或 Content-Type 不是 image/png
 - **THEN** 并发第二请求与超预算 429 `E_RATE_LIMITED`（带 Retry-After）；超 8 MiB 413
-  `E_CENTER_ICON_TOO_LARGE`；非 image/png 400 `E_VALIDATION`
+  `E_CENTER_ICON_TOO_LARGE`；读超时 408 `E_CENTER_ICON_TIMEOUT`；非 image/png 400 `E_VALIDATION`
+
+### Requirement: 图标母图为非隔行 8-bit 且内存有界
+
+图标输入 MUST 为非隔行 8-bit PNG 正方形 512..1536 px、≤8 MiB；16-bit 与 Adam7 隔行母图 MUST 在
+解码前拒绝（400 `E_VALIDATION`，提示导出 8-bit）。图标处理 MUST 在 48 MiB api 容器
+（`GOMEMLIMIT=24MiB`、`GOGC=50`）内以有界内存完成：按行流式解码、非保留阶梯流式过滤哈希、上传只
+保留 128px 预览、母图分块写库。
+
+#### Scenario: 16-bit 拒绝与 8-bit 噪声有界内存
+
+- **WHEN** 管理员上传 1536² 16-bit PNG（~7-8 MiB）或 1536² 8-bit 随机噪声 PNG（~7 MiB）
+- **THEN** 16-bit 返回 400 `E_VALIDATION`（「图标母图须为 8-bit PNG」）且服务不 OOM；8-bit 噪声
+  返回 200，四十八兆容器内处理峰值 cgroup anon ≤~40 MB、无 OOM
 
 ### Requirement: 拒绝覆盖中心 CI 生成的图标
 

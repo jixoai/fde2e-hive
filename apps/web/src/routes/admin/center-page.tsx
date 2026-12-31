@@ -4,7 +4,7 @@
 // （应用公开信息 + 图标库）的静态注册表。本页是它的 Hive 管理面：
 //   - 总览：合并 center /api/v1/manifest、/icons/index.json 与 Hive 本地登记；
 //   - 编辑应用公开信息（名称/简介/描述/分类/类型/发布者/关键词）并发布到 center 静态根；
-//   - 上传图标母图（PNG 正方形 512..1024）并发布七档阶梯（16..1024）与 icons/index.json。
+//   - 上传图标母图（8-bit PNG，非隔行，正方形 512..1536）并发布七档阶梯（16..1024）与 icons/index.json。
 // 契约：GET /api/admin/center/apps、GET /api/admin/center/icons、PUT /api/admin/center/apps/{key}、
 //   POST /api/admin/center/apps/{key}/publish、POST /api/admin/center/icons/{key}、
 //   POST /api/admin/center/icons/{key}/publish、GET /api/admin/center/icons/{key}/preview。
@@ -259,7 +259,10 @@ export function AdminCenterPage() {
   const degraded = Array.from(
     new Set([...(appsQuery.data?.degraded ?? []), ...(iconsQuery.data?.degraded ?? [])]),
   );
-  const publishConfigured = appsQuery.data?.publishConfigured ?? false;
+  // publishConfigured is per-tab: apps list and icons list each report it, so a
+  // failed apps query must not disable icon publishing (and vice versa).
+  const appsPublishConfigured = appsQuery.data?.publishConfigured ?? false;
+  const iconsPublishConfigured = iconsQuery.data?.publishConfigured ?? false;
   const iconByKey = new Map(icons.map((icon) => [icon.key, icon]));
 
   const handleUpload = (key: string, file: File | undefined, input: HTMLInputElement) => {
@@ -305,7 +308,12 @@ export function AdminCenterPage() {
         }
       />
 
-      {!publishConfigured && !appsQuery.isPending && !appsQuery.isError ? (
+      {!appsPublishConfigured &&
+      !iconsPublishConfigured &&
+      !appsQuery.isPending &&
+      !appsQuery.isError &&
+      !iconsQuery.isPending &&
+      !iconsQuery.isError ? (
         <Alert>
           <AlertTitle>当前部署只读：未挂载应用中心发布目录</AlertTitle>
           <AlertDescription>
@@ -445,7 +453,7 @@ export function AdminCenterPage() {
                       <Button
                         variant="outline"
                         className="max-md:h-11 pointer-coarse:h-11"
-                        disabled={!publishConfigured || !app.hasLocal || publishApp.isPending}
+                        disabled={!appsPublishConfigured || !app.hasLocal || publishApp.isPending}
                         onClick={() => publishApp.mutate(app.key)}
                       >
                         <SendIcon data-icon="inline-start" />
@@ -461,7 +469,7 @@ export function AdminCenterPage() {
                         variant="outline"
                         className="max-md:h-11 pointer-coarse:h-11"
                         disabled={
-                          !publishConfigured ||
+                          !iconsPublishConfigured ||
                           !icon?.hasLocal ||
                           icon?.iconOwnedByCi ||
                           publishIcon.isPending
@@ -567,7 +575,7 @@ export function AdminCenterPage() {
                       <Button
                         variant="outline"
                         className="max-md:h-11 pointer-coarse:h-11"
-                        disabled={!publishConfigured || icon.iconOwnedByCi || publishIcon.isPending}
+                        disabled={!iconsPublishConfigured || icon.iconOwnedByCi || publishIcon.isPending}
                         onClick={() => publishIcon.mutate(icon.key)}
                       >
                         <SendIcon data-icon="inline-start" />

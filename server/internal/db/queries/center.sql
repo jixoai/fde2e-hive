@@ -96,3 +96,40 @@ SET published_at = now(),
 WHERE key = sqlc.arg('key')::text
 RETURNING key, name, master_sha256, icon_sha256, width, height, sizes,
           updated_by, published_at, published_sha256, created_at, updated_at;
+
+-- name: UpsertCenterIconMeta :one
+-- Writes every center_icons column with the FIRST master chunk (≥1 byte so
+-- the octet_length CHECK holds); remaining master chunks are appended with
+-- AppendCenterIconMaster so a ≤8 MiB bytea never becomes a single pgx query
+-- parameter (pgx's cached param buffer would grow to 16 MiB on the 48 MiB api
+-- container).
+INSERT INTO center_icons (key, name, master_png, preview_png, master_sha256, icon_sha256, width, height, updated_by, updated_at)
+VALUES (
+  sqlc.arg('key')::text,
+  sqlc.arg('name')::text,
+  sqlc.arg('master_chunk')::bytea,
+  sqlc.arg('preview_png')::bytea,
+  sqlc.arg('master_sha256')::text,
+  sqlc.arg('icon_sha256')::text,
+  sqlc.arg('width')::integer,
+  sqlc.arg('height')::integer,
+  sqlc.arg('updated_by')::text,
+  now()
+)
+ON CONFLICT (key) DO UPDATE
+  SET name = EXCLUDED.name,
+      master_png = EXCLUDED.master_png,
+      preview_png = EXCLUDED.preview_png,
+      master_sha256 = EXCLUDED.master_sha256,
+      icon_sha256 = EXCLUDED.icon_sha256,
+      width = EXCLUDED.width,
+      height = EXCLUDED.height,
+      updated_by = EXCLUDED.updated_by,
+      updated_at = now()
+RETURNING key, name, master_sha256, icon_sha256, width, height, sizes,
+          updated_by, published_at, published_sha256, created_at, updated_at;
+
+-- name: AppendCenterIconMaster :exec
+UPDATE center_icons
+SET master_png = master_png || sqlc.arg('chunk')::bytea
+WHERE key = sqlc.arg('key')::text;

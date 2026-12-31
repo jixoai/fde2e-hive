@@ -340,12 +340,25 @@ accounts 用户自助面；`hive.fde2e.com` 企业管理端不暴露该面。
   `GET /api/admin/center/apps`、`GET /api/admin/center/icons`、`PUT /api/admin/center/apps/{key}`、
   `POST /api/admin/center/apps/{key}/publish`、`POST /api/admin/center/icons/{key}`、
   `POST /api/admin/center/icons/{key}/publish`、`GET /api/admin/center/icons/{key}/preview`。
-- 图标管线预算（48 MiB api 容器，change 复核 P1-1）：`ProcessIcon` 用 8-bit 直接采样（16-bit/1536px
-  母图峰值 ~20–30 MiB heap、~0.2s CPU），并以 **capacity-1 门**（`api.centerIconGate`）串行化上传与
-  发布重派生，占用时 429 `E_RATE_LIMITED` + `Retry-After: 1`（等待上限 2s）。上传中间件在 huma 读体
-  前完成：管理员浏览器会话门（self-service PAT 403）、每管理员 20 次/分（burst 10）限流、仅
-  `Content-Type: image/png`、8 MiB 硬上限 → 413 `E_CENTER_ICON_TOO_LARGE`、60s 读截止。发布动作
-  每管理员 30 次/分（burst 10）。校验在 handler 用 400 `E_VALIDATION`（含 NUL/非 UTF-8）。
+- 图标管线预算（48 MiB api 容器 + `GOMEMLIMIT=24MiB` + `GOGC=50`，change 复核 P1-1 第二轮实测）：
+  上传接受**非隔行 8-bit PNG** 正方形 512..1536 px、≤8 MiB；16-bit（DecodeConfig 的 RGBA64/
+  NRGBA64/Gray16 模型）与 Adam7 隔行在解码前拒绝（400 `E_VALIDATION`，提示导出 8-bit 非隔行）。
+  内存路径：上传中间件把请求体读入请求上下文一次（按 Content-Length 定容，huma 不再读体）、
+  请求体 ≤8 MiB → 413 `E_CENTER_ICON_TOO_LARGE`、60s 读截止 → 408 `E_CENTER_ICON_TIMEOUT`；
+  `ProcessIcon` 按行流式解码（>1024 母图在解码时即盒式滤波到 1024 基图，不分配 1536² RGBA
+  缓冲），PNG 编码缓冲按最坏大小预分配，chunk-filter 哈希按切片流式写入；上传只保留 128px
+  预览（完整七档在发布时重派生），母图以 1 MiB 分块写入 `center_icons.master_png`（避免单参数
+  pgx 16 MiB 缓冲）。
+  实测（48m 容器、arm64、真实 `hive serve` 二进制、超时 200ms 采 cgroup `memory.stat`/`memory.peak`）：
+  1536² 8-bit 随机噪声 7.08 MiB → 200，`VmHWM` 40.8 MB（容器内 `/proc/1/status`；cidle 37.6 MB）、
+  cgroup peak anon 33.8 MB；1536² 8-bit 真实母图 2.75 MiB → 200，`VmHWM` 39.1 MB（起 37.9 MB）、
+  cgroup peak anon 28.6 MB；1536² 16-bit 8.1 MiB → 400（`E_VALIDATION` "图标母图须为 8-bit PNG"），
+  `VmHWM` 51.0 MB（起 43.4 MB，无 OOM）、cgroup peak anon 26.5 MB。
+  并发预算：**capacity-1 门**（`api.centerIconGate`，上传在读体前占门、发布在重派生时占门，占用
+  时 429 `E_RATE_LIMITED` + `Retry-After: 1`，等待上限 2s）；每管理员上传 20 次/分（burst 10）、
+  发布 30 次/分（burst 10）；8 MiB 请求体硬上限；60s 读截止。上传中间件在 huma 读体前完成：
+  管理员浏览器会话门（self-service PAT 403）、限流、仅 `Content-Type: image/png`。校验在 handler
+  用 400 `E_VALIDATION`（含 NUL/非 UTF-8）。
 - **图标哈希命名空间**（复核 P1-2）：Go 派生（box 降采样 + Go PNG 编码）与主仓 CI（sips +
   canonicalizePng）字节不同，`sha256` 为 **Hive 命名空间**（`hive-local-v1`，`icons/index.json` 条目
   带 `"namespace":"hive-local-v1"`）；已在中心 CI 生成图标的 key（`icons/index.json` 无 namespace 或
