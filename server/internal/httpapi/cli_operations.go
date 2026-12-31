@@ -515,6 +515,7 @@ var cliOperations = map[string]cliOperation{
 	"pay-channels-delete":           {Name: "hive pay channels delete", Audience: cliAudienceUser, Destructive: true},
 	"pay-channels-check":            {Name: "hive pay channels check", Audience: cliAudienceUser},
 	"pay-orders-list":               {Name: "hive pay orders list", Audience: cliAudienceUser},
+	"pay-orders-stats":              {Name: "hive pay stats", Audience: cliAudienceUser},
 	"pay-orders-export":             {Name: "hive pay orders export", Audience: cliAudienceUser},
 	"pay-orders-get":                {Name: "hive pay orders get", Audience: cliAudienceUser},
 	"pay-orders-close":              {Name: "hive pay orders close", Audience: cliAudienceUser, Destructive: true},

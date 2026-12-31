@@ -13,7 +13,6 @@ import { RefreshCcwIcon, SlidersHorizontalIcon } from "lucide-react";
 import { ErrorState } from "@/components/blocks/error-state";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -43,7 +42,8 @@ import {
 import { useUpdateTunnelBandwidth } from "@/lib/hooks";
 import { BandwidthPoolBar } from "@/routes/tunnels/tunnel-bandwidth";
 
-function PoolCard({
+/** 带宽池事实行（当前快照读数：普通事实行，不做大字 KPI 卡片）。 */
+function PoolFactRow({
   title,
   value,
   caption,
@@ -53,37 +53,35 @@ function PoolCard({
   caption: string;
 }) {
   return (
-    <Card size="sm">
-      <CardHeader>
-        <CardDescription>{title}</CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-1">
-        <span className="text-2xl font-semibold tabular-nums">{value}</span>
-        <span className="text-xs text-muted-foreground">{caption}</span>
-      </CardContent>
-    </Card>
+    <div className="flex flex-col gap-0.5 border-b py-2 last:border-b-0 sm:border-b-0 sm:py-0">
+      <dt className="text-xs text-muted-foreground">{title}</dt>
+      <dd className="text-sm font-medium tabular-nums">{value}</dd>
+      <dd className="text-xs text-muted-foreground">{caption}</dd>
+    </div>
   );
 }
 
 function PoolSkeleton() {
   return (
-    <div
-      className="grid gap-3 max-sm:hidden sm:grid-cols-2 xl:grid-cols-4"
+    <dl
+      className="grid gap-x-8 gap-y-2 max-sm:hidden sm:grid-cols-2 xl:grid-cols-4"
       role="status"
       aria-label="带宽池加载中"
     >
       {Array.from({ length: 4 }, (_, index) => (
-        <Card size="sm" key={index}>
-          <CardHeader>
-            <Skeleton className="h-3 w-20" />
-          </CardHeader>
-          <CardContent className="flex flex-col gap-2">
-            <Skeleton className="h-8 w-24" />
+        <div key={index} className="flex flex-col gap-1.5 border-b py-2 last:border-b-0 sm:border-b-0 sm:py-0">
+          <dt>
+            <Skeleton className="h-3 w-16" />
+          </dt>
+          <dd>
+            <Skeleton className="h-4 w-24" />
+          </dd>
+          <dd>
             <Skeleton className="h-3 w-36" />
-          </CardContent>
-        </Card>
+          </dd>
+        </div>
       ))}
-    </div>
+    </dl>
   );
 }
 
@@ -132,18 +130,18 @@ export function TunnelsQuotaBand({
 
   return (
     <section aria-label="账号带宽池" className="flex flex-col gap-3">
-      <div className="grid gap-3 max-sm:hidden sm:grid-cols-2 xl:grid-cols-4">
-        <PoolCard
+      <dl className="grid gap-x-8 gap-y-2 max-sm:hidden sm:grid-cols-2 xl:grid-cols-4">
+        <PoolFactRow
           title="总额度"
           value={formatBandwidth(pool.limitKbps)}
           caption="账号带宽池上限，隧道与 TURN 共用"
         />
-        <PoolCard
+        <PoolFactRow
           title="固定预留"
           value={formatBandwidth(pool.fixedKbps)}
           caption="固定带宽隧道独占；弹性隧道不占额度"
         />
-        <PoolCard
+        <PoolFactRow
           title="弹性池"
           value={formatBandwidth(pool.elasticPoolKbps)}
           caption={
@@ -152,12 +150,12 @@ export function TunnelsQuotaBand({
               : `其中空闲 ${formatBandwidth(idle)}；份额随弹性隧道变化`
           }
         />
-        <PoolCard
+        <PoolFactRow
           title="TURN 预留"
           value={formatBandwidth(pool.turnKbps)}
           caption="预留给 WebRTC 通话，可在本页调整"
         />
-      </div>
+      </dl>
 
       <div className="flex flex-col gap-2">
         {/* 390：卡片带会占满首屏，改成一行关键读数（数值仍来自同一快照）。 */}

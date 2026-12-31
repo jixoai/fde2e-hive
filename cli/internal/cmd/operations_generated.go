@@ -173,6 +173,7 @@ var generatedOperations = []generatedOperation{
 	{Key: "GET /api/pay/products/{id}", OperationID: "pay-products-get", Command: "hive pay products get", Audience: "user", Destructive: false},
 	{Key: "GET /api/pay/reconciliation/candidates", OperationID: "pay-reconciliation-candidates", Command: "hive pay reconciliation candidates", Audience: "user", Destructive: false},
 	{Key: "GET /api/pay/reconciliation/exceptions", OperationID: "pay-reconciliation-exceptions", Command: "hive pay reconciliation exceptions", Audience: "user", Destructive: false},
+	{Key: "GET /api/pay/stats/orders", OperationID: "pay-orders-stats", Command: "hive pay stats", Audience: "user", Destructive: false},
 	{Key: "GET /api/pay/system/status", OperationID: "pay-system-status", Command: "hive pay system status", Audience: "user", Destructive: false},
 	{Key: "GET /api/sms/channels/{id}", OperationID: "sms-channels-get", Command: "hive sms channels get", Audience: "user", Destructive: false},
 	{Key: "GET /api/sms/groups", OperationID: "sms-groups-list", Command: "hive sms groups list", Audience: "user", Destructive: false},

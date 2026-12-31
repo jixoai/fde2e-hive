@@ -169,6 +169,22 @@ describe("交易系统 /pay/system", () => {
     expect(api.requests.some((r) => r.path === "/api/pay/audit")).toBe(false);
   });
 
+  it("汇总计数为普通事实行（不再是 text-xl 大字块），文本保持不变", async () => {
+    mountPayApi({ capabilities: ["pay:read"] });
+    renderPay("/pay/system");
+
+    expect(await screen.findByText("系统正常")).toBeInTheDocument();
+    const terms = ["交易应用", "交易渠道", "被分配的应用", "待支付订单（采样）"];
+    for (const term of terms) {
+      const dt = screen.getByText(term);
+      expect(dt.tagName).toBe("DT");
+    }
+    const dl = screen.getByText("交易应用").closest("dl");
+    expect(dl).not.toBeNull();
+    expect(dl!.querySelector(".text-xl")).toBeNull();
+    expect([...dl!.querySelectorAll("dd")].map((dd) => dd.textContent)).toEqual(["1", "1", "0", "1"]);
+  });
+
   it("pay:admin：发起手动查账任务并展示任务状态，审计列表可见", async () => {
     const api = mountPayApi({ capabilities: ["pay:read", "pay:operate", "pay:admin"] });
     renderPay("/pay/system");
@@ -217,7 +233,7 @@ describe("交易系统 /pay/system", () => {
 });
 
 describe("交易总览 /pay", () => {
-  it("成功：系统状态、指标卡、最近订单与待处理通知", async () => {
+  it("成功：系统状态、事实链接行、最近订单与待处理通知", async () => {
     mountPayApi({
       capabilities: ["pay:read"],
       fixtures: {
@@ -234,6 +250,66 @@ describe("交易总览 /pay", () => {
     expect(screen.getByText("最近订单")).toBeInTheDocument();
     expect(await screen.findByText("XM-2026-0001")).toBeInTheDocument();
     expect(screen.getByText("待处理通知")).toBeInTheDocument();
+  });
+
+  it("近 7 天订单统计卡：请求带 bucket=day/from/to，迷你柱状图可点开按天明细", async () => {
+    const api = mountPayApi({ capabilities: ["pay:read"] });
+    renderPay("/pay");
+
+    const trigger = await screen.findByRole("button", { name: /近 7 天订单：点击查看统计明细/ });
+    const statsCall = api.requests.find((r) => r.path === "/api/pay/stats/orders");
+    expect(statsCall).toBeDefined();
+    expect(statsCall!.search).toContain("bucket=day");
+    const url = new URL(`http://localhost${statsCall!.search}`);
+    const from = url.searchParams.get("from");
+    const to = url.searchParams.get("to");
+    expect(from).toBeTruthy();
+    expect(to).toBeTruthy();
+    const span = Date.parse(to!) - Date.parse(from!);
+    expect(span).toBeGreaterThanOrEqual(6 * 24 * 60 * 60 * 1000);
+    expect(span).toBeLessThan(7 * 24 * 60 * 60 * 1000);
+
+    expect(screen.getByRole("img", { name: "近 7 天订单迷你柱状图" })).toBeInTheDocument();
+    expect(screen.getByText("已确认 1")).toBeInTheDocument();
+    expect(screen.getByText("待支付 1")).toBeInTheDocument();
+    expect(screen.getByText("争议 1")).toBeInTheDocument();
+
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("img", { name: "近 7 天订单详细图表" })).toBeInTheDocument();
+    const table = within(dialog).getByRole("table", { name: "按天明细" });
+    expect(table).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "新增" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "已确认" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "待支付" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "争议" })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+  });
+
+  it("统计卡：后端无 series（旧接口）→ 不渲染统计卡", async () => {
+    mountPayApi({
+      capabilities: ["pay:read"],
+      fixtures: { orderStats: { summary: { created: 3, confirmed: 1, unpaid: 1, disputed: 1 } } },
+    });
+    renderPay("/pay");
+
+    expect(await screen.findByText("系统正常")).toBeInTheDocument();
+    expect(await screen.findByText("交易应用")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /近 7 天订单：点击查看统计明细/ })).toBeNull();
+    expect(screen.queryByRole("img", { name: "近 7 天订单迷你柱状图" })).toBeNull();
+  });
+
+  it("统计接口 500：不渲染统计卡，仅行内非卡片提示，其余内容仍可用", async () => {
+    mountPayApi({
+      capabilities: ["pay:read"],
+      errors: { "GET /api/pay/stats/orders": { code: "E_INTERNAL", message: "服务异常", status: 500 } },
+    });
+    renderPay("/pay");
+
+    expect(await screen.findByText("近 7 天订单暂时无法加载")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /近 7 天订单：点击查看统计明细/ })).toBeNull();
+    expect(screen.getByText("近 7 天订单暂时无法加载").closest('[data-slot="card"]')).toBeNull();
+    expect(await screen.findByText("交易应用")).toBeInTheDocument();
   });
 
   it("空态引导：有操作能力时给创建入口，只读账号不显示创建入口", async () => {

@@ -1,11 +1,14 @@
 // FDE2E Hive web —— 积分管理查询 hooks（/apps/points，管理员；零存储通讯契约 §2）
 import { useQuery } from "@tanstack/react-query";
 
-import { api, type PointsTransactionReason } from "@/lib/api";
+import { api, type PointsStatsQuery, type PointsTransactionReason } from "@/lib/api";
 
 export const pointsQueryKeys = {
   all: ["points"] as const,
-  stats: ["points", "stats"] as const,
+  /** 所有 stats 查询的前缀（可作失效入口）；具体 key 见 stats(params)。 */
+  statsRoot: ["points", "stats"] as const,
+  stats: (params: PointsStatsQuery = {}) =>
+    ["points", "stats", params.bucket ?? "", params.from ?? "", params.to ?? ""] as const,
   accounts: (query: { q?: string; page?: number; pageSize?: number }) =>
     ["points", "accounts", query.q ?? "", query.page ?? 1, query.pageSize ?? 20] as const,
   transactions: (query: {
@@ -26,10 +29,10 @@ export const pointsQueryKeys = {
     ] as const,
 };
 
-export function usePointsStats() {
+export function usePointsStats(params: PointsStatsQuery = {}) {
   return useQuery({
-    queryKey: pointsQueryKeys.stats,
-    queryFn: () => api.pointsStats(),
+    queryKey: pointsQueryKeys.stats(params),
+    queryFn: () => api.pointsStats(params),
   });
 }
 

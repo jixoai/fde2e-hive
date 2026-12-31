@@ -181,11 +181,11 @@ export function SystemPage() {
                 </span>
               </div>
               {summaryEntries(statusQuery.data.summary).length > 0 ? (
-                <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                   {summaryEntries(statusQuery.data.summary).map((entry) => (
-                    <div key={entry.label} className="flex flex-col gap-1 bg-muted/40 p-3">
+                    <div key={entry.label} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-lg bg-muted/40 px-3 py-2">
                       <dt className="text-xs text-muted-foreground">{entry.label}</dt>
-                      <dd className="text-xl font-semibold tabular-nums">{entry.value}</dd>
+                      <dd className="text-sm font-medium tabular-nums">{entry.value}</dd>
                     </div>
                   ))}
                 </dl>

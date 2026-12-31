@@ -136,8 +136,10 @@ Hive 控制台（Sidebar：总览 / 接入 / 应用 / 业务 / 账户 / 管理�
   - 营销短信 7 天合计 `12 / 已送达 11 / 失败 1 / 分段 14`：12-24 `0/0/0/0`、12-25 `2/2/0/2`、12-26 `0/0/0/0`、12-27 `1/1/0/1`、12-28 `2/1/1/3`、12-29 `4/4/0/5`、12-30 `3/3/0/3`。
   - 迷你图/详情柱与按天表逐日同值（迷你图 7 根柱按同一 `days` 数组几何生成）。
 - 与生产演示数据的关系：字段与统计口径同源（同一 `series` 结构），数值不同——生产截图脚本 `tools/screenshot-sms.mjs` 的 `USAGE` fixture 是 2 条（1 送达 1 失败：12-27 `1/1/0/1`、12-28 `1/0/1/1`）。
-- 组件：`ChartStatCard`（`apps/web/src/components/blocks/stat-card-chart.tsx`）＝ `Card` + 官方 `Chart`（Recharts）+ `Dialog` + `Table`；柱为方形（`radius=0`）、直线网格、语义令牌 `--success`/`--danger`；无 `series` 返回 `null`。
-- 推广：先以 `/sms` 为样板并经 Owner 确认，再逐页清点全项目所有统计展示（每个统计卡必须有后端时序支撑，否则改造或移除）。
+- 组件：`ChartStatCard`（`apps/web/src/components/blocks/stat-card-chart.tsx`）＝ `Card` + 官方 `Chart`（Recharts）+ `Dialog` + `Table`；柱为方形（`radius=0`）、直线网格、语义令牌 `--color-success`/`--color-danger`/`--color-brand-600`；无 `series` 返回 `null`。泛化后由 `StatSeriesSpec`（`series` 堆叠键 + `columns` 按天表列）与 `buildStatWindow`（连续 UTC 日窗口）驱动，SMS 用量为默认 spec。
+- **全站推广（feat-hive-stats-rollout，Owner 2026-12-30 规则）**：
+  - 可溯源统计卡（3 处）：`/sms` 近 7 天发送（`sms_usage_events` → `GET /api/sms/usage?bucket=day`）；`/pay` 近 7 天订单（`pay_orders.created_at` + `payment_status` → `GET /api/pay/stats/orders?bucket=day`，堆叠 已确认/待支付/争议）；`/apps/points` 近 7 天积分流水（`points_ledger.created_at` + `delta_cents` → `GET /api/apps/points/stats?bucket=day`，堆叠 转入/转出）。
+  - 当前快照计数改普通事实行/链接行（不做大字 KPI 卡）：`/` 关键指标（隧道/生效隧道/组织成员/API 令牌）；`/pay` 交易应用/交易渠道/待支付订单/终止的通知投递（保留跳转链接）；`/pay/system` 汇总；`/apps/points` 账户数/已绑定/积分总量/累计转入/累计转出/交易数；`/tunnels` 带宽池四项；`/apps/skills?view=inbox` 待发布/待处理反馈/近 7 天缺口（更正原「30 天缺口」文案，实际后端 `AdminMiss(7,20)` 为 7 天窗口）；`/apps/token-api` 启用概览（去大字 KPI，保留有效数/在线/席位事实小字）。
 
 ## 5c. 审核归阿里云与能力门（Owner 2026-12-30）
 

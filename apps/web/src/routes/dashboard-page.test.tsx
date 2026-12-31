@@ -97,6 +97,11 @@ describe("DashboardPage", () => {
     expect(await screen.findByText("2")).toBeInTheDocument();
     expect(screen.getByText("其中 1 个生效中")).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();
+    // 快照计数是普通事实行（同区块 <dl>），不是大字 KPI 卡
+    const metrics = screen.getByRole("region", { name: "关键指标" });
+    expect(metrics.querySelector("dl")).not.toBeNull();
+    expect(metrics.querySelectorAll('[data-slot="card"]')).toHaveLength(0);
+    expect(metrics.querySelectorAll(".text-2xl")).toHaveLength(0);
     // API 令牌属管理面：普通账号不出现令牌入口
     expect(screen.queryByRole("link", { name: "API 令牌" })).toBeNull();
 
@@ -142,5 +147,7 @@ describe("DashboardPage", () => {
     expect(await screen.findByText("6")).toBeInTheDocument();
     expect(screen.getByText("API 令牌")).toBeInTheDocument();
     expect(screen.queryByText("查看审计日志")).toBeInTheDocument();
+    const metrics = screen.getByRole("region", { name: "关键指标" });
+    expect(metrics.querySelectorAll(".text-2xl")).toHaveLength(0);
   });
 });

@@ -97,3 +97,92 @@ describe("buildUsageSeriesWindow", () => {
     expect(points[0].day).not.toBe("2024-01-01");
   });
 });
+
+// —— 通用化（feat-hive-stats-rollout）：StatSeriesSpec / buildStatWindow / StatSeriesTable ——
+
+import { render, screen } from "@testing-library/react";
+import {
+  USAGE_SPEC,
+  buildStatWindow,
+  type StatSeriesSpec,
+  StatSeriesTable,
+} from "@/components/blocks/stat-card-chart";
+
+const SINGLE_SERIES_SPEC: StatSeriesSpec = {
+  series: [{ key: "created", label: "新增", color: "var(--color-brand-600)" }],
+  columns: [
+    { key: "created", label: "新增" },
+    { key: "extra", label: "可选" },
+  ],
+};
+
+describe("buildStatWindow（通用窗口）", () => {
+  it("series 缺失 → undefined（不渲染统计卡）", () => {
+    expect(
+      buildStatWindow<{ day: string; created: number }>(
+        undefined, 7, new Date(), { total: 0, created: 0 }, (b) => ({ total: b.created, created: b.created }),
+      ),
+    ).toBeUndefined();
+  });
+
+  it("空 series → 7 个 0 高度点（坐标轴完整、不伪造数据）", () => {
+    const points = buildStatWindow(
+      [],
+      7,
+      new Date("2026-12-30T03:00:00Z"),
+      { total: 0, created: 0 },
+      (b: { day: string; created: number }) => ({ total: b.created, created: b.created }),
+    )!;
+    expect(points).toHaveLength(7);
+    expect(points[0].day).toBe("2026-12-24");
+    expect(points[6].day).toBe("2026-12-30");
+    expect(points.every((p) => p.total === 0 && p.created === 0)).toBe(true);
+  });
+
+  it("窗口外的桶被丢弃、窗口内的保留原值（mapBucket 字段原样挂到点对象）", () => {
+    const points = buildStatWindow(
+      [
+        { day: "2026-12-01", created: 99 }, // 窗口外
+        { day: "2026-12-29", created: 4 },
+      ],
+      7,
+      new Date("2026-12-30T03:00:00Z"),
+      { total: 0, created: 0 },
+      (b) => ({ total: b.created, created: b.created }),
+    )!;
+    expect(points).toHaveLength(7);
+    expect(points.filter((p) => p.total === 99)).toHaveLength(0);
+    const hit = points.find((p) => p.day === "2026-12-29")!;
+    expect(hit).toMatchObject({ total: 4, created: 4, label: "12-29" });
+  });
+
+  it("单序列 spec：按天表只有日期列 + 该序列列，缺字段回 0", () => {
+    const points = buildStatWindow(
+      [{ day: "2026-12-30", created: 2 }],
+      1,
+      new Date("2026-12-30T03:00:00Z"),
+      { total: 0, created: 0 },
+      (b) => ({ total: b.created, created: b.created }),
+    )!;
+    render(<StatSeriesTable points={points} spec={SINGLE_SERIES_SPEC} />);
+    const table = screen.getByRole("table", { name: "按天明细" });
+    const headers = Array.from(table.querySelectorAll("th")).map((th) => th.textContent);
+    expect(headers).toEqual(["日期", "新增", "可选"]);
+    const cells = Array.from(table.querySelectorAll("tbody td")).map((td) => td.textContent);
+    // extra 字段不在点对象上 → 0（pointValue 缺字段回 0）
+    expect(cells).toEqual(["2026-12-30", "2", "0"]);
+  });
+
+  it("USAGE_SPEC 保持 SMS 样板默认定义（送达/失败堆叠 + 发送/已送达/失败/分段）", () => {
+    expect(USAGE_SPEC.series.map((s) => [s.key, s.color])).toEqual([
+      ["delivered", "var(--color-success)"],
+      ["failed", "var(--color-danger)"],
+    ]);
+    expect(USAGE_SPEC.columns.map((c) => c.key)).toEqual([
+      "total",
+      "delivered",
+      "failed",
+      "segments",
+    ]);
+  });
+});

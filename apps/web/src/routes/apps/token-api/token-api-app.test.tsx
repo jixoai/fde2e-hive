@@ -1134,6 +1134,7 @@ describe("Token API /apps/token-api", () => {
     expect(screen.getByText("共 2 个 · 在线 1 台")).toBeInTheDocument();
 
     const overview = screen.getByText("启用概览").closest("[data-slot=token-api-overview]")!;
+    expect((overview as HTMLElement).querySelectorAll(".text-2xl")).toHaveLength(0);
     fireEvent.click(within(overview as HTMLElement).getByRole("button", { name: /管理授权码/ }));
     expect((await screen.findAllByRole("button", { name: "查看授权码" })).length).toBeGreaterThan(0);
     expect(screen.getByRole("tab", { name: "访客授权码" })).toHaveAttribute("aria-selected", "true");

@@ -49,10 +49,10 @@ func registerPointsAdminOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/apps/points/stats",
 		Summary:     "积分总览统计（管理员）",
-		Description: "账户数、已绑定数、积分总量、累计转入/转出、流水总数。",
+		Description: "账户数、已绑定数、积分总量、累计转入/转出、流水总数；bucket=day 时附按 UTC 日分桶的积分流水序列 series 与 rangeSummary。",
 		Tags:        []string{"apps", "points"},
 		Middlewares: noStore,
-		Errors:      []int{401, 403, 500, 503},
+		Errors:      []int{400, 401, 403, 500, 503},
 	}, a.getPointsStats)
 }
 
@@ -127,13 +127,34 @@ type pointsTransactionsListOutput struct {
 type pointsStatsOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
-		AccountsTotal       int `json:"accountsTotal"`
-		AccountsBound       int `json:"accountsBound"`
-		TotalPointsCents    int `json:"totalPointsCents"`
-		TransferredInCents  int `json:"transferredInCents"`
-		TransferredOutCents int `json:"transferredOutCents"`
-		TransactionsTotal   int `json:"transactionsTotal"`
+		AccountsTotal       int                      `json:"accountsTotal"`
+		AccountsBound       int                      `json:"accountsBound"`
+		TotalPointsCents    int                      `json:"totalPointsCents"`
+		TransferredInCents  int                      `json:"transferredInCents"`
+		TransferredOutCents int                      `json:"transferredOutCents"`
+		TransactionsTotal   int                      `json:"transactionsTotal"`
+		Series              *[]pointsStatsDayBucket  `json:"series,omitempty"`
+		RangeSummary        *pointsStatsRangeSummary `json:"rangeSummary,omitempty"`
 	}
+}
+
+type pointsStatsInput struct {
+	From   string `query:"from" doc:"开始时间（RFC3339，含）"`
+	To     string `query:"to" doc:"结束时间（RFC3339，不含）"`
+	Bucket string `query:"bucket" doc:"时间桶粒度（仅支持 day）；day 时返回按 UTC 日分桶的积分流水序列 series 与 rangeSummary"`
+}
+
+type pointsStatsDayBucket struct {
+	Day          string `json:"day"`
+	Count        int    `json:"count"`
+	InflowCents  int64  `json:"inflowCents"`
+	OutflowCents int64  `json:"outflowCents"`
+}
+
+type pointsStatsRangeSummary struct {
+	Count        int   `json:"count"`
+	InflowCents  int64 `json:"inflowCents"`
+	OutflowCents int64 `json:"outflowCents"`
 }
 
 // ---------------------------------------------------------------------------
@@ -242,9 +263,31 @@ func (a *api) listPointsTransactions(ctx context.Context, in *pointsTransactions
 	return out, nil
 }
 
-func (a *api) getPointsStats(ctx context.Context, _ *struct{}) (*pointsStatsOutput, error) {
+func (a *api) getPointsStats(ctx context.Context, in *pointsStatsInput) (*pointsStatsOutput, error) {
 	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
 		return nil, apiErr
+	}
+	var from, to *time.Time
+	if raw := strings.TrimSpace(in.From); raw != "" {
+		t, parseErr := time.Parse(time.RFC3339, raw)
+		if parseErr != nil {
+			return nil, pointsValidationError("from 必须是 RFC3339 时间", "query.from")
+		}
+		from = &t
+	}
+	if raw := strings.TrimSpace(in.To); raw != "" {
+		t, parseErr := time.Parse(time.RFC3339, raw)
+		if parseErr != nil {
+			return nil, pointsValidationError("to 必须是 RFC3339 时间", "query.to")
+		}
+		to = &t
+	}
+	if from != nil && to != nil && from.After(*to) {
+		return nil, pointsValidationError("from 不能晚于 to", "query.to")
+	}
+	bucket := strings.TrimSpace(in.Bucket)
+	if bucket != "" && bucket != "day" {
+		return nil, pointsValidationError("bucket 只支持 day", "query.bucket")
 	}
 	row, err := a.queries.GetPointsStats(ctx)
 	if err != nil {
@@ -257,5 +300,49 @@ func (a *api) getPointsStats(ctx context.Context, _ *struct{}) (*pointsStatsOutp
 	out.Body.TransferredInCents = int(row.TransferredInCents)
 	out.Body.TransferredOutCents = int(row.TransferredOutCents)
 	out.Body.TransactionsTotal = int(row.TransactionsTotal)
+	if bucket == "day" {
+		series, rs, seriesErr := a.pointsLedgerSeries(ctx, from, to)
+		if seriesErr != nil {
+			return nil, internalError(a.logger, "points ledger series", seriesErr)
+		}
+		out.Body.Series = &series
+		out.Body.RangeSummary = &rs
+	}
 	return out, nil
+}
+
+// pointsLedgerSeries returns the per-UTC-day points ledger series derived from a
+// single aggregate query; rangeSummary is the sum of the returned buckets, so
+// the two are consistent by construction (no second read is needed). Empty
+// buckets are omitted and days are ascending.
+func (a *api) pointsLedgerSeries(ctx context.Context, from, to *time.Time) ([]pointsStatsDayBucket, pointsStatsRangeSummary, error) {
+	rows, err := a.pool.Query(ctx, `
+SELECT to_char(date_trunc('day', created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day,
+       count(*)::int,
+       COALESCE(sum(delta_cents) FILTER (WHERE delta_cents > 0), 0)::bigint,
+       COALESCE(-sum(delta_cents) FILTER (WHERE delta_cents < 0), 0)::bigint
+FROM points_ledger
+WHERE ($1::timestamptz IS NULL OR created_at >= $1) AND ($2::timestamptz IS NULL OR created_at < $2)
+GROUP BY 1
+ORDER BY 1 ASC`, from, to)
+	if err != nil {
+		return nil, pointsStatsRangeSummary{}, err
+	}
+	defer rows.Close()
+	series := make([]pointsStatsDayBucket, 0)
+	var rs pointsStatsRangeSummary
+	for rows.Next() {
+		var b pointsStatsDayBucket
+		if err := rows.Scan(&b.Day, &b.Count, &b.InflowCents, &b.OutflowCents); err != nil {
+			return nil, pointsStatsRangeSummary{}, err
+		}
+		series = append(series, b)
+		rs.Count += b.Count
+		rs.InflowCents += b.InflowCents
+		rs.OutflowCents += b.OutflowCents
+	}
+	if err := rows.Err(); err != nil {
+		return nil, pointsStatsRangeSummary{}, err
+	}
+	return series, rs, nil
 }

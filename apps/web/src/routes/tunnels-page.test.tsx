@@ -194,10 +194,12 @@ describe("TunnelsPage", () => {
     expect(screen.getByText("自定义头 1 个")).toBeInTheDocument();
     expect(screen.getAllByText("永不过期").length).toBeGreaterThan(0);
 
-    /* 配额带：额度/已分配/剩余/TURN 预留 全部来自带宽接口 */
+    /* 配额带：额度/已分配/剩余/TURN 预留 全部来自带宽接口；事实行而非大字卡 */
     expect(screen.getAllByText("20 Mbps").length).toBeGreaterThan(0);
     expect(screen.getAllByText("8 Mbps").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: /调整 TURN 预留/ })).toBeInTheDocument();
+    const quotaBand = screen.getByRole("region", { name: "账号带宽池" });
+    expect(quotaBand.querySelectorAll(".text-2xl")).toHaveLength(0);
 
     /* 非 admin：没有「全部账号」开关与账号筛选 */
     expect(screen.queryByRole("switch", { name: "查看全部账号的隧道" })).toBeNull();
