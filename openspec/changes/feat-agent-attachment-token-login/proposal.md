@@ -31,7 +31,7 @@ Owner 2026-12-31 原话：
    - 同步 `/api/mail/me` 的 403 审计与测试（`account_domains_audit_test.go` 的 mail me 双受众用例）。
 
 4. **审计 / CLI / OpenAPI / 迁移**：
-   - 迁移 `0058_`（合并前核对最新迁移号：0057 被 A 线头像占用、0056 被兄弟 pay 队列占用）：`agent_attachments` 表；`api_tokens.attachment_id` + `issued_via` 扩展 `attachment`；`sessions.origin_token_id`。
+   - 迁移 `0059_`（合并前核对最新迁移号：迁移 0057 空缺、0058 被 account-attributes 占用）：`agent_attachments` 表；`api_tokens.attachment_id` + `issued_via` 扩展 `attachment`；`sessions.origin_token_id`。
    - 新审计：`token.login`、`token.login.fail`、`agent.attachment.create`、`agent.attachment.revoke`、`agent.attachment.token.issue`、`agent.attachment.token.rotate`、`agent.attachment.token.revoke`；`audit.Summary` + `auditMetaReadAllowlist`（attachmentId/agentAccountId/mentorAccountId/tokenId/scopes/expiresAt/host/audience/reason 等，绝无令牌明文/哈希）。
    - `cli_operations.go`：`auth-token-exchange` browser(reason)；admin 挂靠操作 admin CLI；受托人自助操作 browser(reason)（签发/轮换/撤销为浏览器安全面）。`go run ./cmd/hive spec emit` + `cd cli && go run . gen`。
    - `/api/auth/me` 增回显 `tokenLogin`（当前会话是否令牌快速登录），供壳层身份标识。
@@ -55,7 +55,7 @@ Owner 2026-12-31 原话：
 
 ## Impact
 
-- 后端：`server/db/migrations/0058_*`；`server/internal/db/queries/*`（agent_attachments、sessions、tokens）+ sqlc 生成；`server/internal/session/session.go`（Snapshot 字段 `OriginTokenID`/`TokenSession`/`Scoped()`/`HasScope`、Lookup SQL 合并 origin token 有效性/作用域/mustChange 豁免）；`server/internal/httpapi/middleware.go`（`isAccountsAudiencePath` 移除 `/api/mail/me`；请求 meta 增 Host 或等效 host 判定；`mustChangeGate` 豁免令牌会话）；`mail.go`、`webmail.go`、`models_ws.go`、`dive.go`、`pay_common.go` 等所有 `snap.Machine() && !snap.HasScope` 改为 `snap.Scoped()`；新 `agent_attachments.go`、`auth_token_login.go`（或并入 auth 切片）；`auth.go`/`account.go`（`/api/auth/me` 回显 `tokenLogin`）；`security.go`（令牌创建/吊销与 attachment 渠道）；`security_audit.go`/`audit.go`；`cli_operations.go`；`server/api/openapi.json`。
+- 后端：`server/db/migrations/0059_*`；`server/internal/db/queries/*`（agent_attachments、sessions、tokens）+ sqlc 生成；`server/internal/session/session.go`（Snapshot 字段 `OriginTokenID`/`TokenSession`/`Scoped()`/`HasScope`、Lookup SQL 合并 origin token 有效性/作用域/mustChange 豁免）；`server/internal/httpapi/middleware.go`（`isAccountsAudiencePath` 移除 `/api/mail/me`；请求 meta 增 Host 或等效 host 判定；`mustChangeGate` 豁免令牌会话）；`mail.go`、`webmail.go`、`models_ws.go`、`dive.go`、`pay_common.go` 等所有 `snap.Machine() && !snap.HasScope` 改为 `snap.Scoped()`；新 `agent_attachments.go`、`auth_token_login.go`（或并入 auth 切片）；`auth.go`/`account.go`（`/api/auth/me` 回显 `tokenLogin`）；`security.go`（令牌创建/吊销与 attachment 渠道）；`security_audit.go`/`audit.go`；`cli_operations.go`；`server/api/openapi.json`。
 - 前端：新 `routes/token-login-gate.tsx`（挂两入口根）、`lib/entry.ts`（quickLoginUrl / readTokenLoginToken / stripTokenParam）、`lib/api.ts`/`lib/hooks.ts`（tokenExchange、attachment APIs、`me.tokenLogin`）、`routes/agent-attachments-page.tsx`（admin/受托人）、`routes/admin/accounts-page.tsx` 员工详情「挂靠」区、`routes/mail-settings-page.tsx`/Webmail 链接（hive 域）、`components/blocks/tokens-page.tsx`/一次性令牌对话框（复制快速登录链接）、`app-shell.tsx`（令牌登录身份标识）、`router.tsx`、`nav-items.ts`、相关测试。
 - 部署：nginx `account.fde2e.com.conf`/`hive.fde2e.com.conf` 对 `?token=` 的访问日志脱敏（自定义 `log_format`/`map` 或对该入口关闭 query 记录）+ `Referrer-Policy` 收紧；`deploy/hive/nginx/nginx-config.test.mjs` 补断言；无需改路由反代路径（`/api/auth/token/exchange` 走既有 `/api/`）。
 - 规格：ADDED `agent-attachment`(2 req) + `token-browser-login`(3 req)，MODIFIED `account-realms`(2) + `api-tokens`(2) + `mail-service`(1)，共 10 deltas（≤ openspec 单 change 10 deltas 上限）。
