@@ -42,12 +42,15 @@ describe("ICON_LIBRARY_KEYS", () => {
     expect(ICON_LIBRARY_KEYS.has("skills")).toBe(true);
     expect(ICON_LIBRARY_KEYS.has("bugsink")).toBe(false);
     expect(ICON_LIBRARY_KEYS.has("magpie")).toBe(false);
+    /* 聚合 Hive 入口无母图：走 lucide 字形兜底，不发图片请求。 */
+    expect(ICON_LIBRARY_KEYS.has("hive")).toBe(false);
   });
 });
 
 describe("appGlyphFor", () => {
   it("映射表覆盖各内部模块 key，未知 key 回退默认字形", () => {
     for (const key of [
+      "hive",
       "chat",
       "dive",
       "tokenapi",
@@ -67,6 +70,8 @@ describe("appGlyphFor", () => {
       expect(APP_GLYPHS[key]).toBeDefined();
       expect(appGlyphFor(key)).toBe(APP_GLYPHS[key]);
     }
+    expect(APP_GLYPHS.hive).toBeDefined();
+    expect(appGlyphFor("hive")).toBe(APP_GLYPHS.hive);
     expect(appGlyphFor("mystery")).toBe(DEFAULT_APP_GLYPH);
     expect(appGlyphFor("constructor")).toBe(DEFAULT_APP_GLYPH);
   });

@@ -152,20 +152,25 @@ export function CommandPalette({
                 </CommandItem>
               ) : (
                 <>
-                  <CommandItem
-                    value="创建隧道 隧道 域名 通道"
-                    onSelect={() => run(() => navigate("/tunnels"))}
-                  >
-                    <GlobeIcon />
-                    创建隧道
-                  </CommandItem>
-                  <CommandItem
-                    value="领取 TURN 凭证 WebRTC"
-                    onSelect={() => run(() => navigate("/webrtc"))}
-                  >
-                    <RadioTowerIcon />
-                    领取 TURN 凭证
-                  </CommandItem>
+                  {/* hive 动作与导航同源：仅 admin 直通或持有对应能力时给出（非 admin 不出现不可达动作）。 */}
+                  {(effectiveAdmin || can("tunnels:read")) && (
+                    <CommandItem
+                      value="创建隧道 隧道 域名 通道"
+                      onSelect={() => run(() => navigate("/tunnels"))}
+                    >
+                      <GlobeIcon />
+                      创建隧道
+                    </CommandItem>
+                  )}
+                  {(effectiveAdmin || can("webrtc:read")) && (
+                    <CommandItem
+                      value="领取 TURN 凭证 WebRTC"
+                      onSelect={() => run(() => navigate("/webrtc"))}
+                    >
+                      <RadioTowerIcon />
+                      领取 TURN 凭证
+                    </CommandItem>
+                  )}
                 </>
               )}
               <CommandItem

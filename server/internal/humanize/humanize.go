@@ -380,7 +380,7 @@ var reasonLabels = map[string]string{
 	"invalid_scope":            "令牌缺少必要权限范围",
 	"account_inactive":         "账号不可用",
 	"password_change_required": "需要先修改初始密码",
-	"not_internal_human":       "仅内部账号可进入 Hive 管理端",
+	"not_internal_human":       "仅 FDE2E 内部账号可以进入 Hive 管理端",
 	"user_denied":              "用户取消授权",
 }
 

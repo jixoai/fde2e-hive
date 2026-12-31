@@ -367,7 +367,7 @@ func TestSSOConsentAndExchange(t *testing.T) {
 	if exp.status != http.StatusUnauthorized {
 		t.Fatalf("expired exchange status = %d, want 401 (body %s)", exp.status, exp.body)
 	}
-	// External account coded row also rejected.
+	// External account coded row also rejected (reason not_internal_human).
 	extCode := "external-code-" + suffix + "-0123456789abcdef"
 	if _, err := pool.Exec(context.Background(), `
 		INSERT INTO sso_codes (code_hash, account_id, redirect_to, target, expires_at)

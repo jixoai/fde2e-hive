@@ -1,10 +1,14 @@
 // FDE2E Hive web —— 路由表（react-router 8 createBrowserRouter；按 Host 分流两套入口）
 //
 // hive.fde2e.com（内部管理端）：员工管理 / 客户管理 / 企业管理 / 应用 / 权限模板 / 系统，
-// 全部管理路由 RequireAdmin；未登录跳本地 /login（Hive 管理端品牌页，redirectTo=当前 hive URL）。
+// 管理组路由 RequireAdmin（internal admin）；「应用」组自助页（交易/隧道/WebRTC/域名/工作邮箱）
+// 页面内按能力门兜底，供任意 internal 账号按能力使用；未登录跳本地 /login（Hive 管理端品牌页，
+// redirectTo=当前 hive URL）。`/` 按能力落到第一个可见导航条目（admin → /users）。
 // account.fde2e.com（统一登录中心与用户端）：登录/注册/找回/改密/切换账号 + 扁平用户端导航
 // （首页/订单/我的应用/账号信息/登录与安全/关联的应用/我的组织）；带 redirectTo 一律先走
-// /authorize 授权确认页（只认用户点「允许」才签发 sso_code 回跳 hive），不再自动跳转。
+// /authorize 授权确认页（只认用户点「允许」才签发 sso_code 回跳 hive），不再自动跳转；
+// 不再保留 /pay、/tunnels、/webrtc、/domains、/mail、/tokens 等控制台路由（Alpha 零兼容：
+// 未知路径落 NotFound；控制台页面统一在 hive 管理端）。
 //
 // 懒加载：非首屏页 React.lazy 分包。
 import { Suspense, lazy } from "react";
@@ -22,6 +26,7 @@ import { CliAuthorizePage } from "@/routes/cli-authorize-page";
 import { DashboardPage } from "@/routes/dashboard-page";
 import { ExternalRedirect, HiveChangePasswordRedirect, HiveLegacyRedirect } from "@/routes/external-redirect";
 import { HiveLoginPage } from "@/routes/hive-login-page";
+import { HiveIndexRedirect } from "@/routes/hive-index-redirect";
 import {
   FullPageLoading,
   NotFoundPage,
@@ -40,6 +45,8 @@ import { SwitchAccountPage } from "@/routes/switch-account-page";
 import { CapabilityDenied, CapabilityGate } from "@/lib/capability-gate";
 import { accountsOrigin, currentEntry, resolveEntry, type Entry } from "@/lib/entry";
 import { EntryProvider } from "@/lib/entry-context";
+import { useMe } from "@/lib/hooks";
+import { isAdminAccount } from "@/lib/scope";
 
 const AdminAccountsPage = lazy(() =>
   import("@/routes/admin/accounts-page").then((module) => ({ default: module.AdminAccountsPage })),
@@ -187,6 +194,14 @@ function LegacyRedirect({ to }: { to: string }) {
   return <Navigate to={to} replace />;
 }
 
+/** 旧管理台路径：admin 去 canonical 页；非 admin 一律回 `/`（由 HiveIndexRedirect 按能力落地，
+    避免落进 AdminOnly 管理页得到权限不足态）。 */
+function HiveLegacyAdminRedirect({ to }: { to: string }) {
+  const me = useMe();
+  const isAdmin = isAdminAccount(me.data?.account.role);
+  return <Navigate to={isAdmin ? to : "/"} replace />;
+}
+
 const HIVE_ADMIN_LEGACY: Array<{ path: string; to?: string }> = [
   { path: "/admin", to: "/users" },
   { path: "/admin/accounts", to: "/users" },
@@ -222,7 +237,8 @@ function hiveRoutes() {
         </SsoExchangeGate>
       ),
       children: [
-        { index: true, element: <Navigate to="/users" replace /> },
+        /* admin → /users；非 admin internal 员工 → 第一个能力门通过的自助条目；无条目给权限态。 */
+        { index: true, element: <HiveIndexRedirect /> },
         { path: "users", element: <AdminOnly><AdminAccountsPage /></AdminOnly> },
         { path: "capabilities", element: <AdminOnly><AdminCapabilitiesPage /></AdminOnly> },
         { path: "mailboxes", element: <AdminOnly><AdminMailboxesPage /></AdminOnly> },
@@ -371,7 +387,7 @@ function hiveRoutes() {
         { path: "mail/settings", element: <SuspensePage><MailSettingsPage /></SuspensePage> },
         { path: "tunnels", element: <SuspensePage><CapabilityGate need="tunnels:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="tunnels:read" title="无法查看隧道" description="查看隧道需要「查看隧道」能力；请联系管理员为你的账号开通。" />}><TunnelsPage /></CapabilityGate></SuspensePage> },
         { path: "webrtc", element: <SuspensePage><CapabilityGate need="webrtc:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="webrtc:read" title="无法查看 WebRTC" description="查看 WebRTC 需要「查看音视频」能力；请联系管理员为你的账号开通。" />}><WebrtcPage /></CapabilityGate></SuspensePage> },
-        { path: "tokens", element: <AdminOnly><TokensPage /></AdminOnly> },
+        { path: "tokens", element: <SuspensePage><CapabilityGate need="tokens:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="tokens:read" title="无法查看访问令牌" description="查看访问令牌需要「读取 API 令牌」能力；请联系管理员为你的账号开通。" />}><TokensPage /></CapabilityGate></SuspensePage> },
         { path: "audit", element: <AdminOnly><AuditPage /></AdminOnly> },
         { path: "oauth-clients", element: <AdminOnly><AdminOIDCClientsPage /></AdminOnly> },
         { path: "settings", element: <AdminOnly><AdminSettingsPage /></AdminOnly> },
@@ -384,7 +400,7 @@ function hiveRoutes() {
     },
     ...HIVE_ADMIN_LEGACY.map((rule) => ({
       path: rule.path,
-      element: <LegacyRedirect to={rule.to ?? "/users"} />,
+      element: <HiveLegacyAdminRedirect to={rule.to ?? "/users"} />,
     })),
     { path: "/login", element: <HiveLoginPage /> },
     ...hiveAuthRoutes(),
@@ -397,8 +413,10 @@ function hiveRoutes() {
 }
 
 function accountsRoutes() {
-  /* 双入口：/tunnels /webrtc /domains /mail /mail/settings /tokens /pay 仍保留在 accounts 域可达
-     （我的应用卡片按 accounts 路由解析 + 登录与安全卡片链接），导航层不再把它们放进用户端侧栏。 */
+  /* 用户端（accounts）只保留消费级自助面：首页 / 我的应用 / 账号信息 / 登录与安全 /
+     关联的应用 / 我的组织 + external 的 Token API（`/apps/token-api/*`）与停止服务状态页。
+     原控制台页面（/pay、/tunnels、/webrtc、/domains、/mail、/mail/settings、/tokens）统一移到
+     hive 管理端按能力承载；Alpha 零兼容，旧链接落 `*` NotFound（不保留兼容重定向）。 */
   const shell = (
     <RequireAuth>
       <AppShell />
@@ -445,90 +463,6 @@ function accountsRoutes() {
         { path: "orgs/:id/invitations", element: <OrgInvitationsPage /> },
         { path: "orgs/:id/apps", element: <OrgAppsPage /> },
         { path: "orgs/:id/settings", element: <OrgSettingsPage /> },
-        {
-          path: "tunnels",
-          element: (
-            <SuspensePage>
-              <CapabilityGate
-                need="tunnels:read"
-                pendingFallback={<FullPageLoading chrome={false} />}
-                fallback={
-                  <CapabilityDenied
-                    need="tunnels:read"
-                    title="无法查看隧道"
-                    description="查看隧道需要「查看隧道」能力；请联系管理员为你的账号开通。"
-                  />
-                }
-              >
-                <TunnelsPage />
-              </CapabilityGate>
-            </SuspensePage>
-          ),
-        },
-        {
-          path: "webrtc",
-          element: (
-            <SuspensePage>
-              <CapabilityGate
-                need="webrtc:read"
-                pendingFallback={<FullPageLoading chrome={false} />}
-                fallback={
-                  <CapabilityDenied
-                    need="webrtc:read"
-                    title="无法查看 WebRTC"
-                    description="查看 WebRTC 需要「查看音视频」能力；请联系管理员为你的账号开通。"
-                  />
-                }
-              >
-                <WebrtcPage />
-              </CapabilityGate>
-            </SuspensePage>
-          ),
-        },
-        {
-          path: "domains",
-          element: (
-            <SuspensePage>
-              <CapabilityGate
-                need="domains:read"
-                pendingFallback={<FullPageLoading chrome={false} />}
-                fallback={
-                  <CapabilityDenied
-                    need="domains:read"
-                    title="无法查看域名管理"
-                    description="查看域名管理需要「查看域名」能力；请联系管理员为你的账号开通。"
-                  />
-                }
-              >
-                <DomainsPage />
-              </CapabilityGate>
-            </SuspensePage>
-          ),
-        },
-        /* 交易模块：非 admin 账号按 pay:read 或分配派生的 pay.app:* 从用户端进入 /pay。 */
-        { path: "pay/*", element: <SuspensePage><PayApp /></SuspensePage> },
-        { path: "mail", element: <SuspensePage><MailPage /></SuspensePage> },
-        { path: "mail/settings", element: <SuspensePage><MailSettingsPage /></SuspensePage> },
-        {
-          path: "tokens",
-          element: (
-            <SuspensePage>
-              <CapabilityGate
-                need="tokens:read"
-                pendingFallback={<FullPageLoading chrome={false} />}
-                fallback={
-                  <CapabilityDenied
-                    need="tokens:read"
-                    title="无法查看访问令牌"
-                    description="查看访问令牌需要「读取 API 令牌」能力；请联系管理员为你的账号开通。"
-                  />
-                }
-              >
-                <TokensPage />
-              </CapabilityGate>
-            </SuspensePage>
-          ),
-        },
       ],
     },
     {

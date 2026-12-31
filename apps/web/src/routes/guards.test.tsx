@@ -383,4 +383,18 @@ describe("RequireAdmin", () => {
     expect(await screen.findByText("需要管理员权限")).toBeInTheDocument();
     expect(screen.queryByText("Hive 管理端")).not.toBeInTheDocument();
   });
+
+  it("internal 非 admin 在 hive 仍被管理组拦下（文案「需要管理员权限」不变）", async () => {
+    renderGuarded(
+      { ...ME, account: { ...ME.account, role: "user", realm: "internal" } },
+      200,
+      { admin: true },
+    );
+    expect(await screen.findByText("需要管理员权限")).toBeInTheDocument();
+    expect(screen.getByText("当前账号没有访问该页面的权限。")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /回到我的 FDE2E 账号/ })).toHaveAttribute(
+      "href",
+      "https://account.fde2e.com/account",
+    );
+  });
 });

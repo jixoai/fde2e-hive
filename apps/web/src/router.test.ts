@@ -1,7 +1,10 @@
 // FDE2E Hive web —— 路由表契约单测（双入口路由、旧路径收敛、认证页折叠）
 import { describe, expect, it } from "vitest";
+import type { ReactElement } from "react";
 
 import { buildRoutes } from "@/router";
+import { CapabilityGate } from "@/lib/capability-gate";
+import { HiveIndexRedirect } from "@/routes/hive-index-redirect";
 import { HiveLoginPage } from "@/routes/hive-login-page";
 
 function childPaths(entry: "hive" | "accounts"): string[] {
@@ -14,6 +17,14 @@ function shellChildPaths(entry: "hive" | "accounts"): string[] {
   const shell = root.children?.find((route) => route.path === "/");
   if (!shell || !("children" in shell)) return [];
   return (shell.children ?? []).map((route) => route.path ?? "");
+}
+
+function shellRouteElement(entry: "hive" | "accounts", path: string): ReactElement | undefined {
+  const root = buildRoutes(entry)[0];
+  const shell = root.children?.find((route) => route.path === "/");
+  if (!shell || !("children" in shell)) return undefined;
+  const route = shell.children?.find((child) => child.path === path);
+  return route?.element as ReactElement | undefined;
 }
 
 describe("hive 管理端路由", () => {
@@ -75,16 +86,41 @@ describe("hive 管理端路由", () => {
     const loginRoute = root.children?.find((route) => route.path === "/login");
     expect((loginRoute?.element as { type?: unknown } | undefined)?.type).toBe(HiveLoginPage);
   });
+
+  it("hive `/` index 是 HiveIndexRedirect（admin → /users；非 admin → 第一个能力门通过的自助条目）", () => {
+    const root = buildRoutes("hive")[0];
+    const shell = root.children?.find((route) => route.path === "/");
+    if (!shell || !("children" in shell)) throw new Error("hive shell route missing");
+    const indexRoute = shell.children?.find((route) => "index" in route && route.index === true);
+    expect((indexRoute?.element as { type?: unknown } | undefined)?.type).toBe(HiveIndexRedirect);
+  });
+
+  it("hive `/tokens` 走 CapabilityGate(tokens:read)，不是 AdminOnly（非 admin internal 持能力可进令牌页）", () => {
+    const element = shellRouteElement("hive", "tokens");
+    expect(element).toBeDefined();
+    /* SuspensePage > CapabilityGate，不再包 RequireAdmin/AdminOnly。 */
+    const gate = (element?.props as { children?: { type?: unknown; props?: Record<string, unknown> } })
+      ?.children;
+    expect(gate?.type).toBe(CapabilityGate);
+    expect(gate?.props?.need).toBe("tokens:read");
+  });
+
+  it("hive 旧管理台路径对所有账号都存在（运行时 admin → canonical，非 admin → `/`）", () => {
+    const paths = childPaths("hive");
+    expect(paths).toContain("/admin/settings");
+    expect(paths).toContain("/admin/accounts");
+  });
 });
 
 describe("accounts 用户端路由", () => {
-  it("扁平导航路由齐全（首页/订单/我的应用/账号信息/登录与安全/关联的应用/我的组织）", () => {
+  it("扁平导航路由齐全（首页/订单/我的应用/账号信息/登录与安全/关联的应用/我的组织 + 切换账号）", () => {
     const shell = shellChildPaths("accounts");
     for (const path of [
       "",
       "orders",
       "account",
       "account/security",
+      "switch-account",
       "account/authorized-apps",
       "apps",
       "apps/token-api/*",
@@ -94,24 +130,21 @@ describe("accounts 用户端路由", () => {
       "orgs/:id/invitations",
       "orgs/:id/apps",
       "orgs/:id/settings",
-      "tunnels",
-      "webrtc",
-      "mail",
-      "tokens",
-      "switch-account",
     ]) {
       expect(shell).toContain(path);
     }
   });
 
-  it("控制台路由仍在 accounts 域可达（我的应用/登录与安全卡片与 /pay 双入口）", () => {
+  it("控制台路由已从 accounts 域移除（Alpha 零兼容，旧链接落 * NotFound）", () => {
     const shell = shellChildPaths("accounts");
     for (const path of ["tunnels", "webrtc", "domains", "mail", "mail/settings", "tokens", "pay/*"]) {
-      expect(shell).toContain(path);
+      expect(shell).not.toContain(path);
     }
+    /* 未知路径由 root-level `*` 接住。 */
+    expect(childPaths("accounts")).toContain("*");
   });
 
-  it("认证页在 accounts 域本地提供（/login、/register、/forgot-password、/change-password、consent、cli）", () => {
+  it("认证页在 accounts 域本地提供（/login、/register、/forgot-password、/change-password、authorize、consent、cli）", () => {
     const paths = childPaths("accounts");
     for (const path of [
       "/login",

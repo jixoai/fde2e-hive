@@ -354,9 +354,11 @@ func mustChangeGate(next http.Handler) http.Handler {
 // enforceSessionAudience applies the host-audience + realm boundary:
 //   - /api/admin/* requires a hive audience session AND internal admin.
 //   - accounts user APIs (/api/auth/me excepted: both hosts keep it, /api/me/*,
-//     /api/tunnels*, /api/webrtc*, /api/tokens*, /api/audit, /api/mail/me*,
-//     /api/apps/* non-admin, /api/dive/*, /api/models/*, /api/token-api/*,
-//     /api/chat/*, /api/oauth/consents*) require an accounts audience session.
+//     /api/chat/*, /api/oauth/consent/*, /api/cli/*, /api/auth/* self-service)
+//     require an accounts audience session.
+//   - dual-audience resource-governance APIs (tunnels, webrtc, domains, tokens,
+//     audit, models, apps, token-api, dive, contact, mail admin, /api/mail/me*)
+//     accept either host audience; each handler enforces realm + capability.
 //
 // Machine credentials (PAT/CLI) are not host-bound: they carry scopes and the
 // internal admin check applies to console-only operations.
@@ -414,14 +416,18 @@ func enforceSessionAudience(path string, snap session.Snapshot) *apierr.Error {
 // Dual-audience resource-governance API (authoritative policy — see the
 // hive-account-domains design §3 note): the internal admin console (hive host)
 // also calls the resource governance APIs (tunnels, webrtc, domains, tokens,
-// audit, models, apps, token-api, dive, mail admin) and reads OAuth consents. Those
-// endpoints are NOT listed here and therefore accept both host audiences
-// (accounts user sessions and hive admin sessions); each handler still
-// enforces realm, capability, app status/authorization and, for console-only
-// operations, internal admin via requireAdminConsole. The standalone
-// WebSockets (/api/models/ws, /api/token-api/ws) bypass this middleware and
-// enforce the same dual-audience rule inline (browser cookie must be
-// accounts-audience for models WS; token-api WS is first-frame authenticated).
+// audit, models, apps, token-api, dive, contact, mail admin) and reads OAuth
+// consents. /api/mail/me* is also dual-audience: the hive console's 工作邮箱
+// page (feat-accounts-hive-app) reads it under a hive session; both handlers
+// stay gated by requireInternalOnlyCapability(mail.basic) so external accounts
+// are refused, and mailResetOwnPassword also stays browser-only. The endpoints
+// above are NOT listed here and therefore accept both host audiences (accounts
+// user sessions and hive sessions); each handler still enforces realm,
+// capability, app status/authorization and, for console-only operations,
+// internal admin via requireAdminConsole. The standalone WebSockets
+// (/api/models/ws, /api/token-api/ws) bypass this middleware and enforce the
+// same dual-audience rule inline (browser cookie must be accounts-audience for
+// models WS; token-api WS is first-frame authenticated).
 func isAccountsAudiencePath(path string) bool {
 	if path == "/api/auth/me" || path == "/api/auth/logout" || path == "/api/auth/password" ||
 		strings.HasPrefix(path, "/api/auth/sso/") || strings.HasPrefix(path, "/api/auth/webrtc") ||
@@ -433,7 +439,6 @@ func isAccountsAudiencePath(path string) bool {
 	}
 	for _, prefix := range []string{
 		"/api/me/",
-		"/api/mail/me",
 		"/api/chat/",
 		"/api/oauth/consent/",
 		"/api/cli/",

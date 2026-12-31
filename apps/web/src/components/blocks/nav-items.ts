@@ -52,6 +52,11 @@ export type NavItem = {
   icon: LucideIcon;
   /** 仅 admin 可见 */
   admin?: boolean;
+  /**
+   * 仅 internal admin 可见的管理性条目（仅 hive 入口生效）：非 admin 时隐藏，
+   * 自助条目不带该标记、按 `capability`/`capabilityAny` 控制（admin 直通）。
+   */
+  adminOnly?: boolean;
   /** 路径完全匹配才算激活（`/` 必须） */
   end?: boolean;
   /**
@@ -79,7 +84,10 @@ export type NavGroup = {
 };
 
 // —— 管理端（hive.fde2e.com）分组：员工管理 / 客户管理 / 企业管理 / 应用 / 权限模板 / 系统 ——
-// 全部管理导航 admin-only（非 admin 在 hive 域由守卫拦回 accounts；accounts 域不渲染管理导航）。
+// 管理分组（员工管理/客户管理/企业管理/权限模板/系统）整组 admin-only；「应用」组对 internal 员工
+// 开放自助条目（域名管理/隧道/WebRTC/工作邮箱/交易，按能力门显隐）；管理性条目用 `adminOnly`
+// 标记（应用目录/联系线索/错误监控/技能库/Dive/模型管理/Token API/短信服务/阿里云 RAM/Chat 应用/
+// Magpie 服务/积分管理仅 internal admin 可见）。
 export const HIVE_NAV_GROUPS: NavGroup[] = [
   {
     label: "员工管理",
@@ -131,19 +139,20 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
   },
   {
     label: "应用",
-    admin: true,
     items: [
       {
         title: "应用目录",
         url: "/apps",
         icon: LayoutGridIcon,
         end: true,
+        adminOnly: true,
         keywords: "应用 目录 apps catalog 发布状态",
       },
       {
         title: "联系线索",
         url: "/contact",
         icon: InboxIcon,
+        adminOnly: true,
         keywords: "contact leads 联系 线索 表单 订阅",
         capability: "contact:read",
       },
@@ -154,12 +163,13 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         keywords: "pay 交易 支付 订单 对账 通知 渠道 应用",
         capabilityAny: ["pay:read", "pay.app:*"],
       },
-      { title: "错误监控", url: "/apps/bugsink", icon: BugIcon, capability: "bugtracker:read" },
-      { title: "技能库", url: "/apps/skills", icon: PackageIcon, capability: "skills:read" },
+      { title: "错误监控", url: "/apps/bugsink", icon: BugIcon, adminOnly: true, capability: "bugtracker:read" },
+      { title: "技能库", url: "/apps/skills", icon: PackageIcon, adminOnly: true, capability: "skills:read" },
       {
         title: "Dive 远程配置",
         url: "/apps/dive",
         icon: SlidersHorizontalIcon,
+        adminOnly: true,
         keywords: "Dive remote config profiles devices freefall",
         capability: "dive:read",
       },
@@ -167,6 +177,7 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         title: "模型管理",
         url: "/apps/models",
         icon: WaypointsIcon,
+        adminOnly: true,
         keywords: "模型管理 model manager provider models routes hive sync void keel",
         capability: "models:read",
       },
@@ -174,6 +185,7 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         title: "Token API",
         url: "/apps/token-api",
         icon: KeySquareIcon,
+        adminOnly: true,
         keywords: "Token API 授权码 配置模板 tokenapi",
         capability: "tokenapi:read",
       },
@@ -181,6 +193,7 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         title: "短信服务",
         url: "/sms",
         icon: MessageSquareIcon,
+        adminOnly: true,
         keywords: "SMS 短信 频道 模板 签名 通道 aliyun",
         capability: "sms:read",
       },
@@ -189,6 +202,7 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         url: "/aliyun-ram",
         icon: KeyRoundIcon,
         admin: true,
+        adminOnly: true,
         keywords: "阿里云 RAM AccessKey 账户 aliyun",
       },
       {
@@ -223,6 +237,7 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         title: "Chat 应用",
         url: "/apps/chat",
         icon: MessageSquareIcon,
+        adminOnly: true,
         keywords: "Chat chat.fde2e.com DeepSeek API Key 聊天 对话 小程序",
       },
       {
@@ -230,6 +245,7 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         url: "/apps/magpie",
         icon: DatabaseIcon,
         admin: true,
+        adminOnly: true,
         keywords: "Magpie 网关 magpie.aiweb.xin fde2e.aiweb.xin 余额 并发 VIP SVIP key",
       },
       {
@@ -237,6 +253,7 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         url: "/apps/points",
         icon: CoinsIcon,
         admin: true,
+        adminOnly: true,
         keywords: "积分管理 积分 points 转账 支付 交易 upstream trade ledger 分组 并发 VIP SVIP",
       },
     ],
@@ -266,7 +283,8 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
 // —— 用户端（account.fde2e.com）：消费级扁平一级导航（不做分组） ——
 // 首页 / 订单 / 我的应用 / 账号信息 / 登录与安全 / 关联的应用 / 我的组织（仅组织成员或有申请时可见）。
 // 原管理端控制台条目（交易/隧道/WebRTC/域名管理/工作邮箱/访问令牌）回到 hive 管理端「应用」组；
-// accounts 域仍保留这些路由（我的应用卡片与登录与安全卡片可达），导航层不再重复列出。
+// accounts 域不再保留 `/pay`、`/tunnels`、`/webrtc`、`/domains`、`/mail`、`/tokens` 等控制台路由与链接，
+// 控制台页面统一由 hive 管理端按能力承载（内部员工经「Hive」应用进入）。
 export const ACCOUNTS_NAV_GROUPS: NavGroup[] = [
   {
     label: "导航",
@@ -310,7 +328,9 @@ export function navGroupsFor(entry: Entry): NavGroup[] {
 
 /** 路由元信息（面包屑标题 + 分组标签）；键＝canonical 路径。 */
 export const ROUTE_META: Record<string, { title: string; group: string }> = {
-  "/": { title: "总览", group: "员工管理" },
+  // `/` 只短暂存在（HiveIndexRedirect 立即按能力落地）；无分组，避免非 admin 空态/加载期
+  // 面包屑误露「员工管理」。
+  "/": { title: "Hive", group: "" },
   "/users": { title: "员工列表", group: "员工管理" },
   "/capabilities": { title: "能力分配", group: "员工管理" },
   "/mailboxes": { title: "邮箱管理", group: "员工管理" },
@@ -370,24 +390,6 @@ export const ROUTE_META_BY_ENTRY: Partial<Record<Entry, Record<string, { title: 
     "/apps/token-api": { title: "Token API", group: "我的应用" },
     "/apps/:key/stopped": { title: "停止服务", group: "我的应用" },
     "/orgs": { title: "我的组织", group: "我的组织" },
-    "/pay": { title: "交易", group: "我的应用" },
-    "/pay/apps": { title: "交易应用", group: "我的应用" },
-    "/pay/apps/:id": { title: "应用详情", group: "我的应用" },
-    "/pay/products": { title: "商品", group: "我的应用" },
-    "/pay/products/:id": { title: "商品详情", group: "我的应用" },
-    "/pay/channels": { title: "交易渠道", group: "我的应用" },
-    "/pay/channels/:id": { title: "渠道详情", group: "我的应用" },
-    "/pay/orders": { title: "交易订单", group: "我的应用" },
-    "/pay/orders/:id": { title: "订单详情", group: "我的应用" },
-    "/pay/reconciliation": { title: "对账中心", group: "我的应用" },
-    "/pay/notifications": { title: "通知投递", group: "我的应用" },
-    "/pay/system": { title: "交易系统", group: "我的应用" },
-    "/tunnels": { title: "隧道", group: "我的应用" },
-    "/webrtc": { title: "WebRTC", group: "我的应用" },
-    "/domains": { title: "域名管理", group: "我的应用" },
-    "/mail": { title: "工作邮箱", group: "我的应用" },
-    "/mail/settings": { title: "工作邮箱", group: "我的应用" },
-    "/tokens": { title: "访问令牌", group: "我的应用" },
   },
 };
 
@@ -437,7 +439,9 @@ export function routeMetaFor(
 /**
  * 按入口与可见性过滤导航分组（admin / 应用能力维度）。
  *
- * - hive 入口：管理分组全部 admin-only；非 admin 不得到任何管理导航（守卫另拦回 accounts）。
+ * - hive 入口：管理分组（员工管理/客户管理/企业管理/权限模板/系统）整组 admin-only；「应用」组
+ *   对 internal 开放：管理性条目（`adminOnly`）仅 internal admin 可见，自助条目（域名管理/隧道/
+ *   WebRTC/工作邮箱/交易）admin 直通、其余须 `can(capability)`/`can(capabilityAny)`。
  * - accounts 入口：不出现管理导航；能力门条目 admin 直通、其余须 `can(capability)`。
  */
 export function visibleNavGroups(options: {
@@ -450,12 +454,14 @@ export function visibleNavGroups(options: {
 }): NavGroup[] {
   const entry = options.entry ?? "hive";
   const groups = navGroupsFor(entry);
+  const isHiveAdmin = entry === "hive" && options.isAdmin;
   return groups
-    .filter((group) => !group.admin || (entry === "hive" && options.isAdmin))
+    .filter((group) => !group.admin || isHiveAdmin)
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => {
-        if (item.admin && !(entry === "hive" && options.isAdmin)) return false;
+        if (item.admin && !isHiveAdmin) return false;
+        if (item.adminOnly && !isHiveAdmin) return false;
         if (item.requiresOrgMembership && !options.hasOrgMembership) return false;
         if (item.capability && !options.isAdmin && !options.can?.(item.capability)) return false;
         if (

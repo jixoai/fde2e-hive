@@ -15,16 +15,19 @@ export function AppEntryAction({
   app,
   entry,
   isInternalAdmin,
+  isInternal,
   touchClassName = TOUCH_BUTTON,
 }: {
   app: Pick<MyApp, "key" | "state" | "entryUrl">;
   entry?: Entry;
   isInternalAdmin?: boolean;
+  isInternal?: boolean;
   touchClassName?: string;
 }) {
   const resolution = resolveAppEntry(app, {
     ...(entry ? { entry } : {}),
     ...(isInternalAdmin !== undefined ? { isInternalAdmin } : {}),
+    ...(isInternal !== undefined ? { isInternal } : {}),
   });
   if (resolution.kind === "external") {
     const href = safeExternalHref(resolution.href);

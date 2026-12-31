@@ -1,4 +1,8 @@
 // FDE2E Hive web —— 全站侧栏（hive：可折叠分组导航；accounts：扁平一级导航）
+//
+// 可见性同源：`visibleNavGroups({ isAdmin: entry === "hive" && isAdmin, entry, hasOrgMembership, can })`；
+// `can` 来自 `useCapabilities()`（`/api/auth/me` 能力集），非 admin 的 internal 员工在 hive 侧栏
+// 只看到「应用」组中能力门通过的自助条目（管理组与 `adminOnly` 条目隐藏）。
 import { Link, NavLink, useLocation } from "react-router";
 import { ChevronRightIcon } from "lucide-react";
 
@@ -42,7 +46,7 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" render={<Link to={entry === "accounts" ? "/" : "/users"} />}>
+            <SidebarMenuButton size="lg" render={<Link to="/" />}>
               <BrandMark />
               <span className="grid flex-1 text-left text-sm leading-tight">
                 <span className="truncate font-medium">{brand}</span>
@@ -100,6 +104,8 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
         })}
       </SidebarContent>
       <SidebarFooter>
+        {/* NavUser 的「Hive 管理端」入口按 realm（internal 即可）判定，isAdmin 仅管 hive 侧菜单的
+            admin 项（员工列表等）；accounts 侧该入口由 canAccessHive 控制。 */}
         <NavUser account={account} isAdmin={isAdmin} />
       </SidebarFooter>
       <SidebarRail />

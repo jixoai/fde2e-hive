@@ -276,6 +276,10 @@ export function RequireAdmin({
 export function NotFoundPage() {
   const navigate = useNavigate();
   const entry = useEntry();
+  const me = useMe();
+  /* hive 首页 `/` 由 HiveIndexRedirect 按能力落地（admin → /users，非 admin → 首个自助条目）；
+     非 admin 落到 `/users` 会撞 RequireAdmin 权限不足，故一律回 `/`。 */
+  const home = entry === "accounts" ? "/" : isAdminAccount(me.data?.account.role) ? "/users" : "/";
   return (
     <GuardFrame>
       <div className="flex flex-1 items-center justify-center p-6">
@@ -283,12 +287,16 @@ export function NotFoundPage() {
           <Empty className="border">
             <EmptyHeader>
               <EmptyTitle>页面不存在</EmptyTitle>
-              <EmptyDescription>你访问的路径不存在或已迁移。</EmptyDescription>
+              <EmptyDescription>
+                {entry === "accounts"
+                  ? "你访问的路径不存在或已迁移；原控制台页面已统一移到 Hive 管理端。"
+                  : "你访问的路径不存在或已迁移。"}
+              </EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
               <Button
                 variant="outline"
-                onClick={() => navigate(entry === "accounts" ? "/account" : "/users", { replace: true })}
+                onClick={() => navigate(home, { replace: true })}
               >
                 回到首页
               </Button>

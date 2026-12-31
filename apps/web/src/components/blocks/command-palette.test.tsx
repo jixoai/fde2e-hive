@@ -64,7 +64,7 @@ describe("CommandPalette", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("hive 入口非 admin：无任何管理导航项", async () => {
+  it("hive 入口非 admin：无任何管理导航项与不可达动作", async () => {
     stubMe([{ capability: "bugtracker:read", source: "manual", expiresAt: null }]);
     renderPalette("hive", false);
 
@@ -73,6 +73,22 @@ describe("CommandPalette", () => {
     expect(within(dialog).queryByText("员工列表")).toBeNull();
     expect(within(dialog).queryByText("错误监控")).toBeNull();
     expect(within(dialog).queryByText("权限模板")).toBeNull();
+    expect(within(dialog).queryByText("创建隧道")).toBeNull();
+    expect(within(dialog).queryByText("领取 TURN 凭证")).toBeNull();
+  });
+
+  it("hive 入口非 admin 持 tunnels:read：命令面板同源出现「应用」组隧道项与创建隧道动作", async () => {
+    stubMe([{ capability: "tunnels:read", source: "manual", expiresAt: null }]);
+    renderPalette("hive", false);
+
+    fireEvent.click(screen.getByRole("button", { name: "打开命令面板" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("应用")).toBeInTheDocument();
+    expect(within(dialog).getAllByText("隧道").length).toBeGreaterThan(0);
+    expect(within(dialog).queryByText("域名管理")).toBeNull();
+    expect(within(dialog).queryByText("员工列表")).toBeNull();
+    expect(within(dialog).getByText("创建隧道")).toBeInTheDocument();
+    expect(within(dialog).queryByText("领取 TURN 凭证")).toBeNull();
   });
 
   it("hive 入口 admin：出现员工管理分组与员工列表/应用目录", async () => {

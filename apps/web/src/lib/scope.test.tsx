@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 
-import { ScopeProvider, useScope } from "@/lib/scope";
+import { ScopeProvider, canAccessHive, useScope } from "@/lib/scope";
 
 const STORAGE_KEY = "hive.console.scope";
 
@@ -71,6 +71,17 @@ describe("ScopeProvider 默认值", () => {
 
     expect(screen.getByTestId("scope")).toHaveTextContent("all");
     expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+});
+
+describe("canAccessHive（Hive 管理端入口可见性）", () => {
+  it("internal 账号（admin 与普通员工）可进；external / realm 缺省 / 空保守不可进", () => {
+    expect(canAccessHive({ realm: "internal" })).toBe(true);
+    expect(canAccessHive({ realm: "external" })).toBe(false);
+    expect(canAccessHive({})).toBe(false);
+    expect(canAccessHive({ realm: undefined })).toBe(false);
+    expect(canAccessHive(null)).toBe(false);
+    expect(canAccessHive(undefined)).toBe(false);
   });
 });
 

@@ -6,6 +6,9 @@ const hooks = vi.hoisted(() => ({
   logout: vi.fn(),
 }));
 const externalNav = vi.hoisted(() => ({ replace: vi.fn(), assign: vi.fn() }));
+const capability = vi.hoisted(() => ({
+  can: vi.fn<(need: string) => boolean>(() => false),
+}));
 vi.mock("@/lib/hooks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/hooks")>();
   return {
@@ -17,6 +20,13 @@ vi.mock("@/lib/external-nav", () => ({
   replaceExternal: externalNav.replace,
   assignExternal: externalNav.assign,
 }));
+vi.mock("@/lib/capability-gate", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/capability-gate")>();
+  return {
+    ...actual,
+    useCapabilities: () => ({ capabilities: [], can: capability.can, isLoading: false }),
+  };
+});
 
 import { MemoryRouter, Route, Routes } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -27,18 +37,24 @@ import { accountsLoginUrl, currentAbsoluteUrl } from "@/lib/entry";
 import { EntryProvider } from "@/lib/entry-context";
 import { makeMe, renderPage } from "@/test/list-harness";
 
-const account = makeMe().account;
+const account = makeMe({ realm: "internal" }).account;
 
 afterEach(() => {
   hooks.logout.mockReset();
   externalNav.replace.mockReset();
   externalNav.assign.mockReset();
+  capability.can.mockReset();
+  capability.can.mockReturnValue(false);
 });
 
-function renderMenu(entry: "hive" | "accounts", isAdmin = false) {
+function renderMenu(
+  entry: "hive" | "accounts",
+  isAdmin = false,
+  menuAccount = account,
+) {
   return renderPage(
     <EntryProvider entry={entry}>
-      <AccountMenu account={account} isAdmin={isAdmin} />
+      <AccountMenu account={menuAccount} isAdmin={isAdmin} />
     </EntryProvider>,
     { route: entry === "accounts" ? "/account" : "/users" },
   );
@@ -53,8 +69,8 @@ function openMenu() {
 }
 
 describe("AccountMenu", () => {
-  it("accounts 入口（非 admin）：菜单含账号信息与关联的应用，不含管理入口与「Hive 管理端」", async () => {
-    renderMenu("accounts", false);
+  it("accounts 入口 external 账号：菜单含账号信息与关联的应用，不含管理入口与「Hive 管理端」", async () => {
+    renderMenu("accounts", false, makeMe({ realm: "external" }).account);
     openMenu();
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByText("账号信息")).toBeInTheDocument();
@@ -85,7 +101,25 @@ describe("AccountMenu", () => {
     );
   });
 
-  it("accounts 入口 admin：菜单含「Hive 管理端」同源一跳链接（/?redirectTo=<hive>）", async () => {
+  it("accounts 入口 internal 非 admin：出现「Hive 管理端」入口（同源一跳 /?redirectTo=<hive>）", async () => {
+    renderMenu("accounts", false, makeMe({ realm: "internal", role: "user" }).account);
+    openMenu();
+    const menu = await screen.findByRole("menu");
+    const link = within(menu).getByRole("menuitem", { name: /Hive 管理端/ });
+    expect(link.getAttribute("href")).toBe(
+      `/?redirectTo=${encodeURIComponent("https://hive.fde2e.com/")}`,
+    );
+    expect(within(menu).queryByText(/员工|审计日志/)).toBeNull();
+  });
+
+  it("accounts 入口 realm 缺省（未知/旧数据）：保守不显示「Hive 管理端」", async () => {
+    renderMenu("accounts", false, makeMe().account);
+    openMenu();
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByText(/Hive 管理端/)).toBeNull();
+  });
+
+  it("accounts 入口 internal admin：菜单含「Hive 管理端」同源一跳链接（/?redirectTo=<hive>）", async () => {
     renderMenu("accounts", true);
     openMenu();
     const menu = await screen.findByRole("menu");
@@ -105,6 +139,35 @@ describe("AccountMenu", () => {
     expect(within(menu).getByText("审计日志")).toBeInTheDocument();
     expect(within(menu).getByText("我的 WebRTC")).toBeInTheDocument();
     expect(within(menu).queryByText("Hive 管理端")).toBeNull();
+  });
+
+  it("hive 入口非 admin 无 webrtc:read：不显示「我的 WebRTC」「审计日志」「员工列表」，只留身份区、切换账号与退出登录", async () => {
+    renderMenu("hive", false);
+    openMenu();
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByText("我的 WebRTC")).toBeNull();
+    expect(within(menu).queryByText("审计日志")).toBeNull();
+    expect(within(menu).queryByText("员工列表")).toBeNull();
+    expect(within(menu).getByText("退出登录")).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: /切换账号/ })).toBeInTheDocument();
+  });
+
+  it("hive 入口非 admin 持 webrtc:read：显示「我的 WebRTC」，仍不显示审计日志/员工列表", async () => {
+    capability.can.mockImplementation((need) => need === "webrtc:read");
+    renderMenu("hive", false);
+    openMenu();
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByText("我的 WebRTC")).toBeInTheDocument();
+    expect(within(menu).queryByText("审计日志")).toBeNull();
+    expect(within(menu).queryByText("员工列表")).toBeNull();
+  });
+
+  it("hive 入口 admin 即使无能力也保留「我的 WebRTC」（admin 直通）", async () => {
+    renderMenu("hive", true);
+    openMenu();
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByText("我的 WebRTC")).toBeInTheDocument();
+    expect(capability.can).not.toHaveBeenCalled();
   });
 
   it("退出登录先确认：取消不调用 logout；hive 确认后整页回本地 /login（保留新 Hive 登录页入口）", async () => {

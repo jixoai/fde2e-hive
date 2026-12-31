@@ -1,0 +1,76 @@
+// FDE2E Hive web —— hive 管理端 `/` 重定向单测（admin → /users；非 admin → 第一个可见自助条目；无可见条目 → 权限态）
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+
+import { HiveIndexRedirect } from "@/routes/hive-index-redirect";
+import { EntryProvider } from "@/lib/entry-context";
+import type { Capability } from "@/lib/api";
+import { json, makeMe, mountApi } from "@/test/list-harness";
+
+function PathStub({ label }: { label: string }) {
+  const location = useLocation();
+  return <div>{`${label}:${location.pathname}`}</div>;
+}
+
+function renderIndex(capabilities: Capability[] = [], account = makeMe().account) {
+  mountApi((url) => {
+    if (url.startsWith("/api/auth/me")) return json({ ...makeMe(account), capabilities });
+    throw new Error(`unexpected request: ${url}`);
+  });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <EntryProvider entry="hive">
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route path="/" element={<HiveIndexRedirect />} />
+            <Route path="/users" element={<PathStub label="users-page" />} />
+            <Route path="/tunnels" element={<PathStub label="tunnels-page" />} />
+            <Route path="/webrtc" element={<PathStub label="webrtc-page" />} />
+          </Routes>
+        </MemoryRouter>
+      </EntryProvider>
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("HiveIndexRedirect", () => {
+  it("admin → /users（员工列表）", async () => {
+    renderIndex([], makeMe({ role: "admin", realm: "internal" }).account);
+    expect(await screen.findByText("users-page:/users")).toBeInTheDocument();
+  });
+
+  it("非 admin internal 员工持 tunnels:read → 落到第一个可见自助条目 /tunnels", async () => {
+    renderIndex(
+      [{ capability: "tunnels:read", source: "manual", expiresAt: null }],
+      makeMe({ role: "user", realm: "internal" }).account,
+    );
+    expect(await screen.findByText("tunnels-page:/tunnels")).toBeInTheDocument();
+  });
+
+  it("非 admin 持 webrtc:read + mail.basic → 落到首个可见条目（webrtc 在 mail 之前）", async () => {
+    renderIndex(
+      [
+        { capability: "webrtc:read", source: "manual", expiresAt: null },
+        { capability: "mail.basic", source: "manual", expiresAt: null },
+      ],
+      makeMe({ role: "user", realm: "internal" }).account,
+    );
+    expect(await screen.findByText("webrtc-page:/webrtc")).toBeInTheDocument();
+  });
+
+  it("非 admin 无任何能力 → 不渲染空白页，给「没有可用的 Hive 应用」权限态与回 accounts 入口", async () => {
+    renderIndex([], makeMe({ role: "user", realm: "internal" }).account);
+    expect(await screen.findByText("当前账号没有可用的 Hive 应用")).toBeInTheDocument();
+    const back = screen.getByRole("button", { name: "返回 FDE2E 账号" });
+    expect(back.getAttribute("href")).toBe("https://account.fde2e.com/");
+  });
+});

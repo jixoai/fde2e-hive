@@ -26,7 +26,7 @@ import { resolveAppEntry, safeExternalHref } from "@/lib/app-entry";
 import { useEntry } from "@/lib/entry-context";
 import { errorMessage } from "@/lib/errors";
 import { useMe } from "@/lib/hooks";
-import { isAdminAccount } from "@/lib/scope";
+import { canAccessHive, isAdminAccount } from "@/lib/scope";
 
 const TOUCH_BUTTON = "max-md:h-11 pointer-coarse:h-11";
 
@@ -55,10 +55,11 @@ function linkableApps(
   items: MyApp[],
   entry: ReturnType<typeof useEntry>,
   isInternalAdmin: boolean,
+  isInternal: boolean,
 ): LinkableApp[] {
   const out: LinkableApp[] = [];
   for (const app of items) {
-    const resolution = resolveAppEntry(app, { entry, isInternalAdmin });
+    const resolution = resolveAppEntry(app, { entry, isInternalAdmin, isInternal });
     if (resolution.kind === "external" || resolution.kind === "hive") {
       const href = safeExternalHref(resolution.href);
       if (href) out.push({ app, kind: "external", href });
@@ -125,9 +126,10 @@ export function AccountsHomePage() {
   }
   const account = me.data.account;
   const isInternalAdmin = isAdminAccount(account.role);
+  const isInternal = canAccessHive(account);
   const displayName = account.displayName || account.username || "朋友";
   const items = apps.data?.items ?? [];
-  const shortcuts = linkableApps(items, entry, isInternalAdmin);
+  const shortcuts = linkableApps(items, entry, isInternalAdmin, isInternal);
 
   return (
     <div className="flex flex-col gap-6">
