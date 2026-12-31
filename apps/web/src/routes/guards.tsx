@@ -3,9 +3,10 @@
 // 双入口：
 // - hive（内部管理端）：未登录 → 本地 /login（redirectTo=当前 hive URL，登录页再引导到
 //   accounts）；mustChangePassword → /change-password；非 admin → 就地权限不足态（归位到 FDE2E 账号）。
+//   会话受众必须为 hive；残留的跨入口（accounts 受众）会话视为未登录（跳 /login 重新换取）。
 // - accounts（统一登录中心与用户端）：未登录 → /login（保留 redirectTo / from）；已登录带
 //   redirectTo → /authorize 授权确认页（刚性确认：只有用户点「允许」才签发 sso_code）；
-//   否则访问 /login 等 → 归位。
+//   否则访问 /login 等 → 归位。会话受众必须为 accounts，不匹配同样视为未登录。
 import type * as React from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { ShieldAlertIcon } from "lucide-react";
@@ -31,6 +32,7 @@ import {
 import { useEntry } from "@/lib/entry-context";
 import { useMe } from "@/lib/hooks";
 import { isAdminAccount } from "@/lib/scope";
+import { isMismatchedSession } from "@/lib/session-audience";
 
 /** 守卫页统一框架：品牌头部（hive＝Hive 管理端；accounts＝FDE2E）＋内容区。
  *  variant="inline" 用于**已带壳**（AppShell 内容区）的就地渲染——不再输出品牌头。 */
@@ -140,9 +142,10 @@ function changePasswordHref(location: { search: string }): string {
 export function RedirectIfAuthenticated({ children }: { children: React.ReactNode }) {
   const me = useMe();
   const location = useLocation();
+  const entry = useEntry();
   if (me.isPending) return <FullPageLoading />;
   if (me.isError) return <ErrorScreen message={me.error instanceof Error ? me.error.message : "网络异常"} />;
-  if (me.data) {
+  if (me.data && !isMismatchedSession(me.data, entry)) {
     if (me.data.mustChangePassword) {
       return <Navigate to={changePasswordHref(location)} replace />;
     }
@@ -163,7 +166,10 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
   const entry = useEntry();
   if (me.isPending || (me.isFetching && !me.data)) return <FullPageLoading />;
   if (me.isError) return <ErrorScreen message={me.error instanceof Error ? me.error.message : "网络异常"} />;
-  if (!me.data) {
+  // 双入口会话受众判定：cookie 属于另一入口（如 hive 域上残留的 accounts 受众
+  // 会话）一律视为未登录，跳登录页重新换取本入口受众会话。不匹配时不得走
+  // mustChangePassword/redirectTo 分支，避免把跨入口会话当作已登录。
+  if (!me.data || isMismatchedSession(me.data, entry)) {
     if (entry === "hive") {
       const target = currentAbsoluteUrl(location);
       return <Navigate to={`/login?redirectTo=${encodeURIComponent(target)}`} replace />;

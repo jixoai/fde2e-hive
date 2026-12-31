@@ -95,9 +95,12 @@ argon2id 常量时间校验 → loginType 与账号类型匹配（user=kind=user
       "technical": { "slug": "chat.basic", "group": "chat", "source": "manual", "inherited": false }
     }
   ],
-  "mustChangePassword": false
+  "mustChangePassword": false,
+  "sessionAudience": "accounts" // accounts＝账号中心；hive＝Hive 管理端；机器凭据（令牌）为 null
 }
 ```
+
+前端按入口判定：hive 入口会话受众必须是 hive；accounts 入口会话受众必须是 accounts；不匹配视为未登录（跳登录页经统一授权重新换取对应受众会话）。机器凭据会话 `sessionAudience` 为 null。
 
 能力集＝**有效集**（`expires_at IS NULL OR expires_at > now()`）：主账号＝自身；子账号＝自身 ∪ 父账号，
 同名 slug 以**未过期的自身行**覆盖父行（自身行已过期则不覆盖，父行继续生效）。
