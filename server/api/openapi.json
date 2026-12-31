@@ -2215,6 +2215,307 @@
         ],
         "type": "object"
       },
+      "AgentAttachmentCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "agentAccountId": {
+            "description": "被挂靠 AI 员工账号 id",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "可选到期时间（RFC3339；过去时间拒绝）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "mentorAccountId": {
+            "description": "受托方账号 id（internal human 或 agent）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agentAccountId",
+          "mentorAccountId"
+        ],
+        "type": "object"
+      },
+      "AgentAttachmentDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "agentAccountId": {
+            "description": "被挂靠 AI 员工账号 id",
+            "type": "string"
+          },
+          "agentDisplayName": {
+            "description": "被挂靠 AI 员工显示名",
+            "type": "string"
+          },
+          "agentUsername": {
+            "description": "被挂靠 AI 员工用户名",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "挂靠创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "挂靠到期时间（null＝不过期）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "挂靠 id",
+            "type": "string"
+          },
+          "mentorAccountId": {
+            "description": "受托方账号 id",
+            "type": "string"
+          },
+          "mentorActorKind": {
+            "description": "受托方主体类型",
+            "enum": [
+              "human",
+              "agent"
+            ],
+            "type": "string"
+          },
+          "mentorActorKindLabel": {
+            "description": "受托方主体类型人话",
+            "type": "string"
+          },
+          "mentorDisplayName": {
+            "description": "受托方显示名",
+            "type": "string"
+          },
+          "mentorUsername": {
+            "description": "受托方用户名",
+            "type": "string"
+          },
+          "revokedAt": {
+            "description": "撤销时间",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "挂靠状态",
+            "enum": [
+              "active",
+              "revoked",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "statusLabel": {
+            "description": "挂靠状态人话",
+            "type": "string"
+          },
+          "token": {
+            "$ref": "#/components/schemas/AgentAttachmentTokenDTO",
+            "description": "挂靠令牌元数据（未生成时不出现；永不含明文/哈希）"
+          }
+        },
+        "required": [
+          "id",
+          "agentAccountId",
+          "agentUsername",
+          "agentDisplayName",
+          "mentorAccountId",
+          "mentorUsername",
+          "mentorDisplayName",
+          "mentorActorKind",
+          "mentorActorKindLabel",
+          "expiresAt",
+          "revokedAt",
+          "createdAt",
+          "status",
+          "statusLabel"
+        ],
+        "type": "object"
+      },
+      "AgentAttachmentOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "attachment": {
+            "$ref": "#/components/schemas/AgentAttachmentDTO"
+          }
+        },
+        "required": [
+          "attachment"
+        ],
+        "type": "object"
+      },
+      "AgentAttachmentRevokeResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "revoked": {
+            "description": "true＝本次撤销生效；false＝此前已撤销",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "revoked"
+        ],
+        "type": "object"
+      },
+      "AgentAttachmentTokenDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "过期时间（null＝不过期）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "令牌 id",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "description": "最近使用时间",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prefix": {
+            "description": "可辨识前缀（非凭据）",
+            "type": "string"
+          },
+          "revokedAt": {
+            "description": "吊销时间",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scopes": {
+            "description": "令牌作用域（白名单子集）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "令牌状态",
+            "enum": [
+              "active",
+              "revoked",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "statusLabel": {
+            "description": "令牌状态人话",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "prefix",
+          "scopes",
+          "status",
+          "statusLabel",
+          "createdAt",
+          "expiresAt",
+          "lastUsedAt",
+          "revokedAt"
+        ],
+        "type": "object"
+      },
+      "AgentAttachmentTokenIssueInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresInDays": {
+            "description": "有效天数（1-90，默认 30；不晚于挂靠到期）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "scopes": {
+            "description": "作用域白名单子集（缺省＝AI 员工当前能力内全部可用 scope）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "AgentAttachmentTokenIssueResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "attachment": {
+            "$ref": "#/components/schemas/AgentAttachmentDTO",
+            "description": "更新后的挂靠与令牌元数据"
+          },
+          "token": {
+            "description": "一次性明文令牌（仅此一次回显，请立即保存或生成快速登录链接）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "attachment"
+        ],
+        "type": "object"
+      },
+      "AgentAttachmentsListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentAttachmentDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "page": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "page",
+          "pageSize",
+          "items"
+        ],
+        "type": "object"
+      },
       "AliyunRAMAccountCreateInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -10198,6 +10499,10 @@
               "string",
               "null"
             ]
+          },
+          "tokenLogin": {
+            "description": "当前会话是否由 API 令牌快速登录建立",
+            "type": "boolean"
           }
         },
         "required": [
@@ -10206,7 +10511,8 @@
           "mustChangePassword",
           "primaryEmail",
           "emails",
-          "sessionAudience"
+          "sessionAudience",
+          "tokenLogin"
         ],
         "type": "object"
       },
@@ -16551,6 +16857,21 @@
         ],
         "type": "object"
       },
+      "TokenExchangeInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "description": "AI 员工 API 令牌（只出现在请求体中，不写入 URL/日志/审计）",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "type": "object"
+      },
       "TokensCreateInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -19892,6 +20213,754 @@
         "x-hive-audience": "admin",
         "x-hive-destructive": true,
         "x-hive-name": "hive accounts set-status"
+      }
+    },
+    "/api/admin/agent-attachments": {
+      "get": {
+        "description": "管理员挂靠管理面：返回挂靠关系（按 agent/mentor 过滤、分页）及最近一枚挂靠令牌元数据（前缀/作用域/到期/最近使用，不含明文或哈希）。",
+        "operationId": "admin-agent-attachments-list",
+        "parameters": [
+          {
+            "description": "页码",
+            "explode": false,
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "description": "页码",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数",
+            "explode": false,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "default": 20,
+              "description": "每页条数",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "按被挂靠 AI 员工过滤",
+            "explode": false,
+            "in": "query",
+            "name": "agentAccountId",
+            "schema": {
+              "description": "按被挂靠 AI 员工过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按受托方过滤",
+            "explode": false,
+            "in": "query",
+            "name": "mentorAccountId",
+            "schema": {
+              "description": "按受托方过滤",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAttachmentsListResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出 AI 员工挂靠关系与令牌元数据",
+        "tags": [
+          "admin",
+          "agent-attachments"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive accounts agent-attachments list"
+      },
+      "post": {
+        "description": "仅 internal human admin：agentAccountId 必须为 internal active actor_kind=agent 账号，mentorAccountId 必须为 internal active 账号（human 或 agent），非同一账号且同一对无 active 关系（重复 409）。与 agent.attachment.create 审计同事务。",
+        "operationId": "admin-agent-attachment-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentAttachmentCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAttachmentOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建 AI 员工挂靠关系",
+        "tags": [
+          "admin",
+          "agent-attachments"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive accounts agent-attachments create"
+      }
+    },
+    "/api/admin/agent-attachments/{id}": {
+      "delete": {
+        "description": "admin 或该关系受托方（浏览器会话）：事务内吊销该挂靠的全部未吊销令牌并置 revoked_at，写 agent.attachment.revoke 审计；对未授权目标统一 404。",
+        "operationId": "admin-agent-attachment-revoke",
+        "parameters": [
+          {
+            "description": "挂靠 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "挂靠 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAttachmentRevokeResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "撤销 AI 员工挂靠（并吊销关联令牌）",
+        "tags": [
+          "admin",
+          "agent-attachments"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive accounts agent-attachments revoke"
+      }
+    },
+    "/api/admin/agent-attachments/{id}/token": {
+      "delete": {
+        "description": "admin 或该关系受托方（浏览器会话）：吊销该挂靠的未吊销令牌，令牌会话立即失效；写 agent.attachment.token.revoke 审计。",
+        "operationId": "admin-agent-attachment-token-revoke",
+        "parameters": [
+          {
+            "description": "挂靠 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "挂靠 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAttachmentRevokeResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "吊销挂靠访问令牌",
+        "tags": [
+          "admin",
+          "agent-attachments"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive accounts agent-attachments token-revoke"
+      },
+      "post": {
+        "description": "admin 或该关系受托方（浏览器会话）：为 AI 员工创建 issued_via=attachment、attachment_id 指向挂靠的 api_tokens；作用域须为白名单子集且不超出 AI 员工当前有效能力（越界 400 E_VALIDATION）；同一挂靠已有有效令牌返回 409（请轮换）。明文仅本响应出现一次，写 agent.attachment.token.issue 审计。",
+        "operationId": "admin-agent-attachment-token-issue",
+        "parameters": [
+          {
+            "description": "挂靠 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "挂靠 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentAttachmentTokenIssueInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAttachmentTokenIssueResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "为挂靠签发 AI 员工访问令牌（一次性明文）",
+        "tags": [
+          "admin",
+          "agent-attachments"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive accounts agent-attachments token-issue"
+      }
+    },
+    "/api/admin/agent-attachments/{id}/token/rotate": {
+      "post": {
+        "description": "admin 或该关系受托方（浏览器会话）：同事务吊销旧挂靠令牌并签发新令牌（一次性明文）；旧令牌及其令牌会话立即 401；写 agent.attachment.token.rotate 审计。",
+        "operationId": "admin-agent-attachment-token-rotate",
+        "parameters": [
+          {
+            "description": "挂靠 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "挂靠 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentAttachmentTokenIssueInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAttachmentTokenIssueResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "轮换挂靠访问令牌（旧令牌立即失效）",
+        "tags": [
+          "admin",
+          "agent-attachments"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive accounts agent-attachments token-rotate"
       }
     },
     "/api/admin/apps": {
@@ -27343,6 +28412,608 @@
         "x-hive-name": "hive settings set"
       }
     },
+    "/api/agent-attachments": {
+      "get": {
+        "description": "返回当前账号作为受托方的有效（未撤销且未过期）挂靠关系及其令牌元数据（只含前缀/作用域/到期/最近使用，不含明文）；双受众（accounts 或 hive），浏览器会话或带 tokens:read 的令牌会话均可；令牌会话按令牌 scopes 封顶。",
+        "operationId": "agent-attachments-self-list",
+        "parameters": [
+          {
+            "description": "页码",
+            "explode": false,
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "description": "页码",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数",
+            "explode": false,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "default": 20,
+              "description": "每页条数",
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAttachmentsListResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出我受托的 AI 员工挂靠（受托人自助）",
+        "tags": [
+          "agent-attachments"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "受托人挂靠自助列表按浏览器/令牌会话身份读取本人挂靠关系，CLI 管理员应使用 hive accounts agent-attachments 管理面"
+      }
+    },
+    "/api/agent-attachments/{id}": {
+      "delete": {
+        "description": "仅受托方浏览器会话（令牌会话与机器凭据 403）：撤销该关系并吊销关联令牌，写 agent.attachment.revoke 审计；未挂靠目标统一 404。",
+        "operationId": "agent-attachments-self-revoke",
+        "parameters": [
+          {
+            "description": "挂靠 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "挂靠 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAttachmentRevokeResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "放弃挂靠（受托人自助撤销）",
+        "tags": [
+          "agent-attachments"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "受托人挂靠自助的签发/轮换/撤销/放弃挂靠仅限受托方浏览器会话并一次性回显 AI 员工明文令牌，CLI 机器凭据不得代持"
+      }
+    },
+    "/api/agent-attachments/{id}/token": {
+      "delete": {
+        "description": "仅受托方浏览器会话（令牌会话与机器凭据 403）：吊销该挂靠的未吊销令牌；令牌会话立即失效；未挂靠目标统一 404。",
+        "operationId": "agent-attachments-self-token-revoke",
+        "parameters": [
+          {
+            "description": "挂靠 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "挂靠 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAttachmentRevokeResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "吊销挂靠访问令牌（受托人自助）",
+        "tags": [
+          "agent-attachments"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "受托人挂靠自助的签发/轮换/撤销/放弃挂靠仅限受托方浏览器会话并一次性回显 AI 员工明文令牌，CLI 机器凭据不得代持"
+      },
+      "post": {
+        "description": "仅受托方浏览器会话（令牌会话与机器凭据 403，防令牌续命）：为直接挂靠的有效 AI 员工签发 issued_via=attachment 的令牌（一次性明文）；作用域须为白名单子集且不超出 AI 员工当前能力；已有有效令牌 409；未挂靠目标统一 404。",
+        "operationId": "agent-attachments-self-token-issue",
+        "parameters": [
+          {
+            "description": "挂靠 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "挂靠 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentAttachmentTokenIssueInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAttachmentTokenIssueResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "为挂靠的 AI 员工签发访问令牌（受托人自助）",
+        "tags": [
+          "agent-attachments"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "受托人挂靠自助的签发/轮换/撤销/放弃挂靠仅限受托方浏览器会话并一次性回显 AI 员工明文令牌，CLI 机器凭据不得代持"
+      }
+    },
+    "/api/agent-attachments/{id}/token/rotate": {
+      "post": {
+        "description": "仅受托方浏览器会话（令牌会话与机器凭据 403）：同事务吊销旧令牌并签发新令牌（一次性明文）；旧令牌及其令牌会话立即 401；未挂靠目标统一 404。",
+        "operationId": "agent-attachments-self-token-rotate",
+        "parameters": [
+          {
+            "description": "挂靠 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "挂靠 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentAttachmentTokenIssueInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAttachmentTokenIssueResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "轮换挂靠访问令牌（受托人自助）",
+        "tags": [
+          "agent-attachments"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "受托人挂靠自助的签发/轮换/撤销/放弃挂靠仅限受托方浏览器会话并一次性回显 AI 员工明文令牌，CLI 机器凭据不得代持"
+      }
+    },
     "/api/aliyun-ram/accounts": {
       "get": {
         "description": "仅管理员控制台可用。返回账户元数据、掩码与服务使用情况（usedBy/usageCount）；AccessKeyId/AccessKeySecret 只写不读，任何响应都不回显明文。",
@@ -33635,6 +35306,125 @@
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
         "x-hive-reason": "切换当前活跃 accounts 账户依赖浏览器 hive_accounts Cookie 与 hive_session Cookie 的联动，CLI 登录态用 hive auth login 管理单一账号"
+      }
+    },
+    "/api/auth/token/exchange": {
+      "post": {
+        "description": "匿名端点（no-store，按 IP 与令牌前缀限流）：仅接受有效未吊销未过期、属主为 internal active AI 员工（actor_kind=agent）的 api_tokens；成功签发 host-only 浏览器会话，受众由请求 Host 决定（account.fde2e.com→accounts，hive.fde2e.com→hive，绝不跨受众），会话到期不晚于令牌到期并记录 origin_token_id；不写多账户挂载、不走 /authorize consent；令牌会话豁免首登强改密门且按令牌 scopes 逐请求封顶。失败统一 401 E_INVALID_CREDENTIALS 并写 token.login.fail。",
+        "operationId": "auth-token-exchange",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenExchangeInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "no-store",
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "schema": {
+                  "description": "host-only 会话 Cookie（audience 由请求 Host 决定）；不写多账户挂载",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "以 AI 员工 API 令牌换取浏览器会话（令牌快速登录）",
+        "tags": [
+          "auth"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "令牌快速登录是浏览器入口（SPA 剥离 ?token= 后经 POST body 交换 host-only 会话 Cookie），CLI 凭据交换走 hive auth login 与 Bearer 令牌"
       }
     },
     "/api/auth/username-available": {

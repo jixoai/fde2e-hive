@@ -91,6 +91,15 @@ const (
 	// accounts 用户端订单自助面只接受浏览器会话（requireMeOrdersSession 拒机器
 	// 凭据），收银台跳转需用户本人浏览器完成，CLI 无等价面。
 	reasonMeOrdersBrowser = "accounts 用户端订单自助面只接受浏览器会话（requireMeOrdersSession 拒机器凭据），checkoutUrl 收银台跳转需用户本人浏览器完成，CLI 不得代持站点会话或代替用户付款"
+	// Token quick-login: the browser SPA strips ?token= from the URL and posts
+	// it in the body to mint a host-only cookie session. A CLI already has
+	// `hive auth login` for browser-approved credentials.
+	reasonTokenLoginBrowser = "令牌快速登录是浏览器入口（SPA 剥离 ?token= 后经 POST body 交换 host-only 会话 Cookie），CLI 凭据交换走 hive auth login 与 Bearer 令牌"
+	// AI employee attachment mentor self-service: mutations are browser-session
+	// only and return one-time plaintext AI employee tokens; a machine
+	// credential must not print those or extend its own authority.
+	reasonAgentAttachmentSelfRead   = "受托人挂靠自助列表按浏览器/令牌会话身份读取本人挂靠关系，CLI 管理员应使用 hive accounts agent-attachments 管理面"
+	reasonAgentAttachmentSelfMutate = "受托人挂靠自助的签发/轮换/撤销/放弃挂靠仅限受托方浏览器会话并一次性回显 AI 员工明文令牌，CLI 机器凭据不得代持"
 )
 
 func browser(reason string) cliOperation {
@@ -106,6 +115,7 @@ var cliOperations = map[string]cliOperation{
 
 	// auth (browser-session surface is intentionally CLI-excluded)
 	"auth-me":                    {Name: "hive auth whoami", Audience: cliAudienceUser},
+	"auth-token-exchange":        browser(reasonTokenLoginBrowser),
 	"auth-login":                 browser(reasonAuthBrowser),
 	"auth-logout":                {Name: "hive auth logout", Audience: cliAudienceUser},
 	"auth-password-change":       browser(reasonAuthBrowser),
@@ -349,6 +359,20 @@ var cliOperations = map[string]cliOperation{
 	"security-admin-invite-registrations-revoke": {Name: "hive invite-registrations revoke", Audience: cliAudienceAdmin, Destructive: true},
 	"security-admin-settings-auth-get":           {Name: "hive settings get", Audience: cliAudienceAdmin},
 	"security-admin-settings-auth-put":           {Name: "hive settings set", Audience: cliAudienceAdmin},
+
+	// AI employee attachments (agent-alignment): admin console operations are
+	// CLI-visible; mentor self-service stays browser-only (reasons above).
+	"admin-agent-attachments-list":        {Name: "hive accounts agent-attachments list", Audience: cliAudienceAdmin},
+	"admin-agent-attachment-create":       {Name: "hive accounts agent-attachments create", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-agent-attachment-revoke":       {Name: "hive accounts agent-attachments revoke", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-agent-attachment-token-issue":  {Name: "hive accounts agent-attachments token-issue", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-agent-attachment-token-rotate": {Name: "hive accounts agent-attachments token-rotate", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-agent-attachment-token-revoke": {Name: "hive accounts agent-attachments token-revoke", Audience: cliAudienceAdmin, Destructive: true},
+	"agent-attachments-self-list":         browser(reasonAgentAttachmentSelfRead),
+	"agent-attachments-self-token-issue":  browser(reasonAgentAttachmentSelfMutate),
+	"agent-attachments-self-token-rotate": browser(reasonAgentAttachmentSelfMutate),
+	"agent-attachments-self-token-revoke": browser(reasonAgentAttachmentSelfMutate),
+	"agent-attachments-self-revoke":       browser(reasonAgentAttachmentSelfMutate),
 
 	// audit / personal tokens
 	"security-audit-list":    {Name: "hive audit list", Audience: cliAudienceUser},

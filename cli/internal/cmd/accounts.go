@@ -95,6 +95,7 @@ func newAccountsCommand(a *App) *cobra.Command {
 		newAccountsCustomersCommand(a),
 		newAccountsOrgsCommand(a),
 		newAccountsOrgRequestsCommand(a),
+		newAccountsAgentAttachmentsCommand(a),
 	)
 	command.RunE = groupRunE(command, legacyAccountsHints)
 	return command
