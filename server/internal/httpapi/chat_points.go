@@ -383,6 +383,13 @@ func (s *pointsIntentStore) listPending(fromID string) []*pointsIntent {
 	return out
 }
 
+// isPendingOwner reports whether id is the sender's registered pending intent.
+func (s *pointsIntentStore) isPendingOwner(fromID, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pendingBy[fromID] == id
+}
+
 // transitionPending applies a status change for a pending intent of fromID.
 // Returns (intent, code): code "" ok, "notfound", "invalid".
 func (s *pointsIntentStore) transitionPending(id, fromID, newStatus string, at time.Time) (*pointsIntent, string) {
@@ -411,7 +418,10 @@ func (s *pointsIntentStore) transitionPending(id, fromID, newStatus string, at t
 }
 
 // rollbackTransition reverts a status change (used when the accompanying audit
-// write fails and the API returns 500 so the caller can retry cleanly).
+// write fails and the API returns 500 so the caller can retry cleanly). The
+// intent is restored to pending ONLY when no other intent owns pendingBy for
+// this sender: otherwise restoring it would create a rogue pending that
+// listPending hides but confirm could still settle (two confirmable intents).
 func (s *pointsIntentStore) rollbackTransition(id, fromID, previousStatus string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -419,12 +429,13 @@ func (s *pointsIntentStore) rollbackTransition(id, fromID, previousStatus string
 	if !ok || it.FromAccountID != fromID {
 		return false
 	}
+	if _, busy := s.pendingBy[fromID]; busy && s.pendingBy[fromID] != id {
+		return false
+	}
 	it.Status = previousStatus
 	it.CompletedAt = nil
 	it.CancelledAt = nil
-	if _, busy := s.pendingBy[fromID]; !busy {
-		s.pendingBy[fromID] = it.ID
-	}
+	s.pendingBy[fromID] = it.ID
 	return true
 }
 
@@ -782,6 +793,14 @@ func (a *api) chatPointsTransferConfirm(ctx context.Context, in *chatPointsTrans
 	if !ok || intent.FromAccountID != snap.AccountID {
 		return nil, pointsNotFound("转账意图不存在")
 	}
+	// Defense in depth: only the intent registered as the sender's single
+	// pending may be confirmed (a rolled-back cancel can leave a record that
+	// is pending in byID but not in pendingBy — it must not be settle-able
+	// alongside the real pending).
+	if intent.Status == "pending" && !a.pointsIntents.isPendingOwner(snap.AccountID, intentID) {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeTradeInvalidState, "转账当前状态不可确认").
+			WithHint("该转账已被新的 pending 转账取代")
+	}
 	// Expired is checked before invalid-state: pruneExpiredLocked may already
 	// have flipped an expired pending intent to status "expired" (via a prior
 	// list/create), and the contract maps that case to E_TRADE_INTENT_EXPIRED
@@ -1037,7 +1056,11 @@ func (a *api) chatPointsTransferCancel(ctx context.Context, in *chatPointsTransf
 	}); err != nil {
 		// The audit write failed and the caller sees 500: put the intent back
 		// to pending so a retry of cancel succeeds instead of returning 409.
-		a.pointsIntents.rollbackTransition(intentID, snap.AccountID, "pending")
+		// If a concurrent create already claimed pendingBy, the intent stays
+		// cancelled (two pending intents must never coexist).
+		if !a.pointsIntents.rollbackTransition(intentID, snap.AccountID, "pending") {
+			a.logger.Error("points cancel rollback refused: another pending intent owns pendingBy", "intentId", intentID)
+		}
 		return nil, internalError(a.logger, "points cancel audit", err)
 	}
 	out := &chatPointsTransferCancelOutput{CacheControl: "no-store"}

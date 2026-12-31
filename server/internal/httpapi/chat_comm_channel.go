@@ -102,8 +102,12 @@ func validateChannelFrame(frameRaw []byte, now time.Time, expectPublicKey string
 	if !ok || len(payloadRaw) == 0 {
 		return frame, "E_VALIDATION"
 	}
-	tsTime := time.UnixMilli(tsVal)
-	if tsTime.Sub(now).Abs() > channelMaxSkewDefault {
+	// Overflow-safe skew window: compare the raw epoch ms against now±5min
+	// directly (tsVal may be int64 min/max, where time.Time.Sub saturates and
+	// Abs overflows).
+	nowMs := now.UnixMilli()
+	skewMs := channelMaxSkewDefault.Milliseconds()
+	if tsVal > nowMs+skewMs || tsVal < nowMs-skewMs {
 		return frame, "E_VALIDATION"
 	}
 	signRawKey, ok := commFindMemberRaw(frameRaw, "signPubKey")
@@ -175,7 +179,7 @@ func registerChatChannelOperations(humaAPI huma.API, a *api) {
 		DefaultStatus:    http.StatusOK,
 		MaxBodyBytes:     channelMaxFrameBytes + 4096,
 		SkipValidateBody: true,
-		Errors:           []int{400, 401, 403, 413, 500, 503},
+		Errors:           []int{400, 401, 403, 413, 429, 500, 503},
 	}, a.chatChannelPublish)
 }
 
@@ -214,28 +218,28 @@ type chatChannelPublishOutput struct {
 }
 
 func (a *api) chatChannelPublish(ctx context.Context, in *chatChannelPublishInput) (*chatChannelPublishOutput, error) {
-	snap, apiErr := a.chatRequireSession(ctx)
-	if apiErr != nil {
+	// The pre-huma middleware already authenticated the chat Bearer and
+	// reserved the inbound large slot + byte budget; release them when the
+	// handler returns (after the frame has been verified and delivered).
+	if budget := chatChannelPublishBudgetFrom(ctx); budget != nil {
+		defer budget.Release()
+	}
+	if _, apiErr := a.chatRequireSession(ctx); apiErr != nil {
 		return nil, apiErr
 	}
 	publicKey := strings.TrimSpace(in.PublicKey)
 	if !channelKeyPattern.MatchString(publicKey) {
 		return nil, pointsValidationError("publicKey 非法", "path.publicKey")
 	}
-	if !a.commRateAllowed(snap.AccountID) {
-		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "发布频率过高，请稍后再试")
-	}
 	if len(in.RawBody) > channelMaxFrameBytes {
 		return nil, apierr.New(http.StatusRequestEntityTooLarge, apierr.CodeValidation, "频道帧超过大小上限")
 	}
-	gate := a.commGate()
-	select {
-	case gate <- struct{}{}:
-		defer func() { <-gate }()
-	case <-time.After(commGateWait):
+	frameRaw := bytes.TrimSpace(in.RawBody)
+	releaseGate := a.acquireRelayGate(len(frameRaw))
+	if releaseGate == nil {
 		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "服务繁忙，请稍后重试")
 	}
-	frameRaw := bytes.TrimSpace(in.RawBody)
+	defer releaseGate()
 	frame, code := validateChannelFrame(frameRaw, time.Now(), publicKey)
 	switch code {
 	case "":
@@ -245,7 +249,7 @@ func (a *api) chatChannelPublish(ctx context.Context, in *chatChannelPublishInpu
 	default:
 		return nil, pointsValidationError("频道帧校验失败（channel/ts/格式）", "body")
 	}
-	online, delivered := a.commHub.publishChannel(frame.Channel, frameRaw)
+	online, delivered := a.publishWithBudget(frame.Channel, frameRaw, 2)
 	out := &chatChannelPublishOutput{CacheControl: "no-store"}
 	out.Body.Delivered = delivered
 	out.Body.Online = online

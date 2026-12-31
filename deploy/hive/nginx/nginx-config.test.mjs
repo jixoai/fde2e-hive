@@ -307,23 +307,32 @@ test("pay conf: 白名单协议面反代 8810，控制面与 /admin 兜底 404�
 
 test("api.chat conf: 零存储通讯面 /api/chat/ 与 /channel/ 反代 8804（WS 升级/SSE 关缓冲）", () => {
   const conf = read(path.join(HERE, "api.chat.fde2e.com.conf"));
-  const apiChat = locationBlock(conf, "location ^~ /api/chat/");
+  const apiChat = locationBlock(conf, "location ^~ /api/chat/ {");
   assert.ok(apiChat, "缺少 location ^~ /api/chat/");
   assert.match(apiChat, /proxy_pass http:\/\/127\.0\.0\.1:8804;/);
-  assert.match(apiChat, /proxy_set_header Upgrade\s+\$http_upgrade;/);
-  assert.match(apiChat, /proxy_set_header Connection\s+\$api_chat_connection_upgrade;/);
+  assert.match(apiChat, /proxy_set_header Connection\s+"";/);
   assert.match(apiChat, /proxy_buffering off;/);
-  assert.match(apiChat, /proxy_read_timeout\s+3600s;/);
-  // 零存储通讯面边缘并发帽（P0-1）：WS/SSE 长连接单独计数
-  assert.match(apiChat, /limit_conn prod_api_chat_conn 6;/);
+  assert.match(apiChat, /proxy_read_timeout\s+60s;/);
+  // 零存储通讯面边缘并发帽（P1-N1）：只对 WS/SSE 长连接 location 计数且每 IP 放宽到 32
   assert.match(active(conf), /limit_conn_zone \$binary_remote_addr zone=prod_api_chat_conn:10m;/);
+  const wsBlock = locationBlock(conf, "location = /api/chat/ws");
+  assert.ok(wsBlock, "缺少 location = /api/chat/ws");
+  assert.match(wsBlock, /limit_conn prod_api_chat_conn 32;/);
+  assert.match(wsBlock, /proxy_set_header Upgrade\s+\$http_upgrade;/);
+  assert.match(wsBlock, /proxy_set_header Connection\s+\$api_chat_connection_upgrade;/);
+  const chatChannel = locationBlock(conf, "location ^~ /api/chat/channel/");
+  assert.ok(chatChannel, "缺少 location ^~ /api/chat/channel/");
+  assert.match(chatChannel, /limit_conn prod_api_chat_conn 32;/);
+  // 其余 /api/chat/ REST 不套 limit_conn（NAT/单页并发短请求不被误拒）
+  assert.doesNotMatch(apiChat, /limit_conn prod_api_chat_conn/);
+  assert.doesNotMatch(apiChat, /limit_req/);
 
   const channel = locationBlock(conf, "location ^~ /channel/");
   assert.ok(channel, "缺少 location ^~ /channel/");
   assert.match(channel, /rewrite \^\/channel\/\(\.\*\)\$ \/api\/chat\/channel\/\$1 break;/);
   assert.match(channel, /proxy_pass http:\/\/127\.0\.0\.1:8804;/);
   assert.match(channel, /proxy_buffering off;/);
-  assert.match(channel, /limit_conn prod_api_chat_conn 6;/);
+  assert.match(channel, /limit_conn prod_api_chat_conn 32;/);
 
   // 原有 /ledger/ /v1/ /healthz 保留；边缘仍只服务 API
   for (const header of ["location /ledger/", "location /v1/", "location = /healthz"]) {
@@ -361,7 +370,7 @@ test("user.chat conf: 用户子域泛 vhost 反代 8804 保 Host / 专用证书 
   const root = locationBlock(conf, "location / {");
   assert.ok(root, "缺少 user.chat 兜底 location /");
   assert.match(root, /limit_req zone=user_chat_req burst=20 nodelay;/);
-  assert.match(root, /limit_conn user_chat_conn 16;/);
+  assert.match(root, /limit_conn user_chat_conn 32;/);
 });
 
 test("hive conf: 零存储通讯 /api/chat/ws 与 /api/chat/channel/ 长连接 location", () => {
@@ -371,11 +380,11 @@ test("hive conf: 零存储通讯 /api/chat/ws 与 /api/chat/channel/ 长连接 l
   assert.match(ws, /proxy_pass http:\/\/127\.0\.0\.1:8804;/);
   assert.match(ws, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(ws, /proxy_set_header Connection \$hive_connection_upgrade;/);
-  assert.match(ws, /limit_conn hive_chat_conn 6;/);
+  assert.match(ws, /limit_conn hive_chat_conn 32;/);
   assert.match(active(conf), /limit_conn_zone \$binary_remote_addr zone=hive_chat_conn:10m;/);
   const channel = locationBlock(conf, "location ^~ /api/chat/channel/");
   assert.ok(channel, "缺少 /api/chat/channel/ location");
   assert.match(channel, /proxy_buffering off;/);
   assert.match(channel, /proxy_read_timeout 3600s;/);
-  assert.match(channel, /limit_conn hive_chat_conn 6;/);
+  assert.match(channel, /limit_conn hive_chat_conn 32;/);
 });

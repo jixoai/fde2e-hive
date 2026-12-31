@@ -181,38 +181,54 @@ event_subscriptions / event_log）与旧路由（`/api/chat/trade/*`、`/api/cha
 
 ### WebSocket 通道 `GET /api/chat/ws`（内存 hub）
 
-- 连接后首帧 10s 内 `{"type":"hello","token":"<chat bearer>"}`；成功 `{"type":"hello.ok","account":{id,username,displayName}}`；
-  失败 close 4001（握手超时/非 hello）/4401（认证失败）。
-- `relay`：定向中继（无离线队列），frame 原始字节 ≤6MiB，每账号 600 帧/分（burst 60）超限
-  `{type:"error",code:"E_RATE_LIMITED"}`；目标不存在/非 active/发给本人 → `relay.result`
-  `{delivered:false,online:false,reason:"E_VALIDATION"}`；对方无连接 → `reason:"OFFLINE"`；
+- 连接后首帧 10s 内 `{"type":"hello","token":"<chat bearer>"}`（hello 阶段读上限 64KiB）；
+  成功 `{"type":"hello.ok","account":{id,username,displayName}}` 后读上限提升到 6MiB+64KiB；
+  失败 close 4001（握手超时/非 hello）/4401（认证失败/外部应用门 401·403）/
+  4500（内部错误，客户端应重试而非登出）/4429（连接数超限，先收 `{type:"error",code:"E_CONNECTION_LIMIT"}`）。
+- 连接与内存帽（进程级，超限拒绝；单进程架构）：每账号 4 条 WS（host 连接计入，host 另限每账号 2 条）、
+  4 条 SSE 订阅连接、全局 128 条（WS+SSE）；预认证连接全局 128 / 每 IP 32，超限 HTTP 429；
+  出向队列字节每账号 7MiB / 全局 8MiB（慢消费者丢帧）；入向大帧（>64KiB）全进程 2 槽 /
+  16MiB 预算，在分配 payload 前扣减，超限/等待 1s 未得 → `{type:"error",code:"E_BUSY"}`；
+  大帧（>64KiB）relay/channel.publish 共享容量 1 重路径门（150ms 未得 → `E_BUSY`），
+  大 host.response 走独立门 + 每账号 600 帧/分（burst 120，超限 `E_RATE_LIMITED`）。
+- `relay`：定向中继（无离线队列），frame 原始字节 ≤6MiB，每账号 600 帧/分（burst 60，与
+  `channel.publish` 共用同一账号预算）超限 `{type:"error",code:"E_RATE_LIMITED"}`；目标不存在/非 active/发给本人
+  → `relay.result` `{delivered:false,online:false,reason:"E_VALIDATION"}`；对方无连接 → `reason:"OFFLINE"`；
   慢消费者/队列满 → `{delivered:false,online:true,reason:"DROPPED"}`。
 - `channel.publish`：帧 `{"v":1,"channel":"<b64url(sha3_256(signPubRaw))>","seq","ts","payload",
   "signPubKey","sig"}`；签名串 `fde2e-channel-v1\n<channel>\n<seq>\n<ts>\n<base64url(sha3_256(utf8(payloadJSON)))>`；
-  服务端以 payload 原始字节重算哈希并 ML-DSA-65 验签，校验 channel 派生与 `ts±5min`；
-  验签失败 `E_CHANNEL_SIGNATURE_INVALID`，hash/ts 失败 `E_VALIDATION`；成功回 `channel.publish.result`，
-  并投递 WS 订阅连接（`{type:"channel.frame",frame}`）与 SSE 订阅连接。
+  服务端以 payload 原始字节重算哈希并 ML-DSA-65 验签，校验 channel 派生与 `ts±5min`（溢出安全；
+  含裸 CR 的帧 `E_VALIDATION`，保证 SSE 逐字节往返）；验签失败 `E_CHANNEL_SIGNATURE_INVALID`，
+  hash/ts 失败 `E_VALIDATION`；成功回 `channel.publish.result`，并投递 WS 订阅连接
+  （`{type:"channel.frame",frame}`）与 SSE 订阅连接；限流与 `relay` 共用每账号 600 帧/分 burst 60
+  （WS / REST 共用同一账号预算）。订阅按 (连接, channel) 幂等去重，重复退订幂等。
 - `channel.subscribe` / `channel.unsubscribe`：订阅/退订（内存，断线即失）。
-- `host.register`：把连接登记为该账号 host 连接；`host.request` / `host.response` 10s 超时 504。
+- `host.register`：把连接登记为该账号 host 连接（每账号 2 条，超限 `E_CONNECTION_LIMIT`）；
+  `host.request` / `host.response` 10s 超时 504；响应体 ≤4MiB（超限/帧非法 → 502 `HOST_BAD_RESPONSE`，
+  迟到响应丢弃）；host.response 每账号 600 帧/分（burst 120）。
 - 频道白名单 settings 由频道主签名在 payload 内发布，服务端不存不强制。
 
 ### 频道 REST / SSE（与 WS 共用 hub 与验签）
 
 - `POST /api/chat/channel/{publicKey}`（chat Bearer，body = 完整签名帧）→ 200 `{delivered,online}`；
   路径 publicKey 必须等于 frame.channel 且等于 channel 派生；验签失败 401 `E_CHANNEL_SIGNATURE_INVALID`；
-  hash/ts 失败 400 `E_VALIDATION`。
+  hash/ts 失败 400 `E_VALIDATION`；帧 >6MiB 413；缺/坏 Bearer 在读取 body 前即 401；
+  无 Content-Length 或超限的大 body 先占用入向 2 槽/16MiB 预算否则 429；每账号限流与 WS
+  `channel.publish` 共用 600 帧/分 burst 60，超限 429 `E_RATE_LIMITED`。
 - `GET /api/chat/channel/{publicKey}/subscribe`（chat Bearer，SSE）：`event: channel-frame`，
   `data: {"frame":<原帧>}`，无 `id:`、无补发；15s `: keep-alive`。
 
 ### 用户子域 HTTP 网关
 
 - Host 后缀匹配 `HOST_GATEWAY_SUFFIX`（默认 `.user.chat.fde2e.com`；本地 E2E `.user.chat.fde2e.localhost`，
-  匹配前去掉 `:port`）→ 查 accounts 按 username（只读）：无此账号 404，账号无活跃 host 连接 503 `{"error":"HOST_OFFLINE"}`，
-  10s 超时 504 `{"error":"HOST_TIMEOUT"}`；请求体 ≤1MiB（超限 413），响应体 ≤4MiB。
+  匹配前去掉 `:port`）→ 查 accounts 按 username（只读）：无此账号 404，账号无活跃 host 连接 503 `{"error":"HOST_OFFLINE"}`
+  （离线判定先于 body 读取，不缓冲 1MiB）；在飞请求每账号 2 / 全局 4，超限 503 `{"error":"HOST_BUSY"}`；
+  10s 超时 504 `{"error":"HOST_TIMEOUT"}`；请求体 ≤1MiB（超限 413），响应体 ≤4MiB（超限 502 `HOST_BAD_RESPONSE`）。
 - 转发 headers 去掉 cookie/authorization 与 hop-by-hop 头，保留 content-type/accept/origin；响应原样回写客户端
   headers，但丢弃 Set-Cookie 与 hop-by-hop 头；服务端不下发任何 cookie。
 - 网关自身响应与 OPTIONS 预检带 CORS 头（chat 允许来源回显 Origin，否则 `*`）；OPTIONS 直接 204 不转发。
-- 网关路径匿名公开数据面，跳过 originGuard 与会话门。
+- 网关路径匿名公开数据面，跳过 originGuard 与会话门；nginx user.chat vhost 每 IP 120r/m
+  burst 20 + 并发 32，Hive 侧另有上述在飞/连接/入向预算。
 
 ### 积分账本 API（唯一写库）
 

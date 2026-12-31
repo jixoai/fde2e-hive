@@ -147,13 +147,24 @@ func (a *api) hostGatewayServe(w http.ResponseWriter, r *http.Request, username 
 		writeHostGatewayError(w, r, http.StatusServiceUnavailable, "HOST_OFFLINE")
 		return
 	}
-	// Per-account (8) / process-wide (16) in-flight host request gate: bounds
-	// concurrent body buffers + host.request frames + pending responses.
+	// Per-account (2) / process-wide (4) in-flight host request gate: bounds
+	// concurrent 1MiB request bodies + host.request frames + pending responses.
+	// The same inbound budget also charges the 1MiB request body (and the
+	// decoded host response bodies up to 4x4MiB until the gateway writes them).
 	if !a.commHub.acquireHostInflight(account.ID) {
 		writeHostGatewayError(w, r, http.StatusServiceUnavailable, "HOST_BUSY")
 		return
 	}
 	defer a.commHub.releaseHostInflight(account.ID)
+	// Inbound budget for the request body (the 1MiB request cap) is reserved
+	// before allocating the body buffer; the same budget covers the encoded
+	// base64/JSON scratch until dispatch enqueues the shared frame.
+	ok, bodyRelease := a.commHub.chargeInbound(hostGatewayMaxRequestBytes, int64(commInboundWait/time.Millisecond))
+	if !ok {
+		writeHostGatewayError(w, r, http.StatusServiceUnavailable, "HOST_BUSY")
+		return
+	}
+	defer bodyRelease()
 	clientGone := r.Context()
 	stopWatch := context.AfterFunc(clientGone, func() {
 		_ = r.Body.Close()
@@ -233,6 +244,9 @@ func (a *api) hostGatewayServe(w http.ResponseWriter, r *http.Request, username 
 	default:
 		writeHostGatewayError(w, r, http.StatusBadGateway, "HOST_UNAVAILABLE")
 		return
+	}
+	if res.release != nil {
+		defer res.release()
 	}
 	if res.bad {
 		writeHostGatewayError(w, r, http.StatusBadGateway, "HOST_BAD_RESPONSE")

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -89,6 +90,18 @@ func (a *api) chatAuthMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// Channel publish is the only chat endpoint whose request body can be
+		// 6MiB. Authenticate + apply content-length/inbound caps HERE, before
+		// huma buffers the body, so an anonymous or invalid-token caller never
+		// allocates the 6MiB body buffer.
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/chat/channel/") {
+			handled, r2 := a.chatChannelPublishPrecheck(w, r)
+			if handled {
+				return
+			}
+			next.ServeHTTP(w, r2)
+			return
+		}
 		token, ok := readChatBearer(r)
 		if !ok {
 			next.ServeHTTP(w, r)
@@ -115,6 +128,107 @@ func (a *api) chatAuthMiddleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(withSession(r.Context(), snap)))
 	})
+}
+
+// chatChannelPublishPrecheck is the pre-huma gate for POST /api/chat/channel/*:
+//   - missing/invalid chat Bearer (unknown token) -> 401 without reading the
+//     body at all (huma never buffers up to 6MiB for an anonymous caller);
+//   - Content-Length above the frame cap -> 413 without reading the body;
+//   - per-account publish rate limit -> 429 before the body is read;
+//   - process-wide large-read slot (2) + inbound budget (16MiB) are reserved
+//     before huma buffers the body; the charge is handed to the handler (via
+//     context) to release after verification/delivery.
+//
+// It returns (handled=true) when it wrote the response; otherwise r2 carries
+// the resolved session and the budget release for the handler.
+func (a *api) chatChannelPublishPrecheck(w http.ResponseWriter, r *http.Request) (bool, *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	token, ok := readChatBearer(r)
+	if !ok {
+		_ = r.Body.Close()
+		apierr.Write(w, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated,
+			"请先登录 FDE2E 账号").WithAction("请通过 account.fde2e.com 登录授权 Chat"))
+		return true, nil
+	}
+	row, err := a.queries.GetChatSessionByTokenHash(r.Context(), session.HashToken(token))
+	if err != nil {
+		_ = r.Body.Close()
+		if errors.Is(err, pgx.ErrNoRows) {
+			apierr.Write(w, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated,
+				"请先登录 FDE2E 账号").WithAction("请通过 account.fde2e.com 登录授权 Chat"))
+			return true, nil
+		}
+		a.logger.Error("chat: resolve chat session failed", "error", err)
+		apierr.Write(w, databaseError(err))
+		return true, nil
+	}
+	snap := session.Snapshot{
+		SessionID:  row.ID,
+		AccountID:  row.AccountID,
+		TokenHash:  row.TokenHash,
+		ExpiresAt:  row.ExpiresAt.Time,
+		CreatedAt:  row.CreatedAt.Time,
+		Account:    chatSessionAccount(row),
+		AuthSource: session.AuthSourceToken,
+	}
+	if r.ContentLength > int64(channelMaxFrameBytes)+4096 {
+		_ = r.Body.Close()
+		apierr.Write(w, apierr.New(http.StatusRequestEntityTooLarge, apierr.CodeValidation, "频道帧超过大小上限"))
+		return true, nil
+	}
+	if !a.commRateAllowed(snap.AccountID) {
+		_ = r.Body.Close()
+		apierr.Write(w, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "发布频率过高，请稍后再试"))
+		return true, nil
+	}
+	if a.commHub == nil {
+		return false, r.WithContext(withSession(r.Context(), snap))
+	}
+	largeSlotBytes := int64(channelMaxFrameBytes) + 4096
+	if !a.commHub.acquireInboundLarge(largeSlotBytes) {
+		_ = r.Body.Close()
+		apierr.Write(w, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "服务繁忙，请稍后重试"))
+		return true, nil
+	}
+	charge := largeSlotBytes
+	if r.ContentLength > 0 && r.ContentLength < charge {
+		charge = r.ContentLength
+	}
+	ok, release := a.commHub.chargeInbound(charge, int64(commInboundWait/time.Millisecond))
+	if !ok {
+		a.commHub.releaseInboundLarge(largeSlotBytes)
+		_ = r.Body.Close()
+		apierr.Write(w, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "服务繁忙，请稍后重试"))
+		return true, nil
+	}
+	budget := &chatChannelPublishBudget{release: func() {
+		release()
+		a.commHub.releaseInboundLarge(largeSlotBytes)
+	}}
+	ctx := context.WithValue(withSession(r.Context(), snap), chatChannelPublishBudgetKey{}, budget)
+	return false, r.WithContext(ctx)
+}
+
+type chatChannelPublishBudgetKey struct{}
+
+type chatChannelPublishBudget struct {
+	release func()
+	once    sync.Once
+}
+
+// Release returns the middleware-reserved inbound charge + large-read slot.
+func (b *chatChannelPublishBudget) Release() {
+	if b == nil || b.release == nil {
+		return
+	}
+	b.once.Do(b.release)
+}
+
+func chatChannelPublishBudgetFrom(ctx context.Context) *chatChannelPublishBudget {
+	if v, ok := ctx.Value(chatChannelPublishBudgetKey{}).(*chatChannelPublishBudget); ok {
+		return v
+	}
+	return nil
 }
 
 func (a *api) chatRequireSession(ctx context.Context) (session.Snapshot, *apierr.Error) {

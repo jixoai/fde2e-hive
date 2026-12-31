@@ -287,9 +287,14 @@ type api struct {
 	// per sender account (per-minute, burst). nil in directly constructed
 	// test api values.
 	commRelayLimiter *oidcRateLimiter
-	// commGateSlots is the process-wide capacity-1 gate for the 6MiB relay,
-	// channel.publish and channel SSE paths (lazy-initialized).
-	commGateSlots chan struct{}
+	// commGateSlots / commGateSlotsLarge are the eagerly-initialized
+	// process-wide capacity-1 gates for heavy relay/channel.publish and
+	// large host.response handling respectively.
+	commGateSlots      chan struct{}
+	commGateSlotsLarge chan struct{}
+	// commHostRespLimiter bounds host.response frames per host account
+	// (separate from relay/channel.publish so page resources cannot starve it).
+	commHostRespLimiter *oidcRateLimiter
 	// pointsIntents is the in-memory pending transfer store (one per sender,
 	// 10-minute TTL, lost on process restart).
 	pointsIntents *pointsIntentStore
@@ -384,6 +389,10 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	a.commHub = newCommHub()
 	a.pointsIntents = newPointsIntentStore()
 	a.pointsAuditHook = cfg.PointsAuditTestHook
+	// Initialize the heavy-path gates eagerly so concurrent first requests
+	// never race on lazy channel creation (P2-N1).
+	a.commGateSlots = make(chan struct{}, 1)
+	a.commGateSlotsLarge = make(chan struct{}, 1)
 	relayPerMinute, relayBurst := cfg.CommRelayRateLimitPerMinute, cfg.CommRelayRateLimitBurst
 	if relayPerMinute <= 0 {
 		relayPerMinute = commMaxRatePerMinute
@@ -392,6 +401,7 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 		relayBurst = commMaxRateBurst
 	}
 	a.commRelayLimiter = newOIDCRateLimiter(relayPerMinute, relayBurst)
+	a.commHostRespLimiter = newOIDCRateLimiter(commHostRespRatePerMinute, commHostRespRateBurst)
 	a.tokenAPIUsageLimiter = newOIDCRateLimiter(120, 20)
 	a.tokenAPIMagpieClients = map[string]*magpie.Client{}
 	a.tokenAPIWSLimiter = newOIDCRateLimiter(600, 60)

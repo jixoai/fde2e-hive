@@ -2,6 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"crypto/mldsa"
+	"crypto/sha3"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
@@ -72,8 +76,8 @@ func TestCommHubConnCapsAndBudgets(t *testing.T) {
 			t.Error("payload larger than per-conn budget must be rejected")
 		}
 	}
-	// Enqueue in 2MiB chunks: the per-account budget admits floor(cap/2MiB)
-	// chunks and rejects the next.
+	// Enqueue in 2MiB chunks: the per-account (7MiB) budget admits
+	// floor(cap/2MiB) chunks and rejects the next.
 	chunk := make([]byte, commMaxQueuedBytesPerConn/4)
 	allowed := int(commMaxQueuedBytesPerAccount / int64(len(chunk)))
 	if allowed < 2 || allowed >= len(conns) {
@@ -357,4 +361,220 @@ func TestCommHelloCloseForError(t *testing.T) {
 			t.Errorf("status %d close code = %v, want %v", tc.status, got, tc.want)
 		}
 	}
+}
+
+// TestCommPreauthInboundAndQueueInvariants covers the round-2 memory/state
+// invariants directly:
+//   - pre-auth caps (global/per-IP);
+//   - inbound budget charge/release and large-slot accounting;
+//   - enqueue racing signalClosed never leaks queued bytes (P2-N7);
+//   - validateChannelFrame rejects extreme ts (P2-N6);
+//   - rollbackTransition refuses when another pending owns pendingBy and
+//     isPendingOwner guards confirm (P2-N2).
+func TestCommPreauthInboundAndQueueInvariants(t *testing.T) {
+	hub := newCommHub()
+	// Pre-auth per-IP cap 32.
+	for i := 0; i < commMaxPreauthPerIP; i++ {
+		if !hub.acquirePreauth("203.0.113.7") {
+			t.Fatalf("preauth %d should be allowed", i)
+		}
+	}
+	if hub.acquirePreauth("203.0.113.7") {
+		t.Error("preauth over per-IP cap must be rejected")
+	}
+	if !hub.acquirePreauth("203.0.113.8") {
+		t.Error("other IP must still be allowed below global cap")
+	}
+	for i := 2; i < 20 && len(hub.preauthByIP) >= 0; i++ {
+		for j := 0; j < commMaxPreauthPerIP; j++ {
+			if total, _ := hub.preauthCounts("203.0.113.7"); total >= commMaxPreauthTotal {
+				break
+			}
+			hub.acquirePreauth(fmt.Sprintf("198.51.100.%d", i))
+		}
+		if total, _ := hub.preauthCounts("203.0.113.7"); total >= commMaxPreauthTotal {
+			break
+		}
+	}
+	if got, _ := hub.preauthCounts("203.0.113.7"); got != commMaxPreauthTotal {
+		t.Fatalf("preauth total = %d, want %d", got, commMaxPreauthTotal)
+	}
+	if hub.acquirePreauth("192.0.2.99") {
+		t.Error("preauth over global cap must be rejected")
+	}
+	// Release returns counts.
+	for i := 0; i < commMaxPreauthPerIP; i++ {
+		hub.releasePreauth("203.0.113.7")
+	}
+	if got, byIP := hub.preauthCounts("203.0.113.7"); byIP != 0 || got != commMaxPreauthTotal-commMaxPreauthPerIP {
+		t.Errorf("preauth after release = total %d ip %d", got, byIP)
+	}
+	// Drain remaining preauth so the hub starts clean for budget checks.
+	hub.mu.Lock()
+	hub.preauthTotal = 0
+	hub.preauthByIP = map[string]int{}
+	hub.mu.Unlock()
+
+	// Inbound large slots: only commMaxInboundSlots concurrent large reads.
+	for i := 0; i < commMaxInboundSlots; i++ {
+		if !hub.acquireInboundLarge(1 << 20) {
+			t.Fatalf("large slot %d should be available", i)
+		}
+	}
+	if hub.acquireInboundLarge(1 << 20) {
+		t.Error("third large slot must be rejected")
+	}
+	hub.releaseInboundLarge(1 << 20)
+	if !hub.acquireInboundLarge(1 << 20) {
+		t.Error("released large slot should be reusable")
+	}
+	hub.releaseInboundLarge(1 << 20)
+	// Small sizes never consume a large slot.
+	for i := 0; i < commMaxInboundSlots+4; i++ {
+		if !hub.acquireInboundLarge(1024) {
+			t.Fatalf("small acquire %d should be a no-op", i)
+		}
+		hub.releaseInboundLarge(1024)
+	}
+
+	// Inbound byte budget: charge up to cap, extra fails, release restores.
+	ok, rel1 := hub.chargeInbound(commMaxInboundBytes/2, 0)
+	if !ok {
+		t.Fatal("first half charge failed")
+	}
+	ok, rel2 := hub.chargeInbound(commMaxInboundBytes/2, 0)
+	if !ok {
+		t.Fatal("second half charge failed")
+	}
+	if hub.inboundUsed() != commMaxInboundBytes {
+		t.Errorf("inbound used = %d, want %d", hub.inboundUsed(), commMaxInboundBytes)
+	}
+	if ok, _ := hub.chargeInbound(1, 0); ok {
+		t.Error("charge over budget must fail")
+	}
+	// Over-cap single charge fails immediately.
+	if ok, _ := hub.chargeInbound(commMaxInboundBytes+1, 10); ok {
+		t.Error("single charge over cap must fail")
+	}
+	rel1()
+	rel2()
+	if hub.inboundUsed() != 0 {
+		t.Errorf("inbound used after release = %d, want 0", hub.inboundUsed())
+	}
+
+	// P2-N7: if signalClosed runs while enqueue is blocked... enqueue holds
+	// queueMu across the send; after signalClosed the enqueue must fail and
+	// leave no queued bytes. Simulate by closing first, then enqueuing.
+	conn := &commConn{accountID: "acct-q", hub: hub, send: make(chan []byte, 2), closed: make(chan struct{})}
+	conn.signalClosed()
+	if conn.enqueue([]byte("payload")) {
+		t.Error("enqueue after signalClosed must fail")
+	}
+	if total, acct := hub.queuedBytes("acct-q"); total != 0 || acct != 0 {
+		t.Errorf("queued bytes leaked after closed enqueue: %d/%d", total, acct)
+	}
+	// unregister with a buffered send queue releases all bytes.
+	conn2 := &commConn{accountID: "acct-q2", hub: hub, send: make(chan []byte, 2), closed: make(chan struct{})}
+	if !hub.register(conn2) {
+		t.Fatal("register conn2")
+	}
+	if !conn2.enqueue([]byte("aa")) || !conn2.enqueue([]byte("bb")) {
+		t.Fatal("enqueue conn2")
+	}
+	hub.unregister(conn2)
+	if total, acct := hub.queuedBytes("acct-q2"); total != 0 || acct != 0 {
+		t.Errorf("queued bytes after unregister = %d/%d, want 0/0", total, acct)
+	}
+
+	// P2-N6: overflow-safe ts window.
+	key := newCommSignKeyForInternal(t)
+	channel := key.channelIDForInternal(t)
+	payload := []byte(`{"x":1}`)
+	for _, ts := range []int64{-9223372036854775808, 9223372036854775807, 0, 1} {
+		canonical := "fde2e-channel-v1\n" + channel + "\n1\n" + fmt.Sprintf("%d", ts) + "\n" +
+			base64.RawURLEncoding.EncodeToString(mldsaSHA3(payload))
+		sig, err := key.priv.Sign(nil, []byte(canonical), nil)
+		if err != nil {
+			t.Fatalf("sign: %v", err)
+		}
+		raw, _ := json.Marshal(map[string]any{
+			"v": 1, "channel": channel, "seq": 1, "ts": ts,
+			"payload":    json.RawMessage(payload),
+			"signPubKey": key.pub,
+			"sig":        base64.RawURLEncoding.EncodeToString(sig),
+		})
+		if _, code := validateChannelFrame(raw, time.Now(), channel); code != "E_VALIDATION" {
+			t.Errorf("extreme ts=%d code = %q, want E_VALIDATION", ts, code)
+		}
+	}
+
+	// P2-N2: rollbackTransition refuses when another pending owns pendingBy.
+	store := newPointsIntentStore()
+	now := time.Now()
+	mk := func(id, key string, at time.Time) *pointsIntent {
+		return &pointsIntent{ID: id, Kind: "transfer", Status: "pending", FromAccountID: "acct-a",
+			ToAccountID: "acct-b", AmountCents: 1, CreatedAt: at, ExpiresAt: at.Add(time.Hour), idempotencyKey: key}
+	}
+	if _, _, code := store.create(mk("i1", "k1", now)); code != "" {
+		t.Fatalf("create i1: %s", code)
+	}
+	if _, code := store.transitionPending("i1", "acct-a", "cancelled", now); code != "" {
+		t.Fatalf("cancel i1: %s", code)
+	}
+	if _, _, code := store.create(mk("i2", "k2", now.Add(time.Second))); code != "" {
+		t.Fatalf("create i2: %s", code)
+	}
+	if store.rollbackTransition("i1", "acct-a", "pending") {
+		t.Error("rollbackTransition must refuse while i2 owns pendingBy")
+	}
+	if got, _ := store.get("i1"); got.Status != "cancelled" {
+		t.Errorf("i1 status after refused rollback = %q, want cancelled", got.Status)
+	}
+	if store.isPendingOwner("acct-a", "i1") {
+		t.Error("i1 must not be pending owner while i2 is pending")
+	}
+	if !store.isPendingOwner("acct-a", "i2") {
+		t.Error("i2 should be pending owner")
+	}
+	// When no other pending exists, rollback succeeds and restores ownership.
+	if _, code := store.transitionPending("i2", "acct-a", "cancelled", now); code != "" {
+		t.Fatalf("cancel i2: %s", code)
+	}
+	if !store.rollbackTransition("i1", "acct-a", "pending") {
+		t.Error("rollbackTransition should succeed with pendingBy free")
+	}
+	if !store.isPendingOwner("acct-a", "i1") {
+		t.Error("i1 should own pendingBy after rollback")
+	}
+}
+
+// --- internal signing helpers (separate from the httpapi_test package ones) ---
+
+type internalCommKey struct {
+	pub  string
+	priv *mldsa.PrivateKey
+}
+
+func newCommSignKeyForInternal(t *testing.T) internalCommKey {
+	t.Helper()
+	priv, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatalf("mldsa generate: %v", err)
+	}
+	return internalCommKey{pub: base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()), priv: priv}
+}
+
+func (k internalCommKey) channelIDForInternal(t *testing.T) string {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(k.pub)
+	if err != nil {
+		t.Fatalf("decode pub: %v", err)
+	}
+	sum := sha3.Sum256(raw)
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func mldsaSHA3(b []byte) []byte {
+	sum := sha3.Sum256(b)
+	return sum[:]
 }
