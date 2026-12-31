@@ -10,4 +10,4 @@
 - [x] 2.4 Web 统计卡三处（`/sms` 回归、`/pay`、`/apps/points`）单测：迷你图 aria、点击详情对话框图表+按天表、无 `series`/接口失败不渲染卡片、快照计数非卡片；`typecheck`/`build`/`vp lint`（改动文件 0 诊断）。
 - [x] 3.1 设计文档 `design/hive-cloud/README.md` §5b 更新全站推广清单与数据来源。
 - [x] 3.2 `openspec validate feat-hive-stats-rollout --strict`；全量 `openspec validate --specs` 与基线一致（50/50 通过，0 新增 warning）；`go test ./internal/pay ./internal/httpapi`（含新测试）+ `go vet`；`gofmt`。
-- [ ] 4.1 独立子代理对抗复核 → P0/P1 清零 → 合并 squash 到 main → 部署 `deploy-go.sh` → 生产验证（新接口 200、页面资产含统计卡/事实行、无回归）→ 归档 change。
+- [x] 4.1 独立子代理对抗复核 → P0/P1 清零 → 合并 squash 到 main → 部署 `deploy-go.sh` → 生产验证（新接口 200、页面资产含统计卡/事实行、无回归）→ 归档 change。
