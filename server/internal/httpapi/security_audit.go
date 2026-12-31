@@ -345,6 +345,10 @@ var auditMetaReadAllowlist = map[string]bool{
 	"intentId": true, "kind": true, "amountCents": true, "newFromCents": true, "newToCents": true, "memoLen": true,
 	// 账号属性事实（无值）：属性 key 与 value 字节数（绝不记录 value/hash）。
 	"attributeKey": true, "valueBytes": true, "deleted": true,
+	// 商品货架事实（无凭据）：商品/分类/名称/排序/池计数。
+	"productId": true, "productName": true, "category": true, "productCategory": true,
+	"thumbnailUrl": true, "sortOrder": true, "qrPoolCount": true, "qrPoolAvailable": true,
+	"payableCents": true, "requestedAmountCents": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {

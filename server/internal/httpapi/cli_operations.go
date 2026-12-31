@@ -83,6 +83,8 @@ const (
 	reasonChatPointsBrowser   = "chat.fde2e.com 浏览器站点的积分账本（转账/确认/流水）：交易密码与本地确认口令只在浏览器持有，CLI 不得代持确认"
 	reasonChatChannelBrowser  = "chat.fde2e.com 浏览器站点的签名频道消息（ML-DSA-65 验签/订阅流）：频道私钥与订阅连接只在浏览器本地持有，CLI 不得代签或消费长连接"
 	reasonChatRechargeBrowser = "chat.fde2e.com 浏览器站点的积分充值下单面：订单归属与 PAY 收银台跳转绑定 chat Bearer 会话，CLI 不得代持站点会话或代替用户付款"
+	reasonChatRechargeOrder   = "chat.fde2e.com 浏览器站点的积分充值订单面（查询/取消/队列）：订单归属绑定 chat Bearer 会话与收银台二维码，CLI 不得代持站点会话"
+	reasonChatProductsBrowser = "chat.fde2e.com 浏览器的充值商品面：商品列表与二维码池计数供站点选品，登录者会话绑定 chat Bearer，CLI 管理商品走 hive pay products"
 )
 
 func browser(reason string) cliOperation {
@@ -176,6 +178,11 @@ var cliOperations = map[string]cliOperation{
 	"apps-chat-recharge-config-get": {Name: "hive chat recharge get", Audience: cliAudienceAdmin},
 	"apps-chat-recharge-config-put": {Name: "hive chat recharge set", Audience: cliAudienceAdmin, Destructive: true},
 	"chat-recharge-order-create":    browser(reasonChatRechargeBrowser),
+	"chat-recharge-order-current":   browser(reasonChatRechargeOrder),
+	"chat-recharge-orders-list":     browser(reasonChatRechargeOrder),
+	"chat-recharge-order-cancel":    browser(reasonChatRechargeOrder),
+	"chat-products-categories":      browser(reasonChatProductsBrowser),
+	"chat-products-list":            browser(reasonChatProductsBrowser),
 
 	// Hive Magpie 服务管理（实例 / 分组 / 绑定 / 余额分发）
 	"apps-magpie-services-list":   {Name: "hive magpie services list", Audience: cliAudienceAdmin},
@@ -479,6 +486,11 @@ var cliOperations = map[string]cliOperation{
 	// PAY (交易) control plane. Writes that gate on --yes are Destructive.
 	// Secret plaintext viewing stays browser-only: the console shows it for 60s
 	// and clears it; a CLI machine credential must not print API secrets.
+	"pay-products-list":             {Name: "hive pay products list", Audience: cliAudienceUser},
+	"pay-products-create":           {Name: "hive pay products create", Audience: cliAudienceUser, Destructive: true},
+	"pay-products-get":              {Name: "hive pay products get", Audience: cliAudienceUser},
+	"pay-products-update":           {Name: "hive pay products update", Audience: cliAudienceUser, Destructive: true},
+	"pay-products-delete":           {Name: "hive pay products delete", Audience: cliAudienceUser, Destructive: true},
 	"pay-apps-list":                 {Name: "hive pay apps list", Audience: cliAudienceUser},
 	"pay-apps-create":               {Name: "hive pay apps create", Audience: cliAudienceUser, Destructive: true},
 	"pay-apps-get":                  {Name: "hive pay apps get", Audience: cliAudienceUser},

@@ -146,8 +146,8 @@ func TestNativeAPISignatureEndToEnd(t *testing.T) {
 	if orderID == "" || data["merchant_order_no"] != "M-1001" {
 		t.Fatalf("create response data = %v", data)
 	}
-	if int64(data["requested_amount_cents"].(float64)) != 1000 || int64(data["payable_amount_cents"].(float64)) < 1000 {
-		t.Fatalf("amounts = requested %v payable %v", data["requested_amount_cents"], data["payable_amount_cents"])
+	if int64(data["requested_amount_cents"].(float64)) != 1000 || int64(data["payable_amount_cents"].(float64)) != 999 {
+		t.Fatalf("amounts = requested %v payable %v (want 999 lucky-red-packet tail)", data["requested_amount_cents"], data["payable_amount_cents"])
 	}
 	if data["currency"] != "CNY" {
 		t.Fatalf("currency = %v", data["currency"])
@@ -576,8 +576,8 @@ func TestCheckoutStateQRAndReturn(t *testing.T) {
 	if state["orderStatus"] != "OPEN" || state["paymentStatus"] != "UNPAID" || state["currency"] != "CNY" {
 		t.Fatalf("state = %v", state)
 	}
-	if int64(state["payableAmountCents"].(float64)) < 1000 {
-		t.Fatalf("payable = %v", state["payableAmountCents"])
+	if int64(state["payableAmountCents"].(float64)) != 999 {
+		t.Fatalf("payable = %v (want 999)", state["payableAmountCents"])
 	}
 	display := state["display"].(map[string]any)
 	if display["title"] != "收银台商品" {
@@ -820,8 +820,8 @@ func TestCheckoutQRSVGSelectsAmountQRCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateOrder: %v", err)
 	}
-	if order.Order.PayableCents < 1001 || order.Order.PayableCents > 1099 {
-		t.Fatalf("payable = %d, want 1001..1099 (tail slot allocated)", order.Order.PayableCents)
+	if order.Order.PayableCents != 999 {
+		t.Fatalf("payable = %d, want 999 (negative tail slot allocated)", order.Order.PayableCents)
 	}
 	// Make the per-amount code correspond to the actually allocated payable.
 	updatedCfg := pay.ChannelConfig{

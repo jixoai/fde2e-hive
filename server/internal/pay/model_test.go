@@ -442,8 +442,8 @@ func TestOrdersIdempotencySlotsAndLifecycle(t *testing.T) {
 		t.Fatalf("checkout token invalid: %q", first.CheckoutToken)
 	}
 	o := first.Order
-	if o.RequestedCents != 1000 || o.PayableCents < 1001 || o.PayableCents > 1099 {
-		t.Fatalf("order amounts = requested %d payable %d", o.RequestedCents, o.PayableCents)
+	if o.RequestedCents != 1000 || o.PayableCents != 999 {
+		t.Fatalf("order amounts = requested %d payable %d (want 999 lucky-red-packet tail)", o.RequestedCents, o.PayableCents)
 	}
 	if o.PaymentStatus != PaymentStatusUnpaid || o.CheckoutStatus != CheckoutStatusOpen || o.Basis != BasisNone || o.Version != 0 {
 		t.Fatalf("initial order state = %+v", o)
@@ -499,9 +499,9 @@ func TestOrdersIdempotencySlotsAndLifecycle(t *testing.T) {
 		t.Fatalf("two open orders share payable %d", second.Order.PayableCents)
 	}
 
-	// Slot exhaustion: occupy all 99 tail slots for a unique base amount.
+	// Slot exhaustion: occupy all 21 signed tail slots (-10..+10, zero allowed) for a unique base amount.
 	const base = 5000
-	for i := 0; i < 99; i++ {
+	for i := 0; i < 21; i++ {
 		if _, _, err := env.store.CreateOrder(ctx, OrderCreateInput{
 			AppRowID: app.App.ID, MerchantOrderNo: "E-" + itoa(i), RequestedCents: base,
 		}, env.actor); err != nil {
@@ -523,8 +523,8 @@ func TestOrdersIdempotencySlotsAndLifecycle(t *testing.T) {
 	var baseOrderID string
 	if err := env.pool.QueryRow(ctx, `
 		SELECT order_id::text FROM pay_payment_slots WHERE channel_id = $1::uuid AND payable_cents = $2 AND released_at IS NULL`,
-		ch.ID, base+10).Scan(&baseOrderID); err != nil {
-		t.Fatalf("find base+10 slot: %v", err)
+		ch.ID, base-10).Scan(&baseOrderID); err != nil {
+		t.Fatalf("find base-10 slot: %v", err)
 	}
 	if _, err := env.store.CloseOrder(ctx, baseOrderID, env.actor); err != nil {
 		t.Fatalf("CloseOrder: %v", err)
@@ -542,13 +542,13 @@ func TestOrdersIdempotencySlotsAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reuse slot after cooldown: %v", err)
 	}
-	if reused.Order.PayableCents != base+10 {
-		t.Fatalf("reused payable = %d, want %d", reused.Order.PayableCents, base+10)
+	if reused.Order.PayableCents != base-10 {
+		t.Fatalf("reused payable = %d, want %d", reused.Order.PayableCents, base-10)
 	}
 	// Slot generation incremented for the same slot.
 	var maxGen int
 	if err := env.pool.QueryRow(ctx, `
-		SELECT MAX(generation) FROM pay_payment_slots WHERE channel_id = $1::uuid AND payable_cents = $2`, ch.ID, base+10).Scan(&maxGen); err != nil {
+		SELECT MAX(generation) FROM pay_payment_slots WHERE channel_id = $1::uuid AND payable_cents = $2`, ch.ID, base-10).Scan(&maxGen); err != nil {
 		t.Fatal(err)
 	}
 	if maxGen < 2 {
@@ -680,8 +680,8 @@ func TestMatchingReconcileReverseAndEvents(t *testing.T) {
 	env.bind(t, app.App.ID, ch.ID)
 
 	order := env.createOrder(t, app.App.ID, 2000, "M-200", nil).Order
-	if order.PayableCents < 2001 {
-		t.Fatalf("payable = %d", order.PayableCents)
+	if order.PayableCents != 1999 {
+		t.Fatalf("payable = %d (want 1999 lucky-red-packet tail)", order.PayableCents)
 	}
 	// Non-matching amount entry stays unassigned; matching entry settles.
 	env.now = env.now.Add(10 * time.Second)
@@ -1046,7 +1046,7 @@ func TestManualReconcileDefaultsToEntryAmountAndSecondPrecisionMatch(t *testing.
 	// Partial payment: entry amount < payable; reconcile without receivedCents
 	// must record the entry amount (not the payable).
 	order := env.createOrder(t, app.App.ID, 1000, "PART-1", nil).Order
-	if order.PayableCents != 1001 {
+	if order.PayableCents != 999 {
 		t.Fatalf("unexpected payable %d", order.PayableCents)
 	}
 	entry := EntryInput{ExternalTxnID: "PART-TXN", AmountCents: 1000, OccurredAt: env.now.Add(time.Second), Direction: "income"}

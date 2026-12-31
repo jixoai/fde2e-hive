@@ -62,6 +62,7 @@ type PublicCheckoutData struct {
 	Display              PublicCheckoutDisplay `json:"display"`
 	Check                PublicCheckoutCheck   `json:"check"`
 	ReturnPath           string                `json:"returnPath,omitempty"`
+	QRBlurred            bool                  `json:"qrBlurred,omitempty"`
 	ServerTime           time.Time             `json:"serverTime"`
 }
 
@@ -72,6 +73,9 @@ type PublicCheckoutDisplay struct {
 	Payable          string `json:"payable"`
 	Original         string `json:"original"`
 	ExpiresInSeconds int    `json:"expiresInSeconds"`
+	// TailCents is payable - requested: negative = 幸运红包 (lucky red packet
+	// discount), positive = 手续费 (handling fee), 0 = none.
+	TailCents int64 `json:"tailCents"`
 }
 
 type PublicCheckoutCheck struct {
@@ -135,6 +139,9 @@ func (g *Gateway) publicCheckoutData(order pay.Order, token string) PublicChecko
 	}
 	// Only UNPAID orders offer the manual "check payment" probe.
 	canCheck := order.PaymentStatus == pay.PaymentStatusUnpaid && order.CheckoutStatus == pay.CheckoutStatusOpen
+	// A closed/expired/disputed order blurs the QR code so a stale code is not
+	// scanned (the amount may already be reassigned by the recharge queue).
+	qrBlurred := order.CheckoutStatus != pay.CheckoutStatusOpen || order.PaymentStatus == pay.PaymentStatusDisputed
 	out := PublicCheckoutData{
 		OrderID:              order.ID,
 		OrderStatus:          order.CheckoutStatus,
@@ -159,8 +166,10 @@ func (g *Gateway) publicCheckoutData(order pay.Order, token string) PublicChecko
 			Payable:          payable,
 			Original:         original,
 			ExpiresInSeconds: expiresIn,
+			TailCents:        order.PayableCents - order.RequestedCents,
 		},
 		Check:      PublicCheckoutCheck{CanCheck: canCheck},
+		QRBlurred:  qrBlurred,
 		ServerTime: now.UTC(),
 	}
 	if order.ReturnURL != nil && strings.TrimSpace(*order.ReturnURL) != "" {
@@ -343,6 +352,14 @@ func writeCheckoutPage(w http.ResponseWriter, publicBase string, data PublicChec
 	if data.Check.CanCheck {
 		checkButton = `<button id="check" type="button">我已支付，立即核实</button>`
 	}
+	tailNote := ""
+	if tail := data.Display.TailCents; tail < 0 && len(original) > 0 {
+		tailNote = `<p class="original">原价 ¥` + original + ` <span class="tail lucky">幸运红包 −¥` + tailYuan(-tail) + `</span></p>`
+	} else if tail > 0 && len(original) > 0 {
+		tailNote = `<p class="original">原价 ¥` + original + ` <span class="tail fee">手续费 +¥` + tailYuan(tail) + `</span></p>`
+	} else if len(original) > 0 {
+		tailNote = `<p class="original">原价 ¥` + original + `</p>`
+	}
 	returnLink := ""
 	if data.ReturnPath != "" {
 		returnLink = `<a class="return" id="return-link" href="` + html.EscapeString(publicBase+data.ReturnPath) + `">返回商户</a>`
@@ -375,6 +392,13 @@ button{width:100%;margin-top:16px;padding:12px 16px;border:0;border-radius:10px;
 button:disabled{opacity:.6;cursor:default}
 .meta{margin-top:16px;padding-top:12px;border-top:1px solid #eceef1;font-size:12px;color:#6b7280;word-break:break-all}
 .foot{margin-top:12px;color:#9ca3af;font-size:12px;text-align:center}
+.tail{font-weight:600}
+.tail.lucky{color:#b45309}
+.tail.fee{color:#4b5563}
+.qr{position:relative}
+.qr-mask{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;border-radius:12px;background:rgba(255,255,255,.72);color:#4b5563;font-size:14px;font-weight:600}
+.qr-mask[hidden]{display:none}
+.qr.blurred img{filter:blur(10px);opacity:.35}
 .return{display:block;margin-top:12px;padding:10px 16px;border:1px solid #d1d5db;border-radius:10px;color:#111827;font-size:14px;font-weight:500;text-align:center;text-decoration:none}
 .return:active{background:#f3f4f6}
 @media (prefers-color-scheme:dark){body{background:#0f1115;color:#f3f4f6}.card{background:#181b21;box-shadow:none}.meta{border-color:#262a33}.qr{background:#fff}}
@@ -385,8 +409,8 @@ button:disabled{opacity:.6;cursor:default}
 <h1>` + title + `</h1>
 ` + productNote + `
 <div class="amount">¥<span id="payable">` + payable + `</span> <small>CNY</small></div>
-<p class="original">原价 ¥` + original + `（含唯一识别尾数，请按此金额付款）</p>
-<div class="qr"><img src="` + html.EscapeString(publicBase+"/api/public/v1/checkouts/"+data.Token+"/qr.svg") + `" alt="支付宝收款码" width="220" height="220"></div>
+` + tailNote + `
+<div class="qr" id="qr-box"><img id="qr-img" src="` + html.EscapeString(publicBase+"/api/public/v1/checkouts/"+data.Token+"/qr.svg") + `" alt="支付宝收款码" width="220" height="220"><div class="qr-mask" id="qr-mask" hidden><span>二维码已失效</span></div></div>
 <div><span id="state" class="state ` + stateClass + `">` + stateText + `</span></div>
 <div class="countdown" id="countdown">请在 <span id="count">` + strconv.Itoa(data.Display.ExpiresInSeconds) + `</span> 秒内完成支付</div>
 ` + checkButton + `
@@ -403,6 +427,15 @@ button:disabled{opacity:.6;cursor:default}
   var stateEl = document.getElementById("state");
   var countdownEl = document.getElementById("countdown");
   var checkBtn = document.getElementById("check");
+  var qrBox = document.getElementById("qr-box");
+  var qrMask = document.getElementById("qr-mask");
+  var initialBlurred = ` + boolJSON(data.QRBlurred) + `;
+  function applyBlur(blurred){
+    if (!qrBox || !qrMask) return;
+    qrBox.className = blurred ? "qr blurred" : "qr";
+    qrMask.hidden = !blurred;
+  }
+  if (initialBlurred) applyBlur(true);
   if (countdownEl && remaining > 0) {
     var timer = setInterval(function(){
       remaining -= 1;
@@ -424,6 +457,7 @@ button:disabled{opacity:.6;cursor:default}
     else if (data.orderStatus === "CLOSED") { text = "订单已关闭"; cls = "closed"; }
     else if (data.orderStatus === "EXPIRED" || (data.display && data.display.expiresInSeconds <= 0)) { text = "订单已过期"; cls = "closed"; }
     if (stateEl) { stateEl.textContent = text; stateEl.className = "state " + cls; }
+    if (data.qrBlurred) applyBlur(true);
     if (data.paymentStatus !== "UNPAID" || data.orderStatus !== "OPEN") {
       done = true;
       if (checkBtn) checkBtn.disabled = true;
@@ -463,6 +497,22 @@ func jsonString(s string) string {
 		return `""`
 	}
 	return string(raw)
+}
+
+func tailYuan(cents int64) string {
+	if cents < 0 {
+		cents = -cents
+	}
+	whole := cents / 100
+	frac := cents % 100
+	if frac == 0 {
+		return strconv.FormatInt(whole, 10)
+	}
+	fracStr := strconv.Itoa(int(frac))
+	if frac < 10 {
+		fracStr = "0" + fracStr
+	}
+	return strconv.FormatInt(whole, 10) + "." + fracStr
 }
 
 func boolJSON(v bool) string {

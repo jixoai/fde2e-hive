@@ -47,6 +47,8 @@ func paySeedAccount(t *testing.T, pool *pgxpool.Pool, name string, admin bool) (
 			`DELETE FROM pay_reconciliations WHERE order_id IN (SELECT o.id FROM pay_orders o JOIN pay_apps a ON a.id = o.app_id WHERE a.owner_account_id = $1::uuid)`,
 			`DELETE FROM pay_payment_slots WHERE order_id IN (SELECT o.id FROM pay_orders o JOIN pay_apps a ON a.id = o.app_id WHERE a.owner_account_id = $1::uuid)`,
 			`DELETE FROM pay_channel_entries WHERE channel_id IN (SELECT id FROM pay_channels WHERE owner_account_id = $1::uuid)`,
+			`DELETE FROM chat_recharge_orders WHERE pay_app_id IN (SELECT id FROM pay_apps WHERE owner_account_id = $1::uuid) OR pay_order_id IN (SELECT o.id FROM pay_orders o JOIN pay_apps a ON a.id = o.app_id WHERE a.owner_account_id = $1::uuid)`,
+			`DELETE FROM pay_products WHERE app_id IN (SELECT id FROM pay_apps WHERE owner_account_id = $1::uuid)`,
 			`DELETE FROM pay_orders WHERE app_id IN (SELECT id FROM pay_apps WHERE owner_account_id = $1::uuid)`,
 			`DELETE FROM pay_app_channels WHERE app_id IN (SELECT id FROM pay_apps WHERE owner_account_id = $1::uuid) OR channel_id IN (SELECT id FROM pay_channels WHERE owner_account_id = $1::uuid)`,
 			`DELETE FROM pay_app_assignments WHERE app_id IN (SELECT id FROM pay_apps WHERE owner_account_id = $1::uuid) OR account_id = $1::uuid`,
