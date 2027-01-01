@@ -744,3 +744,87 @@ func TestLoadCenterConfig(t *testing.T) {
 		t.Errorf("development loopback CENTER_ORIGIN error = %v", err)
 	}
 }
+
+// TestTestFixturesConfig pins the Shift-Left fixture switches: defaults are
+// closed, TTL/janitor ranges are enforced, and production refuses to enable
+// the fixture surface without the explicit allow flag (fail-closed startup).
+func TestTestFixturesConfig(t *testing.T) {
+	cfg := mustLoad(t, minimalEnv())
+	if cfg.TestFixtures.Enabled {
+		t.Error("TestFixtures.Enabled default = true, want false")
+	}
+	if cfg.TestFixtures.AllowProduction {
+		t.Error("TestFixtures.AllowProduction default = true, want false")
+	}
+	if cfg.TestFixtures.TTLMinutes != 60 {
+		t.Errorf("TestFixtures.TTLMinutes default = %d, want 60", cfg.TestFixtures.TTLMinutes)
+	}
+	if cfg.TestFixtures.JanitorInterval != 60*time.Second {
+		t.Errorf("TestFixtures.JanitorInterval default = %s, want 60s", cfg.TestFixtures.JanitorInterval)
+	}
+
+	env := minimalEnv()
+	env["TEST_FIXTURES_ENABLED"] = "true"
+	env["TEST_FIXTURES_TTL_MINUTES"] = "120"
+	env["TEST_FIXTURES_JANITOR_INTERVAL_SECONDS"] = "30"
+	cfg = mustLoad(t, env)
+	if !cfg.TestFixtures.Enabled || cfg.TestFixtures.TTLMinutes != 120 || cfg.TestFixtures.JanitorInterval != 30*time.Second {
+		t.Errorf("TestFixtures override = %+v", cfg.TestFixtures)
+	}
+	if err := cfg.ValidateForServe(); err != nil {
+		t.Errorf("development fixtures enabled rejected: %v", err)
+	}
+
+	// Ranges: TTL 5..1440 inclusive, janitor 5..86400 inclusive.
+	for _, raw := range []string{"4", "1441", "abc", "0"} {
+		bad := minimalEnv()
+		bad["TEST_FIXTURES_TTL_MINUTES"] = raw
+		if _, err := load(t, bad); err == nil || !strings.Contains(err.Error(), "TEST_FIXTURES_TTL_MINUTES") {
+			t.Errorf("TEST_FIXTURES_TTL_MINUTES=%s error = %v, want range/parse error", raw, err)
+		}
+	}
+	for _, raw := range []string{"5", "1440"} {
+		ok := minimalEnv()
+		ok["TEST_FIXTURES_TTL_MINUTES"] = raw
+		if _, err := load(t, ok); err != nil {
+			t.Errorf("TEST_FIXTURES_TTL_MINUTES=%s rejected: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{"4", "86401", "abc"} {
+		bad := minimalEnv()
+		bad["TEST_FIXTURES_JANITOR_INTERVAL_SECONDS"] = raw
+		if _, err := load(t, bad); err == nil || !strings.Contains(err.Error(), "TEST_FIXTURES_JANITOR_INTERVAL_SECONDS") {
+			t.Errorf("TEST_FIXTURES_JANITOR_INTERVAL_SECONDS=%s error = %v, want range/parse error", raw, err)
+		}
+	}
+
+	// Production fail-closed: enabled without allow flag refuses to start.
+	prodEnv := func() map[string]string {
+		e := minimalEnv()
+		e["HIVE_ENV"] = "production"
+		e["OIDC_SIGNING_KEY"] = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"
+		e["TEST_FIXTURES_ENABLED"] = "true"
+		return e
+	}
+	prod := mustLoad(t, prodEnv())
+	if err := prod.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "TEST_FIXTURES_ALLOW_PRODUCTION") {
+		t.Errorf("production fixtures enabled without allow error = %v, want TEST_FIXTURES_ALLOW_PRODUCTION error", err)
+	}
+
+	allowedEnv := prodEnv()
+	allowedEnv["TEST_FIXTURES_ALLOW_PRODUCTION"] = "true"
+	allowed := mustLoad(t, allowedEnv)
+	if !allowed.TestFixtures.AllowProduction {
+		t.Error("AllowProduction = false, want true")
+	}
+	if err := allowed.ValidateForServe(); err != nil {
+		t.Errorf("production fixtures enabled with allow rejected: %v", err)
+	}
+
+	// Disabled in production never needs the allow flag.
+	prodOff := prodEnv()
+	prodOff["TEST_FIXTURES_ENABLED"] = "false"
+	if err := mustLoad(t, prodOff).ValidateForServe(); err != nil {
+		t.Errorf("production fixtures disabled rejected: %v", err)
+	}
+}

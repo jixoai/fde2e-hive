@@ -29,6 +29,9 @@ type fakeMailEngine struct {
 	deleted   int
 	// failPassword makes SetAccountPassword fail (sync must not block login).
 	failPassword bool
+	// failDelete makes DeleteAccount fail (test fixture cleanup retry tests).
+	failDelete bool
+	deleteErr  error
 }
 
 func newFakeMailEngine() *fakeMailEngine {
@@ -109,6 +112,12 @@ func (f *fakeMailEngine) GetAccountUsage(context.Context, string) (int64, error)
 func (f *fakeMailEngine) DeleteAccount(_ context.Context, accountID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failDelete {
+		if f.deleteErr != nil {
+			return f.deleteErr
+		}
+		return errors.New("fake engine delete failure")
+	}
 	f.deleted++
 	delete(f.passwords, accountID)
 	return nil

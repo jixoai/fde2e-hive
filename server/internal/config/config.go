@@ -106,6 +106,29 @@ type Config struct {
 	// Center configures the FDE2E 应用中心 (center.fde2e.com) registry used by
 	// the admin console's 「应用中心」 page (change feat-hive-center-management).
 	Center Center
+
+	// TestFixtures configures the Shift-Left test fixture harness
+	// (change feat-test-fixture-harness). Disabled by default; production
+	// additionally requires TEST_FIXTURES_ALLOW_PRODUCTION=true so a stray env
+	// cannot open the admin fixture surface on hive.fde2e.com.
+	TestFixtures TestFixtures
+}
+
+// TestFixtures is the test-fixture harness configuration (TEST_FIXTURES_*).
+type TestFixtures struct {
+	// Enabled is TEST_FIXTURES_ENABLED (default false). When false every
+	// fixture endpoint answers 404 E_NOT_FOUND.
+	Enabled bool
+	// AllowProduction is TEST_FIXTURES_ALLOW_PRODUCTION (default false).
+	// HIVE_ENV=production + Enabled=true without this flag fails closed at
+	// startup (ValidateForServe).
+	AllowProduction bool
+	// TTLMinutes is TEST_FIXTURES_TTL_MINUTES (default 60, range 5–1440): the
+	// default lifetime of an auto-cleanup fixture run.
+	TTLMinutes int
+	// JanitorInterval is TEST_FIXTURES_JANITOR_INTERVAL_SECONDS (default 60,
+	// range 5–86400): how often the background janitor sweeps expired runs.
+	JanitorInterval time.Duration
 }
 
 // Center is the center.fde2e.com configuration.
@@ -452,6 +475,12 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			Origin:     strings.TrimRight(r.str("CENTER_ORIGIN", "https://center.fde2e.com"), "/"),
 			PublishDir: r.str("CENTER_PUBLISH_DIR", ""),
 		},
+		TestFixtures: TestFixtures{
+			Enabled:         r.boolean("TEST_FIXTURES_ENABLED", false),
+			AllowProduction: r.boolean("TEST_FIXTURES_ALLOW_PRODUCTION", false),
+			TTLMinutes:      r.intRange("TEST_FIXTURES_TTL_MINUTES", 60, 5, 1440),
+			JanitorInterval: time.Duration(r.intRange("TEST_FIXTURES_JANITOR_INTERVAL_SECONDS", 60, 5, 86400)) * time.Second,
+		},
 	}
 
 	if cfg.DatabaseURL != "" && !isPostgresURL(cfg.DatabaseURL) {
@@ -576,6 +605,14 @@ func (c *Config) ValidateForServe() error {
 	}
 	if c.AliyunSTSEndpoint != "" && c.Env != "development" {
 		errs = append(errs, errors.New("ALIYUN_STS_ENDPOINT is only allowed when HIVE_ENV=development"))
+	}
+	// Fail-closed test fixtures (change feat-test-fixture-harness): enabling
+	// the admin fixture surface on a production deployment requires the
+	// explicit TEST_FIXTURES_ALLOW_PRODUCTION=true acknowledgement, otherwise a
+	// stray env var would let anyone with admin credentials mint test accounts
+	// on the live database.
+	if c.TestFixtures.Enabled && c.Env == "production" && !c.TestFixtures.AllowProduction {
+		errs = append(errs, errors.New("TEST_FIXTURES_ENABLED=true is not allowed in production without TEST_FIXTURES_ALLOW_PRODUCTION=true"))
 	}
 	if c.Center.Origin != "" {
 		parsed, err := url.Parse(c.Center.Origin)

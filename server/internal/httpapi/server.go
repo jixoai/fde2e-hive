@@ -196,6 +196,11 @@ type Config struct {
 	WebAuthNRPID        string
 	WebAuthNRPOrigins   []string
 	WebAuthNDisplayName string
+
+	// TestFixtures configures the Shift-Left test fixture harness
+	// (change feat-test-fixture-harness). Zero value keeps every
+	// /api/admin/test-fixtures/* endpoint at 404 E_NOT_FOUND.
+	TestFixtures TestFixturesConfig
 }
 
 // Server owns the net/http server and its handler graph.
@@ -534,6 +539,11 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	// Encoded slashes / dot segments are rejected before originGuard/session:
 	// chi routes on RawPath while middlewares inspect decoded Path.
 	router.Use(rejectUnsafeAPIPathsMiddleware)
+	// Test fixture harness closed surface: when TEST_FIXTURES_ENABLED=false the
+	// /api/admin/test-fixtures/* endpoints answer 404 E_NOT_FOUND for EVERY
+	// caller (anonymous, non-admin, admin) BEFORE the session/audience gates so
+	// the disabled surface is not an auth oracle (change feat-test-fixture-harness).
+	router.Use(a.testFixturesGateMiddleware)
 	// User-subdomain host gateway runs before originGuard/session: those
 	// requests are anonymous public data-plane calls that never carry cookies
 	// (forwarded headers strip cookie/authorization; responses never set

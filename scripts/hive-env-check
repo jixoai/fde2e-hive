@@ -349,12 +349,27 @@ for key in \
 done
 for key in \
   TURN_TOTAL_QUOTA TUNNEL_MAX_ACTIVE_CHANNELS TUNNEL_DAILY_CREATE_LIMIT TUNNEL_DEFAULT_EXPIRES_DAYS \
-  MAIL_DEFAULT_QUOTA_BYTES MAIL_MAX_QUOTA_BYTES DB_POOL_MAX DB_INVITE_POOL_MAX REGISTRATION_CONCURRENCY; do
+  MAIL_DEFAULT_QUOTA_BYTES MAIL_MAX_QUOTA_BYTES DB_POOL_MAX DB_INVITE_POOL_MAX REGISTRATION_CONCURRENCY \
+  TEST_FIXTURES_TTL_MINUTES TEST_FIXTURES_JANITOR_INTERVAL_SECONDS; do
   check_integer "$key"
 done
-for key in TRUST_PROXY MAIL_AUTO_PROVISION TUNNEL_TCP_ENABLED; do
+for key in TRUST_PROXY MAIL_AUTO_PROVISION TUNNEL_TCP_ENABLED TEST_FIXTURES_ENABLED TEST_FIXTURES_ALLOW_PRODUCTION; do
   check_bool "$key"
 done
+# 测试夹具生产双开关（change feat-test-fixture-harness）：生产启用夹具必须显式
+# allow，否则 API 启动 fail-closed 失败。env-check 提前以可读错误拦下同一组合。
+FIXTURES_ENABLED=$(read_env_value TEST_FIXTURES_ENABLED || true)
+FIXTURES_ALLOW=$(read_env_value TEST_FIXTURES_ALLOW_PRODUCTION || true)
+HIVE_ENV_VALUE=$(read_env_value HIVE_ENV || true)
+FIXTURES_ENABLED=$(printf '%s' "$FIXTURES_ENABLED" | tr '[:upper:]' '[:lower:]')
+FIXTURES_ALLOW=$(printf '%s' "$FIXTURES_ALLOW" | tr '[:upper:]' '[:lower:]')
+HIVE_ENV_VALUE=$(printf '%s' "$HIVE_ENV_VALUE" | tr '[:upper:]' '[:lower:]')
+if [ "$FIXTURES_ENABLED" = "true" ] && { [ -z "$HIVE_ENV_VALUE" ] || [ "$HIVE_ENV_VALUE" = "production" ]; }; then
+  if [ "$FIXTURES_ALLOW" != "true" ]; then
+    fail "TEST_FIXTURES_ALLOW_PRODUCTION" "must be true when TEST_FIXTURES_ENABLED=true in production (fail-closed)"
+  fi
+fi
+unset FIXTURES_ENABLED FIXTURES_ALLOW HIVE_ENV_VALUE
 
 echo "-- optional (present) --"
 TOTAL_KEYS=0

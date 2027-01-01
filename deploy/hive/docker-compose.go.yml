@@ -173,6 +173,13 @@ services:
       OIDC_SIGNING_KEY_FILE: ${OIDC_SIGNING_KEY_FILE:-}
       OIDC_SIGNING_KEY_NEXT_FILE: ${OIDC_SIGNING_KEY_NEXT_FILE:-}
       OIDC_TOKEN_KEY: ${OIDC_TOKEN_KEY:-}
+      # 测试夹具（Shift-Left；change feat-test-fixture-harness）。默认关闭：关闭时
+      # /api/admin/test-fixtures/* 一律 404 E_NOT_FOUND。生产（HIVE_ENV=production）
+      # 启用必须同时显式设置 TEST_FIXTURES_ALLOW_PRODUCTION=true，否则启动校验直接
+      # 失败（fail-closed）；仅限有意为之的验收运行，且必须走自动清理流程。
+      TEST_FIXTURES_ENABLED: ${TEST_FIXTURES_ENABLED:-false}
+      TEST_FIXTURES_ALLOW_PRODUCTION: ${TEST_FIXTURES_ALLOW_PRODUCTION:-false}
+      TEST_FIXTURES_TTL_MINUTES: ${TEST_FIXTURES_TTL_MINUTES:-60}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - /opt/fde2e/hive/oidc:/etc/hive/oidc:ro

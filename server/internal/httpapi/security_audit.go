@@ -361,6 +361,13 @@ var auditMetaReadAllowlist = map[string]bool{
 	// 应用中心登记事实（无凭据）：应用 key、图标哈希、尺寸与发布路径。
 	"iconSha256": true, "masterSha256": true, "publishPath": true,
 	"pixelWidth": true, "pixelHeight": true, "iconMasterSha256": true, "healed": true,
+
+	// 测试夹具事实（无凭据）：run id、名称、账号/令牌/挂靠/邮箱计数、自动清理
+	// 标志与 TTL、状态机状态与失败原因；绝不含密码或令牌明文/哈希。
+	"runId": true, "fixtureRunId": true, "accountsDeleted": true,
+	"mailboxesDeleted": true, "auditRowsRemoved": true, "attachments": true,
+	"mailboxes": true, "tokens": true, "autoCleanup": true, "ttlMinutes": true,
+	"accounts": true, "state": true, "error": true, "revoked": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {
