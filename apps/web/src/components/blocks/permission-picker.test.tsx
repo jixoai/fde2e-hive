@@ -495,3 +495,64 @@ describe("PermissionPicker · 形态与只读", () => {
     expect(rowCheckbox("释放隧道")).toBeInTheDocument();
   });
 });
+
+describe("PermissionPicker · dialog 形态 hideSave（外层 Steps 页脚承接）", () => {
+  it("dialog hideSave：隐藏内置取消/保存动作与危险授予门，保留统计、chips 与未保存提示", () => {
+    const onSave = vi.fn();
+    const onCancel = vi.fn();
+    render(
+      <Harness
+        items={makeItems()}
+        variant="dialog"
+        baseline={[]}
+        onSave={onSave}
+        onCancel={onCancel}
+        hideSave
+      />,
+    );
+    /* 无内置「取消 / 授予 N 项能力」动作行。 */
+    expect(screen.queryByRole("button", { name: "取消" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /授予 \d+ 项能力/ })).not.toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    /* 底部摘要统计与 chips 保留（继承项也出现在 chips 里）。 */
+    expect(screen.getByText("已选")).toBeInTheDocument();
+    expect(screen.getByText(/安全 \d+/)).toBeInTheDocument();
+    expect(screen.getAllByText("查看令牌").length).toBeGreaterThan(0);
+    /* 新授予破坏性能力的告警与确认勾选随保存一起交给外层确认步。 */
+    fireEvent.click(rowCheckbox("释放域名"));
+    expect(screen.queryByText(/项破坏性能力/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /我确认这些能力可释放或吊销资源/ })).not.toBeInTheDocument();
+    /* 未保存提示保留且随选择更新。 */
+    expect(screen.getByText(/有未保存的变更（新增 1/)).toBeInTheDocument();
+    /* 预设差异提示在 dialog + hideSave 下默认折叠（不挤占列表视口；摘要区仍有统计/chips）。 */
+    fireEvent.click(screen.getByRole("button", { name: /运维/ }));
+    const notice = screen.getByText("已应用「运维」").closest("details");
+    expect(notice).not.toBeNull();
+    expect(notice).not.toHaveAttribute("open");
+    expect(within(notice as HTMLElement).getAllByRole("listitem").length).toBeGreaterThan(0);
+    /* 未传 hideSave 的 dialog 形态（/invite-registrations）保持展开：已有「已应用」用例覆盖 summary 可见。 */
+  });
+
+  it("dialog 默认（未传 hideSave）：仍渲染取消与内置保存动作（/invite-registrations 不回归）", () => {
+    const onSave = vi.fn();
+    render(
+      <Harness
+        items={makeItems()}
+        variant="dialog"
+        baseline={[]}
+        onSave={onSave}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "取消" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /授予 \d+ 项能力/ })).toBeInTheDocument();
+    fireEvent.click(rowCheckbox("释放域名"));
+    /* 危险授予门仍生效：出现破坏性告警与确认勾选，未勾选确认时内置保存被禁用。 */
+    expect(screen.getByText(/项破坏性能力/)).toBeInTheDocument();
+    const gate = screen.getByRole("checkbox", { name: /我确认这些能力可释放或吊销资源/ });
+    expect(screen.getByRole("button", { name: /授予 \d+ 项能力/ })).toBeDisabled();
+    fireEvent.click(gate);
+    expect(screen.getByRole("button", { name: /授予 \d+ 项能力/ })).toBeEnabled();
+  });
+});
