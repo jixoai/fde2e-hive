@@ -66,6 +66,21 @@ func DeriveTokenAPIKey(authSecret string) ([]byte, error) {
 	return deriveKeyWithLabel(authSecret, tokenAPIKeySalt, tokenAPIKeyInfo)
 }
 
+// agentQuickTokenKeySalt/Info isolate deterministic attachment-token
+// derivation from every at-rest encryption key: a dataplane holding the
+// endpoint or token-api key must not be able to derive AI employee quick-login
+// tokens, and rotating the at-rest labels never touches token derivation.
+var (
+	agentQuickTokenKeySalt = []byte("fde2e-hive/agent-quick-token")
+	agentQuickTokenKeyInfo = []byte("v1")
+)
+
+// DeriveAgentQuickTokenKey turns AUTH_SECRET into the 32-byte HMAC key used to
+// derive attachment quick-access tokens from their token row id.
+func DeriveAgentQuickTokenKey(authSecret string) ([]byte, error) {
+	return deriveKeyWithLabel(authSecret, agentQuickTokenKeySalt, agentQuickTokenKeyInfo)
+}
+
 // payKeySalt/Info isolate the PAY slice at-rest ciphertexts (channel configs,
 // app api secrets, epay config, webhook signing keys) from every other
 // endpointcrypto domain. AAD strings bind each ciphertext to its row, e.g.

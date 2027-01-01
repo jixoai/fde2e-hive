@@ -179,6 +179,60 @@ describe("hive 管理端导航分组", () => {
   });
 });
 
+describe("AI 员工直达导航入口（requiresAgentAttachments，按挂靠关系而非 admin）", () => {
+  it("无挂靠时（无论 admin）隐藏；有挂靠时 admin 与非 admin internal 均可见", () => {
+    const adminNoAttach = visibleNavGroups({ isAdmin: true });
+    expect(itemTitles(adminNoAttach, "员工管理")).toEqual(["员工列表", "能力分配", "邮箱管理", "邀请注册"]);
+    expect(itemTitles(adminNoAttach, "员工管理")).not.toContain("AI 员工直达");
+
+    const adminWithAttach = visibleNavGroups({ isAdmin: true, hasAgentAttachments: true });
+    expect(itemTitles(adminWithAttach, "员工管理")).toEqual([
+      "员工列表",
+      "能力分配",
+      "邮箱管理",
+      "邀请注册",
+      "AI 员工直达",
+    ]);
+
+    const nonAdminWithAttach = visibleNavGroups({
+      isAdmin: false,
+      internal: true,
+      hasAgentAttachments: true,
+      can: () => false,
+    });
+    // 员工管理组排最前，其后无能力时只剩空组被过滤（「应用」组 AI 员工挂靠 requiresInternal 可见）。
+    expect(groupLabels(nonAdminWithAttach)).toEqual(["员工管理", "应用"]);
+    expect(itemTitles(nonAdminWithAttach, "员工管理")).toEqual(["AI 员工直达"]);
+    expect(itemTitles(nonAdminWithAttach, "应用")).toEqual(["AI 员工挂靠"]);
+  });
+
+  it("非 admin 无挂靠或 hasAgentAttachments=false 时看不到员工管理组（其余可见组不变）", () => {
+    for (const groups of [
+      visibleNavGroups({ isAdmin: false, internal: true, can: () => true }),
+      visibleNavGroups({ isAdmin: false, internal: true, hasAgentAttachments: false, can: () => true }),
+    ]) {
+      expect(groupLabels(groups)).toEqual(["应用"]);
+      expect(itemTitles(groups, "员工管理")).toEqual([]);
+    }
+  });
+
+  it("外部账号即使标记有挂靠也不可见该条目（requiresInternal）", () => {
+    const external = visibleNavGroups({
+      isAdmin: false,
+      internal: false,
+      hasAgentAttachments: true,
+      can: () => true,
+    });
+    expect(itemTitles(external, "员工管理")).not.toContain("AI 员工直达");
+  });
+
+  it("ROUTE_META 与面包屑分组：/agent-quick-access 归员工管理", () => {
+    expect(ROUTE_META["/agent-quick-access"]).toEqual({ title: "AI 员工直达", group: "员工管理" });
+    expect(matchNavItem("/agent-quick-access", "hive")?.title).toBe("AI 员工直达");
+    expect(routeMetaFor("/agent-quick-access", "hive")).toEqual({ title: "AI 员工直达", group: "员工管理" });
+  });
+});
+
 describe("AI 员工挂靠导航入口（requiresInternal）", () => {
   it("internal 非 admin 可见；非 internal 或未传 internal 时隐藏；admin 直通", () => {
     const internal = visibleNavGroups({ isAdmin: false, internal: true, can: () => false });

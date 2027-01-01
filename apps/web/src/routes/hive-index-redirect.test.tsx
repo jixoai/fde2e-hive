@@ -14,9 +14,14 @@ function PathStub({ label }: { label: string }) {
   return <div>{`${label}:${location.pathname}`}</div>;
 }
 
-function renderIndex(capabilities: Capability[] = [], account = makeMe().account) {
+function renderIndex(
+  capabilities: Capability[] = [],
+  account = makeMe().account,
+  quickAccessItems: unknown[] = [],
+) {
   mountApi((url) => {
     if (url.startsWith("/api/auth/me")) return json({ ...makeMe(account), capabilities });
+    if (url.startsWith("/api/agent-quick-access")) return json({ items: quickAccessItems });
     throw new Error(`unexpected request: ${url}`);
   });
   const queryClient = new QueryClient({
@@ -31,6 +36,7 @@ function renderIndex(capabilities: Capability[] = [], account = makeMe().account
             <Route path="/users" element={<PathStub label="users-page" />} />
             <Route path="/tunnels" element={<PathStub label="tunnels-page" />} />
             <Route path="/webrtc" element={<PathStub label="webrtc-page" />} />
+            <Route path="/agent-quick-access" element={<PathStub label="quick-access-page" />} />
           </Routes>
         </MemoryRouter>
       </EntryProvider>
@@ -65,6 +71,117 @@ describe("HiveIndexRedirect", () => {
       makeMe({ role: "user", realm: "internal" }).account,
     );
     expect(await screen.findByText("webrtc-page:/webrtc")).toBeInTheDocument();
+  });
+
+  it("非 admin 有挂靠 → 落到 /agent-quick-access（AI 员工直达是员工管理组首个可见条目）", async () => {
+    renderIndex([], makeMe({ role: "user", realm: "internal" }).account, [
+      {
+        id: "att-quick-1",
+        agentAccountId: "agent-1",
+        agentUsername: "apple-agent",
+        agentDisplayName: "Apple",
+        createdAt: "2026-12-20T10:12:00.000Z",
+        expiresAt: null,
+        quickLoginToken: "hive_tok",
+        quickLoginTokenPrefix: "hive_tok",
+        quickLoginTokenExpiresAt: null,
+      },
+    ]);
+    expect(await screen.findByText("quick-access-page:/agent-quick-access")).toBeInTheDocument();
+  });
+
+  it("非 admin internal 挂靠查询 pending 时不闪「没有可用的 Hive 应用」空态，结果返回后再落 /agent-quick-access", async () => {
+    let release: ((value: Response) => void) | null = null;
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "user", realm: "internal" }));
+      if (url.startsWith("/api/agent-quick-access")) return pending as unknown as Response;
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EntryProvider entry="hive">
+          <MemoryRouter initialEntries={["/"]}>
+            <Routes>
+              <Route path="/" element={<HiveIndexRedirect />} />
+              <Route path="/agent-quick-access" element={<PathStub label="quick-access-page" />} />
+            </Routes>
+          </MemoryRouter>
+        </EntryProvider>
+      </QueryClientProvider>,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByText("当前账号没有可用的 Hive 应用")).toBeNull();
+    release!(
+      json({
+        items: [
+          {
+            id: "att-quick-1",
+            agentAccountId: "agent-1",
+            agentUsername: "apple-agent",
+            agentDisplayName: "Apple",
+            createdAt: "2026-12-20T10:12:00.000Z",
+            expiresAt: null,
+            quickLoginToken: "hive_tok",
+            quickLoginTokenPrefix: "hive_tok",
+            quickLoginTokenExpiresAt: null,
+          },
+        ],
+      }),
+    );
+    expect(await screen.findByText("quick-access-page:/agent-quick-access")).toBeInTheDocument();
+  });
+
+  it("admin 在挂靠查询 pending 时仍立即落 /users（不被挂靠查询阻塞）", async () => {
+    const requests: string[] = [];
+    mountApi((url) => {
+      requests.push(url);
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin", realm: "internal" }));
+      if (url.startsWith("/api/agent-quick-access")) {
+        return new Promise<Response>(() => undefined) as unknown as Response;
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EntryProvider entry="hive">
+          <MemoryRouter initialEntries={["/"]}>
+            <Routes>
+              <Route path="/" element={<HiveIndexRedirect />} />
+              <Route path="/users" element={<PathStub label="users-page" />} />
+            </Routes>
+          </MemoryRouter>
+        </EntryProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("users-page:/users")).toBeInTheDocument();
+    // admin 不需要挂靠查询：既不发请求也不被其 pending 阻塞
+    expect(requests.some((url) => url.startsWith("/api/agent-quick-access"))).toBe(false);
+  });
+
+  it("admin 有挂靠 → 仍落 /users（AI 员工直达排在 admin 条目之后）", async () => {
+    renderIndex([], makeMe({ role: "admin", realm: "internal" }).account, [
+      {
+        id: "att-quick-1",
+        agentAccountId: "agent-1",
+        agentUsername: "apple-agent",
+        agentDisplayName: "Apple",
+        createdAt: "2026-12-20T10:12:00.000Z",
+        expiresAt: null,
+        quickLoginToken: "hive_tok",
+        quickLoginTokenPrefix: "hive_tok",
+        quickLoginTokenExpiresAt: null,
+      },
+    ]);
+    expect(await screen.findByText("users-page:/users")).toBeInTheDocument();
   });
 
   it("非 admin 无任何能力 → 不渲染空白页，给「没有可用的 Hive 应用」权限态与回 accounts 入口", async () => {

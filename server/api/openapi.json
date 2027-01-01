@@ -2516,6 +2516,87 @@
         ],
         "type": "object"
       },
+      "AgentQuickAccessItemDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "agentAccountId": {
+            "description": "被挂靠 AI 员工账号 id",
+            "type": "string"
+          },
+          "agentDisplayName": {
+            "description": "被挂靠 AI 员工显示名",
+            "type": "string"
+          },
+          "agentUsername": {
+            "description": "被挂靠 AI 员工用户名",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "挂靠创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "挂靠到期时间（null＝不过期）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "挂靠 id",
+            "type": "string"
+          },
+          "quickLoginToken": {
+            "description": "可推导快速登录令牌明文（仅本响应，no-store；不写审计/日志）",
+            "type": "string"
+          },
+          "quickLoginTokenExpiresAt": {
+            "description": "令牌到期时间",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quickLoginTokenPrefix": {
+            "description": "令牌可辨识前缀（非凭据）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agentAccountId",
+          "agentUsername",
+          "agentDisplayName",
+          "createdAt",
+          "expiresAt",
+          "quickLoginToken",
+          "quickLoginTokenPrefix",
+          "quickLoginTokenExpiresAt"
+        ],
+        "type": "object"
+      },
+      "AgentQuickAccessResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "当前账号作为受托方的有效挂靠（含可推导快速登录令牌）",
+            "items": {
+              "$ref": "#/components/schemas/AgentQuickAccessItemDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "AliyunRAMAccountCreateInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -30339,6 +30420,98 @@
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
         "x-hive-reason": "受托人挂靠自助的签发/轮换/撤销/放弃挂靠仅限受托方浏览器会话并一次性回显 AI 员工明文令牌，CLI 机器凭据不得代持"
+      }
+    },
+    "/api/agent-quick-access": {
+      "get": {
+        "description": "仅 internal 浏览器会话（令牌会话、机器凭据、external 403）：按当前账号的受托关系（mentor_account_id，与是否 admin 无关）返回有效挂靠；同一事务内为每个挂靠幂等确保一枚由令牌 id 确定性推导的有效令牌（无则签发、旧随机令牌升级轮换、过期续期），响应含令牌明文（no-store），明文与完整链接绝不进入审计或日志。",
+        "operationId": "agent-quick-access-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentQuickAccessResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出我挂靠的 AI 员工与直达链接令牌",
+        "tags": [
+          "agent-attachments"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "AI 员工直达返回可推导的挂靠令牌明文（快速登录链接），仅限受托方浏览器会话（令牌会话与机器凭据 403）；CLI 不得打印 AI 员工明文令牌，管理面用 hive accounts agent-attachments"
       }
     },
     "/api/aliyun-ram/accounts": {

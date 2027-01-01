@@ -93,6 +93,9 @@ services:
       # API 进程，但会话 Cookie 各自 host-only（旧域 accounts.fde2e.com 仅 nginx 302 重定向）。
       ACCOUNTS_ORIGIN: ${ACCOUNTS_ORIGIN:-https://account.fde2e.com}
       HIVE_ORIGIN: ${HIVE_ORIGIN:-https://hive.fde2e.com}
+      # 默认 AI 员工挂靠的 HiveOwner 用户名（非密钥；change feat-agent-default-quick-access）。
+      # 为空或未匹配 active internal human admin 时回退到最早创建的 internal human admin。
+      HIVE_ADMIN_USERNAME: ${HIVE_ADMIN_USERNAME:-}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://account.fde2e.com}
       BETTER_AUTH_ALLOWED_HOSTS: ${BETTER_AUTH_ALLOWED_HOSTS:-account.fde2e.com,hive.fde2e.com}
       WEB_ORIGINS: ${WEB_ORIGINS:-https://account.fde2e.com,https://hive.fde2e.com}

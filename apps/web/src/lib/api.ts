@@ -174,6 +174,23 @@ export type AgentAttachmentsPage = {
   items: AgentAttachment[];
 };
 
+/** AI 员工直达（change feat-agent-default-quick-access）：受托方挂靠 + 可推导快速登录令牌。 */
+export type AgentQuickAccessItem = {
+  id: string;
+  agentAccountId: string;
+  agentUsername: string;
+  agentDisplayName: string;
+  createdAt: string;
+  expiresAt: string | null;
+  quickLoginToken: string;
+  quickLoginTokenPrefix: string;
+  quickLoginTokenExpiresAt: string | null;
+};
+
+export type AgentQuickAccessResponse = {
+  items: AgentQuickAccessItem[];
+};
+
 export type AgentAttachmentCreateInput = {
   agentAccountId: string;
   mentorAccountId: string;
@@ -1907,6 +1924,9 @@ export const api = {
       `/api/admin/agent-attachments/${encodeURIComponent(id)}/token`,
       { method: "DELETE" },
     ),
+
+  /** GET /api/agent-quick-access：仅 internal 浏览器会话（返回可推导令牌明文，no-store）。 */
+  agentQuickAccess: () => apiFetch<AgentQuickAccessResponse>("/api/agent-quick-access"),
 
   myAgentAttachments: (params: { page?: number; pageSize?: number } = {}) => {
     const search = new URLSearchParams();

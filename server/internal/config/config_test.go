@@ -97,6 +97,19 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadAdminUsername(t *testing.T) {
+	cfg := mustLoad(t, minimalEnv())
+	if cfg.AdminUsername != "" {
+		t.Errorf("AdminUsername default = %q, want empty", cfg.AdminUsername)
+	}
+	env := minimalEnv()
+	env["HIVE_ADMIN_USERNAME"] = "  HiveOwner  "
+	cfg = mustLoad(t, env)
+	if cfg.AdminUsername != "HiveOwner" {
+		t.Errorf("AdminUsername = %q, want trimmed HiveOwner", cfg.AdminUsername)
+	}
+}
+
 func TestLoadMagpieSyncInterval(t *testing.T) {
 	env := minimalEnv()
 	env["MAGPIE_SYNC_INTERVAL_SECONDS"] = "45"

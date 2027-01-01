@@ -170,6 +170,7 @@ func newServeCmd() *cobra.Command {
 				Mailbox:         cfg.Contact.Mailbox,
 				PollInterval:    cfg.Contact.PollInterval,
 				SeedSubscribers: cfg.Contact.SeedSubscribers,
+				AdminUsername:   cfg.AdminUsername,
 			}, logger)
 			if contactSvc.Enabled() {
 				go contactSvc.Run(ctx)
@@ -201,6 +202,7 @@ func newServeCmd() *cobra.Command {
 				Version:           version,
 				SessionTTL:        cfg.Auth.SessionTTL,
 				AuthSecret:        cfg.Auth.Secret,
+				AdminUsername:     cfg.AdminUsername,
 				// The accounts spec allows plain http in local development only;
 				// every other environment keeps the Secure attribute.
 				CookieSecure:        cfg.Env != "development",

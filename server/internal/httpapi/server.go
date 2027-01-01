@@ -52,6 +52,10 @@ type Config struct {
 	// AuthSecret keys the email-code HMAC (AUTH_SECRET). Email codes are
 	// unrecoverable without it, so it never appears in logs or responses.
 	AuthSecret string
+	// AdminUsername is HIVE_ADMIN_USERNAME: the preferred default mentor for
+	// newly created AI employees (falls back to the earliest active internal
+	// human admin when unset or not matching).
+	AdminUsername string
 	// CookieSecure adds the Secure attribute. Local development over plain
 	// http sets this false; every other environment must keep it true.
 	CookieSecure bool
