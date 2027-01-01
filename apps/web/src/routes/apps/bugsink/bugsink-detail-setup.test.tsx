@@ -1,16 +1,17 @@
 // FDE2E Hive web —— 错误监控详情/接入向导单测（B4/B5 的写路径与能力门）
 //
 // 覆盖：详情页原文堆栈、关键信息、处置动作、事件抽屉、历史时间线 + 评论刷新、
-// 只读账号（无 triage）、404 错误态、无读权限不发请求；接入向导的 DSN/manage 门、
-// 四语言片段与「不编造安装命令」。
+// 只读账号（无 triage）、404 错误态、无读权限不发请求；接入向导 Steps 三步语义（project→dsn→sdk）、
+// 前进/后退/回跳保留项目与语言、项目/DSN 约束拦截与重试恢复、DSN/manage 门、四语言片段、
+// 不编造安装命令、?project= 同步与直接打开、390 窄屏 44px 触控类与无横向撑宽。
 import { describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { Route, Routes } from "react-router";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Route, Routes, useLocation } from "react-router";
 
 import { BugsinkIssueDetailPage } from "@/routes/apps/bugsink/issue-detail-page";
 import { BugsinkSetupPage } from "@/routes/apps/bugsink/setup-page";
 import type { BugsinkIssueDetail } from "@/lib/bugsink-api";
-import { json, makeMe, mountApi, renderPage } from "@/test/list-harness";
+import { json, makeMe, mountApi, renderPage, resetViewport, mountMobileViewport } from "@/test/list-harness";
 import {
   capabilitiesOf,
   makeEvent,
@@ -236,27 +237,92 @@ describe("错误监控 · issue 详情", () => {
 });
 
 describe("错误监控 · 接入向导", () => {
-  function setupHandler() {
+  function setupHandler(overrides: { setup7?: () => Response; setup9?: () => Response; projects?: () => Response } = {}) {
     return (url: URL) => {
       if (url.pathname === "/api/apps/bugsink/projects") {
+        if (overrides.projects) return overrides.projects();
         return json({ items: [makeProject(), makeProject({ id: 9, slug: "hive-api", name: "Hive API" })] });
       }
       if (url.pathname === "/api/apps/bugsink/setup/7") {
+        if (overrides.setup7) return overrides.setup7();
         return json({ slug: "omni-web", dsn: "https://key@errors.example.com/7" });
+      }
+      if (url.pathname === "/api/apps/bugsink/setup/9") {
+        if (overrides.setup9) return overrides.setup9();
+        return json({ slug: "hive-api", dsn: "https://key@errors.example.com/9" });
       }
       return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
     };
   }
 
+  function LocationProbe() {
+    const location = useLocation();
+    return (
+      <div data-testid="location-probe">
+        {location.pathname}
+        {location.search}
+      </div>
+    );
+  }
+
+  function renderSetup(route = "/apps/bugsink/setup") {
+    return renderPage(
+      <>
+        <LocationProbe />
+        <BugsinkSetupPage />
+      </>,
+      { route },
+    );
+  }
+
+  function stepEl(id: string): HTMLElement {
+    const el = document.querySelector(`[data-slot="step"][data-step="${id}"]`);
+    if (!el) throw new Error(`step ${id} not found`);
+    return el as HTMLElement;
+  }
+
+  function currentStepId(): string | undefined {
+    return document.querySelector('[data-slot="step"][aria-current="step"]')?.getAttribute("data-step") ?? undefined;
+  }
+
+  async function chooseProject(name: string) {
+    const trigger = screen.getByRole("combobox", { name: "选择要接入的项目" });
+    // Base UI Select：pointerDown + click 打开，选项 pointerDown/up + click 选定。
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    const option = await screen.findByRole("option", { name });
+    fireEvent.pointerDown(option, { button: 0, ctrlKey: false });
+    fireEvent.pointerUp(option, { button: 0, ctrlKey: false });
+    fireEvent.click(option);
+  }
+
+  function clickNext() {
+    fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+  }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((res) => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  }
+
   it("具备 manage：展示 DSN 与四语言初始化片段（无编造安装命令）", async () => {
     mountBugsink(setupHandler(), [READ, MANAGE]);
-    renderPage(<BugsinkSetupPage />, { route: "/apps/bugsink/setup?project=7" });
+    renderSetup("/apps/bugsink/setup?project=7");
 
     expect(await screen.findByRole("heading", { name: "接入向导" })).toBeInTheDocument();
     expect(document.querySelectorAll("h1")).toHaveLength(0);
+
+    // 第 1 步选择项目 → 第 2 步复制 DSN
+    await screen.findByRole("combobox", { name: "选择要接入的项目" });
+    clickNext();
     expect(await screen.findByText("https://key@errors.example.com/7")).toBeInTheDocument();
 
-    // 四语言片段：默认浏览器
+    // 第 3 步 SDK 配置：四语言片段默认为浏览器
+    clickNext();
+    expect(await screen.findByRole("tab", { name: "浏览器" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText(/dsn: "https:\/\/key@errors/)).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Node.js" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Python" })).toBeInTheDocument();
@@ -269,13 +335,13 @@ describe("错误监控 · 接入向导", () => {
 
   it("无 manage：接入信息仅管理员可见，且不请求 setup 接口", async () => {
     const api = mountBugsink(setupHandler(), [READ]);
-    renderPage(<BugsinkSetupPage />, { route: "/apps/bugsink/setup?project=7" });
+    renderSetup("/apps/bugsink/setup?project=7");
 
     expect(await screen.findByText("接入信息仅管理员可见")).toBeInTheDocument();
     expect(api.calls.some((call) => call.includes("/api/apps/bugsink/setup/"))).toBe(false);
   });
 
-  it("上游不可用：DSN 卡给可重试错误，不吐上游原文", async () => {
+  it("上游不可用：DSN 步给可重试错误，不吐上游原文", async () => {
     mountBugsink((url) => {
       if (url.pathname === "/api/apps/bugsink/projects") return json({ items: [makeProject()] });
       if (url.pathname === "/api/apps/bugsink/setup/7") {
@@ -284,10 +350,303 @@ describe("错误监控 · 接入向导", () => {
       return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
     }, [READ, MANAGE]);
 
-    renderPage(<BugsinkSetupPage />, { route: "/apps/bugsink/setup?project=7" });
+    renderSetup("/apps/bugsink/setup?project=7");
+    await screen.findByRole("combobox", { name: "选择要接入的项目" });
+    clickNext();
 
     expect(await screen.findByText("DSN 暂时读不到")).toBeInTheDocument();
     expect(screen.getByText(/应用服务暂时无法响应/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /重试/ })).toBeInTheDocument();
+    // DSN 未成功加载：不允许进入 SDK 步。
+    expect(screen.getByRole("button", { name: "下一步" })).toBeDisabled();
+  });
+
+  it("Steps 语义：三步导航 / ol-li / aria-current / 无手写编号圆圈与平铺卡片", async () => {
+    mountBugsink(setupHandler(), [READ, MANAGE]);
+    renderSetup("/apps/bugsink/setup?project=7");
+    await screen.findByRole("combobox", { name: "选择要接入的项目" });
+
+    const nav = screen.getByRole("navigation", { name: "接入向导步骤" });
+    expect(within(nav).getAllByRole("listitem")).toHaveLength(3);
+    expect(document.querySelectorAll('[data-slot="step"]')).toHaveLength(3);
+    expect(Array.from(document.querySelectorAll('[data-slot="step"]')).map((el) => el.getAttribute("data-step"))).toEqual([
+      "project",
+      "dsn",
+      "sdk",
+    ]);
+    expect(stepEl("project")).toHaveAttribute("aria-current", "step");
+    expect(stepEl("dsn")).not.toHaveAttribute("aria-current");
+    expect(stepEl("sdk")).not.toHaveAttribute("aria-current");
+    // 当前步内容区由当前步标题命名（Steps 自身渲染）。
+    expect(screen.getByRole("region", { name: "选择项目" })).toBeInTheDocument();
+
+    // 不存在旧版手写编号圆圈（size-6 rounded-full 里的 1/2/3）；编号只由 Steps 的 Badge 承担。
+    const handwrittenCircles = Array.from(document.querySelectorAll(".rounded-full")).filter((el) =>
+      /^[123]$/.test((el.textContent ?? "").trim()),
+    );
+    expect(handwrittenCircles).toHaveLength(0);
+    // 平铺的 3 张 Card 结构不存在。
+    expect(document.querySelectorAll('[data-slot="card"]')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-slot="steps"]')).toHaveLength(1);
+
+    // 进入第 3 步后仍无 Card 与手写编号圆圈。
+    clickNext();
+    await screen.findByText("https://key@errors.example.com/7");
+    clickNext();
+    await screen.findByRole("tab", { name: "浏览器" });
+    expect(document.querySelectorAll('[data-slot="card"]')).toHaveLength(0);
+    expect(stepEl("sdk")).toHaveAttribute("aria-current", "step");
+    expect(screen.getByRole("region", { name: "写进 SDK 初始化配置" })).toBeInTheDocument();
+  });
+
+  it("前进/后退/回跳：选择项目 → 下一步 → 下一步；回跳保留项目与语言；上一步返回", async () => {
+    mountBugsink(setupHandler(), [READ, MANAGE]);
+    renderSetup("/apps/bugsink/setup");
+    await screen.findByRole("combobox", { name: "选择要接入的项目" });
+
+    await chooseProject("Hive API");
+    await waitFor(() =>
+      expect(screen.getByTestId("location-probe")).toHaveTextContent("/apps/bugsink/setup?project=9"),
+    );
+    expect(screen.getByRole("combobox", { name: "选择要接入的项目" })).toHaveTextContent("Hive API");
+
+    clickNext();
+    expect(currentStepId()).toBe("dsn");
+    expect(await screen.findByText("https://key@errors.example.com/9")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "复制 DSN" })).toBeInTheDocument();
+
+    clickNext();
+    expect(currentStepId()).toBe("sdk");
+    const goTab = await screen.findByRole("tab", { name: "Go" });
+    fireEvent.click(goTab);
+    await waitFor(() => expect(goTab).toHaveAttribute("aria-selected", "true"));
+    expect(screen.getByText(/github.com\/getsentry\/sentry-go/)).toBeInTheDocument();
+
+    // 点击已完成步「选择项目」回跳：已选项目（9）保留。
+    fireEvent.click(within(stepEl("project")).getByRole("button"));
+    expect(currentStepId()).toBe("project");
+    expect(screen.getByRole("combobox", { name: "选择要接入的项目" })).toHaveTextContent("Hive API");
+    expect(screen.getByTestId("location-probe")).toHaveTextContent("project=9");
+
+    // 再次前进到 SDK：已选语言（Go）保留。
+    clickNext();
+    await screen.findByText("https://key@errors.example.com/9");
+    clickNext();
+    expect(currentStepId()).toBe("sdk");
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Go" })).toHaveAttribute("aria-selected", "true"),
+    );
+    expect(screen.getByText(/Dsn:\s+"https:\/\/key@errors.example.com\/9"/)).toBeInTheDocument();
+
+    // 「上一步」返回 DSN 步。
+    fireEvent.click(screen.getByRole("button", { name: "上一步" }));
+    expect(currentStepId()).toBe("dsn");
+    expect(await screen.findByText("https://key@errors.example.com/9")).toBeInTheDocument();
+  });
+
+  it("约束拦截：项目空态不能进入 DSN 步", async () => {
+    mountBugsink(setupHandler({ projects: () => json({ items: [] }) }), [READ, MANAGE]);
+    renderSetup("/apps/bugsink/setup");
+
+    expect(await screen.findByText("还没有可接入的项目")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下一步" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+    expect(currentStepId()).toBe("project");
+  });
+
+  it("约束拦截：项目加载失败重试后恢复并可前进", async () => {
+    let attempts = 0;
+    mountBugsink(
+      setupHandler({
+        projects: () => {
+          attempts += 1;
+          if (attempts === 1) {
+            return json({ code: "E_APP_UNAVAILABLE", message: "应用暂时不可用，请稍后重试" }, 503);
+          }
+          return json({ items: [makeProject()] });
+        },
+      }),
+      [READ, MANAGE],
+    );
+    renderSetup("/apps/bugsink/setup");
+
+    expect(await screen.findByText("项目列表暂时无法加载")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下一步" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: /重试/ }));
+    await screen.findByRole("combobox", { name: "选择要接入的项目" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "下一步" })).toBeEnabled());
+    clickNext();
+    expect(currentStepId()).toBe("dsn");
+  });
+
+  it("约束拦截：DSN 加载中不能进入 SDK 步，加载成功后放行", async () => {
+    const pending = deferred<Response>();
+    mountBugsink(setupHandler({ setup7: () => pending.promise as unknown as Response }), [READ, MANAGE]);
+    renderSetup("/apps/bugsink/setup?project=7");
+    await screen.findByRole("combobox", { name: "选择要接入的项目" });
+    clickNext();
+
+    expect(currentStepId()).toBe("dsn");
+    expect(screen.getByRole("status", { name: "DSN 加载中" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下一步" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+    expect(currentStepId()).toBe("dsn");
+
+    pending.resolve(json({ slug: "omni-web", dsn: "https://key@errors.example.com/7" }));
+    expect(await screen.findByText("https://key@errors.example.com/7")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "下一步" })).toBeEnabled());
+    clickNext();
+    expect(currentStepId()).toBe("sdk");
+  });
+
+  it("约束拦截：DSN 失败重试后恢复并可进入 SDK 步", async () => {
+    let attempts = 0;
+    mountBugsink(
+      setupHandler({
+        setup7: () => {
+          attempts += 1;
+          if (attempts === 1) {
+            return json({ code: "E_APP_UNAVAILABLE", message: "应用暂时不可用，请稍后重试" }, 503);
+          }
+          return json({ slug: "omni-web", dsn: "https://key@errors.example.com/7" });
+        },
+      }),
+      [READ, MANAGE],
+    );
+    renderSetup("/apps/bugsink/setup?project=7");
+    await screen.findByRole("combobox", { name: "选择要接入的项目" });
+    clickNext();
+
+    expect(await screen.findByText("DSN 暂时读不到")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下一步" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /重试/ }));
+    expect(await screen.findByText("https://key@errors.example.com/7")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "下一步" })).toBeEnabled());
+    clickNext();
+    expect(currentStepId()).toBe("sdk");
+  });
+
+  it("SDK 步：语言切换保留片段与复制按钮；「去问题列表看看」透传 ?project=", async () => {
+    mountBugsink(setupHandler(), [READ, MANAGE]);
+    renderSetup("/apps/bugsink/setup?project=7");
+    await screen.findByRole("combobox", { name: "选择要接入的项目" });
+    clickNext();
+    await screen.findByText("https://key@errors.example.com/7");
+    clickNext();
+    await screen.findByRole("tab", { name: "浏览器" });
+
+    // 默认浏览器片段 + 复制按钮 + 如何确认接入成功。
+    expect(screen.getByText(/@sentry\/browser/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制初始化片段" })).toBeInTheDocument();
+    expect(screen.getByText("如何确认接入成功")).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "SDK 语言" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Node.js" }));
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Node.js" })).toHaveAttribute("aria-selected", "true"),
+    );
+    expect(screen.getByText(/@sentry\/node/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制初始化片段" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Python" }));
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Python" })).toHaveAttribute("aria-selected", "true"),
+    );
+    expect(screen.getByText(/import sentry_sdk/)).toBeInTheDocument();
+
+    // 页脚链接带 ?project= 透传（官方 Button + Link：a[role=button]）。
+    expect(screen.getByRole("button", { name: /去问题列表看看/ })).toHaveAttribute(
+      "href",
+      "/apps/bugsink/issues?project=7",
+    );
+
+    // 回跳改选项目到 9 后，链接透传随之更新。
+    fireEvent.click(within(stepEl("project")).getByRole("button"));
+    await chooseProject("Hive API");
+    clickNext();
+    await screen.findByText("https://key@errors.example.com/9");
+    clickNext();
+    await screen.findByRole("tab", { name: "浏览器" });
+    expect(screen.getByRole("button", { name: /去问题列表看看/ })).toHaveAttribute(
+      "href",
+      "/apps/bugsink/issues?project=9",
+    );
+  });
+
+  it("URL 同步：默认选第一项并写 URL；?project 直接打开落 project 步且不崩溃", async () => {
+    mountBugsink(setupHandler(), [READ, MANAGE]);
+    const first = renderSetup("/apps/bugsink/setup");
+
+    await screen.findByRole("combobox", { name: "选择要接入的项目" });
+    await waitFor(() =>
+      expect(screen.getByTestId("location-probe")).toHaveTextContent("/apps/bugsink/setup?project=7"),
+    );
+    expect(screen.getByRole("combobox", { name: "选择要接入的项目" })).toHaveTextContent("Omni Web");
+    expect(currentStepId()).toBe("project");
+    first.unmount();
+
+    // 直接带 ?project=9 打开：落在可达的 project 步（纯本地步骤，不读 ?step=）。
+    renderSetup("/apps/bugsink/setup?project=9");
+    await screen.findByRole("combobox", { name: "选择要接入的项目" });
+    expect(currentStepId()).toBe("project");
+    expect(screen.getByRole("combobox", { name: "选择要接入的项目" })).toHaveTextContent("Hive API");
+    expect(screen.getByTestId("location-probe")).toHaveTextContent("project=9");
+    // 默认选择不覆盖已有 ?project=。
+    expect(screen.getByRole("combobox", { name: "选择要接入的项目" })).not.toHaveTextContent("Omni Web");
+  });
+
+  it("URL 同步：?project 指向不存在的项目时不崩溃且不能前进", async () => {
+    mountBugsink(setupHandler(), [READ, MANAGE]);
+    renderSetup("/apps/bugsink/setup?project=999");
+    await screen.findByRole("combobox", { name: "选择要接入的项目" });
+
+    expect(currentStepId()).toBe("project");
+    expect(screen.getByRole("button", { name: "下一步" })).toBeDisabled();
+  });
+
+  it("390 窄屏：步骤列表纵向、页脚与步骤触发器带 44px 触控类、关键容器不撑宽", async () => {
+    mountMobileViewport();
+    try {
+      mountBugsink(setupHandler(), [READ, MANAGE]);
+      renderSetup("/apps/bugsink/setup?project=7");
+      await screen.findByRole("combobox", { name: "选择要接入的项目" });
+
+      // jsdom 无布局几何，触控尺寸与横向溢出以类名断言（真浏览器几何由 manifest overflowOk/触摸采样覆盖）。
+      const stepsRoot = document.querySelector('[data-slot="steps"]') as HTMLElement;
+      expect(stepsRoot).toHaveAttribute("data-variant", "default");
+      const list = screen.getByRole("list");
+      expect(list.className).toContain("flex-col");
+      expect(list.className).toContain("sm:flex-row");
+      // 项目下拉满宽（窄屏不撑破 390）。
+      const trigger = screen.getByRole("combobox", { name: "选择要接入的项目" });
+      expect(trigger.className).toContain("w-full");
+      expect(trigger.className).toContain("max-md:min-h-11");
+
+      const projectNext = screen.getByRole("button", { name: "下一步" });
+      expect(projectNext.className).toContain("max-md:h-11");
+      expect(projectNext.className).toContain("pointer-coarse:h-11");
+
+      clickNext();
+      await screen.findByText("https://key@errors.example.com/7");
+      const footerButtons = Array.from(
+        document.querySelectorAll('[data-slot="steps-footer"] button'),
+      ) as HTMLButtonElement[];
+      expect(footerButtons.length).toBe(2);
+      for (const button of footerButtons) {
+        expect(button.className).toContain("max-md:h-11");
+        expect(button.className).toContain("pointer-coarse:h-11");
+      }
+      // 已完成步触发器（Steps 内建 44px 触控类）。
+      const doneTrigger = within(stepEl("project")).getByRole("button");
+      expect(doneTrigger.className).toContain("max-md:min-h-11");
+      expect(doneTrigger.className).toContain("pointer-coarse:min-h-11");
+      // DSN 长串可换行，不横向撑开。
+      const dsnCode = screen.getByText("https://key@errors.example.com/7");
+      expect(dsnCode.className).toContain("break-all");
+      expect(dsnCode.className).toContain("min-w-0");
+    } finally {
+      resetViewport();
+    }
   });
 });
