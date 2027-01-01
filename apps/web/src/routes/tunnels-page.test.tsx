@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 隧道页单测（列表/空态/错误/无权限/创建向导双分支/一次性凭据）
+// FDE2E Hive web —— 隧道页单测（列表/空态/错误/无权限/创建向导 Steps 步骤流/一次性凭据）
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
@@ -376,6 +376,241 @@ describe("TunnelsPage", () => {
     expect(bodies[0]).toMatchObject({ label: "bing", bandwidthMode: "elastic" });
     expect(bodies[0].bandwidthWeight).toBe(1);
     expect(bodies[0].bandwidthKbps).toBeUndefined();
+  });
+
+  it("创建向导 · Steps 语义：3 步 ol/li、aria-current=step、无 Progress 与手写「第 N 步 / 共 3 步」", async () => {
+    mountApi(handler());
+    renderPage(<TunnelsPage />, { route: "/tunnels" });
+
+    await screen.findByText("shop");
+    fireEvent.click(screen.getAllByRole("button", { name: /创建隧道/ })[0]);
+    const dialog = await screen.findByRole("dialog");
+
+    const nav = within(dialog).getByRole("navigation", { name: "创建隧道步骤" });
+    const list = within(nav).getByRole("list");
+    expect(list.tagName).toBe("OL");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    const steps = Array.from(dialog.querySelectorAll<HTMLElement>('[data-slot="step"]'));
+    expect(steps.map((step) => step.getAttribute("data-step"))).toEqual(["mode", "target", "name"]);
+    expect(steps.map((step) => step.getAttribute("data-status"))).toEqual(["current", "upcoming", "upcoming"]);
+    expect(steps[0]).toHaveAttribute("aria-current", "step");
+    expect(within(steps[0]).getByText("选择模式")).toBeInTheDocument();
+    expect(within(steps[1]).getByText("填写目标")).toBeInTheDocument();
+    expect(within(steps[2]).getByText("命名与额度")).toBeInTheDocument();
+
+    /* 手写 Progress 条与手写「第 N 步 / 共 3 步」文案已移除。 */
+    expect(dialog.querySelector('[data-slot="progress"]')).toBeNull();
+    expect(within(dialog).queryByText(/第\s*\d+\s*步\s*\/\s*共\s*3\s*步/)).toBeNull();
+    /* 当前步内容区由当前步标题命名（role=region + aria-labelledby）。 */
+    expect(within(dialog).getByRole("region", { name: "选择模式" })).toHaveTextContent("选择接入模式");
+    /* 模式徽章在 Sheet 头部（不随步骤条滚动）。 */
+    expect(within(dialog).getAllByText("HTTP 隧道").length).toBeGreaterThan(0);
+  });
+
+  it("创建向导 · 前进/后退与已完成步回跳：草稿保留、步骤状态随动、焦点落到当前步标签", async () => {
+    mountApi(handler());
+    renderPage(<TunnelsPage />, { route: "/tunnels" });
+
+    await screen.findByText("shop");
+    fireEvent.click(screen.getAllByRole("button", { name: /创建隧道/ })[0]);
+    const dialog = await screen.findByRole("dialog");
+    const stepOf = (id: string) =>
+      dialog.querySelector(`[data-slot="step"][data-step="${id}"]`) as HTMLElement;
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
+    expect(stepOf("mode")).toHaveAttribute("data-status", "done");
+    expect(stepOf("target")).toHaveAttribute("aria-current", "step");
+    expect(within(dialog).getByRole("region", { name: "填写目标" })).toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText("上游服务地址"), {
+      target: { value: "https://api.example.com/app" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
+    expect(stepOf("name")).toHaveAttribute("aria-current", "step");
+    expect(within(dialog).getByRole("region", { name: "命名与额度" })).toBeInTheDocument();
+
+    /* 上一步回退：目标步内容保留。 */
+    fireEvent.click(within(dialog).getByRole("button", { name: /上一步/ }));
+    expect(stepOf("target")).toHaveAttribute("aria-current", "step");
+    expect(within(dialog).getByLabelText("上游服务地址")).toHaveValue("https://api.example.com/app");
+
+    /* 已完成步（选择模式）是回跳按钮：点击直接回到步骤 1，且草稿不丢。 */
+    const modeTrigger = within(stepOf("mode")).getByRole("button");
+    expect(modeTrigger).toHaveAttribute("data-slot", "button");
+    fireEvent.click(modeTrigger);
+    expect(stepOf("mode")).toHaveAttribute("aria-current", "step");
+    expect(stepOf("target")).toHaveAttribute("data-status", "upcoming");
+    expect(within(stepOf("target")).queryByRole("button")).toBeNull();
+    /* 回跳后焦点交给当前步标签（不掉回 body；不锁焦点）。 */
+    const currentLabel = stepOf("mode").querySelector('[data-slot="step-label"]');
+    expect(currentLabel).toHaveAttribute("tabindex", "-1");
+    expect(document.activeElement).toBe(currentLabel);
+
+    /* 前进回目标步仍保留已填地址。 */
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
+    expect(within(dialog).getByLabelText("上游服务地址")).toHaveValue("https://api.example.com/app");
+  });
+
+  it("创建向导 · 校验拦截：缺上游地址与空 label 均不前进/不提交，就地列出问题", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    mountApi((url, init) => {
+      if (url === "/api/tunnels" && init.method === "POST") {
+        bodies.push(JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>);
+      }
+      return handler()(url, init);
+    });
+    renderPage(<TunnelsPage />, { route: "/tunnels" });
+
+    await screen.findByText("shop");
+    fireEvent.click(screen.getAllByRole("button", { name: /创建隧道/ })[0]);
+    const dialog = await screen.findByRole("dialog");
+    const stepOf = (id: string) =>
+      dialog.querySelector(`[data-slot="step"][data-step="${id}"]`) as HTMLElement;
+
+    /* 进入步骤 2 后未填地址直接点下一步 → 驻留步骤 2 + 就地问题。 */
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
+    expect(stepOf("target")).toHaveAttribute("aria-current", "step");
+    expect(within(dialog).getByText("还有 1 项需要处理")).toBeInTheDocument();
+    expect(within(dialog).getByText("请输入上游地址")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("地址前缀（label）")).toBeNull();
+
+    /* 填好地址前进 → 问题列表随前进清空。 */
+    fireEvent.change(within(dialog).getByLabelText("上游服务地址"), {
+      target: { value: "https://api.example.com/app" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
+    expect(stepOf("name")).toHaveAttribute("aria-current", "step");
+    expect(within(dialog).queryByText("还有 1 项需要处理")).toBeNull();
+
+    /* 步骤 3 label 为空点创建 → 不发 POST、驻留步骤 3 + 就地问题。 */
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建隧道" }));
+    expect(bodies).toHaveLength(0);
+    expect(stepOf("name")).toHaveAttribute("aria-current", "step");
+    expect(within(dialog).getByText("还有 1 项需要处理")).toBeInTheDocument();
+    expect(within(dialog).getByText(/请输入公网地址前缀/)).toBeInTheDocument();
+  });
+
+  it("创建向导 · 提交 payload：代理固定带宽只送代理字段与 bandwidthKbps；隧道只送目标 host/port", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    mountApi((url, init) => {
+      if (url === "/api/tunnels" && init.method === "POST") {
+        bodies.push(JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>);
+      }
+      return handler()(url, init);
+    });
+    renderPage(<TunnelsPage />, { route: "/tunnels" });
+
+    await screen.findByText("shop");
+    fireEvent.click(screen.getAllByRole("button", { name: /创建隧道/ })[0]);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
+    fireEvent.change(within(dialog).getByLabelText("上游服务地址"), {
+      target: { value: "https://api.example.com/app" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
+    fireEvent.change(within(dialog).getByLabelText("地址前缀（label）"), {
+      target: { value: "My-App" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建隧道" }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({
+      mode: "proxy",
+      label: "my-app",
+      protocol: "https",
+      targetUrl: "https://api.example.com/app",
+      upstreamPathMode: "prefix",
+      bandwidthMode: "fixed",
+      bandwidthKbps: 4000,
+      expiresAt: null,
+    });
+    expect(bodies[0].bandwidthWeight).toBeUndefined();
+    expect(bodies[0].targetHost).toBeUndefined();
+    expect(bodies[0].headers).toBeUndefined();
+    expect(screen.getByRole("dialog", { name: "隧道已创建" })).toBeInTheDocument();
+  });
+
+  it("创建向导 · 提交在途：步骤条不可回跳（完成步降级为标签）、上一步与创建按钮禁用", async () => {
+    let resolveCreate: (response: Response) => void = () => undefined;
+    const deferredHandler: ApiHandler = (url, init) => {
+      if (url === "/api/tunnels" && init.method === "POST") {
+        /* harness 的 ApiHandler 返回 Response，这里挂起直至测试显式放行。 */
+        return new Promise<Response>((resolve) => {
+          resolveCreate = resolve;
+        }) as unknown as Response;
+      }
+      return handler()(url, init);
+    };
+    mountApi(deferredHandler);
+    renderPage(<TunnelsPage />, { route: "/tunnels" });
+
+    await screen.findByText("shop");
+    fireEvent.click(screen.getAllByRole("button", { name: /创建隧道/ })[0]);
+    const dialog = await screen.findByRole("dialog");
+    const stepOf = (id: string) =>
+      dialog.querySelector(`[data-slot="step"][data-step="${id}"]`) as HTMLElement;
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
+    expect(within(stepOf("mode")).getByRole("button")).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("上游服务地址"), {
+      target: { value: "https://api.example.com/app" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
+    fireEvent.change(within(dialog).getByLabelText("地址前缀（label）"), {
+      target: { value: "my-app" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建隧道" }));
+
+    await waitFor(() => {
+      /* 在途时按钮内含 Spinner（role=status aria-label=Loading），用正则匹配文案。 */
+      expect(within(dialog).getByRole("button", { name: /创建隧道/ })).toBeDisabled();
+    });
+    /* 在途：已完成步的触发器降级为标签（onStepChange 移除），点已完成为空不切步。 */
+    expect(within(stepOf("mode")).queryByRole("button")).toBeNull();
+    expect(stepOf("mode").querySelector('[data-slot="step-label"]')).not.toBeNull();
+    expect(within(dialog).getByRole("button", { name: /上一步/ })).toBeDisabled();
+    expect(stepOf("name")).toHaveAttribute("aria-current", "step");
+
+    resolveCreate(
+      json({
+        tunnel: tunnelFixture({ label: "my-app", fqdn: "my-app.site.fde2e.com", url: "https://my-app.site.fde2e.com" }),
+      }),
+    );
+    expect(await screen.findByRole("dialog", { name: "隧道已创建" })).toBeInTheDocument();
+  });
+
+  it("创建向导 · 390 窄屏：步骤触发器与页脚按钮 44px 触控类齐备，内容区独立滚动", async () => {
+    mountMobileViewport();
+    mountApi(handler());
+    renderPage(<TunnelsPage />, { route: "/tunnels" });
+
+    await screen.findByText("shop");
+    fireEvent.click(screen.getAllByRole("button", { name: /创建隧道/ })[0]);
+    const dialog = await screen.findByRole("dialog");
+
+    const stepsRoot = dialog.querySelector('[data-slot="steps"]') as HTMLElement;
+    expect(stepsRoot).toHaveAttribute("data-variant", "sheet");
+    expect(stepsRoot.className).toContain("min-h-0");
+    const content = dialog.querySelector('[data-slot="steps-content"]') as HTMLElement;
+    expect(content.className).toContain("overflow-y-auto");
+    expect(content.className).toContain("min-h-0");
+    expect(content.className).toContain("flex-1");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
+    const stepTrigger = within(
+      dialog.querySelector('[data-slot="step"][data-step="mode"]') as HTMLElement,
+    ).getByRole("button");
+    expect(stepTrigger.className).toContain("max-md:min-h-11");
+    expect(stepTrigger.className).toContain("pointer-coarse:min-h-11");
+    const footerButtons = Array.from(
+      dialog.querySelectorAll('[data-slot="steps-footer"] button'),
+    ) as HTMLButtonElement[];
+    expect(footerButtons.length).toBe(2);
+    for (const button of footerButtons) {
+      expect(button.className).toContain("max-md:h-11");
+      expect(button.className).toContain("pointer-coarse:h-11");
+    }
   });
 
   it("详情 · 连接配置：令牌默认打码，点「显示」才展开，并提示可再次查看", async () => {

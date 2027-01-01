@@ -1,5 +1,9 @@
 // FDE2E Hive web —— 创建隧道向导（Sheet 内 3 步：模式 → 目标 → 命名与额度）
 //
+// 步骤工作流（change feat-hive-tunnels-steps）：复用共享 `Steps`（variant="sheet" 纵向紧凑步骤条 +
+// 内容区独立滚动 + 页脚走 SheetFooter）；不再手写 Progress 条与「第 N 步 / 共 M 步」文案。
+// 步骤状态机仍由本组件持有（step 0/1/2 + wizardStepIssues）；已完成步可点击回跳且不丢草稿。
+//
 // 设计约束（change hive-tunnel-unify W2）：
 // - 规则全部读 `GET /api/tunnels/options`（label 正则/保留字、带宽上下限与剩余、头上限、
 //   隧道默认目标、frps）——不硬编码；TCP 隧道字段暂缺时只提供 HTTP 并明确说明。
@@ -16,6 +20,7 @@ import {
 } from "lucide-react";
 
 import { ErrorState } from "@/components/blocks/error-state";
+import { Steps, type StepItem } from "@/components/blocks/steps";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,7 +35,6 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { Progress } from "@/components/ui/progress";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Select,
@@ -98,6 +102,17 @@ const MODE_ICON: Record<TunnelMode, typeof GlobeIcon> = {
   tunnel: CableIcon,
 };
 
+const WIZARD_STEPS: readonly StepItem[] = [
+  { id: "mode", title: WIZARD_STEP_TITLES[0] },
+  { id: "target", title: WIZARD_STEP_TITLES[1] },
+  { id: "name", title: WIZARD_STEP_TITLES[2] },
+];
+
+const WIZARD_LAST_STEP = WIZARD_STEP_COUNT - 1;
+
+/** 窄屏（<md）与指针粗触控的 44px 触控目标（与 Steps/官方控件同口径）。 */
+const TOUCH = "max-md:h-11 pointer-coarse:h-11";
+
 function todayLocalInputMin(): string {
   const now = new Date();
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -163,6 +178,16 @@ export function TunnelCreateSheet({
     setStep((previous) => Math.max(0, previous - 1));
   };
 
+  /* Steps 只对已完成步触发回跳（index < 当前步）；提交在途时步骤条不可回跳（onStepChange=undefined）。 */
+  const jumpToStep = (id: string) => {
+    if (create.isPending) return;
+    const index = WIZARD_STEPS.findIndex((item) => item.id === id);
+    if (index < 0 || index >= step) return;
+    setShowIssues(false);
+    setServerError(null);
+    setStep(index);
+  };
+
   const submit = () => {
     if (!current || !options) return;
     const verdict = wizardStepIssues(2, current, options);
@@ -188,11 +213,18 @@ export function TunnelCreateSheet({
         side="right"
         className="w-full data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
       >
-        <SheetHeader>
-          <SheetTitle>创建隧道</SheetTitle>
-          <SheetDescription>
-            先决定「怎么接」，再填目标，最后命名并分配带宽。每一步都可以后退修改。
-          </SheetDescription>
+        <SheetHeader className="flex-row items-start justify-between gap-2 pr-12 max-md:pr-16">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <SheetTitle>创建隧道</SheetTitle>
+            <SheetDescription className="sr-only">
+              3 步：选择模式、填写目标、命名与额度。
+            </SheetDescription>
+          </div>
+          {current ? (
+            <Badge variant="outline" className="shrink-0 font-normal">
+              {TUNNEL_MODE_LABEL[current.mode]}
+            </Badge>
+          ) : null}
         </SheetHeader>
 
         {optionsError ? (
@@ -210,90 +242,86 @@ export function TunnelCreateSheet({
             <Spinner /> 加载隧道选项…
           </div>
         ) : (
-          <>
-            <div className="flex flex-col gap-3 px-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm font-medium">
-                  第 {step + 1} 步 / 共 {WIZARD_STEP_COUNT} 步 · {WIZARD_STEP_TITLES[step]}
-                </span>
-                <Badge variant="outline" className="font-normal">
-                  {TUNNEL_MODE_LABEL[current.mode]}
-                </Badge>
-              </div>
-              <Progress
-                value={step + 1}
-                max={WIZARD_STEP_COUNT}
-                aria-label={`创建进度：第 ${step + 1} 步，共 ${WIZARD_STEP_COUNT} 步`}
-              />
-            </div>
-
-            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-6">
-              {errorView ? (
-                <Alert variant="destructive">
-                  <AlertTitle>{errorView.title}</AlertTitle>
-                  <AlertDescription>
-                    <p>{errorView.message}</p>
-                    {errorView.action ? <p className="mt-1">{errorView.action}</p> : null}
-                  </AlertDescription>
-                </Alert>
-              ) : null}
-
-              {step === 0 ? (
-                <ModeStep draft={current} options={options} onChange={update} />
-              ) : null}
-              {step === 1 ? (
-                <TargetStep draft={current} options={options} onChange={update} />
-              ) : null}
-              {step === 2 ? (
-                <NameStep
-                  draft={current}
-                  options={options}
-                  onChange={update}
-                  quotaBlocked={quotaBlocked}
-                  quotaMax={quotaMax}
-                />
-              ) : null}
-
-              {showIssues && issues && !issues.ok ? (
-                <Alert variant="destructive">
-                  <AlertTitle>还有 {issues.issues.length} 项需要处理</AlertTitle>
-                  <AlertDescription>
-                    <ul className="flex list-disc flex-col gap-1 pl-4">
-                      {issues.issues.map((issue) => (
-                        <li key={issue}>{issue}</li>
-                      ))}
-                    </ul>
-                  </AlertDescription>
-                </Alert>
-              ) : null}
-            </div>
-
-            <SheetFooter className="flex-row justify-between border-t">
-              <Button variant="ghost" onClick={back} disabled={step === 0 || create.isPending}>
-                <ArrowLeftIcon data-icon="inline-start" />
-                上一步
-              </Button>
-              {step < WIZARD_STEP_COUNT - 1 ? (
-                <Button onClick={next}>
-                  下一步
-                  <ArrowRightIcon data-icon="inline-end" />
-                </Button>
-              ) : (
+          <Steps
+            steps={WIZARD_STEPS}
+            current={WIZARD_STEPS[step]?.id ?? WIZARD_STEPS[0].id}
+            /* 提交在途时步骤条不可回跳（已完成步触发器降级为非按钮标签）。 */
+            onStepChange={create.isPending ? undefined : jumpToStep}
+            ariaLabel="创建隧道步骤"
+            variant="sheet"
+            footer={
+              <SheetFooter className="flex-row justify-between border-t">
                 <Button
-                  onClick={submit}
-                  disabled={create.isPending || quotaBlocked}
-                  aria-describedby={quotaBlocked ? "tunnel-quota-blocked" : undefined}
+                  variant="ghost"
+                  onClick={back}
+                  disabled={step === 0 || create.isPending}
+                  className={TOUCH}
                 >
-                  {create.isPending ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <CheckIcon data-icon="inline-start" />
-                  )}
-                  创建隧道
+                  <ArrowLeftIcon data-icon="inline-start" />
+                  上一步
                 </Button>
-              )}
-            </SheetFooter>
-          </>
+                {step < WIZARD_LAST_STEP ? (
+                  <Button onClick={next} className={TOUCH}>
+                    下一步
+                    <ArrowRightIcon data-icon="inline-end" />
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={submit}
+                    disabled={create.isPending || quotaBlocked}
+                    aria-describedby={quotaBlocked ? "tunnel-quota-blocked" : undefined}
+                    className={TOUCH}
+                  >
+                    {create.isPending ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <CheckIcon data-icon="inline-start" />
+                    )}
+                    创建隧道
+                  </Button>
+                )}
+              </SheetFooter>
+            }
+          >
+            {errorView ? (
+              <Alert variant="destructive">
+                <AlertTitle>{errorView.title}</AlertTitle>
+                <AlertDescription>
+                  <p>{errorView.message}</p>
+                  {errorView.action ? <p className="mt-1">{errorView.action}</p> : null}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
+            {step === 0 ? (
+              <ModeStep draft={current} options={options} onChange={update} />
+            ) : null}
+            {step === 1 ? (
+              <TargetStep draft={current} options={options} onChange={update} />
+            ) : null}
+            {step === 2 ? (
+              <NameStep
+                draft={current}
+                options={options}
+                onChange={update}
+                quotaBlocked={quotaBlocked}
+                quotaMax={quotaMax}
+              />
+            ) : null}
+
+            {showIssues && issues && !issues.ok ? (
+              <Alert variant="destructive">
+                <AlertTitle>还有 {issues.issues.length} 项需要处理</AlertTitle>
+                <AlertDescription>
+                  <ul className="flex list-disc flex-col gap-1 pl-4">
+                    {issues.issues.map((issue) => (
+                      <li key={issue}>{issue}</li>
+                    ))}
+                  </ul>
+                </AlertDescription>
+              </Alert>
+            ) : null}
+          </Steps>
         )}
       </SheetContent>
     </Sheet>
