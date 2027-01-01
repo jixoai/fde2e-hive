@@ -1,11 +1,23 @@
-// FDE2E Hive web —— 管理组 · OIDC 应用（change feat-hive-oidc-admin-ui）
+// FDE2E Hive web —— 管理组 · OIDC 应用（change feat-hive-oidc-admin-ui；注册向导 Steps 化见 feat-hive-oidc-clients-steps）
 //
 // 列表 + 注册向导 + 详情抽屉 + 一次性 secret。数据走 admin-oauth-client-* API；
 // secret 只在创建/轮换响应出现一次，关闭即清空，不写日志。
+//
+// 注册向导（change feat-hive-oidc-clients-steps）：复用共享 `Steps`（variant="dialog" Dialog 内嵌形态：
+// 纵向紧凑步骤条 + 内容区独立滚动 + 页脚走 DialogFooter）；不再手写「注册 OIDC 应用 · {step}/2」
+// 与第一步/第二步说明文案。步骤状态机仍由本页持有（step 1/2 + 既有校验/提交逻辑不变）。
 import { useMemo, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
 import { zhCN } from "date-fns/locale";
-import { FingerprintIcon, MoreHorizontalIcon, PlusIcon, SearchIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CheckIcon,
+  FingerprintIcon,
+  MoreHorizontalIcon,
+  PlusIcon,
+  SearchIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
@@ -17,6 +29,7 @@ import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-c
 import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { PageHeader } from "@/components/blocks/page-header";
+import { Steps, type StepItem } from "@/components/blocks/steps";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -75,6 +88,17 @@ import { errorMessage } from "@/lib/errors";
 import type { OIDCClient, OIDCClientKind } from "@/lib/api";
 
 const SCOPES = ["openid", "profile", "email", "offline_access"] as const;
+
+/** 注册向导两步（Steps 组件 id 稳定；不新增手写「第 N 步 / N/2」文案）。 */
+const STEP_IDENTITY = "identity";
+const STEP_CALLBACK = "callback";
+const CREATE_STEPS: readonly StepItem[] = [
+  { id: STEP_IDENTITY, title: "填写应用标识" },
+  { id: STEP_CALLBACK, title: "配置回调与权限" },
+];
+
+/** 窄屏（<md）与指针粗触控的 44px 触控目标（与 Steps/官方控件同口径）。 */
+const TOUCH = "max-md:h-11 pointer-coarse:h-11";
 
 type CreateForm = {
   clientId: string;
@@ -166,6 +190,21 @@ export function OIDCClientsPage() {
       return;
     }
     setStep(2);
+  };
+
+  const backToIdentity = () => {
+    setFormError(null);
+    setStep(1);
+  };
+
+  /* Steps 只对已完成步触发回跳（identity 在 step 2 时已完成）；提交在途时步骤条不可回跳
+   *（onStepChange=undefined，已完成步触发器降级为标签，与 /capabilities、/tunnels 同口径）。 */
+  const jumpToStep = (id: string) => {
+    if (create.isPending) return;
+    if (id === STEP_IDENTITY && step === 2) {
+      setFormError(null);
+      setStep(1);
+    }
   };
 
   const submitCreate = async () => {
@@ -465,18 +504,64 @@ export function OIDCClientsPage() {
         </div>
       )}
 
-      {/* 注册向导 */}
+      {/* 注册向导（Steps Dialog 内嵌形态；步骤状态机仍由本页持有） */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>注册 OIDC 应用 · {step}/2</DialogTitle>
-            <DialogDescription>
-              {step === 1
-                ? "第一步：标识应用。client_id 创建后不可修改。"
-                : "第二步：配置回调地址与权限。"}
+        <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+          <DialogHeader className="shrink-0 gap-1 px-4 pt-4 pr-12 max-md:pr-16">
+            <DialogTitle>注册 OIDC 应用</DialogTitle>
+            <DialogDescription className="sr-only">
+              两步：填写应用标识、配置回调与权限。
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-4">
+          <Steps
+            steps={CREATE_STEPS}
+            current={step === 1 ? STEP_IDENTITY : STEP_CALLBACK}
+            /* 提交在途时步骤条不可回跳（已完成步触发器降级为非按钮标签）。 */
+            onStepChange={create.isPending ? undefined : jumpToStep}
+            ariaLabel="注册 OIDC 应用步骤"
+            variant="dialog"
+            footer={
+              <DialogFooter className="mx-0 mb-0 shrink-0 flex-row items-center justify-between rounded-b-none p-0 px-4 py-3 sm:justify-between">
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    if (step === 1) setCreateOpen(false);
+                    else backToIdentity();
+                  }}
+                  disabled={create.isPending}
+                  className={TOUCH}
+                >
+                  {step === 1 ? (
+                    "取消"
+                  ) : (
+                    <>
+                      <ArrowLeftIcon data-icon="inline-start" />
+                      上一步
+                    </>
+                  )}
+                </Button>
+                {step === 1 ? (
+                  <Button onClick={nextStep} className={TOUCH}>
+                    下一步
+                    <ArrowRightIcon data-icon="inline-end" />
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={() => void submitCreate()}
+                    disabled={create.isPending}
+                    className={TOUCH}
+                  >
+                    {create.isPending ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <CheckIcon data-icon="inline-start" />
+                    )}
+                    注册应用
+                  </Button>
+                )}
+              </DialogFooter>
+            }
+          >
             {step === 1 ? (
               <>
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -591,23 +676,7 @@ export function OIDCClientsPage() {
                 <AlertDescription>{formError}</AlertDescription>
               </Alert>
             ) : null}
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => (step === 1 ? setCreateOpen(false) : setStep(1))}
-            >
-              {step === 1 ? "取消" : "上一步"}
-            </Button>
-            {step === 1 ? (
-              <Button onClick={nextStep}>下一步</Button>
-            ) : (
-              <Button onClick={() => void submitCreate()} disabled={create.isPending}>
-                {create.isPending ? <Spinner data-icon="inline-start" /> : null}
-                注册应用
-              </Button>
-            )}
-          </DialogFooter>
+          </Steps>
         </DialogContent>
       </Dialog>
 

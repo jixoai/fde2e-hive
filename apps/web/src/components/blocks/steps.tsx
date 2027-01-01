@@ -1,4 +1,5 @@
-// FDE2E Hive web —— Steps 步骤工作流组件（change feat-hive-capabilities-steps；Sheet 内嵌形态见 feat-hive-tunnels-steps）
+// FDE2E Hive web —— Steps 步骤工作流组件（change feat-hive-capabilities-steps；Sheet 内嵌形态见 feat-hive-tunnels-steps；
+// Dialog 内嵌形态见 feat-hive-oidc-clients-steps）
 //
 // 官方 registry 没有现成 steps/stepper 件：按 fde2e-frontend-standards/shadcn-first「官方件缺失时
 // 用官方底座件组合」收编——官方 Button（已完成步骤的回跳触发器，ghost/sm，不覆盖官方几何）、
@@ -7,8 +8,8 @@
 //
 // 职责：只做步骤导航（当前步 / 已完成可回跳 / 未开始）与内容区/页脚的布局骨架；步骤状态机由
 // 调用方持有（current 受控），不锁焦点、不新增 z-index、不接管键盘快捷键（Button 原生可 Tab/Enter）。
-// 形态：`variant="default"` 页面级（桌面横排步骤条）；`variant="sheet"` Sheet 内嵌（纵向紧凑步骤条、
-// 内容区独立滚动、页脚交由调用方的 SheetFooter 承接），既有默认形态/API 不变。
+// 形态：`variant="default"` 页面级（桌面横排步骤条）；`variant="sheet"` / `variant="dialog"` 面板内嵌
+// （纵向紧凑步骤条、内容区独立滚动、页脚交由调用方的 SheetFooter / Dialog 页脚容器承接），既有默认形态/API 不变。
 import * as React from "react";
 import { CheckIcon } from "lucide-react";
 
@@ -25,8 +26,8 @@ export type StepItem = {
 
 export type StepStatus = "done" | "current" | "upcoming";
 
-/** 布局形态：`default`＝页面级；`sheet`＝Sheet 内嵌（纵向紧凑步骤条、内容独立滚动、页脚由调用方承接）。 */
-export type StepsVariant = "default" | "sheet";
+/** 布局形态：`default`＝页面级；`sheet`＝Sheet 内嵌；`dialog`＝Dialog 内嵌（纵向紧凑步骤条、内容独立滚动、页脚由调用方承接）。 */
+export type StepsVariant = "default" | "sheet" | "dialog";
 
 export type StepsProps = {
   steps: readonly StepItem[];
@@ -39,7 +40,7 @@ export type StepsProps = {
   children: React.ReactNode;
   /** 页脚（上一步 / 下一步 / 主操作）；不给则不渲染页脚。 */
   footer?: React.ReactNode;
-  /** 布局形态（默认 `default`；`sheet` 只加布局类，不改变语义/交互）。 */
+  /** 布局形态（默认 `default`；`sheet`/`dialog` 只加布局类，不改变语义/交互）。 */
   variant?: StepsVariant;
   className?: string;
 };
@@ -113,6 +114,9 @@ export function Steps({
   className,
 }: StepsProps) {
   const sheet = variant === "sheet";
+  /* 面板内嵌（Sheet / Dialog）：共用同一套纵向紧凑布局；仅内容区底部内距不同
+   * （Sheet 由 SheetFooter p-4 承接 → pb-6；Dialog 由 Dialog 页脚 py-3 承接 → pb-4）。 */
+  const embedded = sheet || variant === "dialog";
   const baseId = React.useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const resolvedIndex = steps.findIndex((step) => step.id === current);
   const currentIndex = resolvedIndex >= 0 ? resolvedIndex : 0;
@@ -138,14 +142,14 @@ export function Steps({
       data-slot="steps"
       data-variant={variant}
       className={cn(
-        sheet ? "flex min-h-0 flex-1 flex-col gap-0" : "flex flex-col gap-4",
+        embedded ? "flex min-h-0 flex-1 flex-col gap-0" : "flex flex-col gap-4",
         className,
       )}
     >
-      <nav aria-label={ariaLabel} className={sheet ? "px-4 pb-2" : undefined}>
+      <nav aria-label={ariaLabel} className={embedded ? "px-4 pb-2" : undefined}>
         <ol
           className={cn(
-            sheet
+            embedded
               ? "flex flex-col gap-1"
               : "flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-0",
           )}
@@ -162,7 +166,7 @@ export function Steps({
                 aria-current={status === "current" ? "step" : undefined}
                 className={cn(
                   "flex min-w-0 items-center gap-2",
-                  sheet ? undefined : "sm:flex-1 sm:gap-0",
+                  embedded ? undefined : "sm:flex-1 sm:gap-0",
                 )}
               >
                 {clickable ? (
@@ -173,7 +177,7 @@ export function Steps({
                     onClick={() => onStepChange(step.id)}
                     className={cn(
                       "min-w-0 flex-1 justify-start max-md:min-h-11 pointer-coarse:min-h-11",
-                      sheet ? undefined : "sm:flex-none",
+                      embedded ? undefined : "sm:flex-none",
                     )}
                   >
                     <StepInner
@@ -191,7 +195,7 @@ export function Steps({
                     tabIndex={status === "current" ? -1 : undefined}
                     className={cn(
                       "flex min-w-0 flex-1 items-center gap-1 px-2.5 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 pointer-coarse:min-h-11",
-                      sheet ? undefined : "sm:flex-none",
+                      embedded ? undefined : "sm:flex-none",
                     )}
                   >
                     <StepInner
@@ -203,7 +207,7 @@ export function Steps({
                     />
                   </div>
                 )}
-                {!sheet && index < steps.length - 1 ? (
+                {!embedded && index < steps.length - 1 ? (
                   <Separator
                     aria-hidden
                     className={cn(
@@ -225,6 +229,7 @@ export function Steps({
         className={cn(
           "flex min-w-0 flex-col gap-4",
           sheet && "min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-6",
+          variant === "dialog" && "min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-4",
         )}
       >
         {children}
@@ -234,7 +239,7 @@ export function Steps({
         <div
           data-slot="steps-footer"
           className={cn(
-            sheet
+            embedded
               ? "shrink-0"
               : "flex flex-col-reverse gap-2 border-t pt-3 sm:flex-row sm:items-center sm:justify-between",
           )}

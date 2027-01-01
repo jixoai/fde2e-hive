@@ -260,5 +260,103 @@ describe("Steps", () => {
     expect(label).toHaveAttribute("tabindex", "-1");
     expect(document.activeElement).toBe(label);
   });
+
+  it("Dialog 内嵌形态（variant=dialog）：纵向紧凑步骤条、内容独立滚动、页脚交由 Dialog 页脚（change feat-hive-oidc-clients-steps）", () => {
+    render(
+      <Steps
+        steps={STEPS}
+        current="configure"
+        variant="dialog"
+        onStepChange={() => undefined}
+        ariaLabel="注册步骤"
+        footer={<div>DialogFooter</div>}
+      >
+        <p>内容</p>
+      </Steps>,
+    );
+    const root = document.querySelector('[data-slot="steps"]') as HTMLElement;
+    expect(root).toHaveAttribute("data-variant", "dialog");
+    expect(root).toHaveClass("min-h-0", "flex-1", "flex-col", "gap-0");
+    /* 纵向紧凑步骤条，不渲染页面级横排连接线；已完成步仍是回跳按钮。 */
+    const list = screen.getByRole("list");
+    expect(list).toHaveClass("flex-col", "gap-1");
+    expect(list.className).not.toContain("sm:flex-row");
+    expect(document.querySelectorAll('[data-slot="separator"]')).toHaveLength(0);
+    expect(within(stepOf("select")).getByRole("button")).toBeInTheDocument();
+    /* 内容区自带滚动与内距（Dialog 页脚 py-3 承接 → pb-4 与 sheet 的 pb-6 区分）。 */
+    const content = document.querySelector('[data-slot="steps-content"]') as HTMLElement;
+    expect(content.className).toContain("min-h-0");
+    expect(content.className).toContain("flex-1");
+    expect(content.className).toContain("overflow-y-auto");
+    expect(content.className).toContain("px-4");
+    expect(content.className).toContain("pb-4");
+    expect(content.className).not.toContain("pb-6");
+    /* 页脚容器只 shrink-0（边框/内距由调用方 DialogFooter 承担）。 */
+    const footer = document.querySelector('[data-slot="steps-footer"]') as HTMLElement;
+    expect(footer.className).toBe("shrink-0");
+    /* 语义不变：当前步 aria-current、内容区 aria-labelledby 指向当前步标题。 */
+    expect(stepOf("configure")).toHaveAttribute("aria-current", "step");
+    expect(screen.getByRole("region", { name: "配置能力" })).toHaveTextContent("内容");
+    expect(screen.getByRole("navigation", { name: "注册步骤" })).toBeInTheDocument();
+  });
+
+  it("Dialog 内嵌形态同样支持已完成步回跳与焦点转移", () => {
+    const onStepChange = vi.fn();
+    const view = render(
+      <Steps
+        steps={STEPS}
+        current="confirm"
+        variant="dialog"
+        onStepChange={onStepChange}
+      >
+        <p>内容</p>
+      </Steps>,
+    );
+    const trigger = within(stepOf("configure")).getByRole("button");
+    trigger.focus();
+    fireEvent.click(trigger);
+    expect(onStepChange).toHaveBeenLastCalledWith("configure");
+    view.rerender(
+      <Steps
+        steps={STEPS}
+        current="configure"
+        variant="dialog"
+        onStepChange={onStepChange}
+      >
+        <p>内容</p>
+      </Steps>,
+    );
+    const label = stepOf("configure").querySelector('[data-slot="step-label"]');
+    expect(label).toHaveAttribute("tabindex", "-1");
+    expect(document.activeElement).toBe(label);
+    /* 已完成步触发器仍是官方 Button 且窄屏 44px 触控类齐备。 */
+    const doneTrigger = within(stepOf("select")).getByRole("button");
+    expect(doneTrigger).toHaveAttribute("data-slot", "button");
+    expect(doneTrigger.className).toContain("max-md:min-h-11");
+    expect(doneTrigger.className).toContain("pointer-coarse:min-h-11");
+  });
+
+  it("默认形态与 Sheet 形态在 dialog 变体加入后仍保持原有输出（回归）", () => {
+    const view = render(
+      <Steps steps={STEPS} current="configure">
+        <p>内容</p>
+      </Steps>,
+    );
+    const defaultRoot = document.querySelector('[data-slot="steps"]') as HTMLElement;
+    expect(defaultRoot).toHaveAttribute("data-variant", "default");
+    expect(document.querySelectorAll('[data-slot="separator"]')).toHaveLength(2);
+    view.unmount();
+
+    render(
+      <Steps steps={STEPS} current="configure" variant="sheet">
+        <p>内容</p>
+      </Steps>,
+    );
+    const sheetRoot = document.querySelector('[data-slot="steps"]') as HTMLElement;
+    expect(sheetRoot).toHaveAttribute("data-variant", "sheet");
+    const sheetContent = document.querySelector('[data-slot="steps-content"]') as HTMLElement;
+    expect(sheetContent.className).toContain("pb-6");
+    expect(sheetContent.className).not.toContain("pb-4");
+  });
 });
 
