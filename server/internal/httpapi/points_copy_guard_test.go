@@ -20,6 +20,7 @@ var capWordingBanned = []string{
 	"额度",
 	"E_POINTS_CAP_EXCEEDED",
 	"balance_limit_exceeded",
+	"Magpie 限额",
 }
 
 // testNoBannedPhrases fails when text contains any banned phrase.
@@ -58,6 +59,9 @@ func TestNoCapWordingOnPointsSurfaces(t *testing.T) {
 // quotedLiteral matches one double-quoted Go string literal.
 var quotedLiteral = regexp.MustCompile(`"([^"\\]|\\.)*"`)
 
+// backtickLiteral matches one raw Go string literal (struct tags included).
+var backtickLiteral = regexp.MustCompile("`[^`]*`")
+
 // TestNoCapWordingInGoSurfaceStrings scans the outward-facing string literals
 // of the points/Magpie handlers (error messages, DTO doc tags, operation
 // Description/Summary) while ignoring Go comments, so internal implementation
@@ -69,14 +73,21 @@ func TestNoCapWordingInGoSurfaceStrings(t *testing.T) {
 		"apps_magpie.go",
 		"chat_auth.go",
 		"magpie_sync.go",
+		"tokenapi_magpie.go",
 	}
 	for _, name := range files {
 		raw, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
-		for _, literal := range quotedLiteral.FindAllString(string(raw), -1) {
+		text := string(raw)
+		for _, literal := range quotedLiteral.FindAllString(text, -1) {
 			testNoBannedPhrases(t, name+" literal "+literal, literal, capWordingBanned)
+		}
+		// Struct tags (`doc:"..."`) feed OpenAPI descriptions directly; a cap
+		// phrase there must be caught too even though it is backtick-quoted.
+		for _, tag := range backtickLiteral.FindAllString(text, -1) {
+			testNoBannedPhrases(t, name+" tag "+tag, tag, capWordingBanned)
 		}
 	}
 }
@@ -104,6 +115,9 @@ func TestNoCapWordingInOpenAPI(t *testing.T) {
 		"remainingCents",
 		"E_POINTS_CAP_EXCEEDED",
 		"balance_limit_exceeded",
+		"Magpie 限额",
+		"模型/额度",
+		"额度与用量",
 	}
 	testNoBannedPhrases(t, path, string(raw), banned)
 }

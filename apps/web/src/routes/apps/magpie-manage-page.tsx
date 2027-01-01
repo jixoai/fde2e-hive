@@ -818,7 +818,7 @@ function BindingEditDialog({
         <DialogHeader>
           <DialogTitle>调整 {binding?.username} 的 Magpie Key</DialogTitle>
           <DialogDescription>
-            修改分组会同步下发并发；余额修改直接改积分余额，内部会同步 Magpie 限额。
+            修改分组会同步下发并发并保留现有余额；余额修改直接改积分余额。
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">
@@ -1280,7 +1280,7 @@ function GrantPanel() {
           ) : (
             <FieldDescription>
               {mode === "add"
-                ? "在现有余额上累加，内部会同步 Magpie 限额。"
+                ? "在现有积分余额上累加。"
                 : "把积分余额设为该数值。"}
             </FieldDescription>
           )}
