@@ -156,8 +156,8 @@ describe("MailPage", () => {
     expect((screen.getByLabelText("签名内容") as HTMLTextAreaElement).value).toContain("Alice");
   });
 
-  it("空态：没有邮箱时给出管理员开通指引", async () => {
-    mountApi((url) => {
+  it("空态：没有邮箱时给出管理员开通指引，且不发 webmail 探测请求", async () => {
+    const { calls } = mountApi((url) => {
       if (url === "/api/auth/me") return json(meWithMailCapability());
       if (url === "/api/mail/me") {
         return json({ code: "E_MAIL_NOT_FOUND", message: "当前账号还没有工作邮箱" }, 404);
@@ -168,6 +168,10 @@ describe("MailPage", () => {
 
     expect(await screen.findByText("还没有工作邮箱")).toBeInTheDocument();
     expect(screen.queryByText("alice@fde2e.com")).not.toBeInTheDocument();
+    /* 无邮箱（空态）不探测 /api/mail/webmail/session|identities：能力门外的会话查询
+       仅在 `/api/mail/me` 返回 active 邮箱时启用。 */
+    await waitFor(() => expect(calls.some((url) => url === "/api/mail/me")).toBe(true));
+    expect(calls.some((url) => url.startsWith("/api/mail/webmail/"))).toBe(false);
   });
 
   it("设置邮箱密码：默认随机模式，不再提供与登录密码同步", async () => {
@@ -205,8 +209,8 @@ describe("MailPage", () => {
     });
   });
 
-  it("权限不足：缺 mail.basic 时显示能力门", async () => {
-    mountApi((url) => {
+  it("权限不足：缺 mail.basic 时显示能力门，且不发 webmail 探测请求", async () => {
+    const { calls } = mountApi((url) => {
       if (url === "/api/auth/me") return json(makeMe());
       if (url === "/api/mail/me") return json(makeMailbox());
       return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
@@ -215,6 +219,10 @@ describe("MailPage", () => {
 
     expect(await screen.findByText("权限不足")).toBeInTheDocument();
     expect(screen.queryByText(/mail\.basic/)).not.toBeInTheDocument();
+    /* 能力门拦截时不挂 MailContent / 不发 /api/mail/webmail/*（尤其 session）。 */
+    await waitFor(() => expect(calls.some((url) => url === "/api/auth/me")).toBe(true));
+    expect(calls.some((url) => url.startsWith("/api/mail/webmail/"))).toBe(false);
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
   });
 
   it("URL 令牌身份：可查看邮箱设置但重置密码按钮禁用并给出说明", async () => {

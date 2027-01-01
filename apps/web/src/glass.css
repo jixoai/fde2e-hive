@@ -200,7 +200,10 @@
 
 /* 沉浸式覆盖：顶栏框占位恒为展开态 `--header-height`（负 margin 对消），顶部网格内的
    `<header>` 高度随 `--header-live` 在 108↔56 间过渡，因此收起/展开不改变文档高度；
-   页脚用 `--footer-panel-height` 高 + 负 margin-top 对消，覆盖在滚动内容之上。 */
+   壳层页脚（`SidebarInset` 直接子级）用 `--footer-panel-height` 高 + 负 margin-top 对消，
+   覆盖在滚动内容之上。独立页（/oauth/consent）自渲染的 `app-footer` 在 flex 列内按实际
+   内容撑高（shrink-0 sticky bottom-0），不套用该负 margin（否则按固定 68/56px 占位会与
+   实际更高的多行页脚错位、遮挡内容）。 */
 [data-slot="topbar-frame"] {
   margin-bottom: calc(-1 * var(--header-height));
 }
@@ -210,7 +213,7 @@
   margin-bottom: 0;
 }
 
-[data-slot="app-footer"] {
+[data-slot="sidebar-inset"] > [data-slot="app-footer"] {
   margin-top: calc(-1 * var(--footer-panel-height));
 }
 

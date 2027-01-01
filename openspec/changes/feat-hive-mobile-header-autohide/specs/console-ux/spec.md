@@ -230,6 +230,16 @@ SHALL 改由壳层 `PageFooter` 承载（见「页脚操作区与首批接入」
 - **WHEN** 打开 `/oauth/authorize/consent?request=<id>`（不挂 AppShell 的独立页）
 - **THEN** 允许/拒绝按钮与安全脚注渲染在 `[data-slot="app-footer"]` 内的 `[data-slot="page-footer"]`（无自写 `sticky bottom-4` 卡片）；拒绝在前/允许在后 DOM 与 Tab 顺序不变；点击后的提交/失败 Alert/`role=status` 回执/整页跳转行为不变
 
+#### Scenario: 独立决策页 390 页脚按实际高度避让
+
+- **WHEN** 390×844 视口打开可决策的 `/oauth/authorize/consent?request=<id>`
+- **THEN** 页面壳为 `flex min-h-svh flex-col` 列（header / `main flex-1` / footer 依次为兄弟节点），`app-footer` 为列内最后一个 `shrink-0 sticky bottom-0` 子项并按实际内容撑高（允许/拒绝按钮 + 安全脚注换行后高于 `--footer-panel-height` 也不遮挡首屏内容），`main` 不再使用固定 `pb-[calc(--footer-panel-height+…)]` 占位；无多余垂直滚动、按钮 `w-full max-md:h-11 pointer-coarse:h-11` 满宽 44px；`app-footer` 不套壳层负 margin-top
+
+#### Scenario: 签名页无权限/空态不探测 webmail 会话
+
+- **WHEN** 打开 `/mail/settings` 且账号缺少 `mail.basic` 能力，或 `/api/mail/me` 返回「还没有工作邮箱」（或邮箱非 active）
+- **THEN** 页面呈现权限不足/空态/状态提示，**不**发起 `/api/mail/webmail/session` 或其它 `/api/mail/webmail/*` 请求（会话查询仅在 `mail.basic` 通过且邮箱 `status=active` 时启用）；无 `[data-slot="app-footer"]`
+
 ### Requirement: 页脚操作区与首批接入
 
 壳层页脚操作区 SHALL 承载「上一步 / 下一步 / 保存 / 还原」类主次操作：左侧可放状态提示（`aria-live`），右侧放操作按钮；窄屏（<md）按钮触控高度 MUST ≥44px；页脚操作 MUST 与内容区操作条（`data-slot="page-header"`）分工不重复。首批接入 MUST 覆盖 `/capabilities`（Steps 页脚进壳层页脚；`Steps` 组件既有 `footer` API 与 Sheet/Dialog 内嵌页脚不变）与 `/settings`（自写 `sticky bottom-4` 保存栏与 `pb-32 sm:pb-20` 预留移除，改壳层页脚；加载/错误分支不启用页脚）。

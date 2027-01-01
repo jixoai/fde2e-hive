@@ -3,7 +3,7 @@
  *
  * 用法（两棵 worktree 各自起 dev server）：
  *   本分支 after：hive 15434 / accounts 15436（VITE_ENTRY=accounts）
- *   before（origin/main 3f3e2293）：hive 15437 / accounts 15438
+ *   before（origin/main 1f3f81d9）：hive 15437 / accounts 15438
  *   SHOT_SET=before|after node tools/screenshot-mobile-header-autohide.mjs
  *
  * 环境变量：
@@ -15,13 +15,20 @@
  * 依赖本机 playwright-core / Chrome（不引入仓库依赖；PLAYWRIGHT_CORE_PATH / CHROME_PATH 可覆盖）。
  * 所有 API 走 mock（确定性数据），不触真实后端/生产。
  *
- * 采样口径：
- * - 每个状态先截 `expanded`（顶部展开态），再做滚动序列：
+ * 采样口径（项目 C 轴四档视口 375×667 / 390×844 / 768×1024 / 1440×900；另加 1024×900 断点对照）：
+ * - 每个壳内状态先截 `expanded`（顶部展开态），再做滚动序列：
  *   下滚 220px → 收成单行（`collapsed` 截图）→ 上滚 40px → 恢复两行（`restored` 截图）；
- * - 390×844 为移动端核心矩阵（dark + light）；1440×1000 与 1024×900 作桌面对照（不得收起）；
+ * - 1440×900 与 1024×900 作桌面对照（≥1024 不得收起）：下滚 300px 记录 `desktop-scrolled`；
+ *   内容不足一屏的页面（docHeight == viewportHeight）如实记 scrollY=0，不声称穿透；
+ *   带页脚真实下滚由 1440 chat `dirty-scrolled`（docHeight > 900, scrollY=300）与 768 capabilities 覆盖；
+ *   768×1024 的 settings 文档高等于视口（不可滚），故 768 不取 settings（SaveBar 由同视口可滚的 chat 覆盖）；
+ * - 独立页 `/oauth/authorize/consent`（不挂 AppShell）：采样 `expanded` → 下滚 160px `scrolled`；
+ *   断言 flex 列壳、footer 实际高度（390 下两按钮 + 安全脚注换行 ≥120px，不是 68px 固定占位）、
+ *   footer 在流内不遮挡 main（mainBottom ≤ footerTop）、390 无多余滚动、按钮 44px；
  * - 每张同时采样：headerHeight / visibleRows（顶栏可见行数：工具行 + 身份行）/ overflowOk /
- *   pageErrors / h1Count / h1InHeader / mainLabelledBy / footerVisible / footerHeight /
- *   contentPadTop / contentPadBottom / backdropFilter / scrollY / collapsed / 身份行可见性。
+ *   pageErrors / h1Count / h1InHeader / mainLabelledBy / footerVisible / footerHeight / footerTop /
+ *   mainBottom / footerButtonMinHeight / contentPadTop / contentPadBottom / backdropFilter / scrollY /
+ *   collapsed / 身份行可见性。
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -596,6 +603,20 @@ const POINTS_STATS = {
 const POINTS_ACCOUNTS = [{ accountId: "acct-1", username: "alice", displayName: "Alice", role: "user", status: "active", groupKey: "normal", groupName: "普通组", balanceCents: 10050, transferredInCents: 20000, transferredOutCents: 9950, transactionCount: 3, updatedAt: "2026-12-28T00:00:00.000Z" }];
 const POINTS_TRANSACTIONS = [{ id: "ledger-1", accountId: "acct-1", accountUsername: "alice", accountDisplayName: "Alice", deltaCents: -500, balanceAfterCents: 10050, counterpartyAccountId: "acct-2", counterpartyUsername: "bob", reason: "transfer", refId: "intent-1", memo: "测试转入", createdAt: "2026-12-28T00:00:00.000Z" }];
 
+/* /oauth/authorize/consent 独立页（不挂 AppShell）的授权请求 fixture。 */
+const OAUTH_CONSENT_VIEW = {
+  requestId: "req-1",
+  clientId: "chat-web",
+  clientName: "FDE2E Chat",
+  redirectUri: "https://chat.fde2e.com/?code=abc",
+  scopes: [
+    { scope: "openid", title: "确认你的身份", description: "返回账号的唯一标识" },
+    { scope: "profile", title: "基础资料", description: "显示名与用户名" },
+  ],
+  expiresAt: "2027-02-01T00:00:00.000Z",
+  alreadyApproved: false,
+};
+
 function mockHandler(entry, options = {}) {
   /* per-context 可变状态：settings 与 chat 的 PUT 返回更新后的值（保存成功后 dirty 归 false → SaveBar 消失）。 */
   let currentSettingsAuth = { ...SETTINGS_AUTH };
@@ -626,7 +647,22 @@ function mockHandler(entry, options = {}) {
       return json(route, { account: ME, mustChangePassword: false, capabilities: CAPABILITIES });
     }
     if (p === "/api/notifications" || p === "/api/notifications/unread") return json(route, { items: [], unread: 0 });
+    if (p === "/api/agent-quick-access") return json(route, { items: [] });
     if (p === "/api/oauth/consents") return json(route, { items: [] });
+    if (p === "/api/oauth/consent/req-1") {
+      if (method === "POST") {
+        const body = JSON.parse(request.postData() ?? "{}");
+        const decision = body.decision === "deny" ? "deny" : "approve";
+        return json(route, {
+          decision,
+          redirectUrl:
+            decision === "approve"
+              ? "https://chat.fde2e.com/?code=one-time&state=s1"
+              : "https://chat.fde2e.com/?error=access_denied&state=s1",
+        });
+      }
+      return json(route, OAUTH_CONSENT_VIEW);
+    }
     if (p === "/api/me/apps") return json(route, ACCOUNTS_HOME_APPS);
     if (p === "/api/me/orders") {
       const offset = Number(url.searchParams.get("offset") ?? "0") || 0;
@@ -870,6 +906,13 @@ const STATES = {
     readyText: "小王",
     note: "联系线索全高工作区（例外）：无页脚、内部滚动，无横向溢出",
   },
+  "oauth-consent": {
+    entry: "accounts",
+    path: "/oauth/authorize/consent?request=req-1",
+    readyText: "该应用将获得",
+    standalone: true,
+    note: "独立授权页（不挂 AppShell）：flex 列壳 + in-flow 粘底决策页脚按内容实际高（390 两按钮满宽 44px + 安全脚注换行 → 页脚 ≥120px、main 不被遮挡、无多余滚动）",
+  },
 };
 
 /* SaveBar 交互：each state 有 dirty 动作与撤销动作（真实 UI 操作，驱动 SaveBar 按需出现）。 */
@@ -899,12 +942,20 @@ const SAVE_BAR_ACTIONS = {
 };
 
 const MATRIX = [
-  // 移动端核心矩阵：390×844 × dark/light（截图三态：展开/收起/恢复）
-  { viewport: { label: "390", width: 390, height: 844 }, theme: "dark", states: ["users", "settings", "chat", "capabilities", "capabilities-confirm", "tunnels", "pay-order-390", "mail", "accounts", "accounts-orders", "contact"] },
+  // 项目 C 轴四档视口：375×667（小屏手机）/ 390×844（主手机）/ 768×1024（平板竖屏）/ 1440×900（桌面）
+  // 375×667：代表状态成对（users 展开/收起/恢复、capabilities 页脚、settings SaveBar、chat dirty、oauth-consent）
+  { viewport: { label: "375", width: 375, height: 667 }, theme: "dark", states: ["users", "settings", "chat", "capabilities", "oauth-consent"] },
+  // 390×844 × dark/light（截图三态：展开/收起/恢复）
+  { viewport: { label: "390", width: 390, height: 844 }, theme: "dark", states: ["users", "settings", "chat", "capabilities", "capabilities-confirm", "tunnels", "pay-order-390", "mail", "accounts", "accounts-orders", "contact", "oauth-consent"] },
   { viewport: { label: "390", width: 390, height: 844 }, theme: "light", states: ["users", "settings", "chat", "capabilities", "pay-order-390", "accounts", "accounts-orders"] },
-  // 桌面对照：1440 单行顶栏不受影响；页脚在桌面同样覆盖（settings/capabilities）
-  { viewport: { label: "1440", width: 1440, height: 1000 }, theme: "dark", states: ["users", "settings", "chat", "capabilities", "pay-order-390", "mail", "contact"] },
-  { viewport: { label: "1440", width: 1440, height: 1000 }, theme: "light", states: ["settings", "chat", "capabilities", "users"] },
+  // 768×1024 平板竖屏（dark + light 代表集）：<1024 两行顶栏与收起同构；footer 面板 68px、安全区 124/84
+  // 768×1024 dark：settings 文档高 == 视口（不可滚，无法触发收起），SaveBar 由同视口可滚的 chat 覆盖；
+  // capabilities 提供带页脚真实下滚，users 无页脚，oauth-consent 独立页。
+  { viewport: { label: "768", width: 768, height: 1024 }, theme: "dark", states: ["users", "chat", "capabilities", "oauth-consent"] },
+  { viewport: { label: "768", width: 768, height: 1024 }, theme: "light", states: ["users", "capabilities"] },
+  // 桌面对照 1440×900：单行顶栏不受影响；页脚在桌面同样覆盖（settings/capabilities）
+  { viewport: { label: "1440", width: 1440, height: 900 }, theme: "dark", states: ["users", "settings", "chat", "capabilities", "pay-order-390", "mail", "contact", "oauth-consent"] },
+  { viewport: { label: "1440", width: 1440, height: 900 }, theme: "light", states: ["settings", "chat", "capabilities", "users"] },
   // 1024 断点对照：≥1024 不启用收起；两行/单行切换边界
   { viewport: { label: "1024", width: 1024, height: 900 }, theme: "dark", states: ["users", "settings", "chat", "capabilities"] },
   { viewport: { label: "1024", width: 1024, height: 900 }, theme: "light", states: ["users"] },
@@ -938,7 +989,7 @@ async function sample(page) {
   }));
   const dom = await page.evaluate(() => {
     const header = document.querySelector("[data-slot='app-topbar']");
-    /* before（origin/main 3f3e2293）没有 topbar-frame / topbar-identity / .app-content-safe：
+    /* before（origin/main 1f3f81d9）没有 topbar-frame / topbar-identity / .app-content-safe：
        采样对旧结构做同义回退（frame=header、身份行=含 h1 的 row-start-2 网格子项、
        内容区=header 之后的常规内容包裹、桌面/窄屏行数仍按几何判定）。 */
     const frame = document.querySelector("[data-slot='topbar-frame']") ?? header;
@@ -985,6 +1036,13 @@ async function sample(page) {
     const footerVisible = Boolean(
       footerRect && footerRect.height > 0 && footerRect.width > 0 && footerStyle?.display !== "none",
     );
+    const mainRect = main?.getBoundingClientRect() ?? null;
+    const mainStyle = main ? getComputedStyle(main) : null;
+    const shell = main?.parentElement ?? null;
+    const footerButtonRects = Array.from(footer?.querySelectorAll("button") ?? []).map((button) => {
+      const rect = button.getBoundingClientRect();
+      return { label: (button.textContent ?? "").trim(), height: Math.round(rect.height), width: Math.round(rect.width) };
+    });
     const metaEl = header?.querySelector('[data-slot="page-meta"]');
     const metaRect = metaEl?.getBoundingClientRect() ?? null;
     const metaVisible = Boolean(metaRect && metaRect.height > 0 && metaRect.width > 0);
@@ -1011,8 +1069,16 @@ async function sample(page) {
       hasFooterAttr: main?.getAttribute("data-has-footer") ?? null,
       footerVisible,
       footerHeight: footerRect ? Math.round(footerRect.height) : null,
+      footerTop: footerRect ? Math.round(footerRect.top) : null,
       footerBottom: footerRect ? Math.round(footerRect.bottom) : null,
       footerHasButtons: Boolean(footer?.querySelector("button")),
+      footerButtonRects,
+      mainBottom: mainRect ? Math.round(mainRect.bottom) : null,
+      mainPadBottom: mainStyle?.paddingBottom ?? null,
+      mainParentHasSvh: Boolean(shell?.className?.includes("min-h-svh")),
+      mainFlex1: Boolean(main?.className?.includes("flex-1")),
+      footerShrink0: Boolean(footer?.className?.includes("shrink-0")),
+      footerNegMarginTop: footerStyle ? footerStyle.marginTop : null,
       contentPadTop: contentStyle?.paddingTop ?? null,
       contentPadBottom: contentStyle?.paddingBottom ?? null,
       headerBackdrop: headerStyle?.backdropFilter ?? null,
@@ -1095,6 +1161,29 @@ try {
           phases.push({ phase, file: `${shotSet}/${fileName}`, ...sampleData });
         };
 
+        /* 独立授权页（不挂 AppShell）：无壳层顶栏；flex 列 min-h-svh（header / main flex-1 /
+           footer shrink-0 sticky bottom-0，按实际内容撑高）；采样 expanded → 下滚 160px scrolled。 */
+        if (stateDef.standalone) {
+          await pushPhase("expanded", "expanded");
+          await wheelSteps(page, [160]);
+          await pushPhase("scrolled", "scrolled");
+          entries.push({
+            set: shotSet,
+            state: stateName,
+            entry: stateDef.entry,
+            path: stateDef.path,
+            viewport: row.viewport.label,
+            theme: row.theme,
+            note: stateDef.note,
+            standalone: true,
+            pageErrors,
+            overflowOk: phases.every((p) => p.overflowOk),
+            phases,
+          });
+          console.log(`[shot] ${shotSet}/${stateName}@${row.viewport.label}__${row.theme} phases=${phases.map((p) => p.phase).join(",")}`);
+          continue;
+        }
+
         await pushPhase("expanded", "expanded");
         if (Number(row.viewport.width) < 1024) {
           await wheelSteps(page, [120, 70, 30]);
@@ -1139,7 +1228,7 @@ try {
           await pushPhase("saved", "saved");
         }
 
-        /* after 不允许横向溢出；before（origin/main adf9a6ed）的 /apps/chat 在 390 存在既有横向溢出
+        /* after 不允许横向溢出；before（origin/main 1f3f81d9）的 /apps/chat 在 390 存在既有横向溢出
            （grid 隐式 min-content 被 ModelTable 撑开，本 change 迁移 SaveBar 时一并修复）——
            before 侧记录 overflowOk=false 作为缺陷态证据，不计入 failures。 */
         const flatErrors = phases.flatMap((p) =>

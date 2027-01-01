@@ -92,9 +92,12 @@ export function MailSettingsPage() {
   const reset = useResetMailPassword();
   const passwordId = useId();
   /* 邮件签名草稿（页面级脏态）：SaveBar 只在有未保存签名时渲染（壳层沉浸式页脚），
-     签名保存/还原按钮随之进入底部操作条而不是卡片内自写一行。 */
-  const signatureSession = useWebmailSession();
-  const signatureActive = mail.data?.status === "active" && signatureSession.data?.status === "active";
+     签名保存/还原按钮随之进入底部操作条而不是卡片内自写一行。
+     能力门/空态不发 webmail 探测：仅当 `mail.basic` 通过且 `/api/mail/me` 返回 active
+     邮箱时才启用会话查询（无权限、未开通、开通中/停用均不请求 /api/mail/webmail/session）。 */
+  const signatureMailboxActive = mail.data?.status === "active";
+  const signatureSession = useWebmailSession(signatureMailboxActive);
+  const signatureActive = signatureMailboxActive && signatureSession.data?.status === "active";
   const identitiesQuery = useWebmailIdentities(signatureActive);
   const identities = identitiesQuery.data ?? [];
   const signatureUpdate = useUpdateWebmailIdentity();
@@ -783,7 +786,7 @@ function MailSignatureCard({
 }
 
 function MailContactsCard({ enabled }: { enabled: boolean }) {
-  const session = useWebmailSession();
+  const session = useWebmailSession(enabled);
   const active = enabled && session.data?.status === "active";
   const contactsQuery = useWebmailContacts(active);
   const create = useCreateWebmailContact();
@@ -900,7 +903,7 @@ function MailContactsCard({ enabled }: { enabled: boolean }) {
 }
 
 function MailLabelsCard({ enabled }: { enabled: boolean }) {
-  const session = useWebmailSession();
+  const session = useWebmailSession(enabled);
   const active = enabled && session.data?.status === "active";
   const mailboxesQuery = useWebmailMailboxes(active);
   const create = useCreateWebmailMailbox();

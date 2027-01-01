@@ -182,17 +182,25 @@ export function OAuthConsentPage() {
   );
 }
 
-/** 沉浸式底部决策栏宿主（本页不挂 AppShell，独立渲染 footer 壳 + portal 宿主）。 */
+/** 沉浸式页面壳（本页不挂 AppShell）：flex 列 `min-h-svh`，内容区 `flex-1`；决策栏是列内
+    最后一个 `shrink-0 sticky bottom-0` 页脚，按实际内容撑高（390 下两按钮与安全脚注可折多行，
+    不写死 `--footer-panel-height` 占位、不写死底部 padding、不套负 margin），因此页脚与内容
+    参与同一文档流：首屏不被遮挡、无多余滚动，内容较长时仍可滚到粘底页脚下方。 */
 function ConsentFooterShell({ children }: { children: ReactNode }) {
   const chrome = usePageChrome();
   const hasFooter = useHasPageFooter();
   return (
-    <>
-      {children}
+    <div className="flex min-h-svh flex-col bg-muted">
+      <header className="flex h-16 shrink-0 items-center px-4 lg:px-6">
+        <BrandHeader />
+      </header>
+      <main className="flex flex-1 flex-col items-center justify-center p-4 md:p-10">
+        <div className="flex w-full max-w-lg flex-col gap-4">{children}</div>
+      </main>
       {hasFooter ? (
         <footer
           data-slot="app-footer"
-          className="glass-panel sticky bottom-0 z-10 -mt-(--footer-panel-height) flex min-h-(--footer-panel-height) w-full shrink-0 items-center overflow-hidden"
+          className="glass-panel sticky bottom-0 z-10 flex w-full shrink-0 items-center overflow-hidden"
         >
           <div
             data-slot="page-footer-slot"
@@ -201,7 +209,7 @@ function ConsentFooterShell({ children }: { children: ReactNode }) {
           />
         </footer>
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -289,12 +297,6 @@ function OAuthConsentInner() {
 
   return (
     <ConsentFooterShell>
-      <div className="flex min-h-svh flex-col bg-muted">
-      <header className="flex h-16 shrink-0 items-center px-4 lg:px-6">
-        <BrandHeader />
-      </header>
-      <main className="flex flex-1 flex-col items-center justify-center p-4 pb-[calc(var(--footer-panel-height)+1.5rem)] md:p-10 md:pb-[calc(var(--footer-panel-height)+2rem)]">
-        <div className="flex w-full max-w-lg flex-col gap-4">
           {loadFailure !== null ? (
             <Card>
               <CardHeader>
@@ -440,9 +442,6 @@ function OAuthConsentInner() {
               </p>
             </PageFooter>
           ) : null}
-        </div>
-      </main>
-      </div>
     </ConsentFooterShell>
   );
 }
