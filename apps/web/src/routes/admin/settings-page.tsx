@@ -9,11 +9,11 @@
 //   - 三种注册模式的「影响」全部就地可见，选择前即可对比。
 //   - 吸底保存栏：dirty 提示 + 保存/还原紧贴表单；SPA 内导航与浏览器关闭均有离开确认。
 import { useCallback, useEffect, useState } from "react";
-import { RotateCcwIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useBeforeUnload, useBlocker } from "react-router";
 
 import { ErrorState } from "@/components/blocks/error-state";
+import { SaveBar } from "@/components/blocks/page-footer";
 import { PageHeader } from "@/components/blocks/page-header";
 import {
   AlertDialog,
@@ -44,7 +44,6 @@ import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
 import type { RegistrationMode } from "@/lib/api";
 import { errorInfo, errorMessage } from "@/lib/errors";
 import { useAdminSettings, useAdminUpdateSettings } from "@/lib/hooks";
@@ -185,10 +184,9 @@ export function AdminSettingsPage() {
     <>
       <PageHeader title={PAGE_TITLE} />
 
-      {/* 吸底保存栏（sticky bottom-4）悬浮在内容之上：内容区必须预留 ≥ 栏高 + 16px 的
-          底部留白，滚动到底时最后一张卡可完整露出、不被栏体压住（视觉契约 §3.3 / X2）。
-          栏高实测：≥sm 单行 64px → pb-20（80 = 64 + 16）；<sm 脏态换行 108px → pb-32（128）。 */}
-      <div className="grid items-start gap-4 pb-32 sm:pb-20 xl:grid-cols-[minmax(0,1fr)_22rem]">
+      {/* 主操作条由 SaveBar 承载（壳层 `.app-content-safe` 按 `--footer-height` 统一预留底部安全区，
+          dirty 时才出现、无改动不占位；页面不再自写 sticky / pb-* 留白）。 */}
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex flex-col gap-4">
           <Card>
             <CardHeader>
@@ -298,31 +296,16 @@ export function AdminSettingsPage() {
         </Card>
       </div>
 
-      {/* 吸底栏浮在滚动内容之上：底色用不透明等价色（surface-card），不叠 /95 透明度、
-          不自加 backdrop-blur（契约 §4 材质规则 / §8 透明度禁令）。 */}
-      <div className="sticky bottom-4 z-10 flex flex-wrap items-center gap-3 rounded-xl border bg-surface-card p-3">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-sm font-medium" aria-live="polite">
-            {dirty ? "有未保存的修改" : "所有修改已保存"}
-          </span>
-          <span className="text-xs text-muted-foreground">
-            {dirty ? "保存后立即对新注册生效；离开前请先保存。" : "当前表单与已生效配置一致。"}
-          </span>
-        </div>
-        <div className="ml-auto flex items-center gap-2">
-          <Button variant="outline" disabled={!dirty || update.isPending} onClick={reset}>
-            <RotateCcwIcon data-icon="inline-start" />
-            还原
-          </Button>
-          <Button
-            disabled={!dirty || ttlInvalid || update.isPending}
-            onClick={save}
-          >
-            {update.isPending && <Spinner data-icon="inline-start" />}
-            保存修改
-          </Button>
-        </div>
-      </div>
+      {/* 统一 SaveBar（沉浸式保存页脚）：只在 dirty 时出现（slideInUp 进场）；无改动时
+          不渲染页脚、底部安全区归零（保存成功由 toast 承担）。 */}
+      <SaveBar
+        dirty={dirty}
+        invalid={ttlInvalid}
+        description={ttlInvalid ? undefined : "保存后立即对新注册生效；离开前请先保存。"}
+        pending={update.isPending}
+        onSave={save}
+        onRevert={reset}
+      />
 
       <AlertDialog
         open={blocker.state === "blocked"}

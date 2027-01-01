@@ -5,9 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RouterProvider, createMemoryRouter } from "react-router";
+import { toast } from "sonner";
 
+import { PageChromeProvider } from "@/components/blocks/page-chrome";
 import type { ChatAppConfig, ChatModelConfig, MagpieService } from "@/lib/api";
 import { ChatApp } from "@/routes/apps/chat-app";
+import { ChromeFooterProbe } from "@/test/list-harness";
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -100,12 +105,36 @@ function renderPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  const router = createMemoryRouter([{ path: "/", element: <ChatApp /> }]);
+  const router = createMemoryRouter([
+    {
+      path: "/",
+      element: (
+        <PageChromeProvider>
+          <ChatApp />
+          <ChromeFooterProbe />
+        </PageChromeProvider>
+      ),
+    },
+  ]);
   return render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+}
+
+/** 当前是否渲染了 SaveBar（无未保存改动时不渲染 PageFooter → 无 app-footer）。 */
+function hasSaveBar(): boolean {
+  return document.querySelector('[data-slot="app-footer"] [data-slot="page-footer"]') !== null;
+}
+
+/** 等待 SaveBar 出现并返回「保存修改」按钮。 */
+async function findSaveButton(): Promise<HTMLButtonElement> {
+  return waitFor(() => {
+    const button = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
+    expect(hasSaveBar()).toBe(true);
+    return button;
+  });
 }
 
 function calledRequests() {
@@ -271,9 +300,9 @@ describe("ChatApp", () => {
     expect(screen.queryByLabelText("API Key")).toBeNull();
     expect(screen.queryByLabelText("网关地址")).toBeNull();
     expect(screen.queryByDisplayValue("sk-")).toBeNull();
-    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    /* 无改动：SaveBar 按需隐藏（无保存键、无 app-footer）。 */
+    expect(screen.queryByRole("button", { name: "保存修改" })).toBeNull();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
     // Disabled services are not offered in the binding dropdown.
     expect(screen.queryByText(/已停用实例/)).toBeNull();
     // Group overrides start in inherit mode and hide their editors.
@@ -295,7 +324,7 @@ describe("ChatApp", () => {
     ).toBeGreaterThanOrEqual(1);
     expect(screen.queryByLabelText("模型 1 ID")).toBeNull();
     fireEvent.click(screen.getByRole("switch", { name: "启用公开聊天配置" }));
-    const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
+    const save = await findSaveButton();
     await waitFor(() => expect(save.disabled).toBe(false));
     fireEvent.click(save);
     await waitFor(() => {
@@ -321,7 +350,7 @@ describe("ChatApp", () => {
     });
     await chooseOption(screen.getByLabelText("模型 1 推理强度"), "max");
 
-    const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
+    const save = await findSaveButton();
     await waitFor(() => expect(save.disabled).toBe(false));
     fireEvent.click(save);
 
@@ -361,7 +390,10 @@ describe("ChatApp", () => {
       expect(put?.body).not.toHaveProperty("baseUrl");
     });
 
-    await waitFor(() => expect(screen.getByText("所有修改已保存")).toBeInTheDocument());
+    /* 保存成功：dirty 归 false → SaveBar 消失（无 app-footer）+ toast 反馈。 */
+    await waitFor(() => expect(screen.queryByRole("button", { name: "保存修改" })).toBeNull());
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(toast.success).toHaveBeenCalledWith("Chat 应用配置已保存");
   });
 
   it("添加/删除模型行并清空最大上下文 → 保存载荷 maxContextTokens=null", async () => {
@@ -377,7 +409,7 @@ describe("ChatApp", () => {
     fireEvent.click(screen.getByRole("button", { name: "删除模型 2" }));
     fireEvent.change(screen.getByLabelText("模型 1 最大上下文"), { target: { value: "" } });
 
-    const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
+    const save = await findSaveButton();
     await waitFor(() => expect(save.disabled).toBe(false));
     fireEvent.click(save);
 
@@ -423,7 +455,7 @@ describe("ChatApp", () => {
     });
     await chooseOption(screen.getByLabelText("VIP 组 模型 1 推理强度"), "xhigh");
 
-    const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
+    const save = await findSaveButton();
     await waitFor(() => expect(save.disabled).toBe(false));
     fireEvent.click(save);
 
@@ -464,7 +496,7 @@ describe("ChatApp", () => {
     expect(
       await screen.findByText(/SVIP 组：完全覆盖模式至少需要一个模型/),
     ).toBeInTheDocument();
-    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+    expect((await findSaveButton()).disabled).toBe(
       true,
     );
   });
@@ -482,7 +514,7 @@ describe("ChatApp", () => {
     expect(
       await screen.findByText(/VIP 组：默认模型必须是本组可选模型之一/),
     ).toBeInTheDocument();
-    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+    expect((await findSaveButton()).disabled).toBe(
       true,
     );
   });
@@ -510,7 +542,7 @@ describe("ChatApp", () => {
     expect(
       await screen.findByText(/第 1 行：最大上下文 token 必须在 1 到 10000000 之间/),
     ).toBeInTheDocument();
-    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+    expect((await findSaveButton()).disabled).toBe(
       true,
     );
   });
@@ -522,7 +554,7 @@ describe("ChatApp", () => {
     await screen.findByText(/FDE2E 默认（默认）/);
     fireEvent.change(screen.getByLabelText("默认模型"), { target: { value: "absent/model" } });
     expect(await screen.findByText(/默认模型必须是可选模型之一/)).toBeInTheDocument();
-    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+    expect((await findSaveButton()).disabled).toBe(
       true,
     );
   });
@@ -535,7 +567,7 @@ describe("ChatApp", () => {
     fireEvent.change(modelInput, { target: { value: "bad model!" } });
 
     expect(await screen.findByText(/模型 ID 只能包含字母、数字/)).toBeInTheDocument();
-    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+    expect((await findSaveButton()).disabled).toBe(
       true,
     );
   });
@@ -547,7 +579,7 @@ describe("ChatApp", () => {
     await screen.findByText(/FDE2E 默认（默认）/);
     fireEvent.click(screen.getByRole("switch", { name: "显示模型选择器" }));
 
-    const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
+    const save = await findSaveButton();
     await waitFor(() => expect(save.disabled).toBe(false));
     fireEvent.click(save);
 
@@ -591,7 +623,7 @@ describe("ChatApp", () => {
     );
     expect((screen.getByLabelText("模型 2 ID") as HTMLInputElement).value).toBe("openai/gpt-5");
 
-    const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
+    const save = await findSaveButton();
     await waitFor(() => expect(save.disabled).toBe(false));
     fireEvent.click(save);
 
@@ -631,20 +663,20 @@ describe("ChatApp", () => {
 
     fireEvent.change(screen.getByLabelText("模型 1 温度"), { target: { value: "1.5" } });
     expect(await screen.findByText(/第 1 行：采样温度必须是 0 到 1 之间的数值/)).toBeInTheDocument();
-    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+    expect((await findSaveButton()).disabled).toBe(
       true,
     );
 
     fireEvent.change(screen.getByLabelText("模型 1 温度"), { target: { value: "0" } });
     fireEvent.change(screen.getByLabelText("模型 1 最大思考量"), { target: { value: "512" } });
     expect(await screen.findByText(/第 1 行：最大思考量必须在 1024 到 1000000 之间/)).toBeInTheDocument();
-    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+    expect((await findSaveButton()).disabled).toBe(
       true,
     );
 
     fireEvent.change(screen.getByLabelText("模型 1 最大思考量"), { target: { value: "8192" } });
     fireEvent.change(screen.getByLabelText("模型 2 温度"), { target: { value: "" } });
-    const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
+    const save = await findSaveButton();
     await waitFor(() => expect(save.disabled).toBe(false));
     fireEvent.click(save);
 
@@ -681,7 +713,7 @@ describe("ChatApp", () => {
     expect(await screen.findByText("还没有可用的 Magpie 服务")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Magpie 服务页" })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("默认模型"), { target: { value: "other/model" } });
-    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+    expect((await findSaveButton()).disabled).toBe(
       true,
     );
   });

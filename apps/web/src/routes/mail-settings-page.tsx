@@ -22,6 +22,7 @@ import { CopyButton } from "@/components/blocks/copy-button";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog";
+import { SaveBar } from "@/components/blocks/page-footer";
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -70,7 +71,7 @@ import { humanizeErrorMessage } from "@/lib/errors";
 import { formatBytes } from "@/lib/format";
 import { useMailMe, useMe, useResetMailPassword } from "@/lib/hooks";
 import { isAdminAccount } from "@/lib/scope";
-import type { WebmailMailbox } from "@/lib/webmail-api";
+import type { WebmailIdentity, WebmailMailbox } from "@/lib/webmail-api";
 import {
   useCreateWebmailContact,
   useCreateWebmailMailbox,
@@ -90,6 +91,40 @@ export function MailSettingsPage() {
   const mail = useMailMe(!caps.isLoading && caps.can("mail.basic"));
   const reset = useResetMailPassword();
   const passwordId = useId();
+  /* 邮件签名草稿（页面级脏态）：SaveBar 只在有未保存签名时渲染（壳层沉浸式页脚），
+     签名保存/还原按钮随之进入底部操作条而不是卡片内自写一行。
+     能力门/空态不发 webmail 探测：仅当 `mail.basic` 通过且 `/api/mail/me` 返回 active
+     邮箱时才启用会话查询（无权限、未开通、开通中/停用均不请求 /api/mail/webmail/session）。 */
+  const signatureMailboxActive = mail.data?.status === "active";
+  const signatureSession = useWebmailSession(signatureMailboxActive);
+  const signatureActive = signatureMailboxActive && signatureSession.data?.status === "active";
+  const identitiesQuery = useWebmailIdentities(signatureActive);
+  const identities = identitiesQuery.data ?? [];
+  const signatureUpdate = useUpdateWebmailIdentity();
+  const [signatureIdentityId, setSignatureIdentityId] = useState("");
+  const signatureIdentity =
+    identities.find((candidate) => candidate.id === signatureIdentityId) ?? identities[0] ?? null;
+  const [signatureDraft, setSignatureDraft] = useState("");
+  useEffect(() => {
+    if (!signatureIdentity) return;
+    setSignatureIdentityId(signatureIdentity.id);
+    setSignatureDraft(signatureIdentity.textSignature ?? "");
+  }, [signatureIdentity?.id, signatureIdentity?.textSignature]);
+  const signatureDirty =
+    Boolean(signatureIdentity) && signatureDraft !== (signatureIdentity?.textSignature ?? "");
+  const saveSignature = async () => {
+    if (!signatureIdentity) return;
+    try {
+      await signatureUpdate.mutateAsync({ id: signatureIdentity.id, textSignature: signatureDraft });
+      toast.success("签名已保存");
+    } catch (error) {
+      toast.error(humanizeErrorMessage(error, "签名保存失败，请稍后重试。"));
+    }
+  };
+  const revertSignature = () => {
+    if (!signatureIdentity) return;
+    setSignatureDraft(signatureIdentity.textSignature ?? "");
+  };
   const [resetOpen, setResetOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [mode, setMode] = useState<"random" | "manual">("random");
@@ -164,9 +199,31 @@ export function MailSettingsPage() {
             mailbox={mail.data}
             onReset={() => setResetOpen(true)}
             resetDisabled={reset.isPending}
+            signature={{
+              identities,
+              identitiesPending: identitiesQuery.isPending,
+              identitiesError: identitiesQuery.isError ? identitiesQuery.error : null,
+              identity: signatureIdentity,
+              identityId: signatureIdentity?.id ?? "",
+              onIdentityChange: setSignatureIdentityId,
+              draft: signatureDraft,
+              onDraftChange: setSignatureDraft,
+            }}
           />
         ) : null}
       </CapabilityGate>
+
+      {/* 统一 SaveBar：仅当签名有未保存改动时出现（壳层沉浸式页脚，slideInUp 进场）；
+          无改动时不渲染页脚、不占位（保存成功由 toast 承担）。 */}
+      <SaveBar
+        dirty={signatureActive && signatureDirty}
+        pending={signatureUpdate.isPending}
+        saveLabel="保存签名"
+        description="保存后写信时自动使用最新签名。"
+        testId="mail-signature-save-bar"
+        onSave={() => void saveSignature()}
+        onRevert={revertSignature}
+      />
 
       <Dialog
         open={resetOpen}
@@ -407,14 +464,27 @@ function MailSkeleton() {
   );
 }
 
+type SignatureDraft = {
+  identities: WebmailIdentity[];
+  identitiesPending: boolean;
+  identitiesError: Error | null;
+  identity: WebmailIdentity | null;
+  identityId: string;
+  onIdentityChange: (id: string) => void;
+  draft: string;
+  onDraftChange: (value: string) => void;
+};
+
 function MailContent({
   mailbox,
   onReset,
   resetDisabled,
+  signature,
 }: {
   mailbox: Mailbox;
   onReset: () => void;
   resetDisabled: boolean;
+  signature: SignatureDraft;
 }) {
   const status = toneFor("mailbox", mailbox.status);
   const webmailSession = useWebmailSession();
@@ -625,43 +695,31 @@ function MailContent({
         </CardContent>
       </Card>
 
-      <MailSignatureCard enabled={mailbox.status === "active"} />
+      <MailSignatureCard enabled={mailbox.status === "active"} signature={signature} />
       <MailContactsCard enabled={mailbox.status === "active"} />
       <MailLabelsCard enabled={mailbox.status === "active"} />
     </div>
   );
 }
 
-function MailSignatureCard({ enabled }: { enabled: boolean }) {
-  const session = useWebmailSession();
-  const active = enabled && session.data?.status === "active";
-  const identitiesQuery = useWebmailIdentities(active);
-  const identities = identitiesQuery.data ?? [];
-  const update = useUpdateWebmailIdentity();
-  const [identityId, setIdentityId] = useState("");
-  const identity = identities.find((candidate) => candidate.id === identityId) ?? identities[0] ?? null;
-  const [signature, setSignature] = useState("");
-
-  useEffect(() => {
-    if (!identity) return;
-    setIdentityId(identity.id);
-    setSignature(identity.textSignature ?? "");
-  }, [identity?.id, identity?.textSignature]);
-
+function MailSignatureCard({
+  enabled,
+  signature,
+}: {
+  enabled: boolean;
+  signature: SignatureDraft;
+}) {
   if (!enabled) return null;
-
-  const dirty = Boolean(identity) && signature !== (identity?.textSignature ?? "");
-
-  const save = async () => {
-    if (!identity) return;
-    try {
-      await update.mutateAsync({ id: identity.id, textSignature: signature });
-      toast.success("签名已保存");
-    } catch (error) {
-      toast.error(humanizeErrorMessage(error, "签名保存失败，请稍后重试。"));
-    }
-  };
-
+  const {
+    identities,
+    identitiesPending,
+    identitiesError,
+    identity,
+    identityId,
+    onIdentityChange,
+    draft,
+    onDraftChange,
+  } = signature;
   return (
     <Card>
       <CardHeader>
@@ -671,12 +729,12 @@ function MailSignatureCard({ enabled }: { enabled: boolean }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        {identitiesQuery.isPending ? (
+        {identitiesPending ? (
           <Skeleton className="h-24 w-full" />
-        ) : identitiesQuery.isError ? (
+        ) : identitiesError ? (
           <p className="text-sm text-muted-foreground">
             签名暂时无法加载：
-            {humanizeErrorMessage(identitiesQuery.error, "请稍后重试。")}
+            {humanizeErrorMessage(identitiesError, "请稍后重试。")}
           </p>
         ) : identities.length === 0 ? (
           <p className="text-sm text-muted-foreground">邮箱引擎暂未返回发件身份。</p>
@@ -686,12 +744,12 @@ function MailSignatureCard({ enabled }: { enabled: boolean }) {
               <Field>
                 <FieldLabel>发件身份</FieldLabel>
                 <Select
-                  value={identity?.id ?? ""}
+                  value={identityId}
                   items={identities.map((candidate) => ({
                     value: candidate.id,
                     label: candidate.email,
                   }))}
-                  onValueChange={(value) => value !== null && setIdentityId(value)}
+                  onValueChange={(value) => value !== null && onIdentityChange(value)}
                 >
                   <SelectTrigger aria-label="签名发件身份">
                     <SelectValue />
@@ -714,22 +772,12 @@ function MailSignatureCard({ enabled }: { enabled: boolean }) {
                 id="mail-signature"
                 rows={4}
                 maxLength={2000}
-                value={signature}
+                value={draft}
                 placeholder={"-- \n陈屿 · FDE2E"}
-                onChange={(event) => setSignature(event.target.value)}
+                onChange={(event) => onDraftChange(event.target.value)}
               />
+              <span className="text-xs text-muted-foreground">{draft.length}/2000</span>
             </Field>
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                className="max-md:h-11 pointer-coarse:h-11"
-                disabled={!dirty || update.isPending}
-                onClick={() => void save()}
-              >
-                {update.isPending ? "保存中…" : "保存签名"}
-              </Button>
-              <span className="text-xs text-muted-foreground">{signature.length}/2000</span>
-            </div>
           </>
         )}
       </CardContent>
@@ -738,7 +786,7 @@ function MailSignatureCard({ enabled }: { enabled: boolean }) {
 }
 
 function MailContactsCard({ enabled }: { enabled: boolean }) {
-  const session = useWebmailSession();
+  const session = useWebmailSession(enabled);
   const active = enabled && session.data?.status === "active";
   const contactsQuery = useWebmailContacts(active);
   const create = useCreateWebmailContact();
@@ -855,7 +903,7 @@ function MailContactsCard({ enabled }: { enabled: boolean }) {
 }
 
 function MailLabelsCard({ enabled }: { enabled: boolean }) {
-  const session = useWebmailSession();
+  const session = useWebmailSession(enabled);
   const active = enabled && session.data?.status === "active";
   const mailboxesQuery = useWebmailMailboxes(active);
   const create = useCreateWebmailMailbox();

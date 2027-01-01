@@ -22,6 +22,7 @@ import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { ErrorState } from "@/components/blocks/error-state";
+import { PageFooter } from "@/components/blocks/page-footer";
 import { PageHeader } from "@/components/blocks/page-header";
 import { PermissionPicker } from "@/components/blocks/permission-picker";
 import { StatusBadge } from "@/components/blocks/status-badge";
@@ -310,7 +311,7 @@ export function AdminCapabilitiesPage() {
       <Button
         onClick={() => goStep(STEP_CONFIGURE)}
         disabled={!accountId}
-        className={cn(TOUCH, "sm:ml-auto")}
+        className={cn(TOUCH, "ml-auto")}
       >
         下一步：配置能力
         <ArrowRightIcon data-icon="inline-end" aria-hidden />
@@ -335,7 +336,7 @@ export function AdminCapabilitiesPage() {
           <ArrowLeftIcon data-icon="inline-start" aria-hidden />
           上一步
         </Button>
-        <Button onClick={() => goStep(STEP_CONFIRM)} disabled={saving} className={TOUCH}>
+        <Button onClick={() => goStep(STEP_CONFIRM)} disabled={saving} className={cn(TOUCH, "ml-auto")}>
           下一步：确认并保存
           <ArrowRightIcon data-icon="inline-end" aria-hidden />
         </Button>
@@ -357,7 +358,7 @@ export function AdminCapabilitiesPage() {
           onClick={handleSave}
           disabled={!canSave}
           aria-describedby={pendingDangerItems.length > 0 ? "capability-confirm-gate" : undefined}
-          className={TOUCH}
+          className={cn(TOUCH, "ml-auto")}
         >
           {saving ? (
             <Spinner data-icon="inline-start" aria-hidden />
@@ -395,7 +396,6 @@ export function AdminCapabilitiesPage() {
         /* 保存/回收在途时步骤条不可回跳（触发器降级为非按钮标签，页脚按钮同步禁用）。 */
         onStepChange={saving ? undefined : goStep}
         ariaLabel="能力分配步骤"
-        footer={footer}
       >
         {showSelect ? (
           <SelectAccountCard
@@ -497,6 +497,12 @@ export function AdminCapabilitiesPage() {
           </div>
         )}
       </Steps>
+
+      {/* 步骤主操作（上一步/下一步/保存变更）进壳层页脚（sticky bottom-0 覆盖式操作条）；
+          单测无 PageChromeProvider 时 PageFooter 原位降级，按钮仍可点。 */}
+      <PageFooter>
+        <div className="flex w-full min-w-0 items-center gap-2">{footer}</div>
+      </PageFooter>
 
       {/* 回收能力：可逆（重授即可）→ 一句话确认，无需键入（design §3.1）。 */}
       <ConfirmDestructive

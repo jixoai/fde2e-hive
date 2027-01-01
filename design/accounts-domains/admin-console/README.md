@@ -93,7 +93,8 @@ hive.fde2e.com（内部管理端；未登录由 SPA 渲染 Hive 自有登录页�
 | `--color-danger*/success*/warning*/info*` | 同名四族（`-soft` / `-soft-foreground` / `-line`） | 状态三件套，无第二套语义色 |
 | `--row-hover` / `--color-row-hover` | 同名 | 表格/列表行悬停 |
 | `--layer-*` | 同名五档 | 浮层层叠；页面不写裸 z-index |
-| `--sidebar-width` / `--header-height` | 288 / 56（<1024 两行顶栏 108，含 meta 折行） | 壳层骨架（`--header-height` 在 `glass.css` 单源声明） |
+| `--sidebar-width` / `--header-height` | 288 / 56（<1024 两行顶栏 108，含 meta 折行） | 壳层骨架（`--header-height` 在 `glass.css` 单源声明；沉浸式：内容以 `.app-content-safe` padding 让出安全区） |
+| `--header-bar-height` / `--footer-height` / `--footer-panel-height` / `--content-inset` | 56 / 0（有页脚时 = 面板高）/ 56（<1024 68）/ 24（<1024 16） | 沉浸式壳层（change feat-hive-mobile-header-autohide）：窄屏收起单行高、按需页脚占位、内容安全区常规内距 |
 | `--container-page-wide` | 71.5rem（1144px） | 内容栅格 |
 | `--radius` / `--radius-control` / `--radius-xl` | 0.875rem / 0.7rem / ×1.4 | 圆角档位 |
 | 字体 | `--font-sans`（Geist → PingFang SC）/ `--font-mono` | 中文落系统 UI 字体栈；等宽只用于机器文本（slug、ID、key） |

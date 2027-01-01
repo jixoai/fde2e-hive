@@ -11,11 +11,12 @@
 // 分组继承链：normal ← vip ← svip；每组 mode=inherit/append/overwrite。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
-import { PlusIcon, PlugZapIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
+import { PlusIcon, PlugZapIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { useBeforeUnload, useBlocker } from "react-router";
 
 import { ErrorState } from "@/components/blocks/error-state";
+import { SaveBar } from "@/components/blocks/page-footer";
 import { PageHeader } from "@/components/blocks/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -792,9 +793,10 @@ export function ChatApp() {
     <>
       <PageHeader title={PAGE_TITLE} />
 
-      {/* 吸底保存栏悬浮在内容之上：底部预留 ≥ 栏高 + 16px，避免最后一张卡被压住（与 settings-page 同约定）。 */}
-      <div className="grid items-start gap-4 pb-44 sm:pb-28 xl:grid-cols-[minmax(0,1fr)_22rem]">
-        <div className="flex flex-col gap-4">
+      {/* 保存条由统一 SaveBar 承载（壳层沉浸式页脚；dirty 才出现、无改动不占位）：
+          不再自写 sticky / pb-* 底部预留，安全区由 `.app-content-safe` 按 `--footer-height` 统一预留。 */}
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="flex min-w-0 flex-col gap-4">
           <Card>
             <CardHeader>
               <CardTitle>公开运行时配置</CardTitle>
@@ -1097,7 +1099,7 @@ export function ChatApp() {
           <ChatRechargeCard />
         </div>
 
-        <Card className="xl:sticky xl:top-[calc(var(--header-height)+1rem)]">
+        <Card className="min-w-0 xl:sticky xl:top-[calc(var(--header-height)+1rem)]">
           <CardHeader>
             <CardTitle>生效方式与状态</CardTitle>
           </CardHeader>
@@ -1150,23 +1152,15 @@ export function ChatApp() {
         </Card>
       </div>
 
-      <div className="sticky bottom-4 z-10 flex flex-wrap items-center gap-3 rounded-xl border bg-surface-card p-3">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-sm font-medium" aria-live="polite">
-            {dirty ? (invalid ? "有未保存的修改，请先修正错误" : "有未保存的修改") : "所有修改已保存"}
-          </span>
-        </div>
-        <div className="ml-auto flex items-center gap-2">
-          <Button variant="outline" disabled={!dirty || save.isPending} onClick={reset}>
-            <RotateCcwIcon data-icon="inline-start" />
-            还原
-          </Button>
-          <Button disabled={!dirty || invalid || save.isPending} onClick={submit}>
-            {save.isPending && <Spinner data-icon="inline-start" />}
-            保存修改
-          </Button>
-        </div>
-      </div>
+      {/* 统一 SaveBar（沉浸式保存页脚）：仅 dirty 时出现（slideInUp 进场）；无改动时不渲染
+          页脚、底部安全区归零；保存成功由 toast 承担。 */}
+      <SaveBar
+        dirty={dirty}
+        invalid={invalid}
+        pending={save.isPending}
+        onSave={submit}
+        onRevert={reset}
+      />
 
       <AlertDialog
         open={blocker.state === "blocked"}

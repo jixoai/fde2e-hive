@@ -118,9 +118,10 @@ const TOUCH_BUTTON = "max-md:min-h-11 pointer-coarse:min-h-11";
 const TOUCH_ICON = "max-md:size-11 pointer-coarse:size-11";
 const TOUCH_ITEM = "max-md:min-h-11 pointer-coarse:min-h-11";
 
-/** 工作区高度：扣掉 AppShell 顶栏与内容上边距（p-4 pt-4 → 1rem；lg p-6 → 1.5rem）；底部贴边（左右与容器边对齐）。 */
+/** 工作区高度：扣掉 AppShell 顶栏与内容安全区 `--content-inset`（<1024 16px / ≥1024 24px）；
+   底部以 `-mb-(--content-inset)` 贴边（与壳层 `.app-content-safe` 的 padding 同源）。 */
 const WORKSPACE_FRAME =
-  "@container -mb-4 flex h-[calc(100dvh-var(--header-height)-1rem)] min-h-0 overflow-hidden border-t lg:-mb-6 lg:h-[calc(100dvh-var(--header-height)-1.5rem)]";
+  "@container -mb-(--content-inset) flex h-[calc(100dvh-var(--header-height)-var(--content-inset))] min-h-0 overflow-hidden border-t";
 
 const STATUS_ITEMS = [
   { value: "all", label: "全部" },
@@ -1735,7 +1736,7 @@ export function ContactPage() {
 
   if (!canRead) {
     return (
-      <div className="flex h-[calc(100dvh-var(--header-height)-1rem)] items-center justify-center p-6">
+      <div className="flex h-[calc(100dvh-var(--header-height)-var(--content-inset))] items-center justify-center p-6">
         <CapabilityDenied
           need="contact:read"
           title="无法查看联系线索"

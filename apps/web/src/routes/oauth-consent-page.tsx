@@ -13,7 +13,7 @@
 // 主按钮，移动端 44px 满宽）+ 安全脚注。五态：加载同形骨架 / 可重试错误 / 无效请求 /
 // 已允许过提示（alreadyApproved）/ 成功回执（已允许·已拒绝，正在返回）。
 // 文案消费级白话：不出现 client_id、OIDC、scope 等内部术语（console-ux「用户端边界与内部术语排他」）。
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import {
   AppWindowIcon,
@@ -30,6 +30,12 @@ import {
 import { AccountBrandMark } from "@/components/blocks/account-brand-mark";
 import { AppIcon } from "@/components/blocks/app-icon";
 import { ErrorState } from "@/components/blocks/error-state";
+import { PageFooter } from "@/components/blocks/page-footer";
+import {
+  PageChromeProvider,
+  useHasPageFooter,
+  usePageChrome,
+} from "@/components/blocks/page-chrome";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -169,6 +175,45 @@ function isTerminalConsentError(error: unknown): boolean {
 }
 
 export function OAuthConsentPage() {
+  return (
+    <PageChromeProvider>
+      <OAuthConsentInner />
+    </PageChromeProvider>
+  );
+}
+
+/** 沉浸式页面壳（本页不挂 AppShell）：flex 列 `min-h-svh`，内容区 `flex-1`；决策栏是列内
+    最后一个 `shrink-0 sticky bottom-0` 页脚，按实际内容撑高（390 下两按钮与安全脚注可折多行，
+    不写死 `--footer-panel-height` 占位、不写死底部 padding、不套负 margin），因此页脚与内容
+    参与同一文档流：首屏不被遮挡、无多余滚动，内容较长时仍可滚到粘底页脚下方。 */
+function ConsentFooterShell({ children }: { children: ReactNode }) {
+  const chrome = usePageChrome();
+  const hasFooter = useHasPageFooter();
+  return (
+    <div className="flex min-h-svh flex-col bg-muted">
+      <header className="flex h-16 shrink-0 items-center px-4 lg:px-6">
+        <BrandHeader />
+      </header>
+      <main className="flex flex-1 flex-col items-center justify-center p-4 md:p-10">
+        <div className="flex w-full max-w-lg flex-col gap-4">{children}</div>
+      </main>
+      {hasFooter ? (
+        <footer
+          data-slot="app-footer"
+          className="glass-panel sticky bottom-0 z-10 flex w-full shrink-0 items-center overflow-hidden"
+        >
+          <div
+            data-slot="page-footer-slot"
+            ref={chrome?.setFooterHost}
+            className="flex w-full min-w-0 items-center px-4 py-3"
+          />
+        </footer>
+      ) : null}
+    </div>
+  );
+}
+
+function OAuthConsentInner() {
   const [search] = useSearchParams();
   const requestId = (search.get("request") ?? "").trim();
   const me = useMe();
@@ -251,12 +296,7 @@ export function OAuthConsentPage() {
   const actionsDisabled = busy !== null || view === null || outcome !== null;
 
   return (
-    <div className="flex min-h-svh flex-col bg-muted">
-      <header className="flex h-16 shrink-0 items-center px-4 lg:px-6">
-        <BrandHeader />
-      </header>
-      <main className="flex flex-1 flex-col items-center justify-center p-4 md:p-10">
-        <div className="flex w-full max-w-lg flex-col gap-4">
+    <ConsentFooterShell>
           {loadFailure !== null ? (
             <Card>
               <CardHeader>
@@ -372,7 +412,7 @@ export function OAuthConsentPage() {
           )}
 
           {loadFailure === null ? (
-            <div className="sticky bottom-4 z-10 flex flex-col gap-3 rounded-xl border bg-surface-card p-4">
+            <PageFooter className="flex-col items-stretch gap-2">
               <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
                 <Button
                   variant="outline"
@@ -400,10 +440,8 @@ export function OAuthConsentPage() {
                 <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                 <span>你的密码不会提供给该应用。若不是你发起的操作，请点击「拒绝」。</span>
               </p>
-            </div>
+            </PageFooter>
           ) : null}
-        </div>
-      </main>
-    </div>
+    </ConsentFooterShell>
   );
 }

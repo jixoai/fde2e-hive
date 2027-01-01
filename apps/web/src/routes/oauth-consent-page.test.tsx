@@ -268,6 +268,58 @@ describe("OAuthConsentPage 第三方授权", () => {
     expect(container.querySelector('[data-slot="app-icon"] img')).not.toBeNull();
   });
 
+  it("动作区经沉浸式 PageFooter 渲染（无自写 sticky bottom-4 卡片；在 app-footer 内）", async () => {
+    renderPage();
+    const allow = await screen.findByRole("button", { name: "允许" });
+    const footer = document.querySelector('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    expect(footer?.textContent).toContain("你的密码不会提供给该应用");
+    expect(footer?.querySelector('[data-slot="page-footer"]')).not.toBeNull();
+    expect(footer?.contains(allow)).toBe(true);
+    expect(footer?.contains(screen.getByRole("button", { name: "拒绝" }))).toBe(true);
+    /* 自写悬浮卡已移除。 */
+    expect(document.querySelector(".sticky.bottom-4")).toBeNull();
+  });
+
+  it("390 移动端页脚高度自适应：flex 列 min-h-svh + main flex-1 + 页脚 shrink-0 按内容撑高（不写死占位/底部 padding、不套负 margin）", async () => {
+    renderPage();
+    const allow = await screen.findByRole("button", { name: "允许" });
+    const main = document.querySelector("main") as HTMLElement;
+    const footer = document.querySelector('[data-slot="app-footer"]') as HTMLElement;
+    const header = document.querySelector("header") as HTMLElement;
+    expect(main).not.toBeNull();
+    expect(footer).not.toBeNull();
+    expect(header).not.toBeNull();
+    /* 三者在同一 flex 列壳内（header → main → footer 兄弟顺序），页脚是列内最后一个子项，
+       不再靠 main 的固定 pb-[calc(--footer-panel-height+…)] 避让（390 下页脚因两按钮 +
+       安全脚注换行可高于 68px，固定占位会遮挡首屏/多出滚动）。 */
+    const shell = main.parentElement as HTMLElement;
+    expect(shell).not.toBeNull();
+    expect(shell.contains(footer)).toBe(true);
+    expect(shell.className).toContain("flex");
+    expect(shell.className).toContain("min-h-svh");
+    expect(shell.className).toContain("flex-col");
+    expect(shell.contains(header)).toBe(true);
+    expect(Array.from(shell.children).indexOf(footer)).toBeGreaterThan(
+      Array.from(shell.children).indexOf(main),
+    );
+    expect(main.className).toContain("flex-1");
+    expect(main.className).not.toContain("pb-[calc");
+    expect(footer.className).toContain("shrink-0");
+    expect(footer.className).toContain("sticky");
+    expect(footer.className).toContain("bottom-0");
+    /* 不套壳层负 margin 与固定最小高：页脚高度＝实际内容高度（含安全脚注换行）。 */
+    expect(footer.className).not.toContain("-mt-(--footer-panel-height)");
+    expect(footer.className).not.toContain("min-h-(--footer-panel-height)");
+    expect(footer.className).not.toContain("h-(--footer-panel-height)");
+    /* 动作按钮 44px 触控与 390 满宽。 */
+    for (const button of [allow, screen.getByRole("button", { name: "拒绝" })]) {
+      expect(button.className).toContain("max-md:h-11");
+      expect(button.className).toContain("pointer-coarse:h-11");
+      expect(button.className).toContain("w-full");
+    }
+  });
+
   it("无效请求（缺 request 参数）：渲染「授权请求无效」错误态 + 返回我的账号", async () => {
     renderPage({ path: "/oauth/authorize/consent" });
     expect(await screen.findByText("授权请求无效")).toBeInTheDocument();

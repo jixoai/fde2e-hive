@@ -56,11 +56,13 @@ export const webmailKeys = {
 
 export type WebmailEmailFilter = "all" | "unread" | "starred";
 
-/** 我的邮箱会话（含 address/status/quota/capabilities）。 */
-export function useWebmailSession() {
+/** 我的邮箱会话（含 address/status/quota/capabilities）。
+ * `enabled=false` 时不发请求（如 /mail/settings 在无 mail.basic 或暂无邮箱时不探测会话）。 */
+export function useWebmailSession(enabled = true) {
   return useQuery<WebmailSession>({
     queryKey: webmailKeys.session,
     queryFn: () => webmailApi.session(),
+    enabled,
     retry: false,
     staleTime: 15_000,
     /* pending 不是主通道：开通是短生命周期事件，5s 轮询只为兜底 SSE/刷新；
