@@ -59,6 +59,7 @@ import {
   type AgentAttachmentTokenIssueInput,
   type AgentAttachmentTokenIssueResponse,
   type AgentAttachmentsPage,
+  type AgentQuickAccessResponse,
 } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { formatCents } from "@/routes/pay/pay-format";
@@ -121,6 +122,7 @@ export const queryKeys = {
   }) => ["admin", "agent-attachments", params] as const,
   myAgentAttachments: (params: { page: number; pageSize: number }) =>
     ["agent-attachments", "self", params] as const,
+  agentQuickAccess: ["agent-quick-access"] as const,
 };
 
 function invalidateAuth(queryClient: QueryClient): void {
@@ -395,9 +397,37 @@ export function useMyAgentAttachments(params: { page: number; pageSize: number }
   });
 }
 
+/** AI 员工直达（change feat-agent-default-quick-access）：侧栏菜单与直达页共用。
+ *  错误兜底为空列表（导航按「无挂靠」隐藏，不崩溃）；retry=false 避免失败重放。 */
+export function useAgentQuickAccess({
+  enabled = true,
+  silent = true,
+}: {
+  enabled?: boolean;
+  /** 默认 true：错误吞成空列表（导航按「无挂靠」处理）；页面传 false 以呈现错误/403 态。 */
+  silent?: boolean;
+} = {}) {
+  return useQuery<AgentQuickAccessResponse>({
+    queryKey: queryKeys.agentQuickAccess,
+    queryFn: async (): Promise<AgentQuickAccessResponse> => {
+      try {
+        return await api.agentQuickAccess();
+      } catch (error) {
+        if (silent) return { items: [] };
+        throw error;
+      }
+    },
+    enabled,
+    retry: false,
+    refetchOnWindowFocus: true,
+    refetchOnMount: true,
+  });
+}
+
 function invalidateAgentAttachments(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: ["admin", "agent-attachments"] });
   void queryClient.invalidateQueries({ queryKey: ["agent-attachments", "self"] });
+  void queryClient.invalidateQueries({ queryKey: ["agent-quick-access"] });
 }
 
 export function useCreateAgentAttachment() {

@@ -32,6 +32,7 @@ import {
   Settings2Icon,
   ShieldCheckIcon,
   SlidersHorizontalIcon,
+  SquareArrowOutUpRightIcon,
   StoreIcon,
   TicketIcon,
   UserCheckIcon,
@@ -75,6 +76,11 @@ export type NavItem = {
   requiresOrgMembership?: boolean;
   /** 仅 internal 账号可见（hive 应用组自助页：任何 internal 账号可看，数据由服务端按 realm/关系过滤）。 */
   requiresInternal?: boolean;
+  /**
+   * 仅当前账号有有效 AI 员工挂靠时可见（与是否 admin 无关）：挂靠关系本身决定
+   * 可见性，无挂靠 / 加载中 / 查询失败时隐藏。
+   */
+  requiresAgentAttachments?: boolean;
 };
 
 export type NavGroup = {
@@ -95,31 +101,42 @@ export type NavGroup = {
 export const HIVE_NAV_GROUPS: NavGroup[] = [
   {
     label: "员工管理",
-    admin: true,
     items: [
       {
         title: "员工列表",
         url: "/users",
         icon: UsersIcon,
+        admin: true,
         keywords: "员工 账户 accounts employees",
       },
       {
         title: "能力分配",
         url: "/capabilities",
         icon: ShieldCheckIcon,
+        admin: true,
         keywords: "能力 Capabilities",
       },
       {
         title: "邮箱管理",
         url: "/mailboxes",
         icon: MailIcon,
+        admin: true,
         keywords: "邮箱 Mailboxes",
       },
       {
         title: "邀请注册",
         url: "/invite-registrations",
         icon: TicketIcon,
+        admin: true,
         keywords: "Invite registration",
+      },
+      {
+        title: "AI 员工直达",
+        url: "/agent-quick-access",
+        icon: SquareArrowOutUpRightIcon,
+        keywords: "AI 员工 直达 快速访问 account hive mail 挂靠",
+        requiresInternal: true,
+        requiresAgentAttachments: true,
       },
     ],
   },
@@ -353,6 +370,7 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/capabilities": { title: "能力分配", group: "员工管理" },
   "/mailboxes": { title: "邮箱管理", group: "员工管理" },
   "/invite-registrations": { title: "邀请注册", group: "员工管理" },
+  "/agent-quick-access": { title: "AI 员工直达", group: "员工管理" },
   "/agent-attachments": { title: "AI 员工挂靠", group: "应用" },
   "/customers": { title: "客户列表", group: "客户管理" },
   "/orgs": { title: "组织列表", group: "企业管理" },
@@ -472,6 +490,8 @@ export function visibleNavGroups(options: {
   internal?: boolean;
   /** 是否属于任一组织或有待审核/被拒创建申请（用户端「我的组织」可见性；缺省隐藏）。 */
   hasOrgMembership?: boolean;
+  /** 当前账号是否有有效 AI 员工挂靠（requiresAgentAttachments 条目可见性；缺省隐藏）。 */
+  hasAgentAttachments?: boolean;
   can?: (need: string) => boolean;
 }): NavGroup[] {
   const entry = options.entry ?? "hive";
@@ -486,6 +506,7 @@ export function visibleNavGroups(options: {
         if (item.adminOnly && !isHiveAdmin) return false;
         if (item.requiresOrgMembership && !options.hasOrgMembership) return false;
         if (item.requiresInternal && !isHiveAdmin && !options.internal) return false;
+        if (item.requiresAgentAttachments && options.hasAgentAttachments !== true) return false;
         if (item.capability && !options.isAdmin && !options.can?.(item.capability)) return false;
         if (
           item.capabilityAny &&

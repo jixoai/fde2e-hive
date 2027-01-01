@@ -26,6 +26,7 @@ import {
 import type { Account } from "@/lib/api";
 import { useCapabilities } from "@/lib/capability-gate";
 import { useEntry } from "@/lib/entry-context";
+import { useAgentQuickAccess } from "@/lib/hooks";
 
 export function AppSidebar({
   account,
@@ -42,11 +43,15 @@ export function AppSidebar({
   const { can } = useCapabilities();
   /* 组织成员或有待审核/被拒创建申请时都显示「我的组织」。 */
   const hasOrgMembership = (account.orgCount ?? 0) > 0 || (account.orgRequestCount ?? 0) > 0;
+  /* 「AI 员工直达」由挂靠关系决定：仅 internal 浏览器会话可查；失败/加载中视为无挂靠。 */
+  const quickAccess = useAgentQuickAccess({ enabled: entry === "hive" && account.realm === "internal" });
+  const hasAgentAttachments = (quickAccess.data?.items.length ?? 0) > 0;
   const groups = visibleNavGroups({
     isAdmin: entry === "hive" && isAdmin,
     entry,
     internal: entry === "hive" && account.realm === "internal",
     hasOrgMembership,
+    hasAgentAttachments,
     can,
   });
   const brand = entry === "accounts" ? "FDE2E" : "Hive 管理端";

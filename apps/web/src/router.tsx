@@ -59,6 +59,11 @@ const AgentAttachmentsPage = lazy(() =>
     default: module.AgentAttachmentsPage,
   })),
 );
+const AgentQuickAccessPage = lazy(() =>
+  import("@/routes/agent-quick-access-page").then((module) => ({
+    default: module.AgentQuickAccessPage,
+  })),
+);
 const AdminAccountsPage = lazy(() =>
   import("@/routes/admin/accounts-page").then((module) => ({ default: module.AdminAccountsPage })),
 );
@@ -273,6 +278,15 @@ function hiveRoutes() {
           element: (
             <SuspensePage>
               <AgentAttachmentsRoute />
+            </SuspensePage>
+          ),
+        },
+        /* AI 员工直达：挂靠关系门（非 AdminOnly；侧栏按 hasAgentAttachments 显隐，页面自管 403）。 */
+        {
+          path: "agent-quick-access",
+          element: (
+            <SuspensePage>
+              <AgentQuickAccessPage />
             </SuspensePage>
           ),
         },
