@@ -18,6 +18,7 @@ import {
   type AvatarCanvasFactory,
 } from "@/lib/avatar-image";
 import { avatarImageUrl, initialsOf } from "@/lib/avatar";
+import { resetUrlTokenForTests, setActiveUrlToken } from "@/lib/url-token";
 
 function makeBlob(size: number, type = "image/webp"): Blob {
   return new Blob([new Uint8Array(size)], { type });
@@ -49,6 +50,16 @@ describe("avatarImageUrl / initialsOf", () => {
     expect(avatarImageUrl("/api/avatars/u-self", 64, null)).toBe("/api/avatars/u-self/64");
     expect(avatarImageUrl("/api/avatars/u-self", 64, "")).toBe("/api/avatars/u-self/64");
     expect(avatarImageUrl(null, 64, "2026-12-31T10:00:00.000Z")).toBeNull();
+  });
+
+  it("URL 令牌模式：头像 URL 追加 token 查询，保留 ?v= 版本参数", () => {
+    setActiveUrlToken("tok-tab");
+    expect(avatarImageUrl("/api/avatars/u-self", 64)).toBe("/api/avatars/u-self/64?token=tok-tab");
+    expect(avatarImageUrl("/api/avatars/u-self", 128, "2026-12-31T10:00:00.000Z")).toBe(
+      "/api/avatars/u-self/128?v=2026-12-31T10%3A00%3A00.000Z&token=tok-tab",
+    );
+    resetUrlTokenForTests();
+    expect(avatarImageUrl("/api/avatars/u-self", 64)).toBe("/api/avatars/u-self/64");
   });
 
   it("initialsOf 取首字符并大写，空串回退 ?", () => {

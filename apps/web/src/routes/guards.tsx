@@ -186,7 +186,7 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
     }
     return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
-  // 令牌登录会话豁免首登强改密门（令牌不是密码；服务端已置 false，此处防御式兜底）。
+  // URL 令牌身份豁免首登强改密门（令牌不是密码；服务端已置 false，此处防御式兜底）。
   if (me.data.mustChangePassword && !tokenLogin && location.pathname !== "/change-password") {
     return <Navigate to={changePasswordHref(location)} replace />;
   }

@@ -192,11 +192,11 @@ export function entryDocumentTitle(entry: Entry): string {
   return entry === "accounts" ? "FDE2E 账号" : "Hive 管理端";
 }
 
-// —— 令牌快速登录（change feat-agent-attachment-token-login W1）——
+// —— URL 令牌登录入口（change feat-token-in-url-auth）——
 //
-// 入口：account.fde2e.com?token=xxx / hive.fde2e.com?token=xxx / /mail?token=xxx。
-// SPA 在**任何 API 请求之前**读取 `?token=` 或 `#token=`，立即 history.replaceState 剥离；
-// 令牌只进 POST /api/auth/token/exchange 请求体，绝不进 URL、日志、localStorage。
+// 入口：account.fde2e.com?token=xxx / hive.fde2e.com?token=xxx / /mail?token=xxx
+// （`#token=` 同样接受）。令牌一直保留在地址栏，由 token-login-gate 首渲染读取并存入
+// 当前标签页内存（lib/url-token.ts，绝不写 storage/cookie）；不从 URL 剥离。
 
 /** 从 search 或 hash 读取令牌（`?token=` / `#token=` 均可；空值返回 null）。 */
 export function readTokenLoginToken(search: string, hash: string): string | null {
@@ -211,25 +211,9 @@ export function readTokenLoginToken(search: string, hash: string): string | null
   return null;
 }
 
-/** 剥离 href 中的 token 参数（query 与 hash 都清），保留其余 path/query/hash。 */
-export function stripTokenParam(href: string): string {
-  const url = new URL(href, "https://hive.invalid");
-  url.searchParams.delete("token");
-  if (url.hash) {
-    const raw = url.hash.slice(1);
-    const params = new URLSearchParams(raw);
-    if (params.has("token")) {
-      params.delete("token");
-      const rest = params.toString();
-      url.hash = rest ? `#${rest}` : "";
-    }
-  }
-  return `${url.pathname}${url.search}${url.hash}`;
-}
-
 /**
- * 生成快速登录链接。默认 `?token=`（符合 Owner 原话）；`hash: true` 可切 `#token=`（不进服务端日志/Referer）。
- * path 如 `/`、`/mail`。
+ * 生成快速登录链接。默认 `?token=`（符合 Owner 原话）；`hash: true` 可切 `#token=`。
+ * path 如 `/`、`/mail`。令牌会在打开后一直保留在地址栏。
  */
 export function quickLoginUrl(
   origin: string,

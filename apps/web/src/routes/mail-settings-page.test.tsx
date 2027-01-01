@@ -175,7 +175,7 @@ describe("MailPage", () => {
     expect(screen.queryByText(/mail\.basic/)).not.toBeInTheDocument();
   });
 
-  it("令牌登录会话：可查看邮箱设置但重置密码按钮禁用并给出说明", async () => {
+  it("URL 令牌身份：可查看邮箱设置但重置密码按钮禁用并给出说明", async () => {
     mountApi((url) => {
       if (url === "/api/auth/me") {
         const me = meWithMailCapability();
@@ -187,7 +187,7 @@ describe("MailPage", () => {
     });
     renderPage(<MailSettingsPage />, { route: "/mail/settings" });
     expect((await screen.findAllByText("alice@fde2e.com")).length).toBeGreaterThan(0);
-    expect(screen.getByText("令牌登录会话")).toBeInTheDocument();
+    expect(screen.getByText("令牌登录")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /设置邮箱密码/ })).toBeDisabled();
   });
 

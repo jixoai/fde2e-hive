@@ -212,7 +212,7 @@ function AppShellInner() {
                     ) : null}
                     {tokenLogin ? (
                       <BreadcrumbItem className="shrink-0">
-                        <Badge variant="outline" data-testid="token-login-badge" title="当前会话由 API 令牌快速登录建立">
+                        <Badge variant="outline" data-testid="token-login-badge" title="当前请求以 URL 令牌身份访问（令牌登录）">
                           令牌登录
                         </Badge>
                       </BreadcrumbItem>

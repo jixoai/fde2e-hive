@@ -6,6 +6,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { withUrlTokenQuery } from "@/lib/url-token";
 import {
   PAY_EVENTS_STREAM_URL,
   payApi,
@@ -463,7 +464,7 @@ export function usePayEventStream(enabled = true): PayRealtimeStatus {
     const connect = () => {
       if (disposed) return;
       setStatus(attempt > 0 ? "reconnecting" : "connecting");
-      const next = new EventSource(PAY_EVENTS_STREAM_URL, {
+      const next = new EventSource(withUrlTokenQuery(PAY_EVENTS_STREAM_URL), {
         withCredentials: true,
       });
       source = next;

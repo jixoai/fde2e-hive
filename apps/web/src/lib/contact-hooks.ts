@@ -3,6 +3,7 @@
 // 列表/统计/订阅全部走 TanStack Query；写动作成功后统一失效 `["contact"]`。
 // 实时主通道：`GET /api/admin/contact/events`（SSE，事件名 change）；EventSource
 // 不可用时由页面把 queries 的 refetchInterval 切到 15s 兜底，刷新按钮只是辅助。
+import { withUrlTokenQuery } from "@/lib/url-token";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -181,7 +182,7 @@ export function useContactEvents(enabled = true): ContactRealtimeStatus {
     const connect = () => {
       if (disposed) return;
       setStatus(attempt > 0 ? "reconnecting" : "connecting");
-      const next = new EventSource("/api/admin/contact/events", {
+      const next = new EventSource(withUrlTokenQuery("/api/admin/contact/events"), {
         withCredentials: true,
       });
       source = next;

@@ -443,9 +443,9 @@ function MailContent({
       {tokenLogin ? (
         <Alert>
           <MailIcon />
-          <AlertTitle>令牌登录会话</AlertTitle>
+          <AlertTitle>令牌登录</AlertTitle>
           <AlertDescription>
-            当前会话由访问令牌快速登录建立，可查看邮箱设置与收发邮件；重置邮箱密码需要重新以 FDE2E 账号登录并校验当前密码。
+            当前以登录链接的令牌身份访问，可查看邮箱设置与收发邮件；重置邮箱密码需要重新以 FDE2E 账号登录并校验当前密码。
           </AlertDescription>
         </Alert>
       ) : null}

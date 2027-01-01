@@ -383,7 +383,7 @@ export function AdminAgentAttachmentsPage() {
         title="轮换访问令牌？"
         description={
           <>
-            将吊销「{rotateTarget?.agentDisplayName || rotateTarget?.agentUsername || "该 AI 员工"}」当前访问令牌并签发新令牌；旧令牌及其快速登录会话立即失效。
+            将吊销「{rotateTarget?.agentDisplayName || rotateTarget?.agentUsername || "该 AI 员工"}」当前访问令牌并签发新令牌；旧令牌及其快速登录链接立即失效。
           </>
         }
         confirmLabel="轮换令牌"
@@ -511,7 +511,7 @@ function CreateAttachmentDialog({
         <DialogHeader>
           <DialogTitle>添加 AI 员工挂靠</DialogTitle>
           <DialogDescription>
-            受托方将获得该 AI 员工的访问令牌与快速登录链接；撤销挂靠会立即吊销令牌与会话。
+            受托方将获得该 AI 员工的访问令牌与快速登录链接；撤销挂靠会立即吊销令牌并使其登录链接失效。
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-4">

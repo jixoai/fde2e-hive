@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, api, apiFetch, isUnauthenticated } from "@/lib/api";
+import { resetUrlTokenForTests, setActiveUrlToken } from "@/lib/url-token";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -25,6 +26,25 @@ describe("apiFetch", () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/api/auth/registration-policy");
     expect(init.credentials).toBe("include");
+  });
+
+  it("URL 令牌模式：apiFetch 自动注入 X-Hive-Token，tokenValidate 走 GET /api/auth/token/validate 且令牌不在 URL/body", async () => {
+    setActiveUrlToken("tok-tab-a");
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ account: { id: "a1", displayName: "小蜂", username: "agt" }, mustChangePassword: false, tokenLogin: true, audience: "hive" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await api.tokenValidate();
+    expect(result.tokenLogin).toBe(true);
+    expect(result.audience).toBe("hive");
+    const [url, init] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+    expect(url).toBe("/api/auth/token/validate");
+    expect(init.method ?? "GET").toBe("GET");
+    expect(init.body).toBeUndefined();
+    expect(new Headers(init.headers).get("X-Hive-Token")).toBe("tok-tab-a");
+    expect(url).not.toContain("tok-tab-a");
+    expect(JSON.stringify(init)).not.toContain("tok-tab-a");
+    resetUrlTokenForTests();
   });
 
   it("错误信封映射为 ApiError（code/message/status）", async () => {

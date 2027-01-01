@@ -171,10 +171,10 @@ describe("absoluteHiveRedirect", () => {
   });
 });
 
-// —— 令牌快速登录入口纯函数（change feat-agent-attachment-token-login W1）——
-import { quickLoginLinks, quickLoginUrl, readTokenLoginToken, stripTokenParam } from "@/lib/entry";
+// —— URL 令牌登录入口纯函数（change feat-token-in-url-auth）——
+import { quickLoginLinks, quickLoginUrl, readTokenLoginToken } from "@/lib/entry";
 
-describe("令牌快速登录入口纯函数", () => {
+describe("URL 令牌登录入口纯函数", () => {
   it("readTokenLoginToken 读取 ?token= 与 #token=，空值返回 null", () => {
     expect(readTokenLoginToken("?token=abc", "")).toBe("abc");
     expect(readTokenLoginToken("?foo=1&token=abc&bar=2", "")).toBe("abc");
@@ -185,15 +185,6 @@ describe("令牌快速登录入口纯函数", () => {
     expect(readTokenLoginToken("?token=", "#")).toBeNull();
     expect(readTokenLoginToken("?foo=1", "#bar=2")).toBeNull();
     expect(readTokenLoginToken("?token=%20%20", "")).toBeNull();
-  });
-
-  it("stripTokenParam 剥离 query 与 hash 中的 token，保留 path/其余 query/hash", () => {
-    expect(stripTokenParam("/mail?token=abc")).toBe("/mail");
-    expect(stripTokenParam("/?token=abc&x=1#frag")).toBe("/?x=1#frag");
-    expect(stripTokenParam("/mail#token=xyz")).toBe("/mail");
-    expect(stripTokenParam("/mail?a=1#token=xyz&b=2")).toBe("/mail?a=1#b=2");
-    expect(stripTokenParam("/?token=abc#token=xyz")).toBe("/");
-    expect(stripTokenParam("/settings?tab=3")).toBe("/settings?tab=3");
   });
 
   it("quickLoginUrl 默认 ?token=；hash 选项改 #token=；路径保留", () => {

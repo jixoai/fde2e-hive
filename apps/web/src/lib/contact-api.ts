@@ -11,6 +11,7 @@
 // 鉴权只用 Hive 会话 Cookie（`credentials: "include"`），**不再**有独立 admin token；
 // 页面/动作的能力门见 `CapabilityGate`（contact:read / write / manage）。
 import { ApiError, apiFetch, type ApiErrorPayload } from "@/lib/api";
+import { urlTokenHeaders } from "@/lib/url-token";
 import type { StatusTone } from "@/lib/status";
 
 export const CONTACT_STATUS_VALUES = ["new", "reached", "won", "archived"] as const;
@@ -281,11 +282,14 @@ export const contactApi = {
     params: ContactExportParams = {},
   ): Promise<{ blob: Blob; filename: string }> => {
     const filters = filterQuery(params);
+    const headers: Record<string, string> = { Accept: EXPORT_ACCEPT[format] };
+    const urlToken = urlTokenHeaders().get("X-Hive-Token");
+    if (urlToken) headers["X-Hive-Token"] = urlToken;
     const response = await fetch(
       `/api/admin/contact/export${filters}${filters ? "&" : "?"}format=${format}`,
       {
         credentials: "include",
-        headers: { Accept: EXPORT_ACCEPT[format] },
+        headers,
       },
     );
     if (!response.ok) {

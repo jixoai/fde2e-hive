@@ -362,16 +362,6 @@ export function useSsoExchange() {
   });
 }
 
-/** 令牌快速登录：以 AI 员工 API 令牌换取 host-only 浏览器会话（成功清缓存并失效 auth）。 */
-export function useTokenExchange() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (token: string) => api.tokenExchange(token),
-    onSuccess: () => {
-      queryClient.clear();
-    },
-  });
-}
 
 // —— AI 员工挂靠（admin + 受托人自助）——
 
