@@ -10,13 +10,13 @@ import (
 	"github.com/jixoai/fde2e-hive/server/db/migrations"
 )
 
-// TestPointsWalletBalanceMigration061 pins migration 0061: balance_cents is
+// TestPointsWalletBalanceMigration064 pins migration 0064: balance_cents is
 // redefined as the spendable wallet balance (COALESCE(old remaining_cents,
 // max(old balance - used, 0))) and the remaining_cents column is dropped.
 // Down restores remaining_cents (non-negative) and rewrites balance_cents as
 // the limit approximation balance + used (capped at 100000000).
-func TestPointsWalletBalanceMigration061(t *testing.T) {
-	dbURL := migrationTestDB(t, 60)
+func TestPointsWalletBalanceMigration064(t *testing.T) {
+	dbURL := migrationTestDB(t, 63)
 	pool, err := openPool(dbURL)
 	if err != nil {
 		t.Fatalf("open pool: %v", err)
@@ -24,21 +24,21 @@ func TestPointsWalletBalanceMigration061(t *testing.T) {
 	defer pool.Close()
 	ctx := context.Background()
 
-	// Before 0061 the remaining_cents column exists and balance_cents is the cap.
+	// Before 0064 the remaining_cents column exists and balance_cents is the cap.
 	if !columnExists(t, pool, "magpie_user_keys", "remaining_cents") {
-		t.Fatal("magpie_user_keys.remaining_cents missing before 0061")
+		t.Fatal("magpie_user_keys.remaining_cents missing before 0064")
 	}
 
 	var accountID, serviceID string
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
-		VALUES ('mig061user', 'mig061user', 'external', 'human', 'user', 'active', 'open')
+		VALUES ('mig064user', 'mig064user', 'external', 'human', 'user', 'active', 'open')
 		RETURNING id::text`).Scan(&accountID); err != nil {
 		t.Fatalf("insert account: %v", err)
 	}
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO magpie_services (slug, name, base_url, web_key_sealed)
-		VALUES ('mig061', 'mig061', 'https://magpie.example.test', '\x01')
+		VALUES ('mig064', 'mig064', 'https://magpie.example.test', '\x01')
 		RETURNING id::text`).Scan(&serviceID); err != nil {
 		t.Fatalf("insert magpie service: %v", err)
 	}
@@ -52,23 +52,23 @@ func TestPointsWalletBalanceMigration061(t *testing.T) {
 		if err := pool.QueryRow(ctx, `
 			INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
 			VALUES ($1, $1, 'external', 'human', 'user', 'active', 'open')
-			RETURNING id::text`, "mig061"+suffix).Scan(&id); err != nil {
+			RETURNING id::text`, "mig064"+suffix).Scan(&id); err != nil {
 			t.Fatalf("insert account %s: %v", suffix, err)
 		}
 		mustExec(t, pool, `
 			INSERT INTO magpie_user_keys (account_id, service_id, magpie_key_id, magpie_key_name, magpie_key_masked, magpie_key_secret_sealed, group_key, balance_cents, used_cents, remaining_cents)
 			VALUES ($1::uuid, $2::uuid, $3, $3, $3, '\x01', 'normal', $4, $5, $6)`,
-			id, serviceID, "mk-mig061-"+suffix, balance, used, remaining)
+			id, serviceID, "mk-mig064-"+suffix, balance, used, remaining)
 		return id
 	}
 	idA := seed("a", 1000, 33, 967)
 	idB := seed("b", 100, 30, nil)
 	idC := seed("c", 50, 80, nil)
 
-	applyMigrationsAfter(t, dbURL, 61)
+	applyMigrationsAfter(t, dbURL, 64)
 
 	if columnExists(t, pool, "magpie_user_keys", "remaining_cents") {
-		t.Fatal("magpie_user_keys.remaining_cents still exists after 0061")
+		t.Fatal("magpie_user_keys.remaining_cents still exists after 0064")
 	}
 	wantA, wantB, wantC := 967, 70, 0
 	for _, tc := range []struct {
@@ -105,11 +105,11 @@ func TestPointsWalletBalanceMigration061(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build goose provider: %v", err)
 	}
-	if _, err := provider.DownTo(ctx, 60); err != nil {
-		t.Fatalf("down to 60: %v", err)
+	if _, err := provider.DownTo(ctx, 63); err != nil {
+		t.Fatalf("down to 63: %v", err)
 	}
 	if !columnExists(t, pool, "magpie_user_keys", "remaining_cents") {
-		t.Fatal("magpie_user_keys.remaining_cents missing after Down 0061")
+		t.Fatal("magpie_user_keys.remaining_cents missing after Down 0064")
 	}
 	// Down: remaining = max(balance-used,0), balance = min(balance+used,1e8).
 	if got := queryInt(t, pool, `SELECT remaining_cents FROM magpie_user_keys WHERE account_id = $1::uuid`, idC); got != 0 {
@@ -123,9 +123,9 @@ func TestPointsWalletBalanceMigration061(t *testing.T) {
 	if got := queryInt(t, pool, `SELECT remaining_cents FROM magpie_user_keys WHERE account_id = $1::uuid`, idA); got != 934 {
 		t.Errorf("down remaining_cents A = %d, want 934 (max(967-33,0))", got)
 	}
-	// Re-applying 0061 is idempotent on the restored rows.
-	if _, err := provider.UpTo(ctx, 61); err != nil {
-		t.Fatalf("re-apply 0061: %v", err)
+	// Re-applying 0064 is idempotent on the restored rows.
+	if _, err := provider.UpTo(ctx, 64); err != nil {
+		t.Fatalf("re-apply 0064: %v", err)
 	}
 	if got := queryInt(t, pool, `SELECT balance_cents FROM magpie_user_keys WHERE account_id = $1::uuid`, idA); got != 934 {
 		t.Errorf("re-applied balance_cents A = %d, want 934 (restored remaining)", got)

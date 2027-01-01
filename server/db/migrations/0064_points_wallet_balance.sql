@@ -1,4 +1,4 @@
--- 0061_points_wallet_balance.sql — 积分＝Hive 钱包余额；删除 remaining_cents（change chat-points-wallet-balance）
+-- 0064_points_wallet_balance.sql — 积分＝Hive 钱包余额；删除 remaining_cents（change chat-points-wallet-balance）
 --
 -- Owner 2027-01-02：Magpie 的 total cost「上限」是 Magpie 私有概念，不得暴露给用户/管理端。
 -- Hive 只把 Magpie 当 new-api 替代品，积分对用户就是可花费余额（唯一可感知限制是并发数）。
