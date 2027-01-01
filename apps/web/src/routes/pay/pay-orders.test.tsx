@@ -132,6 +132,9 @@ describe("交易订单详情 /pay/orders/:id", () => {
     renderPay(`/pay/orders/${PAY_ORDER.id}`);
 
     expect((await screen.findAllByText("XM-2026-0001")).length).toBeGreaterThan(0);
+    expect(document.querySelectorAll("h1")).toHaveLength(0);
+    expect(screen.getByRole("heading", { level: 1, name: "XM-2026-0001" })).toBeInTheDocument();
+    expect(screen.getByTitle(`小满的空间 · ${PAY_ORDER.productName}`)).toBeInTheDocument();
     expect(screen.getByText("支付确认")).toBeInTheDocument();
     expect(screen.getByText("已撤销")).toBeInTheDocument();
     expect(screen.getByText("订单概要")).toBeInTheDocument();

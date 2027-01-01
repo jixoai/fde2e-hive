@@ -253,6 +253,7 @@ describe("错误监控 · 接入向导", () => {
     renderPage(<BugsinkSetupPage />, { route: "/apps/bugsink/setup?project=7" });
 
     expect(await screen.findByRole("heading", { name: "接入向导" })).toBeInTheDocument();
+    expect(document.querySelectorAll("h1")).toHaveLength(0);
     expect(await screen.findByText("https://key@errors.example.com/7")).toBeInTheDocument();
 
     // 四语言片段：默认浏览器

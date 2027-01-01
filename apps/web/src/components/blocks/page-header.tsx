@@ -8,27 +8,38 @@
 // - 无 Provider（独立挂载/单测）时只渲染动作条，不报错、不复制标题。
 import { useId, useLayoutEffect, type ReactNode } from "react";
 
-import { usePageChrome } from "@/components/blocks/page-chrome";
+import { flattenText, usePageChrome } from "@/components/blocks/page-chrome";
 import { cn } from "@/lib/utils";
 
 export type PageHeaderProps = {
   /** 页面主标题（进入顶栏 `<h1 id="page-title">`）。 */
   title: ReactNode;
+  /** 标题纯文本覆盖（非字符串标题自动 flatten，复杂拼装时可显式给全名用于 title 提示）。 */
+  titleText?: string;
   /** 动态事实（数量统计、作用域、appid/角色等）；不接受静态功能说明句。 */
   meta?: ReactNode;
+  /** meta 纯文本覆盖（用于 title 提示与窄屏截断后的可读全文）。 */
+  metaText?: string;
   /** 页面操作动作（留在内容区；列表页优先并入 Toolbar）。 */
   actions?: ReactNode;
   className?: string;
 };
 
-export function PageHeader({ title, meta, actions, className }: PageHeaderProps) {
+export function PageHeader({ title, titleText, meta, metaText, actions, className }: PageHeaderProps) {
   const chrome = usePageChrome();
   const id = useId();
+  const resolvedTitleText = titleText ?? flattenText(title);
+  const resolvedMetaText = metaText ?? flattenText(meta);
 
   /* 拆成两个 effect：身份更新随渲染依赖走；清理只在卸载/id 变化时执行，保证注册次序稳定。 */
   useLayoutEffect(() => {
-    chrome?.register(id, { title, meta });
-  }, [chrome, id, title, meta]);
+    chrome?.register(id, {
+      title,
+      titleText: resolvedTitleText,
+      meta,
+      metaText: resolvedMetaText,
+    });
+  }, [chrome, id, title, resolvedTitleText, meta, resolvedMetaText]);
   useLayoutEffect(() => {
     return () => chrome?.unregister(id);
   }, [chrome, id]);

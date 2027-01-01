@@ -317,7 +317,7 @@ describe("AppShell 键盘与可访问性", () => {
     expect(container).not.toBeNull();
     expect(container?.className).toContain("mx-auto");
     expect(container?.className).toContain("w-full");
-    /* 内容区不再承载面包屑/标题；它们只在顶栏（banner）内。 */
+    /* 内容区不再承载面包屑/标题；它们只在顶栏（data-slot=app-topbar）内。 */
     expect(container?.querySelector('[data-slot="breadcrumb"]')).toBeNull();
     expect(container?.querySelector("h1")).toBeNull();
     const banner = await topbar();
@@ -573,7 +573,7 @@ describe("AppShell 顶栏页面身份（feat-hive-topbar-page-header）", () => 
     );
   }
 
-  it("顶栏是唯一页面身份：banner 内面包屑 + h1；main 无 h1、aria-labelledby 指向标题", async () => {
+  it("顶栏是唯一页面身份：顶栏内面包屑 + h1；main 无 h1、aria-labelledby 指向标题", async () => {
     renderShellWithRoutes("/users", "users", <div>内容</div>);
     const main = await screen.findByRole("main");
     expect(main).toHaveAttribute("aria-labelledby", "page-title");
@@ -589,7 +589,7 @@ describe("AppShell 顶栏页面身份（feat-hive-topbar-page-header）", () => 
     expect(content?.querySelector("h1")).toBeNull();
   });
 
-  it("页面注册标题与 meta 替换路由默认标题；actions 留在 main 操作条、不进 banner", async () => {
+  it("页面注册标题与 meta 替换路由默认标题；actions 留在 main 操作条、不进顶栏", async () => {
     renderShellWithRoutes(
       "/users",
       "users",
@@ -601,12 +601,44 @@ describe("AppShell 顶栏页面身份（feat-hive-topbar-page-header）", () => 
     );
     const banner = await topbar();
     expect(await within(banner).findByRole("heading", { level: 1, name: "远山设计" })).toBeInTheDocument();
-    expect(banner.querySelector('[data-slot="page-meta"]')?.textContent).toBe("1 个通道 · 1 个域名");
+    const metaEl = banner.querySelector<HTMLElement>('[data-slot="page-meta"]');
+    expect(metaEl?.textContent).toBe("1 个通道 · 1 个域名");
+    /* meta 窄屏不隐藏：无 hidden/sm:inline-flex 类；截断配 title 纯文本 + sr-only 全文。 */
+    expect(metaEl?.className ?? "").not.toContain("hidden");
+    expect(metaEl?.parentElement?.className ?? "").toContain("w-full");
+    expect(metaEl).toHaveAttribute("title", "1 个通道 · 1 个域名");
+    expect(within(banner).getByText("1 个通道 · 1 个域名", { selector: ".sr-only" })).toBeInTheDocument();
     expect(within(banner).queryByRole("button", { name: "复制" })).toBeNull();
     const main = screen.getByRole("main");
     expect(within(main).getByRole("button", { name: "复制" })).toBeInTheDocument();
     expect(main.querySelector('[data-slot="page-header"]')).not.toBeNull();
     expect(document.querySelectorAll("h1")).toHaveLength(1);
+  });
+
+  it("ReactNode 标题也产出 title 提示；复杂 meta 节点也带纯文本 title 与 sr-only 全文", async () => {
+    renderShellWithRoutes(
+      "/users",
+      "users",
+      <PageHeader
+        title={<span className="font-mono">xiaohongshu/xhs-task-cards</span>}
+        meta={
+          <span>
+            GET /api/agent/session · <span className="font-mono">/app/src/session.ts:42:11</span>
+          </span>
+        }
+      />,
+    );
+    const banner = await topbar();
+    const heading = await within(banner).findByRole("heading", {
+      level: 1,
+      name: "xiaohongshu/xhs-task-cards",
+    });
+    expect(heading).toHaveAttribute("title", "xiaohongshu/xhs-task-cards");
+    expect(heading.className).toContain("truncate");
+    const metaEl = banner.querySelector<HTMLElement>('[data-slot="page-meta"]');
+    expect(metaEl).toHaveAttribute("title", "GET /api/agent/session · /app/src/session.ts:42:11");
+    expect(metaEl?.className).not.toContain("hidden");
+    expect(within(banner).getByText("GET /api/agent/session · /app/src/session.ts:42:11", { selector: ".sr-only" })).toBeInTheDocument();
   });
 
   it("hive 分组与标题同名时抑制分组（/permission-templates 只显示一次「权限模板」）", async () => {

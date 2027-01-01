@@ -1,11 +1,11 @@
 // FDE2E Hive web —— 全站壳层（按入口分流：hive 管理端 / accounts 用户端）
 //
 // 一套壳服务同一入口下所有登录后页面。顶栏是**唯一页面身份载体**（change feat-hive-topbar-page-header）：
-// 分组面包屑 + `<h1>` 页面标题 + 可选动态事实 meta，与全局控件共用同一 sticky `<header>`；
+// 分组面包屑 + `<h1>` 页面标题 + 可选动态事实 meta，与全局控件共用同一 sticky `<header data-slot="app-topbar">`；
 // 内容区不再渲染面包屑行或页面标题行。页面身份由 `PageHeader` 注册（`page-chrome.tsx`），
 // 未注册时回落到 `ROUTE_META` 默认标题。
 // 窄屏（<1024）同一 `<header>` 两行：工具行 + 身份行（单 h1 DOM，CSS 网格摆放）；
-// `--header-height` 由 `glass.css` 统一定义（≥1024: 56px；<1024: 100px）。
+// `--header-height` 由 `glass.css` 统一定义（≥1024: 56px；<1024: 108px，含 meta 折行）。
 import type * as React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { Outlet, useLocation } from "react-router";
@@ -30,6 +30,7 @@ import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { useMe } from "@/lib/hooks";
 import { useEntry } from "@/lib/entry-context";
+import { cn } from "@/lib/utils";
 import { ScopeProvider, isAdminAccount } from "@/lib/scope";
 
 export function AppShell() {
@@ -57,10 +58,17 @@ function AppShellInner() {
   const tokenLogin = me.data?.tokenLogin === true;
   const title = registered?.title ?? meta?.title ?? (entry === "accounts" ? "首页" : "员工列表");
   const pageMeta = registered?.meta ?? null;
+  const titleText =
+    registered?.titleText ??
+    (typeof title === "string" ? title : meta?.title);
+  const metaText = registered?.metaText ?? undefined;
   /* 分组只是上下文标签（分组不是页面，不做假链接）；与标题同名（accounts 扁平入口、
-     权限模板等）或为空时抑制，避免「订单 › 订单」式重复。 */
-  const group = entry === "hive" && meta?.group && meta.group !== title ? meta.group : "";
-  const titleText = typeof title === "string" ? title : undefined;
+     权限模板等）或为空时抑制，避免「订单 › 订单」式重复。自定义注册标题（组织名/单号/
+     技能名）不等同于分组，保留分组上下文。 */
+  const groupKey = registered
+    ? (registered.titleText ?? (typeof registered.title === "string" ? registered.title : undefined))
+    : meta?.title;
+  const group = entry === "hive" && meta?.group && meta.group !== groupKey ? meta.group : "";
 
   /* 锚点滚动：React Router 的数据路由不做 hash 滚动；首页「修改密码/通行密钥」形如
      `/account/security#password`，在挂载（直接加载）与 hash/pathname 变化时滚到目标。
@@ -166,7 +174,8 @@ function AppShellInner() {
               <div className="col-span-2 col-start-1 row-start-2 flex min-w-0 items-center lg:col-span-1 lg:col-start-2 lg:row-start-1">
                 <Separator orientation="vertical" className="mx-2 hidden h-4 data-vertical:self-auto lg:block" />
                 <Breadcrumb className="min-w-0 flex-1">
-                  <BreadcrumbList className="flex-nowrap items-center gap-1.5 text-sm">
+                  {/* 窄屏（<sm）：标题一行 + meta 另起一行（不隐藏、不挤掉标题）；≥sm 单行。 */}
+                  <BreadcrumbList className="min-w-0 flex-col items-start gap-0.5 text-sm sm:flex-row sm:flex-nowrap sm:items-center sm:gap-1.5">
                     {group ? (
                       <>
                         <BreadcrumbItem className="hidden shrink-0 text-muted-foreground md:inline-flex">
@@ -175,21 +184,30 @@ function AppShellInner() {
                         <BreadcrumbSeparator className="hidden md:inline-flex" />
                       </>
                     ) : null}
-                    <BreadcrumbItem className="min-w-0">
+                    <BreadcrumbItem className={cn("min-w-0", pageMeta ? "max-w-full sm:flex-1" : "flex-1")}>
                       <h1
                         id="page-title"
                         aria-current="page"
                         title={titleText}
-                        className="truncate text-base font-semibold tracking-tight text-foreground"
+                        className="min-w-0 max-w-full truncate text-base font-semibold tracking-tight text-foreground"
                       >
                         {title}
                       </h1>
                     </BreadcrumbItem>
                     {pageMeta ? (
-                      <BreadcrumbItem className="hidden min-w-0 text-xs text-muted-foreground sm:inline-flex">
-                        <span data-slot="page-meta" className="truncate">
+                      /* meta 在所有宽度都保留（不隐藏）：截断显示 + 纯文本 `title` 提示；
+                         视觉截断用 aria-hidden 可见段，读屏只读 sr-only 完整文本一次。
+                         窄屏独占一行（w-full），sm+ 与标题同行（flex-1 吃剩余宽度）。 */
+                      <BreadcrumbItem className="flex w-full min-w-0 items-center text-xs text-muted-foreground sm:w-auto sm:flex-1">
+                        <span
+                          data-slot="page-meta"
+                          aria-hidden={metaText ? true : undefined}
+                          title={metaText}
+                          className="min-w-0 truncate"
+                        >
                           {pageMeta}
                         </span>
+                        {metaText ? <span className="sr-only">{metaText}</span> : null}
                       </BreadcrumbItem>
                     ) : null}
                     {tokenLogin ? (

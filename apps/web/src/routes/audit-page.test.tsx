@@ -130,6 +130,9 @@ describe("AuditPage", () => {
     renderPage();
 
     await waitFor(() => expect(screen.getByText("共 3 条")).toBeInTheDocument());
+    expect(document.querySelectorAll("h1")).toHaveLength(0);
+    expect(screen.getByRole("heading", { level: 1, name: "审计日志" })).toBeInTheDocument();
+    expect(screen.getByTitle(/当前作用域/)).toBeInTheDocument();
     expect(screen.getAllByText("申请域名").length).toBeGreaterThan(0);
     expect(screen.getAllByText("登录失败").length).toBeGreaterThan(0);
     // 语义色调：常规 neutral / 失败 danger / 限流 warning（不再一片绿）。

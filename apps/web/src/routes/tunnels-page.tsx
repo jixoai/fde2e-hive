@@ -293,26 +293,27 @@ export function TunnelsPage() {
         </>
       ) : null}
 
-      <Button
-        variant="outline"
-        className="ml-auto"
-        onClick={() => void query.refetch()}
-        disabled={query.isFetching}
-      >
-        {query.isFetching ? (
-          <Spinner data-icon="inline-start" />
-        ) : (
-          <RefreshCcwIcon data-icon="inline-start" />
-        )}
-        刷新
-      </Button>
-      {!forbidden ? (
-    <Button className="ml-auto" onClick={() => setCreateOpen(true)}>
-      <PlusIcon data-icon="inline-start" />
-      创建隧道
-    </Button>
-  ) : null}
-</Toolbar>
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          onClick={() => void query.refetch()}
+          disabled={query.isFetching}
+        >
+          {query.isFetching ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <RefreshCcwIcon data-icon="inline-start" />
+          )}
+          刷新
+        </Button>
+        {!forbidden ? (
+          <Button onClick={() => setCreateOpen(true)}>
+            <PlusIcon data-icon="inline-start" />
+            创建隧道
+          </Button>
+        ) : null}
+      </div>
+    </Toolbar>
   );
 
   const emptyView = (

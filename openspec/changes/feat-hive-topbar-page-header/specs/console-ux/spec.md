@@ -4,7 +4,7 @@
 
 ### Requirement: 统一全局壳层
 
-控制台 SHALL 按 Host 提供两个入口：`account.fde2e.com` 是统一登录中心与用户端（人类账号登录、我的账号、已授权应用等消费级自助面）；`hive.fde2e.com` 是内部管理端（所有 internal 账号（human 与 agent）可建立会话并按能力使用应用自助页；员工管理/客户管理/企业管理/应用目录/权限模板/系统等管理组仅 internal admin 可用）。两入口各有壳层与导航但共享基础组件、材质与路由 canonical 表；同一入口内 MUST NOT 存在「用户页一套壳、管理页另一套壳」。管理端侧栏 MUST 为可折叠分组导航：员工管理、客户管理、企业管理、应用、权限模板、系统；非 admin 的 internal 员工在 hive 侧栏只看到「应用」组中能力门通过的条目，管理组整组隐藏；hive 顶栏 MUST 含页面身份（分组面包屑 + 页面标题 h1 + 可选动态事实）与作用域切换器、搜索、通知、主题切换与账户菜单；accounts 顶栏 MUST 仅含页面身份与搜索、通知、主题切换与账户菜单，无作用域切换器。顶栏 MUST 是全站**唯一页面身份载体**：内容区 MUST NOT 再渲染面包屑行或页面标题行；窄屏（<1024px）身份行 MUST 仍在同一 sticky `<header>` 内（两行布局），不变成内容区第二条标题；`<main>` MUST 以页面标题命名（`aria-labelledby`）且全站唯一 `<h1>` 位于顶栏。
+控制台 SHALL 按 Host 提供两个入口：`account.fde2e.com` 是统一登录中心与用户端（人类账号登录、我的账号、已授权应用等消费级自助面）；`hive.fde2e.com` 是内部管理端（所有 internal 账号（human 与 agent）可建立会话并按能力使用应用自助页；员工管理/客户管理/企业管理/应用目录/权限模板/系统等管理组仅 internal admin 可用）。两入口各有壳层与导航但共享基础组件、材质与路由 canonical 表；同一入口内 MUST NOT 存在「用户页一套壳、管理页另一套壳」。管理端侧栏 MUST 为可折叠分组导航：员工管理、客户管理、企业管理、应用、权限模板、系统；非 admin 的 internal 员工在 hive 侧栏只看到「应用」组中能力门通过的条目，管理组整组隐藏；hive 顶栏 MUST 含页面身份（分组面包屑 + 页面标题 h1 + 可选动态事实）与作用域切换器、搜索、通知、主题切换与账户菜单；accounts 顶栏 MUST 仅含页面身份与搜索、通知、主题切换与账户菜单，无作用域切换器。顶栏（`<header data-slot="app-topbar">`，位于 `<main>`/`SidebarInset` 内，role=header 的顶栏 landmark；不是独立于 main 的 banner）MUST 是全站**唯一页面身份载体**：内容区 MUST NOT 再渲染面包屑行或页面标题行；窄屏（<1024px）身份行 MUST 仍在同一 sticky `<header>` 内（两行布局，动态 meta 在 <sm 另起一行且 MUST NOT 隐藏），不变成内容区第二条标题；`<main>` MUST 以页面标题命名（`aria-labelledby`）且全站唯一 `<h1>` 位于顶栏。
 
 #### Scenario: 同一壳服务所有登录页
 
@@ -34,7 +34,7 @@
 #### Scenario: 内容区不再出现面包屑与页面标题
 
 - **WHEN** 已登录用户打开任一入口下的任一壳内页面（含列表页、详情页、设置页与 `/mail`）
-- **THEN** 内容区（`<main>` 内）不出现 `nav[aria-label="breadcrumb"]` 与第二个 `<h1>`；顶栏 `<header>` 内有唯一 `<h1>` 显示当前页面标题（banner landmark 内），`<main>` 带 `aria-labelledby` 指向该标题
+- **THEN** 内容区（`<main>` 除顶栏外）不出现 `nav[aria-label="breadcrumb"]` 与第二个 `<h1>`；顶栏 `<header data-slot="app-topbar">` 内有唯一 `<h1>` 显示当前页面标题（顶栏 landmark 内），`<main>` 带 `aria-labelledby` 指向该标题
 
 #### Scenario: 窄屏顶栏保持单一身份行
 
@@ -75,8 +75,13 @@
 
 #### Scenario: 超长标题不撑破顶栏
 
-- **WHEN** 注册标题为超长字符串（如 60 字组织名）在 390px 视口渲染
-- **THEN** 标题视觉截断（单行省略），DOM 文本为完整标题且带 `title` 属性；页面无横向溢出（`scrollWidth <= innerWidth`）
+- **WHEN** 注册标题为超长字符串（如 60 字组织名）或 ReactNode 标题在 390px 视口渲染
+- **THEN** 标题视觉截断（单行省略），DOM 文本为完整标题且带 `title` 属性（ReactNode 标题也产出纯文本 titleText）；页面无横向溢出（`scrollWidth <= innerWidth`）
+
+#### Scenario: 窄屏动态 meta 不隐藏
+
+- **WHEN** 390px 视口打开带动态 meta 的页面（订单详情「小满的空间 · 小满会员月卡」、审计「当前作用域：…」、错误监控 issue 事故位置）
+- **THEN** `[data-slot="page-meta"]` 在顶栏可见（不出现 `hidden` 类；<sm 位于标题下一行），视觉截断段 `aria-hidden` + `title` 纯文本 + `sr-only` 完整文本；页面无横向溢出
 
 #### Scenario: 窄屏两行顶栏只有一个身份节点
 

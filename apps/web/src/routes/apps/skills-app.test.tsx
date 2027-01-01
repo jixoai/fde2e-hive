@@ -208,6 +208,9 @@ describe("详情 /apps/skills/:name", () => {
     mountSkills({ route: `/apps/skills/${encodeURIComponent(SELF)}`, handler: detailHandler() });
 
     expect(await screen.findByRole("heading", { name: SELF })).toBeInTheDocument();
+    expect(document.querySelectorAll("h1")).toHaveLength(0);
+    expect(screen.getByRole("heading", { level: 1, name: SELF })).toBeInTheDocument();
+    expect(await screen.findByTitle("v2.14.0 · 订阅同步（T1）")).toBeInTheDocument();
     expect(await screen.findByText(/# 小红书任务卡/)).toBeInTheDocument();
     expect(await screen.findByText("notes.md")).toBeInTheDocument();
     expect(screen.getByText("出身节点：skills.fde2e.com")).toBeInTheDocument();

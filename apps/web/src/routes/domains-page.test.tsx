@@ -209,6 +209,8 @@ describe("DomainsPage", () => {
     renderPage(<DomainsPage />);
 
     expect(await screen.findByText("1 个通道 · 1 个域名")).toBeInTheDocument();
+    expect(document.querySelectorAll("h1")).toHaveLength(0);
+    expect(screen.getByRole("heading", { level: 1, name: "域名管理" })).toBeInTheDocument();
     const channelBar = await screen.findByRole("region", { name: "域名通道" });
     const select = within(channelBar).getByRole("combobox", { name: "选择域名通道" });
     expect(select).toHaveTextContent("主域名通道 · 优先级 100");

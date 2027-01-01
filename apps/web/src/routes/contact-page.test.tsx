@@ -238,6 +238,8 @@ describe("ContactPage workspace", () => {
     renderPage(<ContactPage />, { route: "/contact" });
 
     expect(await screen.findByRole("navigation", { name: "线索箱" })).toBeInTheDocument();
+    expect(document.querySelectorAll("h1")).toHaveLength(0);
+    expect(screen.getByRole("heading", { level: 2, name: "线索箱" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "线索类型" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "查看线索：小王" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "查看线索：起点鞋业" })).toBeInTheDocument();

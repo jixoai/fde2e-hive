@@ -186,24 +186,20 @@ export function ReconciliationPage() {
   const forbidden = isPayForbidden(activeQuery.error);
   const items = activeQuery.data?.items ?? [];
 
-  const header = (
-    <PageHeader
-      title="对账中心"
-      actions={
-        <Button
-          variant="outline"
-          className={PAY_TOUCH_BUTTON}
-          onClick={() => {
-            void candidatesQuery.refetch();
-            void exceptionsQuery.refetch();
-            void ledgerQuery.refetch();
-          }}
-        >
-          <RefreshCcwIcon data-icon="inline-start" />
-          刷新
-        </Button>
-      }
-    />
+  const header = <PageHeader title="对账中心" />;
+  const refreshButton = (
+    <Button
+      variant="outline"
+      className={`${PAY_TOUCH_BUTTON} ml-auto`}
+      onClick={() => {
+        void candidatesQuery.refetch();
+        void exceptionsQuery.refetch();
+        void ledgerQuery.refetch();
+      }}
+    >
+      <RefreshCcwIcon data-icon="inline-start" />
+      刷新
+    </Button>
   );
 
   if (forbidden) {
@@ -219,11 +215,14 @@ export function ReconciliationPage() {
     <div className="flex flex-col gap-4" data-app="pay" data-screen="reconciliation">
       <ListPageLayout header={header} isEmpty={!activeQuery.isPending && !activeQuery.isError && items.length === 0}>
         <Tabs value={tab} onValueChange={(next) => setTab(next as ReconTab)}>
-          <TabsList variant="line" aria-label="对账视图" className="max-w-full">
-            {(Object.keys(TAB_LABELS) as ReconTab[]).map((value) => (
-              <TabsTrigger key={value} value={value} className={PAY_TOUCH_BUTTON}>{TAB_LABELS[value]}</TabsTrigger>
-            ))}
-          </TabsList>
+          <Toolbar>
+            <TabsList variant="line" aria-label="对账视图" className="max-w-full">
+              {(Object.keys(TAB_LABELS) as ReconTab[]).map((value) => (
+                <TabsTrigger key={value} value={value} className={PAY_TOUCH_BUTTON}>{TAB_LABELS[value]}</TabsTrigger>
+              ))}
+            </TabsList>
+            {refreshButton}
+          </Toolbar>
 
           {(["candidates", "exceptions", "ledger"] as ReconTab[]).map((value) => {
             const query = value === "candidates" ? candidatesQuery : value === "exceptions" ? exceptionsQuery : ledgerQuery;

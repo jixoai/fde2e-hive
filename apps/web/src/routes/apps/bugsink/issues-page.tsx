@@ -318,19 +318,9 @@ function IssuesView() {
     />
   );
 
-  const headerActions = (
-    <Button variant="outline" render={<Link to="/apps/bugsink" />} nativeButton={false}>
-      <ArrowLeftIcon data-icon="inline-start" />
-      项目列表
-    </Button>
-  );
-
   const content = (
     <>
-      <PageHeader
-        title={currentProject ? currentProject.name : "全部问题"}
-        actions={headerActions}
-      />
+      <PageHeader title={currentProject ? currentProject.name : "全部问题"} />
 
       <ListPageLayout
         toolbar={
@@ -401,19 +391,24 @@ function IssuesView() {
                 </SelectContent>
               </Select>
 
-              <Button
-                variant="outline"
-                className="ml-auto"
-                onClick={() => void query.refetch()}
-                disabled={query.isFetching}
-              >
-                {query.isFetching ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <RefreshCcwIcon data-icon="inline-start" />
-                )}
-                刷新
-              </Button>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  onClick={() => void query.refetch()}
+                  disabled={query.isFetching}
+                >
+                  {query.isFetching ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <RefreshCcwIcon data-icon="inline-start" />
+                  )}
+                  刷新
+                </Button>
+                <Button variant="outline" render={<Link to="/apps/bugsink" />} nativeButton={false}>
+                  <ArrowLeftIcon data-icon="inline-start" />
+                  项目列表
+                </Button>
+              </div>
             </Toolbar>
 
             {canTriage && selected.size > 0 ? (

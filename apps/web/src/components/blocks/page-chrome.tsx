@@ -9,6 +9,7 @@
 // - 外置 `PageChromeProvider` 时（独立挂载 / 单测）安全降级为 no-op。
 import {
   createContext,
+  isValidElement,
   useContext,
   useRef,
   useSyncExternalStore,
@@ -16,11 +17,29 @@ import {
 } from "react";
 
 export type PageIdentity = {
-  /** 顶栏主标题（h1）；字符串可参与「分组 == 标题」去重判断。 */
+  /** 顶栏主标题（h1）。 */
   title: ReactNode;
+  /** 标题的纯文本（ReactNode 标题也产出；用于 `title` 提示/分组去重/读屏全名）。 */
+  titleText?: string;
   /** 动态事实（数量统计、作用域、appid/角色、事故位置等）；禁止静态功能说明句。 */
   meta?: ReactNode;
+  /** meta 的纯文本（用于 `title` 提示与窄屏截断后的可读全文）。 */
+  metaText?: string;
 };
+
+/** 从 ReactNode 提取纯文本（字符串/数字/数组/元素子节点）；无法提取返回 undefined。 */
+export function flattenText(node: ReactNode): string | undefined {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) {
+    const parts = node.map((item) => flattenText(item)).filter((item): item is string => item !== undefined);
+    return parts.length > 0 ? parts.join("") : undefined;
+  }
+  if (isValidElement(node)) {
+    const children = (node.props as { children?: ReactNode }).children;
+    return children === undefined ? undefined : flattenText(children);
+  }
+  return undefined;
+}
 
 type Entry = PageIdentity & { order: number };
 
@@ -42,13 +61,17 @@ export function createPageChromeStore(): PageChromeStore {
     for (const entry of entries.values()) {
       if (!active || entry.order > active.order) active = entry;
     }
-    const next = active ? { title: active.title, meta: active.meta } : null;
+    const next = active
+      ? { title: active.title, titleText: active.titleText, meta: active.meta, metaText: active.metaText }
+      : null;
     const unchanged =
       snapshot === next ||
       (snapshot !== null &&
         next !== null &&
         Object.is(snapshot.title, next.title) &&
-        Object.is(snapshot.meta, next.meta));
+        Object.is(snapshot.titleText, next.titleText) &&
+        Object.is(snapshot.meta, next.meta) &&
+        Object.is(snapshot.metaText, next.metaText));
     if (unchanged) return;
     snapshot = next;
     for (const listener of listeners) listener();
@@ -60,7 +83,9 @@ export function createPageChromeStore(): PageChromeStore {
       entries.set(id, {
         order: previous?.order ?? sequence++,
         title: identity.title,
+        titleText: identity.titleText,
         meta: identity.meta,
+        metaText: identity.metaText,
       });
       recompute();
     },

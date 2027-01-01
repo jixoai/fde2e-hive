@@ -13,20 +13,26 @@ import type { Account, MeResponse } from "@/lib/api";
 import { ScopeProvider, type Scope } from "@/lib/scope";
 
 /**
- * 单测用顶栏身份探针：与 AppShell 顶栏同构地消费 `PageChromeProvider` 注册的标题
- * （未注册回落到 `ROUTE_META`），让页面单测在独立挂载时仍能用 `getByRole("heading", …)`
- * 断言页面标题（change feat-hive-topbar-page-header）。
+ * 单测用顶栏身份探针（change feat-hive-topbar-page-header）：
+ * - 以 `role="heading" aria-level=1`（**不是真实 `<h1>` 元素**）镜像 AppShell 顶栏注册的
+ *   标题与 meta，让独立挂载的页面单测可用 `getByRole("heading", { level: 1 })` 断言标题；
+ * - 不渲染真实 `<h1>`：页面若仍残留自己的 `<h1>`，`document.querySelectorAll("h1")` 会暴露出来
+ *   （见 test/single-h1-contract.test.tsx 的单 h1 契约断言），不会被探针掩蔽。
  */
 export function ChromeTitleProbe() {
   const identity = usePageIdentity();
   if (!identity) return null;
   return (
-    <>
-      <h1 data-testid="chrome-title" id="page-title">
+    <div data-testid="chrome-title-probe">
+      <div role="heading" aria-level={1} id="page-title" data-testid="chrome-title">
         {identity.title}
-      </h1>
-      {identity.meta ? <span data-slot="page-meta">{identity.meta}</span> : null}
-    </>
+      </div>
+      {identity.meta ? (
+        <span data-slot="page-meta" title={identity.metaText}>
+          {identity.meta}
+        </span>
+      ) : null}
+    </div>
   );
 }
 

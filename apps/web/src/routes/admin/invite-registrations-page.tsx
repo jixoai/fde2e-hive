@@ -16,6 +16,7 @@ import {
   Columns3Icon,
   MoreHorizontalIcon,
   PlusIcon,
+  RefreshCcwIcon,
   SearchIcon,
   TicketIcon,
 } from "lucide-react";
@@ -444,15 +445,16 @@ export function AdminInviteRegistrationsPage() {
                 显示完整码
               </Label>
             </div>
-            <span className="ml-auto text-sm text-muted-foreground" aria-live="polite">
-              {query.isError
-                ? "列表暂不可用"
-                : isFiltered
-                  ? `共 ${total} 个 · 本页命中 ${filtered.length} 个`
-                  : `共 ${total} 个邀请注册`}
-            </span>
-            {/* 列显隐只作用于表格；390 卡片固定展示主字段，故窄屏隐藏该控件。 */}
-            <div className="hidden md:block">
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <span className="text-sm text-muted-foreground" aria-live="polite">
+                {query.isError
+                  ? "列表暂不可用"
+                  : isFiltered
+                    ? `共 ${total} 个 · 本页命中 ${filtered.length} 个`
+                    : `共 ${total} 个邀请注册`}
+              </span>
+              {/* 列显隐只作用于表格；390 卡片固定展示主字段，故窄屏隐藏该控件。 */}
+              <div className="hidden md:block">
               <DropdownMenu>
                 <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
                   <Columns3Icon data-icon="inline-start" />
@@ -475,13 +477,28 @@ export function AdminInviteRegistrationsPage() {
                       ))}
                   </DropdownMenuGroup>
                 </DropdownMenuContent>
-              </DropdownMenu>
+                </DropdownMenu>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="max-md:h-11 pointer-coarse:h-11"
+                onClick={() => void query.refetch()}
+                disabled={query.isFetching}
+              >
+                {query.isFetching ? (
+                  <Spinner className="size-3" />
+                ) : (
+                  <RefreshCcwIcon data-icon="inline-start" />
+                )}
+                刷新
+              </Button>
+              <Button onClick={() => setCreateOpen(true)}>
+                <PlusIcon data-icon="inline-start" />
+                创建邀请注册
+              </Button>
             </div>
-            <Button onClick={() => setCreateOpen(true)} className="ml-auto">
-    <PlusIcon data-icon="inline-start" />
-    创建邀请注册
-  </Button>
-</Toolbar>
+          </Toolbar>
         }
         isEmpty={total === 0}
         footer={

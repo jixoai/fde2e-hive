@@ -398,7 +398,11 @@ export function SkillDetailPanel({ name }: { name: string }) {
     <div className="flex flex-col gap-4" data-skill-detail={name}>
       <PageHeader
         title={<span className="font-mono break-all">{name}</span>}
-        meta={card?.description}
+        meta={
+          card
+            ? `v${card.version} · ${deliveryClassLabel(card.deliveryClass)}`
+            : undefined
+        }
         actions={
           <Button variant="outline" render={<Link to="/apps/skills" />} nativeButton={false}>
             <ArrowLeftIcon data-icon="inline-start" />
@@ -406,6 +410,11 @@ export function SkillDetailPanel({ name }: { name: string }) {
           </Button>
         }
       />
+      {card?.description ? (
+        <p className="text-sm leading-relaxed text-pretty break-words text-muted-foreground" data-slot="skill-description">
+          {card.description}
+        </p>
+      ) : null}
 
       {detail.isPending ? (
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
