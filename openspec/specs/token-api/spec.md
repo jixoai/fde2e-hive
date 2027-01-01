@@ -293,11 +293,14 @@ Hive SHALL 在既有 Token API 授权码底座上提供企业成员账号直接�
 共用 `token_api_codes` 行（`kind='guest'|'member'`）、设备席位、模板参数、WebSocket、用量/
 服务信息底座。一个成员账号全局 MUST 只能在一个工作区启用一条 member 记录（含 revoked 行，
 重复创建 409 可读提示）；member 行 MUST 保留内部随机 TK 码但 UI/CLI 永不展示其明文
-（`reveal` 返回 400 `E_VALIDATION`「成员账号没有授权码明文」）。Token API 成员 SHALL 映射
-到外部 realm 的组织成员（`org_members`）：成员管理 SHALL 提供列表（仅 kind=member，管理员
-all=1）、创建（目标账号必须存在且 active；非管理员只能为自己担任 owner/admin 的 active 组织
-中 status=active 的 external 人类成员创建/管理成员 access，admin 可启用任意 active 的合适
-账号）、详情、修改（名称/席位，不得低于已绑定设备数）、注销、恢复、删除与设备解绑，并写对应
+（`reveal` 返回 400 `E_VALIDATION`「成员账号没有授权码明文」）。Token API 成员 MUST 为 human
+账号：external 成员 SHALL 映射到组织成员（`org_members`），登录与 WS 时 MUST 仍是访问属主
+担任 owner/admin 的 active 组织内 status=active 且未过期的 external human 成员；internal
+human 账号可由管理员启用为成员，不要求组织成员关系（内部员工/自用账号），登录与 WS MUST NOT
+因缺少组织关系被拒绝；agent 或其他 realm MUST 被拒绝。成员管理 SHALL 提供列表（仅 kind=member，管理员
+all=1）、创建（目标账号必须存在、active 且为 human；非管理员只能为自己担任 owner/admin 的 active 组织
+中 status=active 的 external 人类成员创建/管理成员 access，admin 可启用任意 active 的 human
+账号，其中 internal human 不要求组织关系）、详情、修改（名称/席位，不得低于已绑定设备数）、注销、恢复、删除与设备解绑，并写对应
 审计事件（`token-api.member.*`，只记元数据）；组织角色 MUST NOT 换取 Hive 管理端权限。
 公共登录端点 `POST /api/token-api/member/login` MUST 匿名可用（不走 session，加入
 publicAPIPaths），复用统一账号登录安全语义（用户名或邮箱 identifier、argon2 校验与假哈希、
@@ -327,6 +330,12 @@ publicAPIPaths），复用统一账号登录安全语义（用户名或邮箱 id
   错误密码/不存在账号 401「账号或密码错误」；banned 401/403；`mustChangePassword=true` 403
   提示到 accounts 域改密；未启用/已注销 403 可读；deviceSecret 不匹配 403；席位已满 409 可读
   「设备席位已满」；高频失败 429；TokenAPI 停止服务或名单外返回可读停止服务错误。
+
+#### Scenario: 管理员启用的内部 human 成员
+
+- GIVEN 管理员为 active internal human 账号 M 创建 member access（M 无组织成员关系）
+- WHEN M 调用 `POST /api/token-api/member/login` 并以返回的 memberToken 连接 WS
+- THEN 登录 200 且 WS welcome（`kind:"member"`）；不受外部组织成员校验影响；internal agent 不能作为成员启用
 
 #### Scenario: 成员 WS 全链路
 - GIVEN 成员 M 已通过登录获得 memberToken 且 access 已应用模板参数
@@ -367,7 +376,7 @@ access。
 
 ### Requirement: 成员启用与外部企业席位的映射
 
-Token API 成员 SHALL 映射到外部 realm 的组织成员：非 admin 创建成员时目标 MUST 为当前账号担任 owner/admin 的 active 组织内 status=active 的 external human 成员；admin 可启用任意 active 的合适账号。成员账号的 realm 变更、封禁、删除或移出组织 MUST 使其成员 access 失效或断开，并写审计。
+Token API 成员 MUST 为 human 账号：非 admin 创建成员时目标 MUST 为当前账号担任 owner/admin 的 active 组织内 status=active 的 external human 成员；admin 可启用任意 active 的 internal human 账号（不要求组织关系）或 active 组织内有效 external human 成员；agent 账号 MUST 被拒绝。external 成员账号的 realm 变更、封禁、删除或移出组织 MUST 使其成员 access 失效或断开，并写审计；internal human 成员账号封禁、删除或改为非 human MUST 使其成员 access 失效或断开。
 
 #### Scenario: 内部账号不能作为成员启用
 

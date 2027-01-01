@@ -181,6 +181,10 @@ FROM accounts a WHERE a.username = $1::text`, username, snap.AccountID).Scan(
 	if err != nil {
 		return nil, internalError(a.logger, "token-api: load member target", err)
 	}
+	if target.ActorKind != "human" {
+		return nil, tokenAPIValidation("只能启用人类账号作为 Token API 成员", "body.username").
+			WithHint("AI 员工/agent 账号不能作为 Token API 成员")
+	}
 	if !tokenAPIAdminConsole(snap) {
 		if target.Realm != "external" || target.ActorKind != "human" || !target.InOrg {
 			return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "只能启用所属组织的企业成员账号").
@@ -611,11 +615,10 @@ func (a *api) tokenAPIMemberLogin(ctx context.Context, in *tokenAPIMemberLoginIn
 	var maxDevices int
 	var memberID string
 	var memberInOwnerOrg bool
-	// The member access stays valid while the member is still an active,
-	// unexpired member of an active organization that the enabling account
-	// (c.account_id) belongs to as owner/admin — covers owner-created,
-	// org-admin-created and admin-created (any active org) accesses. An admin
-	// enabling an account that belongs to no active org is rejected too.
+	// External members stay valid only while they are active, unexpired members
+	// of an active organization owned/administered by the enabling account.
+	// Internal human members (enabled by an admin) are checked without an org
+	// requirement by tokenAPIMemberAccountAllowed.
 	err = tx.QueryRow(ctx, `
 SELECT c.id::text, c.kind, c.status, c.max_devices, c.member_account_id::text, a.status, m.status, m.realm, m.actor_kind,
        EXISTS (
@@ -661,13 +664,14 @@ FOR UPDATE OF c`, row.ID).Scan(&accessID, &codeKind, &codeStatus, &maxDevices, &
 	if codeStatus != "active" {
 		return nil, memberNotEnabledError()
 	}
-	// The member access stays valid only while the member is still an active,
-	// unexpired member of an active organization owned by the access owner.
-	if memberRealm != "external" || memberActorKind != "human" || !memberInOwnerOrg {
+	// The member access stays valid for internal human accounts (admin-enabled)
+	// or external human accounts that are still active members of an active
+	// organization owned/administered by the access owner.
+	if !tokenAPIMemberAccountAllowed(memberRealm, memberActorKind, memberInOwnerOrg) {
 		a.auditTokenAPIMemberGate(ctx, row.ID, row.Username, accessID, "org_membership_invalid")
 		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden,
 			"成员账号已不再属于该组织或组织已停用，Token API 访问已失效").
-			WithHint("成员账号必须仍是组织所有者名下 active 组织的有效成员").
+			WithHint("外部成员账号必须仍是组织所有者名下 active 组织的有效成员").
 			WithAction("请联系管理员重新启用成员访问")
 	}
 
@@ -940,4 +944,20 @@ func memberNotEnabledError() *apierr.Error {
 		"该成员账号尚未启用 Token API 或已注销，请联系管理员").
 		WithHint("管理员需在 Token API 后台启用成员账号并保持状态为 active").
 		WithAction("请联系管理员启用或恢复 Token API 成员访问")
+}
+
+// tokenAPIMemberAccountAllowed reports whether the account behind a member
+// access may use Token API. Internal human accounts enabled by an admin are
+// allowed without an organization membership (internal staff/self-use
+// accounts predate the external-org model); external human members must still
+// be an active, unexpired member of an active organization owned/administered
+// by the access owner. Agents and unknown realms are rejected.
+func tokenAPIMemberAccountAllowed(realm, actorKind string, memberInOwnerOrg bool) bool {
+	if actorKind != "human" {
+		return false
+	}
+	if realm == "internal" {
+		return true
+	}
+	return realm == "external" && memberInOwnerOrg
 }

@@ -1366,3 +1366,52 @@ func TestTokenAPIMemberAccessByAdminAndOrgAdmin(t *testing.T) {
 		t.Fatalf("removed member login status = %d body %s, want 403", removed.status, removed.body)
 	}
 }
+
+// Admin-enabled internal human accounts (no org membership) remain valid
+// Token API members. This is the production shape created before the
+// account-domains refactor; rejecting them broke existing member logins/WS.
+func TestTokenAPIMemberInternalHumanAccountLoginAndWS(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+
+	adminUser := "iha" + suffix
+	adminPass := "token api internal member admin 123"
+	seedAdminAccount(t, pool, adminUser, adminPass)
+	adminEnv := tokenAPIEnv(t, pool, nil)
+	loginOK(t, adminEnv, adminUser, adminPass)
+
+	memberUser := "ihm" + suffix
+	memberPass := "token api internal member pass 123"
+	memberID := seedAccountWithDefaults(t, pool, accountSeed{
+		Username: memberUser, Password: memberPass, Realm: "internal", ActorKind: "human",
+	})
+	created := tokenAPIMemberCreate(t, adminEnv, `{"username":"`+memberUser+`"}`)
+	if created.status != http.StatusCreated {
+		t.Fatalf("admin create internal member status = %d body %s", created.status, created.body)
+	}
+	if got := tokenAPIMemberRef(t, objectField(t, decode(t, created.body), "member"))["accountId"]; got != memberID {
+		t.Fatalf("member ref accountId = %v, want %s", got, memberID)
+	}
+
+	login := tokenAPIMemberLogin(t, adminEnv, tokenAPIMemberLoginBody(t, memberUser, memberPass, "ih-dev-0001", "ih-sec-0001"))
+	if login.status != http.StatusOK {
+		t.Fatalf("internal member login status = %d body %s, want 200", login.status, login.body)
+	}
+	memberToken := stringField(t, decode(t, login.body), "token")
+	conn := wsDial(t, adminEnv)
+	wsMemberHello(t, conn, memberToken, "ih-dev-0001", "ih-sec-0001", "Internal Member", "macOS")
+	if msg := wsReadType(t, conn, "welcome"); msg["type"] != "welcome" {
+		t.Fatalf("internal member ws welcome = %v", msg)
+	}
+
+	// Non-human accounts (internal agents) cannot be enabled as members.
+	agentUser := "ihg" + suffix
+	agentPass := "token api internal agent pass 123"
+	seedAccountWithDefaults(t, pool, accountSeed{
+		Username: agentUser, Password: agentPass, Realm: "internal", ActorKind: "agent",
+	})
+	agentCreate := tokenAPIMemberCreate(t, adminEnv, `{"username":"`+agentUser+`"}`)
+	if agentCreate.status != http.StatusBadRequest {
+		t.Fatalf("admin create internal agent member status = %d body %s, want 400", agentCreate.status, agentCreate.body)
+	}
+}

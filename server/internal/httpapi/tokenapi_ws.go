@@ -897,7 +897,7 @@ WHERE t.token_hash = $1::text FOR UPDATE OF t`, tokenAPIMemberTokenHash(memberTo
 	} else if denial != nil {
 		return "", "", "", denial.wsError()
 	}
-	if memberRealm != "external" || memberActorKind != "human" || !memberInOwnerOrg {
+	if !tokenAPIMemberAccountAllowed(memberRealm, memberActorKind, memberInOwnerOrg) {
 		a.auditTokenAPIMemberGate(ctx, memberAccountID, memberUsername, codeID, "org_membership_invalid")
 		return "", "", "", &tokenAPIWSError{Code: "org_membership_invalid", Message: "成员账号已不再属于该组织或组织已停用：请联系管理员"}
 	}
