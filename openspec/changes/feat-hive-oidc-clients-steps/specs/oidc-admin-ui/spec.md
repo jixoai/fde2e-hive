@@ -9,8 +9,8 @@
 
 #### Scenario: 注册 public 应用
 
-- **WHEN** 管理员填写 `clientId=echo-web`、类型 public、`realm_scope=internal`、回调地址并提交
-- **THEN** 列表出现该应用，类型为 public、无 secret，`realm_scope` 展示为内部，且详情里的 CLI 命令可复制
+- **WHEN** 管理员在步骤 1 填写 `clientId=echo-web`、类型 public、回调地址并提交
+- **THEN** 列表出现该应用，类型为 public、无 secret；注册向导弹出一次性创建结果（CLI/配置可复制）
 
 #### Scenario: 创建 confidential 应用只显示一次 secret
 

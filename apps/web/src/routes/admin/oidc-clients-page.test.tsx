@@ -537,4 +537,29 @@ describe("OIDCClientsPage · 注册向导 Steps 步骤流", () => {
     expect(within(dialog).getByLabelText("client_id")).toHaveValue("");
     expect(within(dialog).queryByRole("alert")).toBeNull();
   });
+
+  it("步骤 2 用右上角关闭按钮关闭后重新打开：回到步骤 1 且表单与错误已重置", async () => {
+    fetchMock.mockResolvedValue(emptyList());
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    let dialog = await openCreateDialog();
+    fillIdentity(dialog, { clientId: "step2-app", name: "Step2 App" });
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
+    expect(stepOf(dialog, "callback")).toHaveAttribute("aria-current", "step");
+
+    /* 步骤 2 通过右上角关闭（X）退出：向导关闭。 */
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "注册 OIDC 应用" })).toBeNull(),
+    );
+
+    /* 重新打开：回到步骤 1（而非停在上次步骤 2），字段与错误清空。 */
+    dialog = await openCreateDialog();
+    expect(stepOf(dialog, "identity")).toHaveAttribute("aria-current", "step");
+    expect(stepOf(dialog, "callback")).toHaveAttribute("data-status", "upcoming");
+    expect(within(dialog).getByLabelText("client_id")).toHaveValue("");
+    expect(within(dialog).getByLabelText("展示名")).toHaveValue("");
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
 });
