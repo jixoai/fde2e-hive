@@ -817,30 +817,37 @@ func TestModelsWebSocketMustChangeExemptsAttachmentBearer(t *testing.T) {
 		t.Fatalf("ws mustChange self-service PAT status = %v, want 403", resp)
 	}
 
-	// 3. Token-login cookie session built from the same attachment token passes
-	// (accounts audience cookie; snapshot already exempts token sessions).
-	loginEnv := newTestEnv(t, pool, nil)
-	ex := loginEnv.doHost(t, "account.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": attachmentBearer}), nil)
-	if ex.status != http.StatusOK {
-		t.Fatalf("token exchange status = %d, body %s", ex.status, ex.body)
-	}
-	tokenSession := sessionTokenFromSetCookie(t, ex)
+	// 3. URL-token identity built from the same attachment token passes via
+	// X-Hive-Token (snapshot already exempts URL-token identities).
 	conn, _, err = dial(http.Header{
-		"Cookie":                []string{session.CookieName + "=" + tokenSession},
+		"X-Hive-Token":          []string{attachmentBearer},
 		"X-Model-Device-Secret": []string{secret},
 	})
 	if err != nil {
-		t.Fatalf("ws dial with token-login cookie session: %v", err)
+		t.Fatalf("ws dial with url token: %v", err)
 	}
 	readCtx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
 	_, data, readErr = conn.Read(readCtx2)
 	cancel2()
 	_ = conn.CloseNow()
 	if readErr != nil {
-		t.Fatalf("read ws first message with token-login session: %v", readErr)
+		t.Fatalf("read ws first message with url token: %v", readErr)
 	}
 	if err := json.Unmarshal(data, &first); err != nil || first["type"] != "revision" {
-		t.Fatalf("ws first message with token-login session = %s, want revision", data)
+		t.Fatalf("ws first message with url token = %s, want revision", data)
+	}
+	// 4. An invalid X-Hive-Token fails closed even when the valid attachment
+	// Bearer header is also present (URL token wins and does not fall through).
+	badConn, resp, badErr := dial(http.Header{
+		"X-Hive-Token":          []string{"hive_invalid_ws_token"},
+		"Authorization":         []string{"Bearer " + attachmentBearer},
+		"X-Model-Device-Secret": []string{secret},
+	})
+	if badErr == nil {
+		_ = badConn.CloseNow()
+		t.Fatal("ws with invalid X-Hive-Token accepted")
+	}
+	if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("ws invalid X-Hive-Token status = %v, want 401", resp)
 	}
 }

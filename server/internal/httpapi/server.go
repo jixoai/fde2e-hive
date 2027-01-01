@@ -299,7 +299,7 @@ type api struct {
 
 	// ssoExchangeLimiter bounds anonymous POST /api/auth/sso/exchange per IP.
 	ssoExchangeLimiter *oidcRateLimiter
-	// tokenLoginLimiter bounds anonymous POST /api/auth/token/exchange per IP
+	// tokenLoginLimiter bounds anonymous GET /api/auth/token/validate per IP
 	// and per token display prefix bucket.
 	tokenLoginLimiter *oidcRateLimiter
 	// orgInviteLimiter bounds org invitation creation per account.

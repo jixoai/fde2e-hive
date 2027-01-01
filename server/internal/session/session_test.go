@@ -122,30 +122,29 @@ func TestTokenSessionScopeCap(t *testing.T) {
 	if !machine.Scoped() || machine.TokenSession() || !machine.HasScope("mail:read") || machine.HasScope("mail:send") {
 		t.Errorf("machine credential scope cap wrong: %+v", machine)
 	}
-	// Token-login browser session: scoped (browser path but token-capped).
-	tokenSession := Snapshot{AuthSource: AuthSourceSession, OriginTokenID: "tok-1", TokenScopes: []string{"mail:read", "mail:write"}}
-	if !tokenSession.Scoped() || !tokenSession.TokenSession() {
-		t.Errorf("token session should be scoped/token session: %+v", tokenSession)
+	// URL-token identity: scoped (browser path but token-capped), never a
+	// machine credential, never a DB session.
+	urlToken := Snapshot{AuthSource: AuthSourceURLToken, OriginTokenID: "tok-1", TokenScopes: []string{"mail:read", "mail:write"}}
+	if !urlToken.Scoped() || !urlToken.TokenSession() {
+		t.Errorf("url token identity should be scoped/token session: %+v", urlToken)
 	}
-	if tokenSession.Machine() {
-		t.Errorf("token session must not report Machine()=true")
+	if urlToken.Machine() {
+		t.Errorf("url token identity must not report Machine()=true")
 	}
-	if !tokenSession.HasScope("mail:read") || !tokenSession.HasScope("mail:write") || tokenSession.HasScope("mail:send") {
-		t.Errorf("token session HasScope wrong: %+v", tokenSession)
+	if !urlToken.HasScope("mail:read") || !urlToken.HasScope("mail:write") || urlToken.HasScope("mail:send") {
+		t.Errorf("url token HasScope wrong: %+v", urlToken)
 	}
 }
 
-func TestInsertParamsForTokenLogin(t *testing.T) {
+// TestInsertParamsHasNoOriginToken pins that ordinary session insert params no
+// longer carry an origin token column (migration 0062 removed it).
+func TestInsertParamsHasNoOriginToken(t *testing.T) {
 	prepared := PreparedSession{Hash: "h", ExpiresAt: time.Now().Add(time.Hour)}
-	plain := InsertParamsWithAudience(prepared, "acc", nil, nil, AudienceHive)
-	if plain.OriginTokenID != nil {
-		t.Errorf("ordinary session must not set origin_token_id: %+v", plain.OriginTokenID)
+	params := InsertParamsWithAudience(prepared, "acc", nil, nil, AudienceHive)
+	if params.Audience != AudienceHive {
+		t.Errorf("audience = %q, want hive", params.Audience)
 	}
-	withToken := InsertParamsForTokenLogin(prepared, "acc", nil, nil, AudienceHive, "tok-1")
-	if withToken.OriginTokenID == nil || *withToken.OriginTokenID != "tok-1" {
-		t.Errorf("token login params missing origin_token_id: %+v", withToken)
-	}
-	if withToken.Audience != AudienceHive {
-		t.Errorf("token login audience = %q, want hive", withToken.Audience)
+	if params.TokenHash != "h" || params.AccountID != "acc" {
+		t.Errorf("insert params wrong: %+v", params)
 	}
 }

@@ -6,7 +6,7 @@
 //   - mentor surface:  GET /api/agent-attachments + token ops + revoke
 //
 // The attachment relation is the ONLY authority the mentor has over the AI
-// employee. Mutations require a browser session (token-login sessions are
+// employee. Mutations require a browser session (URL-token identities are
 // refused so a token cannot extend itself). Attachment tokens are real
 // api_tokens rows owned by the AI employee (issued_via=attachment,
 // attachment_id set), never listed or revoked through /api/tokens and never
@@ -314,7 +314,7 @@ func registerAgentAttachments(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/admin/agent-attachments/{id}/token/rotate",
 		Summary:     "轮换挂靠访问令牌（旧令牌立即失效）",
-		Description: "admin 或该关系受托方（浏览器会话）：同事务吊销旧挂靠令牌并签发新令牌（一次性明文）；旧令牌及其令牌会话立即 401；写 agent.attachment.token.rotate 审计。",
+		Description: "admin 或该关系受托方（浏览器会话）：同事务吊销旧挂靠令牌并签发新令牌（一次性明文）；旧令牌及其 URL 令牌身份立即 401；写 agent.attachment.token.rotate 审计。",
 		Tags:        []string{"admin", "agent-attachments"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 422, 500, 503},
@@ -325,7 +325,7 @@ func registerAgentAttachments(humaAPI huma.API, a *api) {
 		Method:      http.MethodDelete,
 		Path:        "/api/admin/agent-attachments/{id}/token",
 		Summary:     "吊销挂靠访问令牌",
-		Description: "admin 或该关系受托方（浏览器会话）：吊销该挂靠的未吊销令牌，令牌会话立即失效；写 agent.attachment.token.revoke 审计。",
+		Description: "admin 或该关系受托方（浏览器会话）：吊销该挂靠的未吊销令牌，URL 令牌身份立即失效；写 agent.attachment.token.revoke 审计。",
 		Tags:        []string{"admin", "agent-attachments"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 500, 503},
@@ -337,7 +337,7 @@ func registerAgentAttachments(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/agent-attachments",
 		Summary:     "列出我受托的 AI 员工挂靠（受托人自助）",
-		Description: "返回当前账号作为受托方的有效（未撤销且未过期）挂靠关系及其令牌元数据（只含前缀/作用域/到期/最近使用，不含明文）；双受众（accounts 或 hive），浏览器会话或带 tokens:read 的令牌会话均可；令牌会话按令牌 scopes 封顶。",
+		Description: "返回当前账号作为受托方的有效（未撤销且未过期）挂靠关系及其令牌元数据（只含前缀/作用域/到期/最近使用，不含明文）；双受众（accounts 或 hive），浏览器会话或带 tokens:read 的 URL 令牌身份均可；令牌身份按令牌 scopes 封顶。",
 		Tags:        []string{"agent-attachments"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
@@ -349,7 +349,7 @@ func registerAgentAttachments(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/agent-attachments/{id}/token",
 		Summary:     "为挂靠的 AI 员工签发访问令牌（受托人自助）",
-		Description: "仅受托方浏览器会话（令牌会话与机器凭据 403，防令牌续命）：为直接挂靠的有效 AI 员工签发 issued_via=attachment 的令牌（一次性明文）；作用域须为白名单子集且不超出 AI 员工当前能力；已有有效令牌 409；未挂靠目标统一 404。",
+		Description: "仅受托方浏览器会话（URL 令牌身份与机器凭据 403，防令牌续命）：为直接挂靠的有效 AI 员工签发 issued_via=attachment 的令牌（一次性明文）；作用域须为白名单子集且不超出 AI 员工当前能力；已有有效令牌 409；未挂靠目标统一 404。",
 		Tags:        []string{"agent-attachments"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 422, 500, 503},
@@ -361,19 +361,19 @@ func registerAgentAttachments(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/agent-attachments/{id}/token/rotate",
 		Summary:     "轮换挂靠访问令牌（受托人自助）",
-		Description: "仅受托方浏览器会话（令牌会话与机器凭据 403）：同事务吊销旧令牌并签发新令牌（一次性明文）；旧令牌及其令牌会话立即 401；未挂靠目标统一 404。",
+		Description: "仅受托方浏览器会话（URL 令牌身份与机器凭据 403）：同事务吊销旧令牌并签发新令牌（一次性明文）；旧令牌及其 URL 令牌身份立即 401；未挂靠目标统一 404。",
 		Tags:        []string{"agent-attachments"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 422, 500, 503},
 	}, a.selfRotateAttachmentToken)
 
-	// hive-cli:ignore: 受托人自助吊销挂靠令牌依赖受托方浏览器会话（防令牌会话自我续命/撤销他人控制），CLI 应使用管理员挂靠命令
+	// hive-cli:ignore: 受托人自助吊销挂靠令牌依赖受托方浏览器会话（防 URL 令牌身份自我续命/撤销他人控制），CLI 应使用管理员挂靠命令
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "agent-attachments-self-token-revoke",
 		Method:      http.MethodDelete,
 		Path:        "/api/agent-attachments/{id}/token",
 		Summary:     "吊销挂靠访问令牌（受托人自助）",
-		Description: "仅受托方浏览器会话（令牌会话与机器凭据 403）：吊销该挂靠的未吊销令牌；令牌会话立即失效；未挂靠目标统一 404。",
+		Description: "仅受托方浏览器会话（URL 令牌身份与机器凭据 403）：吊销该挂靠的未吊销令牌；URL 令牌身份立即失效；未挂靠目标统一 404。",
 		Tags:        []string{"agent-attachments"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 500, 503},
@@ -385,7 +385,7 @@ func registerAgentAttachments(humaAPI huma.API, a *api) {
 		Method:      http.MethodDelete,
 		Path:        "/api/agent-attachments/{id}",
 		Summary:     "放弃挂靠（受托人自助撤销）",
-		Description: "仅受托方浏览器会话（令牌会话与机器凭据 403）：撤销该关系并吊销关联令牌，写 agent.attachment.revoke 审计；未挂靠目标统一 404。",
+		Description: "仅受托方浏览器会话（URL 令牌身份与机器凭据 403）：撤销该关系并吊销关联令牌，写 agent.attachment.revoke 审计；未挂靠目标统一 404。",
 		Tags:        []string{"agent-attachments"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 500, 503},
@@ -435,7 +435,7 @@ func (a *api) attachmentCapabilities(ctx context.Context, accountID string) (map
 // attachmentScopeForbidden reports whether a scope must never be granted to an
 // attachment token regardless of the AI employee's own capabilities: token
 // management scopes (tokens:read/tokens:write) are excluded so an attachment
-// token can never enumerate or mint credentials (and a token-login session
+// token can never enumerate or mint credentials (and a URL-token identity
 // built from it inherits the same ceiling).
 func attachmentScopeForbidden(scope string) bool {
 	return scope == "tokens:read" || scope == "tokens:write"
@@ -534,8 +534,8 @@ func (a *api) attachmentIsAdmin(snap session.Snapshot) bool {
 
 // attachmentMutationPrincipal validates a mutation caller. allowBrowserMentor
 // lets a non-admin mentor proceed (handler checks mentor_account_id). Admin CLI
-// tokens (issued_via=cli) keep requireAdminConsole semantics; token-login
-// sessions and non-cli machine tokens are refused.
+// tokens (issued_via=cli) keep requireAdminConsole semantics; URL-token
+// identities and non-cli machine tokens are refused.
 func (a *api) attachmentMutationPrincipal(ctx context.Context, snap session.Snapshot, allowBrowserMentor bool) *apierr.Error {
 	if snap.TokenSession() {
 		return attachmentBrowserOnly()

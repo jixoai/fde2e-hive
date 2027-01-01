@@ -377,7 +377,7 @@ func (a *api) mailMe(ctx context.Context, _ *struct{}) (*mailMeOutput, error) {
 		return nil, apiErr
 	}
 	// Self-service read: browser sessions keep their capability-based authority;
-	// machine credentials and token-login sessions must carry mail:read explicitly.
+	// machine credentials and URL-token identities must carry mail:read explicitly.
 	if snap.Scoped() && !snap.HasScope(mailScopeRead) {
 		return nil, webmailTokenScopeDenied(mailScopeRead)
 	}

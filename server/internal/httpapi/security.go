@@ -436,8 +436,8 @@ func (a *api) createToken(ctx context.Context, in *tokensCreateInput) (*tokensCr
 	if err != nil {
 		return nil, err
 	}
-	// Any token-derived principal is refused before scope checks: a token-login
-	// browser session or an attachment token (Bearer) must never mint a fresh
+	// Any token-derived principal is refused before scope checks: a URL-token
+	// identity or an attachment token (Bearer) must never mint a fresh
 	// self_service PAT (which would outlive revocation/rotation and escape the
 	// scopes of the origin token). Only interactive browser logins create PATs.
 	if snap.TokenSession() {

@@ -11341,7 +11341,7 @@
             ]
           },
           "tokenLogin": {
-            "description": "当前会话是否由 API 令牌快速登录建立",
+            "description": "当前请求是否以 URL 令牌身份访问（令牌登录）",
             "type": "boolean"
           }
         },
@@ -18081,18 +18081,35 @@
         ],
         "type": "object"
       },
-      "TokenExchangeInputBody": {
+      "TokenValidateResponse": {
         "additionalProperties": false,
         "properties": {
-          "token": {
-            "description": "AI 员工 API 令牌（只出现在请求体中，不写入 URL/日志/审计）",
-            "maxLength": 512,
-            "minLength": 1,
+          "account": {
+            "$ref": "#/components/schemas/AccountDTO",
+            "description": "当前账号快照"
+          },
+          "audience": {
+            "description": "由请求 Host 决定的受众（account.fde2e.com→accounts，hive.fde2e.com→hive）",
+            "enum": [
+              "accounts",
+              "hive"
+            ],
             "type": "string"
+          },
+          "mustChangePassword": {
+            "description": "固定 false：令牌身份豁免首登强改密门",
+            "type": "boolean"
+          },
+          "tokenLogin": {
+            "description": "固定 true：当前请求以 URL 令牌身份访问",
+            "type": "boolean"
           }
         },
         "required": [
-          "token"
+          "account",
+          "mustChangePassword",
+          "tokenLogin",
+          "audience"
         ],
         "type": "object"
       },
@@ -21862,7 +21879,7 @@
     },
     "/api/admin/agent-attachments/{id}/token": {
       "delete": {
-        "description": "admin 或该关系受托方（浏览器会话）：吊销该挂靠的未吊销令牌，令牌会话立即失效；写 agent.attachment.token.revoke 审计。",
+        "description": "admin 或该关系受托方（浏览器会话）：吊销该挂靠的未吊销令牌，URL 令牌身份立即失效；写 agent.attachment.token.revoke 审计。",
         "operationId": "admin-agent-attachment-token-revoke",
         "parameters": [
           {
@@ -22110,7 +22127,7 @@
     },
     "/api/admin/agent-attachments/{id}/token/rotate": {
       "post": {
-        "description": "admin 或该关系受托方（浏览器会话）：同事务吊销旧挂靠令牌并签发新令牌（一次性明文）；旧令牌及其令牌会话立即 401；写 agent.attachment.token.rotate 审计。",
+        "description": "admin 或该关系受托方（浏览器会话）：同事务吊销旧挂靠令牌并签发新令牌（一次性明文）；旧令牌及其 URL 令牌身份立即 401；写 agent.attachment.token.rotate 审计。",
         "operationId": "admin-agent-attachment-token-rotate",
         "parameters": [
           {
@@ -30968,7 +30985,7 @@
     },
     "/api/agent-attachments": {
       "get": {
-        "description": "返回当前账号作为受托方的有效（未撤销且未过期）挂靠关系及其令牌元数据（只含前缀/作用域/到期/最近使用，不含明文）；双受众（accounts 或 hive），浏览器会话或带 tokens:read 的令牌会话均可；令牌会话按令牌 scopes 封顶。",
+        "description": "返回当前账号作为受托方的有效（未撤销且未过期）挂靠关系及其令牌元数据（只含前缀/作用域/到期/最近使用，不含明文）；双受众（accounts 或 hive），浏览器会话或带 tokens:read 的 URL 令牌身份均可；令牌身份按令牌 scopes 封顶。",
         "operationId": "agent-attachments-self-list",
         "parameters": [
           {
@@ -31071,12 +31088,12 @@
         ],
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
-        "x-hive-reason": "受托人挂靠自助列表按浏览器/令牌会话身份读取本人挂靠关系，CLI 管理员应使用 hive accounts agent-attachments 管理面"
+        "x-hive-reason": "受托人挂靠自助列表按浏览器/URL 令牌身份读取本人挂靠关系，CLI 管理员应使用 hive accounts agent-attachments 管理面"
       }
     },
     "/api/agent-attachments/{id}": {
       "delete": {
-        "description": "仅受托方浏览器会话（令牌会话与机器凭据 403）：撤销该关系并吊销关联令牌，写 agent.attachment.revoke 审计；未挂靠目标统一 404。",
+        "description": "仅受托方浏览器会话（URL 令牌身份与机器凭据 403）：撤销该关系并吊销关联令牌，写 agent.attachment.revoke 审计；未挂靠目标统一 404。",
         "operationId": "agent-attachments-self-revoke",
         "parameters": [
           {
@@ -31190,7 +31207,7 @@
     },
     "/api/agent-attachments/{id}/token": {
       "delete": {
-        "description": "仅受托方浏览器会话（令牌会话与机器凭据 403）：吊销该挂靠的未吊销令牌；令牌会话立即失效；未挂靠目标统一 404。",
+        "description": "仅受托方浏览器会话（URL 令牌身份与机器凭据 403）：吊销该挂靠的未吊销令牌；URL 令牌身份立即失效；未挂靠目标统一 404。",
         "operationId": "agent-attachments-self-token-revoke",
         "parameters": [
           {
@@ -31302,7 +31319,7 @@
         "x-hive-reason": "受托人挂靠自助的签发/轮换/撤销/放弃挂靠仅限受托方浏览器会话并一次性回显 AI 员工明文令牌，CLI 机器凭据不得代持"
       },
       "post": {
-        "description": "仅受托方浏览器会话（令牌会话与机器凭据 403，防令牌续命）：为直接挂靠的有效 AI 员工签发 issued_via=attachment 的令牌（一次性明文）；作用域须为白名单子集且不超出 AI 员工当前能力；已有有效令牌 409；未挂靠目标统一 404。",
+        "description": "仅受托方浏览器会话（URL 令牌身份与机器凭据 403，防令牌续命）：为直接挂靠的有效 AI 员工签发 issued_via=attachment 的令牌（一次性明文）；作用域须为白名单子集且不超出 AI 员工当前能力；已有有效令牌 409；未挂靠目标统一 404。",
         "operationId": "agent-attachments-self-token-issue",
         "parameters": [
           {
@@ -31436,7 +31453,7 @@
     },
     "/api/agent-attachments/{id}/token/rotate": {
       "post": {
-        "description": "仅受托方浏览器会话（令牌会话与机器凭据 403）：同事务吊销旧令牌并签发新令牌（一次性明文）；旧令牌及其令牌会话立即 401；未挂靠目标统一 404。",
+        "description": "仅受托方浏览器会话（URL 令牌身份与机器凭据 403）：同事务吊销旧令牌并签发新令牌（一次性明文）；旧令牌及其 URL 令牌身份立即 401；未挂靠目标统一 404。",
         "operationId": "agent-attachments-self-token-rotate",
         "parameters": [
           {
@@ -36888,7 +36905,7 @@
     },
     "/api/auth/logout": {
       "post": {
-        "description": "幂等：会话不存在时仍清除 Cookie。会话存在时在同一事务中删除会话与写入 logout 审计。",
+        "description": "幂等：会话不存在时仍清除 Cookie。浏览器会话存在时在同一事务中删除会话与写入 logout 审计。URL 令牌身份不删除任何会话、不发 Set-Cookie、不触发 backchannel，仅写 logout 审计并返回 {ok:true}。",
         "operationId": "auth-logout",
         "responses": {
           "200": {
@@ -37954,26 +37971,27 @@
         "x-hive-reason": "切换当前活跃 accounts 账户依赖浏览器 hive_accounts Cookie 与 hive_session Cookie 的联动，CLI 登录态用 hive auth login 管理单一账号"
       }
     },
-    "/api/auth/token/exchange": {
-      "post": {
-        "description": "匿名端点（no-store，按 IP 与令牌前缀限流）：仅接受有效未吊销未过期、属主为 internal active AI 员工（actor_kind=agent）的 api_tokens；成功签发 host-only 浏览器会话，受众由请求 Host 决定（account.fde2e.com→accounts，hive.fde2e.com→hive，绝不跨受众），会话到期不晚于令牌到期并记录 origin_token_id；不写多账户挂载、不走 /authorize consent；令牌会话豁免首登强改密门且按令牌 scopes 逐请求封顶。失败统一 401 E_INVALID_CREDENTIALS 并写 token.login.fail。",
-        "operationId": "auth-token-exchange",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TokenExchangeInputBody"
-              }
+    "/api/auth/token/validate": {
+      "get": {
+        "description": "匿名端点（no-store，按 IP 与令牌前缀限流），仅从请求头 X-Hive-Token 读取令牌（绝不读查询串/请求体）：仅接受有效、未吊销、未过期、挂靠有效且属主为 internal active AI 员工（actor_kind=agent）的 api_tokens；成功返回 {account, mustChangePassword:false, tokenLogin:true, audience}（受众由请求 Host 决定，绝不跨受众），写 token.login 审计并 best-effort 更新 last_used_at；不写 sessions 行、不发 Set-Cookie、不写 hive_accounts。失败统一 401 E_INVALID_CREDENTIALS「登录链接已失效或已过期」并写 token.login.fail；限流返回 429 E_RATE_LIMITED + Retry-After。",
+        "operationId": "auth-token-validate",
+        "parameters": [
+          {
+            "description": "AI 员工 API 令牌（只在请求头中携带，不写入 URL 查询、请求体、审计或日志）",
+            "in": "header",
+            "name": "X-Hive-Token",
+            "schema": {
+              "description": "AI 员工 API 令牌（只在请求头中携带，不写入 URL 查询、请求体、审计或日志）",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LoginResponse"
+                  "$ref": "#/components/schemas/TokenValidateResponse"
                 }
               }
             },
@@ -37984,24 +38002,8 @@
                   "description": "no-store",
                   "type": "string"
                 }
-              },
-              "Set-Cookie": {
-                "schema": {
-                  "description": "host-only 会话 Cookie（audience 由请求 Host 决定）；不写多账户挂载",
-                  "type": "string"
-                }
               }
             }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
           },
           "401": {
             "content": {
@@ -38064,13 +38066,13 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "以 AI 员工 API 令牌换取浏览器会话（令牌快速登录）",
+        "summary": "校验 URL 令牌登录身份（令牌快速登录）",
         "tags": [
           "auth"
         ],
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
-        "x-hive-reason": "令牌快速登录是浏览器入口（SPA 剥离 ?token= 后经 POST body 交换 host-only 会话 Cookie），CLI 凭据交换走 hive auth login 与 Bearer 令牌"
+        "x-hive-reason": "令牌快速登录是浏览器入口（令牌常留地址栏，浏览器经 X-Hive-Token 头或 GET query token 校验身份），CLI 凭据走 hive auth login 与 Bearer 令牌"
       }
     },
     "/api/auth/username-available": {

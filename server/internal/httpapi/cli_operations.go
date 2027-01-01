@@ -92,10 +92,10 @@ const (
 	// accounts 用户端订单自助面只接受浏览器会话（requireMeOrdersSession 拒机器
 	// 凭据），收银台跳转需用户本人浏览器完成，CLI 无等价面。
 	reasonMeOrdersBrowser = "accounts 用户端订单自助面只接受浏览器会话（requireMeOrdersSession 拒机器凭据），checkoutUrl 收银台跳转需用户本人浏览器完成，CLI 不得代持站点会话或代替用户付款"
-	// Token quick-login: the browser SPA strips ?token= from the URL and posts
-	// it in the body to mint a host-only cookie session. A CLI already has
-	// `hive auth login` for browser-approved credentials.
-	reasonTokenLoginBrowser = "令牌快速登录是浏览器入口（SPA 剥离 ?token= 后经 POST body 交换 host-only 会话 Cookie），CLI 凭据交换走 hive auth login 与 Bearer 令牌"
+	// URL token quick-login: the token stays in the browser page URL and is
+	// validated via X-Hive-Token header (never a DB session/cookie). A CLI
+	// already has `hive auth login` for browser-approved credentials.
+	reasonTokenLoginBrowser = "令牌快速登录是浏览器入口（令牌常留地址栏，浏览器经 X-Hive-Token 头或 GET query token 校验身份），CLI 凭据走 hive auth login 与 Bearer 令牌"
 	// AI employee attachment mentor self-service: mutations are browser-session
 	// only and return one-time plaintext AI employee tokens; a machine
 	// credential must not print those or extend its own authority.
@@ -105,7 +105,7 @@ const (
 	reasonTestFixturesCreate        = "测试夹具管理面按声明式场景生成一次性测试账号与凭据并回显一次性明文密码/令牌，CLI 机器凭据不得代持或打印这些明文"
 	reasonTestFixturesRead          = "测试夹具运行账本与详情只服务于 QA/验收管理面查看（含一次性 run 元数据），CLI 机器凭据不代持测试数据生成面"
 	reasonTestFixturesCleanup       = "测试夹具两阶段清理依赖管理会话并驱动邮件 reconciler 等待引擎账号销毁，CLI 机器凭据不得代持清理动作"
-	reasonAgentAttachmentSelfRead   = "受托人挂靠自助列表按浏览器/令牌会话身份读取本人挂靠关系，CLI 管理员应使用 hive accounts agent-attachments 管理面"
+	reasonAgentAttachmentSelfRead   = "受托人挂靠自助列表按浏览器/URL 令牌身份读取本人挂靠关系，CLI 管理员应使用 hive accounts agent-attachments 管理面"
 	reasonAgentAttachmentSelfMutate = "受托人挂靠自助的签发/轮换/撤销/放弃挂靠仅限受托方浏览器会话并一次性回显 AI 员工明文令牌，CLI 机器凭据不得代持"
 	// AI 员工直达返回可推导的挂靠令牌明文（快速登录链接），仅限受托方浏览器会话。
 	reasonAgentQuickAccess = "AI 员工直达返回可推导的挂靠令牌明文（快速登录链接），仅限受托方浏览器会话（令牌会话与机器凭据 403）；CLI 不得打印 AI 员工明文令牌，管理面用 hive accounts agent-attachments"
@@ -124,7 +124,7 @@ var cliOperations = map[string]cliOperation{
 
 	// auth (browser-session surface is intentionally CLI-excluded)
 	"auth-me":                    {Name: "hive auth whoami", Audience: cliAudienceUser},
-	"auth-token-exchange":        browser(reasonTokenLoginBrowser),
+	"auth-token-validate":        browser(reasonTokenLoginBrowser),
 	"auth-login":                 browser(reasonAuthBrowser),
 	"auth-logout":                {Name: "hive auth logout", Audience: cliAudienceUser},
 	"auth-password-change":       browser(reasonAuthBrowser),

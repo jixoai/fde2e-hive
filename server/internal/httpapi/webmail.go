@@ -17,6 +17,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -637,7 +638,42 @@ func (a *api) webmailEmail(ctx context.Context, in *webmailEmailInput) (*webmail
 			"/api/mail/webmail/images?mailboxId="+url.QueryEscape(scope)+"&url=",
 		)
 	}
+	// URL-token identities: <img src> / <a href> resource requests inside the
+	// sanitized mail HTML cannot set X-Hive-Token, so the same-origin proxy and
+	// attachment URLs carry the token query param. The token only reaches the
+	// page that already holds it in its own URL; the response is no-store.
+	if rawToken := requestURLTokenFrom(ctx); rawToken != "" {
+		detail.HTML = appendURLTokenToMailResources(detail.HTML, rawToken)
+	}
 	return &webmailEmailOutput{Body: *detail}, nil
+}
+
+// mailResourceURLPattern matches the same-origin resource URLs the Webmail
+// sanitizer emits inside message HTML (proxied remote images and cid inline
+// attachments). Attribute values are HTML-escaped by the sanitizer, so the
+// query separator inside the attribute is "&amp;".
+var mailResourceURLPattern = regexp.MustCompile(`((?:src|href)=")(/api/mail/webmail/(?:images|attachments)\?[^"]*)(")`)
+
+// appendURLTokenToMailResources appends token=<escaped> to every same-origin
+// Webmail resource URL in sanitized HTML so resource loads authenticate with
+// the URL token. Existing query parameters (e.g. mailboxId) are preserved.
+func appendURLTokenToMailResources(html, rawToken string) string {
+	tokenParam := url.QueryEscape(rawToken)
+	return mailResourceURLPattern.ReplaceAllStringFunc(html, func(match string) string {
+		parts := mailResourceURLPattern.FindStringSubmatch(match)
+		if len(parts) != 4 {
+			return match
+		}
+		prefix, target, suffix := parts[1], parts[2], parts[3]
+		if strings.Contains(target, "token=") {
+			return match
+		}
+		separator := "&amp;"
+		if !strings.Contains(target, "?") {
+			separator = "?"
+		}
+		return prefix + target + separator + "token=" + tokenParam + suffix
+	})
 }
 
 func (a *api) webmailImage(ctx context.Context, in *webmailImageInput) (*huma.StreamResponse, error) {
@@ -906,9 +942,10 @@ func (a *api) webmailEvents(ctx context.Context, in *webmailEventsInput) (*huma.
 		flushWriter(writer)
 		ticker := time.NewTicker(20 * time.Second)
 		defer ticker.Stop()
-		// Long-lived streams must not outlive the browser session: re-check
-		// revocation/expiry every 30s and close as soon as it is gone.
-		sessionCheck := time.NewTicker(30 * time.Second)
+		// Long-lived streams must not outlive the credential: re-check
+		// revocation/expiry every 30s (test override) and close as soon as it is
+		// gone. URL-token identities re-validate the token, not a session row.
+		sessionCheck := time.NewTicker(webmailEventsRecheckInterval)
 		defer sessionCheck.Stop()
 		for {
 			select {
@@ -928,16 +965,42 @@ func (a *api) webmailEvents(ctx context.Context, in *webmailEventsInput) (*huma.
 				}
 				flushWriter(writer)
 			case <-sessionCheck.C:
-				if snap.TokenHash == "" {
-					return
-				}
-				fresh, lookupErr := a.sessions.LookupByHash(hctx.Context(), snap.TokenHash)
-				if lookupErr != nil || fresh.AccountID != snap.AccountID || fresh.Account.Banned() {
+				if !a.webmailStreamStillValid(hctx.Context(), snap) {
 					return
 				}
 			}
 		}
 	}}, nil
+}
+
+// webmailEventsRecheckInterval bounds how long a Webmail SSE stream can outlive
+// its revoked/expired credential. Tests may lower it.
+var webmailEventsRecheckInterval = 30 * time.Second
+
+// webmailStreamStillValid re-checks the identity backing a long-lived Webmail
+// stream. Cookie sessions are looked up in the sessions table (revocation /
+// expiry); URL-token identities have no session row and are re-validated
+// against their api_tokens row (revoked/rotated/expired/attachment off/banned
+// -> stream closes).
+func (a *api) webmailStreamStillValid(ctx context.Context, snap session.Snapshot) bool {
+	if snap.TokenHash == "" {
+		return false
+	}
+	if snap.TokenSession() {
+		if snap.OriginTokenID == "" {
+			return false
+		}
+		candidate, err := a.queries.GetTokenLoginCandidate(ctx, snap.TokenHash)
+		if err != nil {
+			return false
+		}
+		if tokenLoginFailureReason(candidate) != "" {
+			return false
+		}
+		return candidate.ID == snap.OriginTokenID && candidate.AccountID == snap.AccountID
+	}
+	fresh, lookupErr := a.sessions.LookupByHash(ctx, snap.TokenHash)
+	return lookupErr == nil && fresh.AccountID == snap.AccountID && !fresh.Account.Banned()
 }
 
 func (a *api) webmailIdentities(ctx context.Context, _ *struct{}) (*webmailIdentitiesOutput, error) {
@@ -996,10 +1059,14 @@ func (a *api) webmailAccountParamGuard(next http.Handler) http.Handler {
 					return
 				}
 				if scope == "" {
-					apierr.Write(w, webmailBrowserOnly("该邮箱操作依赖浏览器实时通道，机器凭据不适用"))
-					return
-				}
-				if !snap.HasScope(scope) {
+					// Browser-only route (e.g. Webmail SSE): URL-token identities are
+					// browser sessions of a tab, so the stream is allowed when the
+					// token carries mail:read; machine credentials stay refused.
+					if !snap.TokenSession() || !snap.HasScope(mailScopeRead) {
+						apierr.Write(w, webmailBrowserOnly("该邮箱操作依赖浏览器实时通道，机器凭据不适用"))
+						return
+					}
+				} else if !snap.HasScope(scope) {
 					apierr.Write(w, webmailTokenScopeDenied(scope))
 					return
 				}

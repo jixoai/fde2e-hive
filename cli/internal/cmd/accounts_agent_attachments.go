@@ -200,7 +200,7 @@ func newAgentAttachmentsRevokeCommand(a *App) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "revoke <id>",
 		Short: "撤销 AI 员工挂靠（DELETE /api/admin/agent-attachments/{id}）",
-		Long:  `撤销挂靠并吊销其关联访问令牌；令牌快速登录会话立即失效。`,
+		Long:  `撤销挂靠并吊销其关联访问令牌；URL 令牌登录身份立即失效。`,
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
@@ -357,7 +357,7 @@ func newAgentAttachmentsTokenRevokeCommand(a *App) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "token-revoke <id>",
 		Short: "吊销挂靠访问令牌（DELETE /api/admin/agent-attachments/{id}/token）",
-		Long:  `吊销该挂靠的未吊销访问令牌；令牌快速登录会话立即失效。`,
+		Long:  `吊销该挂靠的未吊销访问令牌；URL 令牌登录身份立即失效。`,
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
@@ -368,7 +368,7 @@ func newAgentAttachmentsTokenRevokeCommand(a *App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.confirmDestructive("吊销挂靠 "+id+" 的访问令牌\n令牌快速登录会话立即失效。", yes); err != nil {
+			if err := a.confirmDestructive("吊销挂靠 "+id+" 的访问令牌\nURL 令牌登录身份立即失效。", yes); err != nil {
 				return err
 			}
 			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodDelete, agentAttachmentPath(id, "/token"), nil)

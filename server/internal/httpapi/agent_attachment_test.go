@@ -22,7 +22,7 @@ import (
 
 // doHost sends an authenticated request whose Host header (and optional
 // X-Forwarded-Host) is overridden: the httptest URL host is 127.0.0.1, so the
-// token-exchange host audience tests set req.Host explicitly (Go ignores a
+// URL-token host audience tests set req.Host explicitly (Go ignores a
 // "Host" entry in req.Header). The jar is keyed by the URL host, so cookies
 // still travel with the request as usual.
 func (e *testEnv) doHost(t *testing.T, host, method, path, body string, headers map[string]string) httpResult {
@@ -41,6 +41,9 @@ func (e *testEnv) doHost(t *testing.T, host, method, path, body string, headers 
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
+	}
+	if e.urlToken != "" && req.Header.Get("X-Hive-Token") == "" {
+		req.Header.Set("X-Hive-Token", e.urlToken)
 	}
 	resp, err := e.client.Do(req)
 	if err != nil {
@@ -81,18 +84,32 @@ func useSessionToken(t *testing.T, env *testEnv, token string) {
 	env.client.Jar.SetCookies(u, []*http.Cookie{{Name: session.CookieName, Value: token, Path: "/"}})
 }
 
-// tokenExchange posts /api/auth/token/exchange with a given Host and returns
-// the result plus the raw hive_session cookie value on success (and the env is
-// rewired to that session so follow-up requests use it).
-func tokenExchange(t *testing.T, env *testEnv, host, token string) (httpResult, string) {
+// useURLToken makes every subsequent do/doHost request from env carry the
+// URL token as X-Hive-Token (no cookie/session is created or touched).
+func useURLToken(env *testEnv, token string) {
+	env.urlToken = token
+}
+
+// urlTokenHeaders builds request headers carrying the URL-token credential.
+func urlTokenHeaders(token string) map[string]string {
+	return map[string]string{"X-Hive-Token": token}
+}
+
+// doURLTokenHost sends a request authenticated with X-Hive-Token (URL-token
+// identity resolved per request; no DB session or cookie is created).
+func (e *testEnv) doURLTokenHost(t *testing.T, host, method, path, body, token string) httpResult {
 	t.Helper()
-	res := env.doAnon(t, http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": token}), nil)
+	headers := map[string]string{"X-Hive-Token": token}
 	if host != "" {
-		res = env.doHost(t, host, http.MethodPost, "/api/auth/token/exchange",
-			mustJSON(t, map[string]any{"token": token}), nil)
+		return e.doHost(t, host, method, path, body, headers)
 	}
-	return res, ""
+	return e.do(t, method, path, body, headers)
+}
+
+// validateURLToken calls the anonymous validation endpoint with X-Hive-Token.
+func validateURLToken(t *testing.T, env *testEnv, host, token string) httpResult {
+	t.Helper()
+	return env.doHost(t, host, http.MethodGet, "/api/auth/token/validate", "", urlTokenHeaders(token))
 }
 
 func sessionTokenFromSetCookie(t *testing.T, res httpResult) string {
@@ -558,12 +575,11 @@ func TestAgentAttachmentExpiryAndNoTransitivity(t *testing.T) {
 		t.Errorf("expired attachment listed as active: %s", selfList.body)
 	}
 
-	// Token-login exchange with the expired-attachment token is rejected 401.
+	// URL-token validate with the expired-attachment token is rejected 401.
 	loginEnv := newTestEnv(t, pool, nil)
-	res := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": plain}), nil)
+	res := validateURLToken(t, loginEnv, "hive.fde2e.com", plain)
 	if res.status != http.StatusUnauthorized {
-		t.Errorf("exchange with expired attachment status = %d, want 401 (body %s)", res.status, res.body)
+		t.Errorf("validate with expired attachment status = %d, want 401 (body %s)", res.status, res.body)
 	}
 
 	// Admin can still see the expired record (status expired).
@@ -701,7 +717,7 @@ func seedMailboxForAccount(t *testing.T, pool *pgxpool.Pool, accountID, address 
 	}
 }
 
-func TestTokenLoginExchangeHiveAndWebmail(t *testing.T) {
+func TestURLTokenValidateHiveAndWebmail(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := randomSuffix(t)
 	password := "token login password 123"
@@ -711,195 +727,177 @@ func TestTokenLoginExchangeHiveAndWebmail(t *testing.T) {
 	webEnv := newWebmailEnv(t, pool, fake)
 	seedMailboxForAccount(t, pool, agentID, address)
 
-	// Anonymous exchange probes (Hive Host): bad token 401 + token.login.fail.
+	// Anonymous validate probes (Hive Host): bad token 401 + token.login.fail.
 	anonEnv := newTestEnv(t, pool, nil)
-	bad := anonEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": "hive_not_a_real_token_1234567890"}), nil)
+	bad := validateURLToken(t, anonEnv, "hive.fde2e.com", "hive_not_a_real_token_1234567890")
 	if bad.status != http.StatusUnauthorized {
 		t.Fatalf("bogus token status = %d, want 401 (body %s)", bad.status, bad.body)
 	}
 	if bad.header.Get("Cache-Control") != "no-store" {
-		t.Errorf("exchange Cache-Control = %q, want no-store", bad.header.Get("Cache-Control"))
+		t.Errorf("validate Cache-Control = %q, want no-store", bad.header.Get("Cache-Control"))
 	}
 	assertErrorCode(t, decode(t, bad.body), "E_INVALID_CREDENTIALS")
 	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type='token.login.fail' AND result='failed'`); n == 0 {
-		t.Error("bogus exchange wrote no token.login.fail audit")
+		t.Error("bogus validate wrote no token.login.fail audit")
+	}
+	if len(bad.header.Values("Set-Cookie")) != 0 {
+		t.Errorf("validate emitted Set-Cookie: %v", bad.header.Values("Set-Cookie"))
 	}
 
 	// Human account token is rejected too (only internal active agents).
 	humanName := "hum" + suffix
 	humanID := seedAccount(t, pool, accountSeed{Username: humanName, Password: password})
 	seedPAT(t, pool, humanID, "hive_pat_human_"+suffix, "{mail:read}")
-	humanRes := anonEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": "hive_pat_human_" + suffix}), nil)
+	humanRes := validateURLToken(t, anonEnv, "hive.fde2e.com", "hive_pat_human_"+suffix)
 	if humanRes.status != http.StatusUnauthorized {
-		t.Errorf("human token exchange status = %d, want 401 (body %s)", humanRes.status, humanRes.body)
+		t.Errorf("human token validate status = %d, want 401 (body %s)", humanRes.status, humanRes.body)
 	}
 	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type='token.login.fail' AND meta->>'reason'='token_owner_invalid'`); n == 0 {
 		t.Error("human token rejection wrote no token_owner_invalid audit")
 	}
 
-	// Hive Host exchange succeeds: host-only session, audience=hive, no hive_accounts.
+	// Hive Host validate succeeds: no cookie, no sessions row, audience=hive.
+	sessionsBefore := countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id=$1::uuid`, agentID)
 	loginEnv := newTestEnv(t, pool, nil)
-	ok := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": plain}), nil)
+	ok := validateURLToken(t, loginEnv, "hive.fde2e.com", plain)
 	if ok.status != http.StatusOK {
-		t.Fatalf("hive exchange status = %d, body %s", ok.status, ok.body)
+		t.Fatalf("hive validate status = %d, body %s", ok.status, ok.body)
 	}
 	if ok.header.Get("Cache-Control") != "no-store" {
 		t.Errorf("success Cache-Control = %q, want no-store", ok.header.Get("Cache-Control"))
 	}
-	for _, sc := range ok.header.Values("Set-Cookie") {
-		if strings.Contains(sc, "hive_accounts=") {
-			t.Errorf("token login wrote hive_accounts cookie: %s", sc)
-		}
-		if strings.Contains(strings.ToLower(sc), "domain=") {
-			t.Errorf("token login cookie is not host-only: %s", sc)
-		}
+	if len(ok.header.Values("Set-Cookie")) != 0 {
+		t.Errorf("validate emitted Set-Cookie: %v", ok.header.Values("Set-Cookie"))
 	}
-	token := sessionTokenFromSetCookie(t, ok)
-	if token == "" {
-		t.Fatalf("no session cookie in exchange response: %v", ok.header)
+	if sessionsBefore != countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id=$1::uuid`, agentID) {
+		t.Error("validate must not insert a sessions row")
 	}
-	var aud string
-	if err := pool.QueryRow(context.Background(), `SELECT audience FROM sessions WHERE token_hash=$1`, session.HashToken(token)).Scan(&aud); err != nil {
-		t.Fatalf("load token-login session audience: %v", err)
+	okBody := decode(t, ok.body)
+	if got := stringField(t, okBody, "audience"); got != session.AudienceHive {
+		t.Errorf("validate audience = %q, want hive", got)
 	}
-	if aud != session.AudienceHive {
-		t.Errorf("token-login audience = %q, want hive", aud)
+	if !mustBool(t, okBody, "tokenLogin") {
+		t.Errorf("validate tokenLogin=false: %s", ok.body)
+	}
+	if mustBool(t, okBody, "mustChangePassword") {
+		t.Errorf("validate mustChangePassword=true: %s", ok.body)
 	}
 	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type='token.login' AND meta->>'tokenId'=$1 AND meta->>'audience'='hive' AND meta->>'accountId'=$2`, tokenID, agentID); n == 0 {
-		t.Error("hive token login wrote no token.login audit with tokenId/audience/accountId")
+		t.Error("hive token validate wrote no token.login audit with tokenId/audience/accountId")
 	}
 	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE meta::text LIKE '%' || $1 || '%'`, plain); n != 0 {
 		t.Error("audit leaked token plaintext")
 	}
-	// No hive_accounts mount entry for the token-login session.
-	if n := countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id=$1::uuid AND origin_token_id=$2::uuid`, agentID, tokenID); n != 1 {
-		t.Error("session origin_token_id not recorded")
+	if n := countRows(t, pool, `SELECT count(*) FROM api_tokens WHERE id=$1::uuid AND last_used_at IS NOT NULL`, tokenID); n != 1 {
+		t.Error("validate did not touch last_used_at")
 	}
 
-	// /api/auth/me reflects tokenLogin=true; mustChangePassword exempt.
-	useSessionToken(t, loginEnv, token)
-	me := assertStatus(t, loginEnv.do(t, http.MethodGet, "/api/auth/me", "", nil), http.StatusOK)
+	// The URL token authenticates the AI employee on /api/auth/me via X-Hive-Token.
+	me := assertStatus(t, loginEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/auth/me", "", plain), http.StatusOK)
 	if !mustBool(t, me, "tokenLogin") {
-		t.Errorf("token-login /api/auth/me tokenLogin = false: %v", me)
+		t.Errorf("url-token /api/auth/me tokenLogin = false: %v", me)
+	}
+	var meAccount map[string]any
+	if rawAccount, ok := me["account"].(map[string]any); ok {
+		meAccount = rawAccount
+	}
+	if got, _ := meAccount["username"].(string); got != "agt"+suffix {
+		t.Errorf("url-token /api/auth/me username = %q, want agt%s", got, suffix)
 	}
 
-	// The token-login hive session can read its own mailbox via the Webmail BFF
-	// and GET /api/mail/me (scoped mail:read + mail.basic).
-	useSessionToken(t, webEnv, token)
-	wsession := assertStatus(t, webEnv.do(t, http.MethodGet, "/api/mail/webmail/session", "", nil), http.StatusOK)
+	// URL token reads its own mailbox via the Webmail BFF and GET /api/mail/me
+	// (scoped mail:read + mail.basic).
+	wsession := assertStatus(t, webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/mail/webmail/session", "", plain), http.StatusOK)
 	if got := stringField(t, wsession, "address"); got != address {
 		t.Errorf("webmail session address = %q, want %q", got, address)
 	}
-	if got := webEnv.do(t, http.MethodGet, "/api/mail/webmail/emails?mailbox=inbox&limit=10", "", nil); got.status != http.StatusOK {
+	if got := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/mail/webmail/emails?mailbox=inbox&limit=10", "", plain); got.status != http.StatusOK {
 		t.Errorf("webmail emails status = %d, want 200 (body %s)", got.status, got.body)
 	}
-	mailMe := webEnv.do(t, http.MethodGet, "/api/mail/me", "", nil)
+	mailMe := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/mail/me", "", plain)
 	if mailMe.status != http.StatusOK {
-		t.Fatalf("token-login /api/mail/me status = %d, want 200 (body %s)", mailMe.status, mailMe.body)
+		t.Fatalf("url-token /api/mail/me status = %d, want 200 (body %s)", mailMe.status, mailMe.body)
 	}
 	if got := stringField(t, decode(t, mailMe.body), "address"); got != address {
 		t.Errorf("/api/mail/me address = %q, want %q", got, address)
 	}
-	// Token-login session cannot reset the mailbox password (needs browser login).
-	pw := webEnv.do(t, http.MethodPost, "/api/mail/me/password",
-		mustJSON(t, map[string]any{"currentPassword": password, "mode": "random"}), nil)
+	// URL-token identity cannot reset the mailbox password (needs browser login).
+	pw := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodPost, "/api/mail/me/password",
+		mustJSON(t, map[string]any{"currentPassword": password, "mode": "random"}), plain)
 	if pw.status != http.StatusForbidden {
-		t.Errorf("token-login mail password reset status = %d, want 403 (body %s)", pw.status, pw.body)
+		t.Errorf("url-token mail password reset status = %d, want 403 (body %s)", pw.status, pw.body)
 	}
 	// Scope cap: mail:read+mail:write has no mail:send -> send denied.
-	send := webEnv.do(t, http.MethodPost, "/api/mail/webmail/send",
-		`{"to":[{"email":"bob@example.com"}],"subject":"hi","text":"hi"}`, nil)
+	send := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodPost, "/api/mail/webmail/send",
+		`{"to":[{"email":"bob@example.com"}],"subject":"hi","text":"hi"}`, plain)
 	if send.status != http.StatusForbidden {
-		t.Errorf("token-login send without mail:send status = %d, want 403 (body %s)", send.status, send.body)
+		t.Errorf("url-token send without mail:send status = %d, want 403 (body %s)", send.status, send.body)
 	}
-	// /api/admin/* stays forbidden for token-login sessions.
-	if got := webEnv.do(t, http.MethodGet, "/api/admin/accounts", "", nil); got.status != http.StatusForbidden {
-		t.Errorf("token-login /api/admin/accounts status = %d, want 403 (body %s)", got.status, got.body)
+	// /api/admin/* stays forbidden for URL-token identities.
+	if got := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/admin/accounts", "", plain); got.status != http.StatusForbidden {
+		t.Errorf("url-token /api/admin/accounts status = %d, want 403 (body %s)", got.status, got.body)
 	}
-	// Token-login hive session on /api/me/* (accounts-only) -> 403.
-	if got := webEnv.do(t, http.MethodGet, "/api/me/apps", "", nil); got.status != http.StatusForbidden {
-		t.Errorf("hive token-login /api/me/apps status = %d, want 403 (body %s)", got.status, got.body)
+	// URL token on hive host for /api/me/* (accounts-only) -> 403.
+	if got := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/me/apps", "", plain); got.status != http.StatusForbidden {
+		t.Errorf("hive url-token /api/me/apps status = %d, want 403 (body %s)", got.status, got.body)
 	}
-	// Attachment self mutations refused for token-login sessions (no self-renewal).
-	if got := webEnv.do(t, http.MethodPost, "/api/agent-attachments/"+attID+"/token/rotate", "{}", nil); got.status != http.StatusForbidden {
-		t.Errorf("token-login self rotate status = %d, want 403 (body %s)", got.status, got.body)
+	// Attachment self mutations refused for URL-token identities (no self-renewal).
+	if got := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodPost, "/api/agent-attachments/"+attID+"/token/rotate", "{}", plain); got.status != http.StatusForbidden {
+		t.Errorf("url-token self rotate status = %d, want 403 (body %s)", got.status, got.body)
 	}
 
-	// Accounts Host exchange -> audience=accounts; the same token works.
+	// Accounts Host validate -> audience=accounts; the same token works there.
 	acctEnv := newTestEnv(t, pool, nil)
-	acctRes := acctEnv.doHost(t, "account.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": plain}), nil)
+	acctRes := validateURLToken(t, acctEnv, "account.fde2e.com", plain)
 	if acctRes.status != http.StatusOK {
-		t.Fatalf("accounts exchange status = %d, body %s", acctRes.status, acctRes.body)
+		t.Fatalf("accounts validate status = %d, body %s", acctRes.status, acctRes.body)
 	}
-	acctToken := sessionTokenFromSetCookie(t, acctRes)
-	if err := pool.QueryRow(context.Background(), `SELECT audience FROM sessions WHERE token_hash=$1`, session.HashToken(acctToken)).Scan(&aud); err != nil {
-		t.Fatalf("load accounts token-login session audience: %v", err)
+	if got := stringField(t, decode(t, acctRes.body), "audience"); got != session.AudienceAccounts {
+		t.Errorf("account-host validate audience = %q, want accounts", got)
 	}
-	if aud != session.AudienceAccounts {
-		t.Errorf("account-host token-login audience = %q, want accounts", aud)
+	if got := acctEnv.doURLTokenHost(t, "account.fde2e.com", http.MethodGet, "/api/me/apps", "", plain); got.status != http.StatusOK {
+		t.Errorf("accounts url-token /api/me/apps status = %d, want 200 (body %s)", got.status, got.body)
 	}
-	useSessionToken(t, acctEnv, acctToken)
-	if got := acctEnv.do(t, http.MethodGet, "/api/me/apps", "", nil); got.status != http.StatusOK {
-		t.Errorf("accounts token-login /api/me/apps status = %d, want 200 (body %s)", got.status, got.body)
-	}
-	if got := acctEnv.do(t, http.MethodGet, "/api/admin/accounts", "", nil); got.status != http.StatusForbidden {
-		t.Errorf("accounts token-login /api/admin status = %d, want 403 (body %s)", got.status, got.body)
-	}
-	// An accounts-audience token-login cookie copied to hive management is
-	// refused by the audience gate.
-	hiveEnv := newTestEnv(t, pool, nil)
-	useSessionToken(t, hiveEnv, acctToken)
-	if got := hiveEnv.do(t, http.MethodGet, "/api/admin/accounts", "", nil); got.status != http.StatusForbidden && got.status != http.StatusUnauthorized {
-		t.Errorf("copied accounts token session on admin status = %d, want 403/401 (body %s)", got.status, got.body)
+	if got := acctEnv.doURLTokenHost(t, "account.fde2e.com", http.MethodGet, "/api/admin/accounts", "", plain); got.status != http.StatusForbidden {
+		t.Errorf("accounts url-token /api/admin status = %d, want 403 (body %s)", got.status, got.body)
 	}
 
 	// X-Forwarded-Host from the trusted edge is honoured when TrustProxy is on.
 	proxyEnv := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.TrustProxy = true })
-	proxyRes := proxyEnv.doHost(t, "127.0.0.1:8804", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": plain}), map[string]string{"X-Forwarded-Host": "account.fde2e.com"})
+	proxyRes := proxyEnv.doHost(t, "127.0.0.1:8804", http.MethodGet, "/api/auth/token/validate", "",
+		map[string]string{"X-Hive-Token": plain, "X-Forwarded-Host": "account.fde2e.com"})
 	if proxyRes.status != http.StatusOK {
-		t.Fatalf("X-Forwarded-Host exchange status = %d, body %s", proxyRes.status, proxyRes.body)
+		t.Fatalf("X-Forwarded-Host validate status = %d, body %s", proxyRes.status, proxyRes.body)
 	}
-	proxyToken := sessionTokenFromSetCookie(t, proxyRes)
-	if err := pool.QueryRow(context.Background(), `SELECT audience FROM sessions WHERE token_hash=$1`, session.HashToken(proxyToken)).Scan(&aud); err != nil {
-		t.Fatalf("load trusted-host session audience: %v", err)
-	}
-	if aud != session.AudienceAccounts {
-		t.Errorf("X-Forwarded-Host audience = %q, want accounts", aud)
+	if got := stringField(t, decode(t, proxyRes.body), "audience"); got != session.AudienceAccounts {
+		t.Errorf("X-Forwarded-Host audience = %q, want accounts", got)
 	}
 
-	// Session expiry never later than the token expiry: expire the token by SQL
-	// and the next request is 401 immediately (re-checked per request).
+	// Token expiry takes effect on the very next request (no cached session).
 	if _, err := pool.Exec(context.Background(), `UPDATE api_tokens SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid`, tokenID); err != nil {
 		t.Fatalf("force token expiry: %v", err)
 	}
-	if got := webEnv.do(t, http.MethodGet, "/api/auth/me", "", nil); got.status != http.StatusUnauthorized {
-		t.Errorf("expired token session /api/auth/me status = %d, want 401 (body %s)", got.status, got.body)
+	if got := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/auth/me", "", plain); got.status != http.StatusUnauthorized {
+		t.Errorf("expired url-token /api/auth/me status = %d, want 401 (body %s)", got.status, got.body)
 	}
-
-	// Reactivating the token restores the session until the token is revoked
-	// (the attachment itself is still active).
+	// Reactivating the token restores access until the attachment is revoked.
 	if _, err := pool.Exec(context.Background(), `UPDATE api_tokens SET expires_at = now() + interval '1 hour' WHERE id = $1::uuid`, tokenID); err != nil {
 		t.Fatalf("re-activate token: %v", err)
 	}
-	if got := webEnv.do(t, http.MethodGet, "/api/auth/me", "", nil); got.status != http.StatusOK {
-		t.Errorf("re-activated token session /api/auth/me status = %d, want 200 (body %s)", got.status, got.body)
+	if got := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/auth/me", "", plain); got.status != http.StatusOK {
+		t.Errorf("re-activated url-token /api/auth/me status = %d, want 200 (body %s)", got.status, got.body)
 	}
-	// Revoking the attachment kills the token and the session immediately.
+	// Revoking the attachment kills the token identity immediately.
 	revoke := adminEnv.do(t, http.MethodDelete, "/api/admin/agent-attachments/"+attID, "", nil)
 	if revoke.status != http.StatusOK {
 		t.Fatalf("revoke attachment status = %d, body %s", revoke.status, revoke.body)
 	}
-	if got := webEnv.do(t, http.MethodGet, "/api/auth/me", "", nil); got.status != http.StatusUnauthorized {
-		t.Errorf("revoked attachment session /api/auth/me status = %d, want 401 (body %s)", got.status, got.body)
+	if got := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/auth/me", "", plain); got.status != http.StatusUnauthorized {
+		t.Errorf("revoked attachment url-token /api/auth/me status = %d, want 401 (body %s)", got.status, got.body)
 	}
 }
 
-func TestTokenLoginMustChangeExemptAndNarrowScopes(t *testing.T) {
+func TestURLTokenMustChangeExemptAndNarrowScopes(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := randomSuffix(t)
 	password := "token narrow password 123"
@@ -934,53 +932,51 @@ func TestTokenLoginMustChangeExemptAndNarrowScopes(t *testing.T) {
 	seedMailboxForAccount(t, pool, agentID, address)
 
 	loginEnv := newTestEnv(t, pool, nil)
-	res := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": plain}), nil)
+	res := validateURLToken(t, loginEnv, "hive.fde2e.com", plain)
 	if res.status != http.StatusOK {
-		t.Fatalf("mustChange token exchange status = %d, body %s", res.status, res.body)
+		t.Fatalf("mustChange url-token validate status = %d, body %s", res.status, res.body)
 	}
 	body := decode(t, res.body)
 	if mustBool(t, body, "mustChangePassword") {
-		t.Errorf("token login reported mustChangePassword=true: %s", res.body)
+		t.Errorf("url-token validate reported mustChangePassword=true: %s", res.body)
 	}
-	token := sessionTokenFromSetCookie(t, res)
-	useSessionToken(t, loginEnv, token)
-	me := assertStatus(t, loginEnv.do(t, http.MethodGet, "/api/auth/me", "", nil), http.StatusOK)
+	if !mustBool(t, body, "tokenLogin") {
+		t.Errorf("url-token validate tokenLogin=false: %s", res.body)
+	}
+	me := assertStatus(t, loginEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/auth/me", "", plain), http.StatusOK)
 	if mustBool(t, me, "mustChangePassword") {
-		t.Errorf("token-login /api/auth/me still mustChangePassword=true")
+		t.Errorf("url-token /api/auth/me still mustChangePassword=true")
 	}
 	if !mustBool(t, me, "tokenLogin") {
-		t.Errorf("token-login /api/auth/me tokenLogin=false")
+		t.Errorf("url-token /api/auth/me tokenLogin=false")
 	}
 	// Exempt from the forced-change gate: a normal protected endpoint works.
-	if got := loginEnv.do(t, http.MethodGet, "/api/mail/webmail/session", "", nil); got.status == http.StatusForbidden {
-		t.Errorf("mustChange token session blocked by forced-change gate: %s", got.body)
+	if got := loginEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/mail/webmail/session", "", plain); got.status == http.StatusForbidden {
+		t.Errorf("mustChange url-token blocked by forced-change gate: %s", got.body)
 	}
 
 	// Narrow scope: mail:read only -> reads pass, drafts (mail:write) and send
-	// (mail:send) deny 403; machine credential for same scopes also capped.
-	useSessionToken(t, webEnv, token)
-	if got := webEnv.do(t, http.MethodGet, "/api/mail/webmail/emails?mailbox=inbox&limit=10", "", nil); got.status != http.StatusOK {
+	// (mail:send) deny 403.
+	if got := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/mail/webmail/emails?mailbox=inbox&limit=10", "", plain); got.status != http.StatusOK {
 		t.Errorf("narrow read status = %d, want 200 (body %s)", got.status, got.body)
 	}
-	if got := webEnv.do(t, http.MethodPost, "/api/mail/webmail/drafts", `{"subject":"x","text":"x"}`, nil); got.status != http.StatusForbidden {
+	if got := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodPost, "/api/mail/webmail/drafts", `{"subject":"x","text":"x"}`, plain); got.status != http.StatusForbidden {
 		t.Errorf("narrow draft status = %d, want 403 (body %s)", got.status, got.body)
 	}
-	if got := webEnv.do(t, http.MethodPost, "/api/mail/webmail/send", `{"to":[{"email":"a@b.c"}],"subject":"x","text":"x"}`, nil); got.status != http.StatusForbidden {
+	if got := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodPost, "/api/mail/webmail/send", `{"to":[{"email":"a@b.c"}],"subject":"x","text":"x"}`, plain); got.status != http.StatusForbidden {
 		t.Errorf("narrow send status = %d, want 403 (body %s)", got.status, got.body)
 	}
-	// Token-login session cannot impersonate another mailbox.
-	if got := webEnv.do(t, http.MethodGet, "/api/mail/webmail/emails?mailboxId=other", "", nil); got.status == http.StatusOK {
-		t.Errorf("token-login mailbox impersonation unexpectedly succeeded")
+	// URL-token identity cannot impersonate another mailbox.
+	if got := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/mail/webmail/emails?mailboxId=other", "", plain); got.status == http.StatusOK {
+		t.Errorf("url-token mailbox impersonation unexpectedly succeeded")
 	}
-	if got := webEnv.do(t, http.MethodGet, "/api/mail/webmail/emails?accountId=other", "", nil); got.status != http.StatusBadRequest {
-		t.Errorf("token-login accountId status = %d, want 400 (body %s)", got.status, got.body)
+	if got := webEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/mail/webmail/emails?accountId=other", "", plain); got.status != http.StatusBadRequest {
+		t.Errorf("url-token accountId status = %d, want 400 (body %s)", got.status, got.body)
 	}
 
 	// P2 mustChange gate: an attachment-issued machine Bearer token for the
-	// must_change AI employee is exempt like its token-login session (same
-	// provisioned credential, same business surface). A webmail-enabled env
-	// answers the business endpoint 200 (not 503/403).
+	// must_change AI employee is exempt like its URL-token identity. A
+	// webmail-enabled env answers the business endpoint 200 (not 503/403).
 	bearerEnv := newWebmailEnv(t, pool, fake)
 	if got := bearerEnv.doToken(t, http.MethodGet, "/api/mail/webmail/session", "", plain); got.status == http.StatusOK {
 		if body := decode(t, got.body); stringField(t, body, "address") != address {
@@ -1010,7 +1006,7 @@ func TestTokenLoginMustChangeExemptAndNarrowScopes(t *testing.T) {
 	}
 }
 
-func TestTokenLoginRejectionsAndRateLimit(t *testing.T) {
+func TestURLTokenRejectionsAndRateLimit(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := randomSuffix(t)
 	password := "token reject password 123"
@@ -1022,7 +1018,7 @@ func TestTokenLoginRejectionsAndRateLimit(t *testing.T) {
 	extToken := "hive_pat_text_" + suffix
 	seedPAT(t, pool, extID, extToken, "{mail:read}")
 	env := newTestEnv(t, pool, nil)
-	if got := env.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange", mustJSON(t, map[string]any{"token": extToken}), nil); got.status != http.StatusUnauthorized {
+	if got := validateURLToken(t, env, "hive.fde2e.com", extToken); got.status != http.StatusUnauthorized {
 		t.Errorf("external agent token status = %d, want 401 (body %s)", got.status, got.body)
 	}
 
@@ -1031,8 +1027,11 @@ func TestTokenLoginRejectionsAndRateLimit(t *testing.T) {
 	bannedID := seedAccount(t, pool, accountSeed{Username: bannedName, Password: password, Realm: "internal", ActorKind: "agent", Status: "banned"})
 	bannedToken := "hive_pat_tlb_" + suffix
 	seedPAT(t, pool, bannedID, bannedToken, "{mail:read}")
-	if got := env.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange", mustJSON(t, map[string]any{"token": bannedToken}), nil); got.status != http.StatusUnauthorized {
+	if got := validateURLToken(t, env, "hive.fde2e.com", bannedToken); got.status != http.StatusUnauthorized {
 		t.Errorf("banned agent token status = %d, want 401 (body %s)", got.status, got.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type='token.login.fail' AND meta->>'reason'='token_banned'`); n == 0 {
+		t.Error("banned token rejection wrote no token_banned audit")
 	}
 
 	// Revoked token -> 401.
@@ -1041,7 +1040,7 @@ func TestTokenLoginRejectionsAndRateLimit(t *testing.T) {
 	if _, err := pool.Exec(context.Background(), `UPDATE api_tokens SET revoked_at = now() WHERE token_hash = $1`, session.HashToken(revokedToken)); err != nil {
 		t.Fatalf("revoke seed token: %v", err)
 	}
-	if got := env.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange", mustJSON(t, map[string]any{"token": revokedToken}), nil); got.status != http.StatusUnauthorized {
+	if got := validateURLToken(t, env, "hive.fde2e.com", revokedToken); got.status != http.StatusUnauthorized {
 		t.Errorf("revoked token status = %d, want 401 (body %s)", got.status, got.body)
 	}
 
@@ -1051,8 +1050,24 @@ func TestTokenLoginRejectionsAndRateLimit(t *testing.T) {
 	if _, err := pool.Exec(context.Background(), `UPDATE api_tokens SET expires_at = now() - interval '1 hour' WHERE token_hash = $1`, session.HashToken(expiredToken)); err != nil {
 		t.Fatalf("expire seed token: %v", err)
 	}
-	if got := env.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange", mustJSON(t, map[string]any{"token": expiredToken}), nil); got.status != http.StatusUnauthorized {
+	if got := validateURLToken(t, env, "hive.fde2e.com", expiredToken); got.status != http.StatusUnauthorized {
 		t.Errorf("expired token status = %d, want 401 (body %s)", got.status, got.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type='token.login.fail' AND meta->>'reason'='token_expired'`); n == 0 {
+		t.Error("expired token rejection wrote no token_expired audit")
+	}
+
+	// Malformed token (empty header -> 401 malformed audit, no lookup).
+	malformedEnv := newTestEnv(t, pool, nil)
+	if got := malformedEnv.doHost(t, "hive.fde2e.com", http.MethodGet, "/api/auth/token/validate", "", nil); got.status != http.StatusUnauthorized {
+		t.Errorf("missing header validate status = %d, want 401 (body %s)", got.status, got.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type='token.login.fail' AND meta->>'reason'='malformed'`); n == 0 {
+		t.Error("missing token wrote no malformed audit")
+	}
+	// Query token must NOT be accepted by the validate endpoint (header only).
+	if got := malformedEnv.doHost(t, "hive.fde2e.com", http.MethodGet, "/api/auth/token/validate?token="+url.QueryEscape(plain), "", nil); got.status != http.StatusUnauthorized {
+		t.Errorf("validate with query token status = %d, want 401 (header only)", got.status)
 	}
 
 	// Rotated token: the old plaintext is rejected after rotate.
@@ -1060,12 +1075,12 @@ func TestTokenLoginRejectionsAndRateLimit(t *testing.T) {
 	if rotate.status != http.StatusOK {
 		t.Fatalf("rotate status = %d, body %s", rotate.status, rotate.body)
 	}
-	if got := env.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange", mustJSON(t, map[string]any{"token": plain}), nil); got.status != http.StatusUnauthorized {
+	if got := validateURLToken(t, env, "hive.fde2e.com", plain); got.status != http.StatusUnauthorized {
 		t.Errorf("rotated old token status = %d, want 401 (body %s)", got.status, got.body)
 	}
 	// New rotated plaintext works.
 	newPlain := stringField(t, decode(t, rotate.body), "token")
-	if got := env.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange", mustJSON(t, map[string]any{"token": newPlain}), nil); got.status != http.StatusOK {
+	if got := validateURLToken(t, env, "hive.fde2e.com", newPlain); got.status != http.StatusOK {
 		t.Errorf("rotated new token status = %d, want 200 (body %s)", got.status, got.body)
 	}
 
@@ -1073,8 +1088,7 @@ func TestTokenLoginRejectionsAndRateLimit(t *testing.T) {
 	limitEnv := newTestEnv(t, pool, nil)
 	saw429 := false
 	for i := 0; i < 60; i++ {
-		res := limitEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-			mustJSON(t, map[string]any{"token": "hive_bogus_rate_" + suffix + "_" + strings.Repeat("x", i%5)}), nil)
+		res := validateURLToken(t, limitEnv, "hive.fde2e.com", "hive_bogus_rate_"+suffix+"_"+strings.Repeat("x", i%5))
 		if res.status == http.StatusTooManyRequests {
 			saw429 = true
 			if res.header.Get("Retry-After") == "" {
@@ -1087,7 +1101,10 @@ func TestTokenLoginRejectionsAndRateLimit(t *testing.T) {
 		}
 	}
 	if !saw429 {
-		t.Error("token exchange never rate limited after 60 bad attempts")
+		t.Error("token validate never rate limited after 60 bad attempts")
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type='token.login.fail' AND meta->>'reason'='rate_limited'`); n == 0 {
+		t.Error("rate limited validate wrote no rate_limited audit")
 	}
 }
 
@@ -1104,10 +1121,10 @@ func attachmentIDForToken(t *testing.T, pool *pgxpool.Pool, tokenID string) stri
 // P1-1/P1-2 regression: an attachment token bearing tokens:read/tokens:write
 // (seeded directly with issued_via=attachment, bypassing scope validation to
 // simulate a legacy/over-granted token) must not mint a self_service PAT via
-// POST /api/tokens, and its token-login session (scope includes tokens:write)
+// POST /api/tokens, and its URL-token identity (scope includes tokens:write)
 // must not mint or revoke tokens either; a fresh attachment token issued via
 // the API never includes tokens:* scopes.
-func TestTokenLoginSessionCannotAuthorizeCLIOrManageTokens(t *testing.T) {
+func TestURLTokenCannotAuthorizeCLIOrManageTokens(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := randomSuffix(t)
 	password := "token cli password 123"
@@ -1152,7 +1169,7 @@ func TestTokenLoginSessionCannotAuthorizeCLIOrManageTokens(t *testing.T) {
 	defaultTokenID := stringField(t, tokObj, "id")
 
 	// Over-grant the attachment's live token (tokens:read+tokens:write) to prove
-	// the runtime guard: attachment Bearer token and its token-login session
+	// the runtime guard: attachment Bearer token and its URL-token identity
 	// cannot create a new PAT.
 	overToken := plain
 	seedAttachmentPAT(t, pool, agentID, attID, overToken, "{tokens:read,tokens:write}")
@@ -1182,20 +1199,15 @@ func TestTokenLoginSessionCannotAuthorizeCLIOrManageTokens(t *testing.T) {
 	// Token-login session from an over-granted attachment token (scopes include
 	// tokens:write) must still be refused by POST /api/tokens.
 	loginEnv := newTestEnv(t, pool, nil)
-	ex := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": overToken}), nil)
-	if ex.status != http.StatusOK {
-		t.Fatalf("over-granted token exchange status = %d, body %s", ex.status, ex.body)
-	}
-	useSessionToken(t, loginEnv, sessionTokenFromSetCookie(t, ex))
-	if got := loginEnv.do(t, http.MethodPost, "/api/tokens", mustJSON(t, map[string]any{"name": "escalate"}), nil); got.status != http.StatusForbidden {
-		t.Errorf("token-login session POST /api/tokens status = %d, want 403 (body %s)", got.status, got.body)
+	useURLToken(loginEnv, overToken)
+	if got := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/tokens", mustJSON(t, map[string]any{"name": "escalate"}), nil); got.status != http.StatusForbidden {
+		t.Errorf("URL-token identity POST /api/tokens status = %d, want 403 (body %s)", got.status, got.body)
 	}
 	if got := loginEnv.do(t, http.MethodDelete, "/api/tokens/"+tokenID, "", nil); got.status != http.StatusNotFound {
-		t.Errorf("token-login session DELETE own attachment token status = %d, want 404 (body %s)", got.status, got.body)
+		t.Errorf("URL-token identity DELETE own attachment token status = %d, want 404 (body %s)", got.status, got.body)
 	}
 	if got := loginEnv.do(t, http.MethodDelete, "/api/tokens/"+defaultTokenID, "", nil); got.status != http.StatusNotFound {
-		t.Errorf("token-login session DELETE foreign attachment token status = %d, want 404 (body %s)", got.status, got.body)
+		t.Errorf("URL-token identity DELETE foreign attachment token status = %d, want 404 (body %s)", got.status, got.body)
 	}
 	if n := countRows(t, pool, `SELECT count(*) FROM api_tokens WHERE id = $1::text::uuid AND revoked_at IS NULL`, tokenID); n != 1 {
 		t.Errorf("own attachment token after token-login DELETE attempt active rows = %d, want 1", n)
@@ -1222,14 +1234,14 @@ func TestTokenLoginSessionCannotAuthorizeCLIOrManageTokens(t *testing.T) {
 			"redirectUri":   "http://127.0.0.1:53682/callback",
 		}), nil)
 	if cli.status != http.StatusForbidden {
-		t.Errorf("token-login session /api/cli/token issue status = %d, want 403 (body %s)", cli.status, cli.body)
+		t.Errorf("URL-token identity /api/cli/token issue status = %d, want 403 (body %s)", cli.status, cli.body)
 	}
-	// GET /api/tokens: the over-granted token-login session carries tokens:read,
+	// GET /api/tokens: the over-granted URL-token identity carries tokens:read,
 	// so the list is reachable, but it MUST NOT show attachment tokens (neither
 	// the caller's own nor another agent's) and only lists self_service rows.
 	listRes := loginEnv.do(t, http.MethodGet, "/api/tokens", "", nil)
 	if listRes.status != http.StatusOK {
-		t.Fatalf("token-login session GET /api/tokens status = %d, body %s", listRes.status, listRes.body)
+		t.Fatalf("URL-token identity GET /api/tokens status = %d, body %s", listRes.status, listRes.body)
 	}
 	listBody := decode(t, listRes.body)
 	items := arrayField(t, listBody, "items")
@@ -1273,11 +1285,11 @@ func seedAttachmentPAT(t *testing.T, pool *pgxpool.Pool, accountID, attachmentID
 	}
 }
 
-// TestAttachmentTokenRevokeTerminatesTokenAndSession asserts that after the
+// TestAttachmentTokenRevokeTerminatesTokenAndURLIdentity asserts that after the
 // attachment is revoked (admin DELETE), the attachment Bearer token and the
-// token-login session built from it both return 401 and no new self_service
+// URL-token identity built from it both return 401 and no new self_service
 // PAT can be minted.
-func TestAttachmentTokenRevokeTerminatesTokenAndSession(t *testing.T) {
+func TestAttachmentTokenRevokeTerminatesTokenAndURLIdentity(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := randomSuffix(t)
 	password := "att revoke password 123"
@@ -1287,15 +1299,9 @@ func TestAttachmentTokenRevokeTerminatesTokenAndSession(t *testing.T) {
 	seedAttachmentPAT(t, pool, agentID, attID, overToken, "{tokens:read,tokens:write}")
 
 	loginEnv := newTestEnv(t, pool, nil)
-	ex := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": plain}), nil)
-	if ex.status != http.StatusOK {
-		t.Fatalf("exchange status = %d, body %s", ex.status, ex.body)
-	}
-	sessionToken := sessionTokenFromSetCookie(t, ex)
-	useSessionToken(t, loginEnv, sessionToken)
-	// Session alive before revoke.
-	if got := loginEnv.do(t, http.MethodGet, "/api/auth/me", "", nil); got.status != http.StatusOK {
+	useURLToken(loginEnv, plain)
+	// Identity alive before revoke.
+	if got := loginEnv.doHost(t, "hive.fde2e.com", http.MethodGet, "/api/auth/me", "", nil); got.status != http.StatusOK {
 		t.Fatalf("pre-revoke /api/auth/me status = %d", got.status)
 	}
 
@@ -1306,10 +1312,10 @@ func TestAttachmentTokenRevokeTerminatesTokenAndSession(t *testing.T) {
 	}
 	// Session is dead immediately.
 	if got := loginEnv.do(t, http.MethodGet, "/api/auth/me", "", nil); got.status != http.StatusUnauthorized {
-		t.Errorf("post-revoke token-login session /api/auth/me status = %d, want 401 (body %s)", got.status, got.body)
+		t.Errorf("post-revoke URL-token identity /api/auth/me status = %d, want 401 (body %s)", got.status, got.body)
 	}
 	if got := loginEnv.do(t, http.MethodPost, "/api/tokens", mustJSON(t, map[string]any{"name": "afterrevoke"}), nil); got.status != http.StatusUnauthorized {
-		t.Errorf("post-revoke token-login session POST /api/tokens status = %d, want 401 (body %s)", got.status, got.body)
+		t.Errorf("post-revoke URL-token identity POST /api/tokens status = %d, want 401 (body %s)", got.status, got.body)
 	}
 	// Original Bearer token is dead.
 	bearerEnv := newTestEnv(t, pool, nil)
@@ -1331,14 +1337,14 @@ func TestAttachmentTokenRevokeTerminatesTokenAndSession(t *testing.T) {
 	}
 }
 
-// TestTokenSessionDiveAndModelsDeviceFaceDenied proves that token-login
-// sessions (Scoped() = true, OriginTokenID set) are treated as device-bound
+// TestURLTokenDiveAndModelsDeviceFaceDenied proves that URL-token
+// identities (Scoped() = true, OriginTokenID set) are treated as device-bound
 // machine credentials on the Dive/Models device face: every deviceId/device
 // route without the matching device secret returns 404, and the list without a
 // deviceId only exposes shared profiles (device-private copies stay hidden).
 // Supplying the matching secret restores access, proving the gate is the
 // device credential check rather than a blanket block.
-func TestTokenSessionDiveAndModelsDeviceFaceDenied(t *testing.T) {
+func TestURLTokenDiveAndModelsDeviceFaceDenied(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := randomSuffix(t)
 	password := "token session device password 123"
@@ -1396,17 +1402,12 @@ func TestTokenSessionDiveAndModelsDeviceFaceDenied(t *testing.T) {
 	}
 	modelsCopyID := stringField(t, objectField(t, decode(t, modelsCopy.body), "profile"), "id")
 
-	// Token-login session built from the attachment token.
+	// URL-token identity built from the attachment token (X-Hive-Token per request).
 	loginEnv := modelsEnv(t, pool)
-	ex := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": plain}), nil)
-	if ex.status != http.StatusOK {
-		t.Fatalf("exchange status = %d, body %s", ex.status, ex.body)
-	}
-	useSessionToken(t, loginEnv, sessionTokenFromSetCookie(t, ex))
+	useURLToken(loginEnv, plain)
 
 	// Without deviceId the list is shared-only (device-private copies hidden).
-	diveList := loginEnv.do(t, http.MethodGet, "/api/dive/profiles", "", nil)
+	diveList := loginEnv.doHost(t, "hive.fde2e.com", http.MethodGet, "/api/dive/profiles", "", nil)
 	if diveList.status != http.StatusOK {
 		t.Fatalf("token-session dive list status = %d, body %s", diveList.status, diveList.body)
 	}

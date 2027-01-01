@@ -35,9 +35,10 @@ var optionalSessionPaths = map[string]bool{
 var publicAPIPaths = map[string]bool{
 	"/api/auth/login":        true,
 	"/api/auth/sso/exchange": true,
-	// Token quick-login exchange is anonymous by contract: the body carries the
-	// AI employee API token, the handler validates it and enforces rate limits.
-	"/api/auth/token/exchange":        true,
+	// URL token quick-login validation is anonymous by contract: the request
+	// header X-Hive-Token carries the AI employee API token, the handler
+	// validates it (header only, never query/body) and enforces rate limits.
+	"/api/auth/token/validate":        true,
 	"/api/auth/registration-policy":   true,
 	"/api/auth/username-available":    true,
 	"/api/auth/register/open":         true,
@@ -275,9 +276,53 @@ func isUnsafeDecodedPath(path string) bool {
 	return false
 }
 
-// sessionMiddleware resolves the hive_session cookie into an account snapshot.
-// Required paths return 401 when the cookie is missing/invalid/expired; the
-// optional logout path proceeds so the handler can clear the cookie.
+// urlTokenKey carries the raw URL token of an authenticated URL-token request
+// for server-side HTML rewriting only. It is never logged, audited or placed
+// in a response.
+type urlTokenKey struct{}
+
+// withURLToken stores the raw URL token in the request context (HTML rewrite
+// only). Callers must never log or audit the value.
+func withURLToken(ctx context.Context, raw string) context.Context {
+	return context.WithValue(ctx, urlTokenKey{}, raw)
+}
+
+// requestURLTokenFrom returns the raw URL token when the request was
+// authenticated by a URL-token credential, else "". Never log this value.
+func requestURLTokenFrom(ctx context.Context) string {
+	v, _ := ctx.Value(urlTokenKey{}).(string)
+	return v
+}
+
+// readURLTokenCredential extracts the per-request URL-token credential:
+// the X-Hive-Token header always wins; when absent, GET/HEAD requests may use
+// the `token` query parameter (resource channels such as <img src>, SSE and
+// attachment downloads cannot set headers). Non-GET/HEAD query tokens never
+// authenticate. The caller must never log the returned value.
+func readURLTokenCredential(r *http.Request) (string, bool) {
+	if header := strings.TrimSpace(r.Header.Get(urlTokenHeader)); header != "" {
+		return header, true
+	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if query := strings.TrimSpace(r.URL.Query().Get("token")); query != "" {
+			return query, true
+		}
+	}
+	return "", false
+}
+
+// sessionMiddleware resolves the request identity into an account snapshot.
+// Resolution precedence:
+//  1. URL-token credential (X-Hive-Token header, or `token` query on GET/HEAD):
+//     resolves the AI employee API token per request with no DB session; it
+//     wins over any cookie (so a token tab in a browser that also has the
+//     owner's cookie acts as the AI employee). A present-but-invalid token
+//     fails closed 401 E_INVALID_CREDENTIALS and never falls back to the cookie.
+//  2. hive_session cookie (ordinary browser session).
+//  3. machine credentials (Authorization: Bearer / x-api-key) on required paths.
+//
+// Required paths return 401 when no identity resolves; the optional logout path
+// proceeds so the handler can clear the cookie (or no-op for token identities).
 func (a *api) sessionMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
@@ -299,25 +344,47 @@ func (a *api) sessionMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// Cookie first (browser path unchanged): a valid session wins even when
-		// a token header is also present. Machine credentials are only a
-		// fallback for requests without a usable session.
 		var snap session.Snapshot
 		var haveSnapshot bool
-		if cookie, err := r.Cookie(session.CookieName); err == nil && cookie.Value != "" {
-			resolved, lookupErr := a.sessions.Lookup(r.Context(), cookie.Value)
+		var ctxWithURLToken context.Context
+
+		// URL token first: it wins over cookies and never falls back to them.
+		if raw, ok := readURLTokenCredential(r); ok {
+			resolved, _, _, _, tokenErr := a.resolveURLTokenLogin(r.Context(), raw, requestMetaFrom(r.Context()).Host)
 			switch {
-			case lookupErr == nil:
+			case tokenErr == nil:
 				snap, haveSnapshot = resolved, true
-			case errors.Is(lookupErr, session.ErrInvalidSession):
-				// fall through to the machine credential
+				ctxWithURLToken = withURLToken(r.Context(), raw)
+			case errors.Is(tokenErr, errInvalidURLToken):
+				// Fail closed: an explicit URL token (even invalid/revoked) must
+				// never silently fall through to the browser owner's cookie.
+				apierr.Write(w, invalidURLTokenError())
+				return
 			default:
-				a.logger.Error("resolve session failed", "error", lookupErr, "request_id", requestMetaFrom(r.Context()).RequestID)
-				apierr.Write(w, databaseError(lookupErr))
+				a.logger.Error("resolve url token failed", "error", tokenErr, "request_id", requestMetaFrom(r.Context()).RequestID)
+				apierr.Write(w, databaseError(tokenErr))
 				return
 			}
 		}
 
+		// Cookie next: ordinary browser session (password/SSO/Passkey).
+		if !haveSnapshot {
+			if cookie, err := r.Cookie(session.CookieName); err == nil && cookie.Value != "" {
+				resolved, lookupErr := a.sessions.Lookup(r.Context(), cookie.Value)
+				switch {
+				case lookupErr == nil:
+					snap, haveSnapshot = resolved, true
+				case errors.Is(lookupErr, session.ErrInvalidSession):
+					// fall through to the machine credential
+				default:
+					a.logger.Error("resolve session failed", "error", lookupErr, "request_id", requestMetaFrom(r.Context()).RequestID)
+					apierr.Write(w, databaseError(lookupErr))
+					return
+				}
+			}
+		}
+
+		// Machine credentials are only a fallback on required paths.
 		if !haveSnapshot && required {
 			if raw, ok := readTokenCredential(r.Header); ok {
 				resolved, _, tokenErr := a.resolveToken(r.Context(), raw)
@@ -403,7 +470,11 @@ func (a *api) sessionMiddleware(next http.Handler) http.Handler {
 			}
 		}
 
-		next.ServeHTTP(w, r.WithContext(withSession(r.Context(), snap)))
+		reqCtx := r.Context()
+		if ctxWithURLToken != nil {
+			reqCtx = ctxWithURLToken
+		}
+		next.ServeHTTP(w, r.WithContext(withSession(reqCtx, snap)))
 	})
 }
 
@@ -420,9 +491,9 @@ func SessionFromContext(ctx context.Context) (session.Snapshot, bool) {
 }
 
 // mustChangeExempt reports whether a principal skips the forced
-// password-change gate: token quick-login browser sessions (scoped, cannot
-// change a password) and attachment-issued machine Bearer tokens (the same
-// provisioned credential as the token-login session). Every other principal —
+// password-change gate: URL-token identities (scoped, cannot change a
+// password) and attachment-issued machine Bearer tokens (the same provisioned
+// credential). Every other principal —
 // browser sessions, self-service PATs, CLI tokens — stays gated. Shared by
 // mustChangeGate and the standalone /api/models/ws handler.
 func mustChangeExempt(snap session.Snapshot) bool {
@@ -482,7 +553,7 @@ func enforceSessionAudience(path string, snap session.Snapshot) *apierr.Error {
 		return nil
 	}
 	if snap.TokenSession() {
-		// Token-login sessions are browser sessions for audience purposes (hive
+		// URL-token identities are browser identities for audience purposes (hive
 		// or accounts per Host). /api/admin/* lands here: the token belongs to an
 		// AI employee account at most, never an internal human admin.
 		if strings.HasPrefix(path, "/api/admin/") {
@@ -555,9 +626,6 @@ func isAccountsAudiencePath(path string) bool {
 		strings.HasPrefix(path, "/api/auth/password") || strings.HasPrefix(path, "/api/auth/email/") ||
 		strings.HasPrefix(path, "/api/auth/webauthn/") || strings.HasPrefix(path, "/api/auth/username") ||
 		path == "/api/auth/registration-policy" || strings.HasPrefix(path, "/api/auth/invite") ||
-		// Token quick-login exchange is anonymous and host-driven (audience comes
-		// from the request Host, not from a session cookie).
-		path == "/api/auth/token/exchange" ||
 		// /api/agent-attachments is the dual-audience mentor self-service surface:
 		// reachable from both hosts (accounts or hive said), gated by the mentor
 		// relation itself. /api/admin/agent-attachments stays under /api/admin/*.
@@ -583,7 +651,7 @@ func isAccountsAudiencePath(path string) bool {
 }
 
 // requestHost plans the normalized request host used for host-based decisions
-// (token-exchange session audience). X-Forwarded-Host is only read when
+// (URL-token identity audience). X-Forwarded-Host is only read when
 // TrustProxy is on (set by the trusted OpenResty edge); the first comma segment
 // wins, then port is stripped and the value lowercased + trailing dots removed.
 func requestHost(r *http.Request, trustProxy bool) string {
@@ -608,8 +676,8 @@ func requestHost(r *http.Request, trustProxy bool) string {
 	return strings.TrimRight(host, ".")
 }
 
-// audienceForHost maps a normalized request host to the session audience the
-// token quick-login must mint: account.fde2e.com / accounts.* (and alpha/local
+// audienceForHost maps a normalized request host to the audience a URL-token
+// identity carries: account.fde2e.com / accounts.* (and alpha/local
 // prefixed variants) -> accounts; hive.fde2e.com and local/dev hosts -> hive.
 // This mirrors apps/web/src/lib/entry.ts resolveEntry so both sides agree.
 func audienceForHost(host string) string {
