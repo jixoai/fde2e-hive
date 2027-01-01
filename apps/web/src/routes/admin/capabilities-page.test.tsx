@@ -615,6 +615,52 @@ describe("AdminCapabilitiesPage · URL 步骤与重试路径", () => {
   });
 });
 
+describe("AdminCapabilitiesPage · 跨账户确认门与告警", () => {
+  it("confirmDanger 绑定账户：Alice 勾选确认后切到 Bob 需重新勾选", async () => {
+    mockApi();
+    renderPage("/capabilities?accountId=u1");
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: "释放域名" }));
+    clickNext();
+    const region = currentRegion(/确认并保存/);
+    const gate = within(region).getByRole("checkbox", { name: /我确认这些能力可释放或吊销资源/ });
+    fireEvent.click(gate);
+    expect(gate).toHaveAttribute("aria-checked", "true");
+
+    /* 切到 Bob 再选同样危险项：确认勾选不继承。 */
+    fireEvent.click(within(stepEl("select")).getByRole("button"));
+    fireEvent.click(await screen.findByRole("radio", { name: /Bob/ }));
+    await screen.findByRole("heading", { name: "Bob" });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "释放域名" }));
+    clickNext();
+    const bobRegion = currentRegion(/确认并保存/);
+    const bobGate = within(bobRegion).getByRole("checkbox", { name: /我确认这些能力可释放或吊销资源/ });
+    expect(bobGate).toHaveAttribute("aria-checked", "false");
+    const save = screen.getByRole("button", { name: /保存变更/ });
+    fireEvent.click(save);
+    expect(putCalls()).toHaveLength(0);
+    expect(within(bobRegion).getByText(/保存前请勾选/)).toHaveAttribute("role", "alert");
+  });
+
+  it("gateWarning 绑定账户且有 role=alert：Alice 告警后切到 Bob 不残留", async () => {
+    mockApi();
+    renderPage("/capabilities?accountId=u1");
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: "释放域名" }));
+    clickNext();
+    const region = currentRegion(/确认并保存/);
+    fireEvent.click(screen.getByRole("button", { name: /保存变更/ }));
+    expect(within(region).getByText(/保存前请勾选/)).toHaveAttribute("role", "alert");
+
+    fireEvent.click(within(stepEl("select")).getByRole("button"));
+    fireEvent.click(await screen.findByRole("radio", { name: /Bob/ }));
+    await screen.findByRole("heading", { name: "Bob" });
+    expect(screen.queryByText(/保存前请勾选/)).not.toBeInTheDocument();
+    clickNext();
+    expect(screen.queryByText(/保存前请勾选/)).not.toBeInTheDocument();
+  });
+});
+
 describe("AdminCapabilitiesPage · 加载失败", () => {
   it("?step=confirm 加载失败：确认步当前内容区显示错误，不渲染保存入口", async () => {
     mockApi({ capsError: true });

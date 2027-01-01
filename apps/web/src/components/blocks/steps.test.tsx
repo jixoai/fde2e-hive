@@ -40,7 +40,7 @@ describe("Steps", () => {
     expect(screen.getByText("勾选后进入确认")).toBeInTheDocument();
   });
 
-  it("已完成步骤可点击回跳（含 Enter / Space 键盘激活），当前/未开始步骤不可点击", () => {
+  it("已完成步骤触发器是原生 <button type=button>（浏览器保证 Enter/Space 激活），当前/未开始步骤不可点击", () => {
     const onStepChange = vi.fn();
     render(
       <Steps steps={STEPS} current="confirm" onStepChange={onStepChange}>
@@ -51,13 +51,12 @@ describe("Steps", () => {
     expect(triggers).toHaveLength(2);
     expect(within(stepOf("confirm")).queryByRole("button")).toBeNull();
     const configureButton = within(stepOf("configure")).getByRole("button");
-    configureButton.focus();
-    /* 原生 button：Enter 用 click() 合成、Space 由 button 语义触发（user-event 用 fireEvent 以键盘事件验证可达）。 */
-    fireEvent.keyDown(configureButton, { key: "Enter" });
-    fireEvent.keyUp(configureButton, { key: "Enter" });
-    fireEvent.keyDown(configureButton, { key: " " });
-    fireEvent.keyUp(configureButton, { key: " " });
-    /* JSDOM 不对 keydown 自动合成 click（浏览器会），补一次 click 断言按钮本身可激活。 */
+    /* 键盘可达的根据：触发器是原生 <button type="button"> 且可 Tab 聚焦（tabIndex 0），
+       不是 role="button" 的手写 div——jsdom 不合成 Enter/Space→click，故断言原生语义本身。 */
+    expect(configureButton.tagName).toBe("BUTTON");
+    expect(configureButton).toHaveAttribute("type", "button");
+    expect(configureButton).toHaveAttribute("tabindex", "0");
+    expect(configureButton).toBeEnabled();
     fireEvent.click(configureButton);
     expect(onStepChange).toHaveBeenLastCalledWith("configure");
     fireEvent.click(within(stepOf("select")).getByRole("button"));

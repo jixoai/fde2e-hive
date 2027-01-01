@@ -58,7 +58,7 @@ Owner 2026-12-31 指令：以「hive 能力分配」页面为试点，这类多�
 6. **测试**：`steps.test.tsx`（新，覆盖步骤状态/aria-current/点击回跳/键盘/纵向窄屏标记/
    footer 渲染）；`capabilities-page.test.tsx` 全量改写覆盖步骤流（选账户→配置→确认→保存 handler、
    深链直达、破坏性移除确认、回收明细、加载失败隐藏保存、搜索无结果、切账户不串状态）；
-   `permission-picker.test.tsx` 回归（既有 20 条不改语义，新增 `hideSave` 分支覆盖）。
+   `permission-picker.test.tsx` 回归（既有 21 条不改语义，新增 `hideSave` 分支覆盖）。
 
 ## Impact
 

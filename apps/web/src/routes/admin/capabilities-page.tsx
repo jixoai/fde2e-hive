@@ -196,6 +196,9 @@ export function AdminCapabilitiesPage() {
 
   const updateSelected = (next: string[]) => {
     if (!accountId) return;
+    /* 保存/回收在途时不允许改选（浏览器后退可绕过 UI 禁用直接回到步骤 2）：
+       改选会 put.reset() detach 在途 PUT，丢掉 per-call onSuccess 回执。 */
+    if (put.isPending) return;
     setDraft({ accountId, value: next });
     setSavedNotice(null);
     setGateWarning(null);
@@ -205,11 +208,14 @@ export function AdminCapabilitiesPage() {
     put.reset();
   };
 
-  /* 切换账户：清掉确认门/二次确认/回收弹层与旧账户的保存错误。 */
+  /* 切换账户：清掉确认门/二次确认/回收弹层与旧账户的保存错误。
+     在途 PUT 时不清（浏览器后退可把 accountId 摘掉；reset 会 detach 在途 mutation 丢回执）。 */
+  const putPendingRef = useRef(put.isPending);
+  putPendingRef.current = put.isPending;
   useEffect(() => {
     setPendingDestructive(null);
     setRevokeTarget(null);
-    put.reset();
+    if (!putPendingRef.current) put.reset();
     // put.reset 身份稳定（useMutation）；只在切账户时清理。
   }, [accountId]);
 
@@ -310,11 +316,16 @@ export function AdminCapabilitiesPage() {
   } else if (currentStep === STEP_CONFIGURE) {
     footer = (
       <>
-        <Button variant="ghost" onClick={() => goStep(STEP_SELECT)} className={TOUCH}>
+        <Button
+          variant="ghost"
+          onClick={() => goStep(STEP_SELECT)}
+          disabled={saving}
+          className={TOUCH}
+        >
           <ArrowLeftIcon data-icon="inline-start" aria-hidden />
           上一步
         </Button>
-        <Button onClick={() => goStep(STEP_CONFIRM)} className={TOUCH}>
+        <Button onClick={() => goStep(STEP_CONFIRM)} disabled={saving} className={TOUCH}>
           下一步：确认并保存
           <ArrowRightIcon data-icon="inline-end" aria-hidden />
         </Button>
@@ -371,7 +382,8 @@ export function AdminCapabilitiesPage() {
       <Steps
         steps={STEPS}
         current={currentStep}
-        onStepChange={goStep}
+        /* 保存/回收在途时步骤条不可回跳（触发器降级为非按钮标签，页脚按钮同步禁用）。 */
+        onStepChange={saving ? undefined : goStep}
         ariaLabel="能力分配步骤"
         footer={footer}
       >
@@ -433,6 +445,7 @@ export function AdminCapabilitiesPage() {
                视觉契约 X4）；数字加 nowrap，单位不拆行。 */
             summaryClassName="xl:w-80"
             hideSave
+            readOnly={saving}
           />
         ) : (
           <div className="flex flex-col gap-3">
