@@ -196,16 +196,17 @@ export function AdminCapabilitiesPage() {
 
   const updateSelected = (next: string[]) => {
     if (!accountId) return;
-    /* 保存/回收在途时不允许改选（浏览器后退可绕过 UI 禁用直接回到步骤 2）：
+    /* 当前账户保存/回收在途时不允许改选（浏览器后退可绕过 UI 禁用直接回到步骤 2）：
        改选会 put.reset() detach 在途 PUT，丢掉 per-call onSuccess 回执。 */
-    if (put.isPending) return;
+    if (putPending || revokePending) return;
     setDraft({ accountId, value: next });
     setSavedNotice(null);
     setGateWarning(null);
     /* 选择变了，破坏性授予的确认勾选需要按新集合重新确认（与 PermissionPicker 原口径一致）。 */
     setConfirmDanger(null);
-    /* 旧的保存失败提示随选择变化失效：重试前必须按新选择重新过确认门。 */
-    put.reset();
+    /* 旧的保存失败提示随选择变化失效：重试前必须按新选择重新过确认门。
+       别的账户若有在途 PUT 不 reset（不 detach 它的成功回调；回执本身按账户 id 归属）。 */
+    if (!put.isPending) put.reset();
   };
 
   /* 切换账户：清掉确认门/二次确认/回收弹层与旧账户的保存错误。
