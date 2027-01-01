@@ -285,7 +285,7 @@ function DomainChannelDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent layout="split" className="sm:max-w-xl">
+      <DialogContent layout="split">
         <DialogHeader>
           <DialogTitle>{editing ? "编辑域名通道" : "新建域名通道"}</DialogTitle>
           {editing && channel ? (

@@ -11,13 +11,16 @@ export function inspectSplitDialog(dialog: HTMLElement) {
   const header = content?.querySelector('[data-slot="dialog-header"]') as HTMLElement | null;
   const body = content?.querySelector('[data-slot="dialog-body"]') as HTMLElement | null;
   const footer = content?.querySelector('[data-slot="dialog-footer"]') as HTMLElement | null;
-  const scrollable = body?.getAttribute("data-scrollable") === "true";
+  const dataScrollable = body?.getAttribute("data-scrollable") ?? null;
+  const scrollable = dataScrollable === "true";
+  const bodyHasClass = (name: string) => Boolean(body?.classList.contains(name));
   return {
     content,
     header,
     body,
     footer,
     isSplit: content?.getAttribute("data-layout") === "split",
+    dataScrollable,
     scrollable,
     headerHasPadding: Boolean(
       header?.classList.contains("px-4") &&
@@ -26,17 +29,14 @@ export function inspectSplitDialog(dialog: HTMLElement) {
     ),
     headerShrink0: Boolean(header?.classList.contains("shrink-0")),
     bodyIsScrollContainer: Boolean(
-      body?.classList.contains("min-h-0") &&
-        body?.classList.contains("flex-1") &&
+      bodyHasClass("min-h-0") &&
+        bodyHasClass("flex-1") &&
         (scrollable
-          ? body?.classList.contains("overflow-y-auto") ||
-            (body?.className.includes("overflow-y-auto") ?? false) ||
-            (body?.className.includes("overflow-hidden") ?? false)
-          : true),
+          ? bodyHasClass("overflow-y-auto") && !bodyHasClass("overflow-hidden")
+          : bodyHasClass("overflow-hidden") && !bodyHasClass("overflow-y-auto")),
     ),
-    bodyHasPadding: Boolean(
-      body?.classList.contains("px-4") && body?.classList.contains("py-2"),
-    ),
+    bodyNoOverflowHidden: Boolean(scrollable && body && !bodyHasClass("overflow-hidden")),
+    bodyHasPadding: Boolean(bodyHasClass("px-4") && bodyHasClass("py-2")),
     footerFixed: Boolean(
       footer?.classList.contains("shrink-0") &&
         footer?.classList.contains("border-t") &&
@@ -56,6 +56,7 @@ export function splitDialogSummary(dialog: HTMLElement) {
     ...info,
     allOk:
       info.isSplit &&
+      info.dataScrollable === "true" &&
       Boolean(info.header) &&
       Boolean(info.body) &&
       Boolean(info.footer) &&
@@ -63,6 +64,7 @@ export function splitDialogSummary(dialog: HTMLElement) {
       info.headerHasPadding &&
       info.headerShrink0 &&
       info.bodyIsScrollContainer &&
+      info.bodyNoOverflowHidden &&
       info.bodyHasPadding &&
       info.footerFixed &&
       info.footerNoNegativeMargin,

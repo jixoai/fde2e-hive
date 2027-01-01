@@ -855,7 +855,7 @@ function CreateInviteRegistrationDialog({
         >
           <DialogContent
             layout="split"
-            className="w-[min(860px,calc(100vw-2rem))] sm:max-w-none md:h-[min(760px,88vh)] md:max-h-[88vh]"
+            className="w-[min(860px,calc(100vw-2rem))] sm:max-w-none max-md:max-h-[88vh] md:h-[min(760px,88vh)] md:max-h-[88vh]"
           >
             <DialogHeader>
               <DialogTitle>创建邀请注册</DialogTitle>

@@ -11,8 +11,8 @@
  *   7. invite-registrations 创建邀请注册（双栏：表单 + 权限选择器）
  *   8. pay 使用帮助（长文档 + 提示词）
  *
- * 用法（两棵 worktree 各自起 dev server，端口 13600~13799 段）：见 CHANGELOG 说明：
- *   SHOT_SET=before SCREENSHOT_BASE_URL=http://localhost:15499 node tools/screenshot-dialog-layout.mjs  # origin/main 基线（e33d0943 等价）
+ * 用法（两棵 worktree 各自起 dev server，端口 15498/15499）：
+ *   SHOT_SET=before SCREENSHOT_BASE_URL=http://localhost:15499 node tools/screenshot-dialog-layout.mjs  # origin/main 基线（base 提交，manifest 记录 head/base）
  *   SHOT_SET=after  SCREENSHOT_BASE_URL=http://localhost:15498 node tools/screenshot-dialog-layout.mjs  # 本分支
  *
  * 产物落主仓 `.agents/reports/hive/hive-dialog-layout-standard/{before,after}/`（SHOT_OUT_DIR 覆盖），
@@ -21,6 +21,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
@@ -854,7 +855,29 @@ try {
 } catch {
   // 首次运行
 }
+/* 提交绑定元数据：本工作树当前 HEAD 与 merge-base(origin/main)，报告据此核对「截图对应哪个提交」。 */
+const gitCmd = (cmd) => {
+  try {
+    return execSync(`git -C ${worktreeRoot} ${cmd}`, { encoding: "utf8" }).trim();
+  } catch {
+    return null;
+  }
+};
+const headShort = (gitCmd("rev-parse HEAD") ?? "").slice(0, 8) || previous.head || null;
+const baseShort = (gitCmd("merge-base HEAD origin/main") ?? "").slice(0, 8) || previous.base || null;
+const worktreeClean = gitCmd("status --porcelain") === "";
+/* 被截图服务实际运行的提交：after 默认本工作树 HEAD；before 传 SHOT_REF=基线提交（如 origin/main）。 */
+const servedRef = process.env.SHOT_REF ? process.env.SHOT_REF.slice(0, 8) : (shotSet === "before" ? baseShort : headShort);
+for (const entry of entries) entry.gitHead = servedRef;
 const sets = { ...previous.sets, [shotSet]: entries };
+const setBinding = {
+  ...(previous.setBinding ?? {}),
+  [shotSet]: { head: servedRef, base: baseShort, cleanWorktree: worktreeClean, generatedAt: new Date().toISOString() },
+};
+/* 顶层绑定以 after（本分支最终提交）为准；先跑 after 再复用/重跑 before 时保留 after 的 head。 */
+const topHead = shotSet === "after" ? headShort : (previous.head ?? headShort);
+const topBase = baseShort ?? previous.base ?? null;
+const topClean = shotSet === "after" ? worktreeClean : (previous.cleanWorktree ?? worktreeClean);
 await writeFile(
   manifestPath,
   JSON.stringify(
@@ -863,8 +886,12 @@ await writeFile(
       change: "feat-hive-dialog-layout-standard",
       baseUrl,
       generatedAt: new Date().toISOString(),
-      entries: Object.values(sets).flat(),
+      head: topHead,
+      base: topBase,
+      cleanWorktree: topClean,
+      setBinding,
       sets,
+      entries: Object.values(sets).flat(),
       failures,
     },
     null,

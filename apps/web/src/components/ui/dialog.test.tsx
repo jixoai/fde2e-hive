@@ -25,7 +25,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-function renderDialog(layout?: "default" | "split", extra?: { scrollable?: boolean }) {
+function renderDialog(
+  layout?: "default" | "split",
+  extra?: { scrollable?: boolean; padded?: boolean },
+) {
   return render(
     <Dialog open onOpenChange={() => undefined}>
       <DialogContent {...(layout ? { layout } : {})}>
@@ -34,7 +37,7 @@ function renderDialog(layout?: "default" | "split", extra?: { scrollable?: boole
           <DialogDescription>描述</DialogDescription>
         </DialogHeader>
         {layout === "split" ? (
-          <DialogBody scrollable={extra?.scrollable}>
+          <DialogBody scrollable={extra?.scrollable} padded={extra?.padded}>
             <p>内容</p>
           </DialogBody>
         ) : (
@@ -119,12 +122,25 @@ describe("Dialog 三段标准布局（layout=split）", () => {
     expect(footer.className).not.toContain("overflow-y-auto");
   });
 
-  it("scrollable=false（Steps 内嵌）：body 不滚动、交给内部内容区；padded=false 时不加三段内距", () => {
+  it("scrollable=false（Steps 内嵌）：body 不滚动、交给内部内容区", () => {
     renderDialog("split", { scrollable: false });
     const body = document.querySelector('[data-slot="dialog-body"]') as HTMLElement;
     expect(body).toHaveAttribute("data-scrollable", "false");
     expect(body.className).not.toContain("overflow-y-auto");
     expect(body).toHaveClass("min-h-0", "flex-1", "flex", "flex-col", "overflow-hidden");
+    /* 未显式 padded=false 时仍带三段内距（默认 padded=true）。 */
+    expect(body).toHaveClass("px-4", "py-2", "gap-4");
+  });
+
+  it("scrollable=false + padded=false（Steps 内嵌）：不加三段内距，交由 Steps 自带内距", () => {
+    renderDialog("split", { scrollable: false, padded: false });
+    const body = document.querySelector('[data-slot="dialog-body"]') as HTMLElement;
+    expect(body).toHaveAttribute("data-scrollable", "false");
+    expect(body).toHaveClass("min-h-0", "flex-1", "flex", "flex-col", "overflow-hidden");
+    expect(body.className).not.toContain("overflow-y-auto");
+    expect(body).not.toHaveClass("px-4");
+    expect(body).not.toHaveClass("py-2");
+    expect(body).not.toHaveClass("gap-4");
   });
 
   it("关闭按钮保留 390 触控类（max-md:size-11 pointer-coarse:size-11）与 aria-label", () => {

@@ -20,14 +20,15 @@ Owner 2027-01-01 反馈：「Dialog header 不合理，很多时候 Dialog heade
    - 新增 `DialogBody`：`min-h-0 flex-1 overflow-y-auto overscroll-contain` 唯一滚动区，split 下由组件内部承接 `px-4 py-2 gap-4`（对齐官方 `gap-4` 节奏）；`scrollable={false}`（Steps 内嵌由步骤内容区滚动）与 `padded={false}`（内距交由内部承接）；
    - `DialogHeader` / `DialogFooter` 通过 `DialogLayoutContext`（split 下）自动切换三段内距：header `shrink-0 px-4 pt-4 pb-2` + 关闭钮避让 `pr-12 max-md:pr-16`；footer 保留官方 `border-t bg-muted/50 p-4 rounded-b-xl sm:flex-row sm:justify-end` 但去掉官方 `-mx-4 -mb-4` 负 margin 并 `shrink-0`；
    - 头注释记录官方出处与增补点（可 diff 上游升级）。
-2. **全站带滚动 / 带 footer 的对话框迁到三段**（保留各自宽度/高度上限与校验/提交/五态语义）：
+2. **本轮清单内滚动 / 带 footer 的对话框迁到三段**（保留各自宽度/高度上限与校验/提交/五态语义；小确认/短表单继续走默认 `layout="default"`，`tokens-page.tsx`（tokens lane）与 `compose-dialog.tsx` 等其它 lane/后续项不在本轮范围）：
    - Steps 内嵌：`oidc-clients` 注册/详情、`permission-templates` 套用/批量（共用 `TemplateApplyStepsDialog`）→ `DialogContent layout="split"` + header + `DialogBody scrollable={false} padded={false}` 包裹 `Steps variant="dialog"`，步骤条固定、`steps-content` 滚动、页脚走官方三段 `DialogFooter`（不再 `mx-0 mb-0 p-0`）；
    - 表单类：`permission-templates` 编辑、`domains` 通道/记录、`aliyun-ram`、`sms` 7 个（分组/模板/签名/通道新建/通道编辑/发送/签名审核；`<form>` 作为 `DialogContent` 直接 flex 子级 `min-h-0 min-w-0 flex-1 flex-col` 包裹 body+footer）、`pay` channels/products、`dive-profile`、`models-profile`、`token-api` template/apply、`apps-catalog`、`center`（创建/编辑）、`agent-attachments`、`invite-registrations`（双栏：外层 body 滚动、md+ `PermissionPicker` 自身滚动）；
    - 只读/长文本类：`token-api` devices、`one-time-secret-dialog`、`avatar-upload-dialog`、`stat-card-chart`、`pay-help-dialog`、`message-reader` 邮件标签、`webmail/shortcuts-dialog`。
    - 不滚动的小确认/短表单对话框**保持默认 `layout="default"` 路径不变**（不迁移、不回归）。
 3. **规格**：`openspec/specs/console-ux` delta：ADDED「Dialog 三段标准布局（DialogBody 与 split）」「全站可滚动对话框迁到三段标准」；MODIFIED「Steps 组件 Sheet 内嵌形态」（dialog 形态改为 split 三段 + `DialogBody scrollable={false}`）与「Steps 对话框套用流程复用」（同上 + 保留全部既有 scenarios）。
-4. **测试**：新增 `apps/web/src/components/ui/dialog.test.tsx`（默认路径不回归 / split 三段结构 / 唯一滚动区 / `scrollable={false}` / 390 触控 / 关闭钮避让）与 `apps/web/src/test/dialog-layout.ts` 断言辅助；受影响页面/块断言（oidc-clients、permission-templates、template-apply-dialog、invite-registrations、permission-picker、apps-catalog、center、agent-attachments、token-api、sms（含统计卡明细）、domains、aliyun-ram、pay-channels、pay-products、pay-help、dive、models、one-time-secret、avatar-upload、shortcuts、message-reader），全量 130 文件 / 1489 测试。
-5. **证据**：`tools/screenshot-dialog-layout.mjs`（before=origin/main `974c9e80` / after=本分支，同一 fixture/视口/主题）→ 主仓 `.agents/reports/hive/hive-dialog-layout-standard/`：1440 dark/light + 390 dark/light，8 个代表对话框（含长内容滚动时 header/footer 固定、gap 前后对比）共 64 张；manifest 真实采样 `headerGap` / `bodyScrollable` / `primaryScroller` / `footerVisible` / `footerNoNegativeMargin` / `overflowOk` / `touchOk` / `pageErrors` / `afterScroll` 等，`gen-dialog-layout.mjs` 生成 `steps.json` 并由 `apps-catalog/scripts/e2e-report-gen.mjs` 生成 `report.html`（脚本生成、禁手写、UNCOVERED=0、绑定最终 head、实跑全量 vitest）。
+4. **尺寸兼顾**：迁移保留各自宽度上限（`sm:max-w-md/lg/xl/2xl/3xl`、invite `w-[min(860px,...)]` 与 `md:h-[min(760px,88vh)]`）；原 `max-h-[90vh]` 对话框显式保留 `max-h-[90vh]`，原 `max-h-[calc(100dvh-2rem)]` 与 split 默认一致；无原上限的短表单用 split 默认 `max-h-[calc(100dvh-2rem)]`，不额外收紧；`domains` 新建域名通道恢复官方默认 `sm:max-w-sm`（不放宽到 `sm:max-w-xl`）。
+5. **测试**：新增 `apps/web/src/components/ui/dialog.test.tsx`（默认路径不回归 / split 三段结构 / 唯一滚动区 / `scrollable={false}` / 390 触控 / 关闭钮避让）与 `apps/web/src/test/dialog-layout.ts` 断言辅助；受影响页面/块断言（oidc-clients、permission-templates、template-apply-dialog、invite-registrations、permission-picker、apps-catalog、center、agent-attachments、token-api、sms（含统计卡明细）、domains、aliyun-ram、pay-channels、pay-products、pay-help、dive、models、one-time-secret、avatar-upload、shortcuts、message-reader），全量 131 文件 / 1512 测试。
+6. **证据**：`tools/screenshot-dialog-layout.mjs`（before=origin/main `05f83680` / after=`7920e23d`，同一 fixture/视口/主题）→ 主仓 `.agents/reports/hive/hive-dialog-layout-standard/`：1440 dark/light + 390 dark/light，8 个代表对话框（含长内容滚动时 header/footer 固定、gap 前后对比）共 64 张；manifest 真实采样 `headerGap` / `bodyScrollable` / `primaryScroller` / `footerVisible` / `footerNoNegativeMargin` / `overflowOk` / `touchOk` / `pageErrors` / `afterScroll` 等，`gen-dialog-layout.mjs` 生成 `steps.json` 并由 `apps-catalog/scripts/e2e-report-gen.mjs` 生成 `report.html`（脚本生成、禁手写、UNCOVERED=0、绑定最终 head、实跑全量 vitest）。
 
 ## Capabilities
 
@@ -49,7 +50,7 @@ Owner 2027-01-01 反馈：「Dialog header 不合理，很多时候 Dialog heade
 
 ## Non-Goals
 
-- 不改 `routes/tokens-page.tsx`（tokens-steps lane 拥有创建令牌对话框）；不改 mobile-header-autohide lane 文件。
+- 不改 `routes/tokens-page.tsx`（tokens lane 拥有创建令牌对话框，最近合并的 Steps 迁移另案）；不改 mobile-header-autohide lane 文件；不迁所有无语义滚动的小确认/短表单对话框（继续默认 layout）。
 - 不改 `AlertDialog`/`ConfirmDestructive`（确认框非滚动 Dialog，不在三段范围）。
 - 不改 `components/webmail/compose-dialog.tsx` 的桌面右下浮动写信窗（其 `flex flex-col` 全屏/浮窗形态自带 header/body/footer 边界，本轮未迁，登记为后续项）。
 - 不改 `components/blocks/steps.tsx` 组件本体（`variant`/布局类不变；调用方迁到三段后 `steps-content` 仍是唯一滚动区）。

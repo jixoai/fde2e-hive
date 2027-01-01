@@ -29,12 +29,16 @@
 - **WHEN** `Steps variant="dialog"` 置于 split 对话框的 `DialogBody scrollable={false} padded={false}` 内
 - **THEN** 步骤条位于 body 顶部固定、步骤内容区（`steps-content`）承担唯一纵向滚动、页脚走固定 `DialogFooter`；header 与步骤条之间保留三段内距（`pb-2`）不再贴死
 
-### Requirement: 全站可滚动对话框迁到三段标准
+### Requirement: 本轮清单内可滚动对话框迁到三段标准
 
-全站带滚动内容或底部操作条的 `Dialog`（权限模板、OIDC、邀请注册、应用目录/中心、AI 员工挂靠、交易渠道/商品、域名通道/记录、
-阿里云 RAM、短信、Token API、Dive/Models 配置档、一次性凭据、头像上传、统计卡明细、邮件标签、快捷键、PAY 帮助等）MUST 迁到
-split 三段（`DialogHeader` + `DialogBody` + `DialogFooter`），保留各自宽度/高度上限与既有校验/请求/五态语义。
+本轮迁移清单内带滚动内容或底部操作条的 `Dialog` MUST 迁到 split 三段（`DialogHeader` + `DialogBody` + `DialogFooter`），保留宽度上限（`sm:max-w-*`）、原 `max-h-[90vh]` 上限（其余按 split 默认限高）与既有校验/请求/五态语义。
 带表单的对话框 MUST 将 `<form>` 作为 `DialogContent` 直接 flex 子级（`min-h-0 flex-1 flex-col`）包裹 body 与 footer。
+小确认/短表单、`tokens-page.tsx` 与 `compose-dialog.tsx` 不在本轮清单内（继续默认 layout 或各自形态）。
+
+#### Scenario: 迁移清单与尺寸上限保留
+
+- **WHEN** 打开清单内对话框（权限模板/OIDC/邀请注册/应用目录与中心/AI 员工挂靠/交易渠道与商品/域名通道与记录/阿里云 RAM/短信/Token API/Dive 与 Models 配置档/一次性凭据/头像/**统计卡明细**/邮件标签/快捷键/PAY 帮助）
+- **THEN** 均为 `data-layout="split"` 三段；原 `sm:max-w-*` 宽度上限保留；原 `max-h-[90vh]` 对话框保留 `max-h-[90vh]`；原默认 `sm:max-w-sm` 的域名通道对话框不额外放宽宽度
 
 #### Scenario: 表单对话框 header/body/footer 有节奏且仅 body 滚动
 

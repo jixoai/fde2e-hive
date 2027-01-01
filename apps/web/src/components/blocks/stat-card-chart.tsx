@@ -441,7 +441,12 @@ export function ChartStatCard<P extends StatPointLike = StatPointLike>({
             )}
           </DialogBody>
           <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setOpen(false)}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="max-md:h-11 pointer-coarse:h-11"
+              onClick={() => setOpen(false)}
+            >
               关闭
             </Button>
           </DialogFooter>

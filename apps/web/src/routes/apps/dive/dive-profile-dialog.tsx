@@ -108,7 +108,8 @@ export function DiveProfileDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent layout="split" className="sm:max-w-2xl">
+      {/* oxlint-disable-next-line agent-ui/no-raw-arbitrary-value -- 保留迁移前 max-h-[90vh] 高度上限（原与 w-[calc(100vw-2rem)] 同串被 computed-arbitrary 豁免；split 已内置宽度上限，不再带该串） */}
+      <DialogContent layout="split" className="sm:max-w-2xl max-h-[90vh]">
         <DialogHeader>
           <DialogTitle>{editing ? "编辑配置档" : "新建配置档"}</DialogTitle>
           <DialogDescription>

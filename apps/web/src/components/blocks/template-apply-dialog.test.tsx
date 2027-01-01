@@ -387,6 +387,10 @@ describe("TemplateApplyDialog · Steps 三步流程", () => {
     expect(header.className).toContain("pb-2");
     const body = dialogContent.querySelector('[data-slot="dialog-body"]') as HTMLElement;
     expect(body).toHaveAttribute("data-scrollable", "false");
+    /* Steps 自承内距：DialogBody padded=false 时不带 px-4/py-2/gap-4（否则内容双内距/挤窄）。 */
+    expect(body.className).not.toContain("px-4");
+    expect(body.className).not.toContain("py-2");
+    expect(body.className).not.toContain("gap-4");
     const footer = dialogContent.querySelector('[data-slot="dialog-footer"]') as HTMLElement;
     expect(footer.className).toContain("shrink-0");
     expect(footer.className).not.toContain("-mx-4");

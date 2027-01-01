@@ -571,6 +571,9 @@ describe("SmsPage", () => {
     fireEvent.click(trigger);
     const dialog = await screen.findByRole("dialog");
     expect(splitDialogSummary(dialog).allOk).toBe(true);
+    /* showCloseButton=false：唯一关闭入口是页脚「关闭」按钮，390 触控高度 ≥44px。 */
+    expect(within(dialog).getByRole("button", { name: "关闭" }).className).toContain("max-md:h-11");
+    expect(within(dialog).getByRole("button", { name: "关闭" }).className).toContain("pointer-coarse:h-11");
     expect(within(dialog).getByText("近 7 天发送")).toBeInTheDocument();
     expect(within(dialog).getByRole("img", { name: "近 7 天发送详细图表" })).toBeInTheDocument();
     const dayTable = within(dialog).getByRole("table", { name: "按天明细" });

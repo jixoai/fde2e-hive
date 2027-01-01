@@ -526,6 +526,8 @@ describe("OIDCClientsPage · 注册向导 Steps 步骤流", () => {
     const body = dialogContent.querySelector('[data-slot="dialog-body"]') as HTMLElement;
     expect(body).toHaveAttribute("data-scrollable", "false");
     expect(body.className).not.toContain("overflow-y-auto");
+    expect(body.className).not.toContain("px-4");
+    expect(body.className).not.toContain("py-2");
     const dialogFooter = dialogContent.querySelector('[data-slot="dialog-footer"]') as HTMLElement;
     expect(dialogFooter.className).toContain("shrink-0");
     expect(dialogFooter.className).not.toContain("-mx-4");
