@@ -3,6 +3,7 @@ package apierr
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -25,6 +26,19 @@ func InstallHuma() {
 		if status == http.StatusUnprocessableEntity && ctx != nil &&
 			ctx.Method() == http.MethodPut && ctx.URL().Path == "/api/apps/chat/config" {
 			status = http.StatusBadRequest
+		}
+		// Center icon upload: huma's body reader answers 413/408 before the
+		// handler runs; map them onto the typed center errors so the UI can
+		// guide the admin (master size / slow network) instead of the generic
+		// "请求参数校验失败".
+		if ctx != nil && ctx.Method() == http.MethodPost &&
+			strings.HasPrefix(ctx.URL().Path, "/api/admin/center/icons/") {
+			switch status {
+			case http.StatusRequestEntityTooLarge:
+				return centerIconTooLargeError()
+			case http.StatusRequestTimeout:
+				return centerIconTimeoutError()
+			}
 		}
 		return fromStatus(status, msg, errs...)
 	}
@@ -61,6 +75,18 @@ func fromStatus(status int, msg string, errs ...error) *Error {
 		e = e.WithDetails(details...)
 	}
 	return e
+}
+
+func centerIconTooLargeError() *Error {
+	return New(http.StatusRequestEntityTooLarge, CodeCenterIconTooLarge, "图标母图超过 8 MiB").
+		WithHint("母图须为 8-bit、正方形 512..1536 px 的 PNG，且不超过 8 MiB").
+		WithAction("请压缩或缩小母图后重新上传")
+}
+
+func centerIconTimeoutError() *Error {
+	return New(http.StatusRequestTimeout, CodeCenterIconTimeout, "读取上传内容超时").
+		WithHint("上传体读取超过 60 秒；请检查网络后重试").
+		WithAction("请重试上传")
 }
 
 func defaultFor(status int) (Code, string, string) {

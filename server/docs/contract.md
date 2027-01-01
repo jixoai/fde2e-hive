@@ -326,6 +326,62 @@ accounts 用户自助面；`hive.fde2e.com` 企业管理端不暴露该面。
 - CLI 元数据：4 个 OperationID 均为 browser-only（reason：账号属性是 account.fde2e.com 用户端
   个人数据面，含 chat 交易密码 verifier；CLI 机器凭据不得代持或读取交易密码校验材料）。
 
+
+## 5.3 应用中心管理面（`/api/admin/center/*`，change feat-hive-center-management）
+
+- center.fde2e.com 仍是主仓 `apps-catalog` 的 CI 静态产物；Hive 只做管理面 BFF 并写**增量静态包**
+  （`api/v1/app-public/<key>.json` + `index.json`、`icons/<key>/<size>.png` +
+  `icons/<sha256>/<size>.png`、合并 `icons/index.json`），由 center 既有 nginx `/api/` 与 `/icons/`
+  名称/哈希路由直接服务。
+- 配置：`CENTER_ORIGIN`（默认 `https://center.fde2e.com`，bare origin，非 development 必须 https）；
+  `CENTER_PUBLISH_DIR`（可选，已存在且可写的绝对路径目录；为空 = 只读管理，发布 503
+  `E_CENTER_PUBLISH_UNCONFIGURED`；不可写时列表 `publishConfigured:false`）。
+- 7 个端点（全部 `requireAdminConsole`，browser-only CLI 投影）：
+  `GET /api/admin/center/apps`、`GET /api/admin/center/icons`、`PUT /api/admin/center/apps/{key}`、
+  `POST /api/admin/center/apps/{key}/publish`、`POST /api/admin/center/icons/{key}`、
+  `POST /api/admin/center/icons/{key}/publish`、`GET /api/admin/center/icons/{key}/preview`。
+- 图标管线预算（48 MiB api 容器 + `GOMEMLIMIT=24MiB` + `GOGC=50`，change 复核 P1-1 第三轮实测）：
+  上传接受**非隔行 8-bit PNG** 正方形 512..1536 px、≤8 MiB；16-bit（DecodeConfig 的 RGBA64/
+  NRGBA64/Gray16 模型）与 Adam7 隔行在解码前拒绝（400 `E_VALIDATION`，提示导出 8-bit）。
+  解码上界：PNG 块按规范长度上限分配（IHDR 13、PLTE ≤768、tRNS ≤256），ancillary/未知块用固定
+  32 KiB 缓冲流式丢弃，绝不按块头声明的 length 分配（44 字节 tEXt length=2 GiB 攻击输入 400 且
+  无大分配）。
+  内存路径：上传中间件把请求体**流式落盘**到临时文件（页缓存，不在 Go 堆；≤8 MiB → 413
+  `E_CENTER_ICON_TOO_LARGE`，60s 读截止 → 408 `E_CENTER_ICON_TIMEOUT`）；`ProcessIconFile` 从该文件
+  按行流式解码（>1024 母图解码时盒式滤波到 1024 基图，不分配 1536² RGBA）、只保留 128px 预览、
+  母图按 1 MiB 分块写入 `center_icons.master_png`（`UpsertCenterIconMeta` + `AppendCenterIconMaster`）。
+  发布 `PublishIconReader` 以 1 MiB SQL 分块（`GetCenterIconMasterLength`/`GetCenterIconMasterChunk`）
+  把母图流式读出（`GetCenterIconMeta` 元数据不含母图）→ 再落盘临时文件 → 按行解码 → 每档 PNG
+  **直接编码到目标临时文件**同时流式过滤哈希（`pngFilterHashWriter`，不物化整档 PNG 字节）→
+  哈希路由/名称路由硬链接落位；heal 只改派生列（`UpdateCenterIconDerived`），不重读/复制母图；
+  重活段 `withLowGC`（GOGC 降到 20，结束后恢复）并在上传/发布收尾 `runtime.GC()+debug.FreeOSMemory()`
+  把页归还 OS。
+  实测（48m 容器、arm64、`hive serve`、`GOMEMLIMIT=24MiB GOGC=50`；cgroup `memory.peak` 含 anon+
+  文件页，anon 采样 10ms；`memory.events max/oom=0`）：
+  - 同容器同进程 **upload(7.08 MiB 1536² 8-bit 噪声)→立即 publish** 10/10 通过（200/200），
+    `memory.events` max=0 oom=0、OOMKilled=false；`memory.peak` 38.1–42.5 MB（fresh 容器 10 次），
+    10ms 采样 anon 峰值 26.6–28.5 MB（idle ~19–20 MB）；同进程连续 5 轮 upload→publish 后
+    anon 回到 18.0–18.8 MB、`memory.peak` 38.1 MB、max=0；
+  - upload→5s→publish 3/3（memPeak 38.7–39.8 MB，max=0）；publish-only 4/4（36.4–41.5 MB，max=0）；
+  - 1536² 16-bit 8.1 MiB → 400（memPeak 27.5–27.6 MB，无 OOM）；1536² 8-bit 真实母图 2.75 MiB
+    upload→publish 2/2（32.8–35.0 MB）；8.38 MB 8-bit 上界母图 upload→publish 3/3（40.4–41.0 MB）；
+  - 回归测试 `TestIconUploadThenPublishMemoryPeakWorstCase`（1ms 采样 HeapAlloc 峰值；同进程
+    ProcessIconFile→PublishIconReader 实测 7–8 MiB，预算 16 MiB；旧「保留整档阶梯」实现实测
+    18–20 MiB 超预算 → 该断言能抓住回归）。
+  并发预算：**capacity-1 门**（`api.centerIconGate`，上传在读体前占门、发布在流式派生时占门，占用
+  时 429 `E_RATE_LIMITED` + `Retry-After: 1`，等待上限 2s）；每管理员上传 20 次/分（burst 10）、
+  发布 30 次/分（burst 10）；8 MiB 请求体硬上限；60s 读截止。上传中间件在 huma 读体前完成：
+  管理员浏览器会话门（self-service PAT 403）、限流、仅 `Content-Type: image/png`。校验在 handler
+  用 400 `E_VALIDATION`（含 NUL/非 UTF-8）。
+- **图标哈希命名空间**（复核 P1-2）：Go 派生（box 降采样 + Go PNG 编码）与主仓 CI（sips +
+  canonicalizePng）字节不同，`sha256` 为 **Hive 命名空间**（`hive-local-v1`，`icons/index.json` 条目
+  带 `"namespace":"hive-local-v1"`）；已在中心 CI 生成图标的 key（`icons/index.json` 无 namespace 或
+  在 manifest catalog 中）拒绝覆盖 → 409 `E_CENTER_ICON_OWNED_BY_CI`，须到主仓 apps-catalog 更新。
+  `icons/index.json` 已存在但不可解析时 fail-closed（不覆盖），进程内 mutex 串行化读-改-写。
+- 迁移 `0060_center_registry.sql`：`center_apps` / `center_icons`（母图 512..1536 正方形 CHECK）。
+- 审计：`center.app.update` / `center.app.publish` / `center.icon.update` / `center.icon.publish`
+  （写操作与审计同事务；静态包先写、DB 标与审计后写，审计失败 rolled-back 无「已发布」标）。
+
 ## 6. 契约单源与漂移门
 
 - **单一信源＝Go 代码**（huma 注册 + struct 标签）；`server/api/openapi.json` 是**导出产物**（committed）。

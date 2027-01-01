@@ -109,6 +109,10 @@ services:
       SKILLS_BFF_PASS: ${SKILLS_BFF_PASS:-}
       SKILLS_ADMIN_USER: ${SKILLS_ADMIN_USER:-}
       SKILLS_ADMIN_PASS: ${SKILLS_ADMIN_PASS:-}
+      # 应用中心（center.fde2e.com；change feat-hive-center-management）：控制台「应用中心」
+      # 页读取中心静态站点（/api/v1/manifest、/icons/index.json）；发布目录可选，见 README。
+      CENTER_ORIGIN: ${CENTER_ORIGIN:-https://center.fde2e.com}
+      CENTER_PUBLISH_DIR: ${CENTER_PUBLISH_DIR:-}
       # Token API 用量代理（可选；缺失时该能力返回 503 E_APP_NOT_CONFIGURED）。
       # Chat 应用公共配置 CORS 白名单（可选；留空用代码默认 chat.fde2e.com 等）
       CHAT_CLIENT_ORIGINS: ${CHAT_CLIENT_ORIGINS:-}
@@ -169,6 +173,9 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - /opt/fde2e/hive/oidc:/etc/hive/oidc:ro
+      # 应用中心发布目录（可选）：宿主 /opt/fde2e/hive/center 为可写增量目录，
+      # 由 deploy-go.sh 与中心静态根做同步；未挂载时管理面带只读提示。
+      # - /opt/fde2e/hive/center:/var/lib/hive/center
     # api 需要 default（pg）+ mail-net（stalwart:8080）；不接入公网 TURN/隧道网络。
     networks:
       - default

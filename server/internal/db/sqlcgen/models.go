@@ -16,6 +16,38 @@ type CapabilityGroup struct {
 	SortOrder int32  `json:"sort_order"`
 }
 
+type CenterApp struct {
+	Key         string             `json:"key"`
+	Name        string             `json:"name"`
+	Summary     string             `json:"summary"`
+	Description string             `json:"description"`
+	Category    string             `json:"category"`
+	Keywords    []string           `json:"keywords"`
+	Kind        string             `json:"kind"`
+	PublisherID string             `json:"publisher_id"`
+	UpdatedBy   string             `json:"updated_by"`
+	PublishedAt pgtype.Timestamptz `json:"published_at"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type CenterIcon struct {
+	Key             string             `json:"key"`
+	Name            string             `json:"name"`
+	MasterPng       []byte             `json:"master_png"`
+	PreviewPng      []byte             `json:"preview_png"`
+	MasterSha256    string             `json:"master_sha256"`
+	IconSha256      string             `json:"icon_sha256"`
+	Width           int32              `json:"width"`
+	Height          int32              `json:"height"`
+	Sizes           []int32            `json:"sizes"`
+	UpdatedBy       string             `json:"updated_by"`
+	PublishedAt     pgtype.Timestamptz `json:"published_at"`
+	PublishedSha256 *string            `json:"published_sha256"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
 type MagpieGroup struct {
 	Key                 string             `json:"key"`
 	Name                string             `json:"name"`

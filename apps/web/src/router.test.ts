@@ -40,6 +40,7 @@ describe("hive 管理端路由", () => {
       "orgs/:id",
       "org-requests",
       "apps",
+      "apps/center",
       "permission-templates",
       "oauth-clients",
       "tokens",

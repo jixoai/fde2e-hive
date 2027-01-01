@@ -269,6 +269,41 @@ sudo docker compose ... run --rm -T --no-deps \
   `SKILLS_ADMIN_USER`/`SKILLS_ADMIN_PASS`（compose 全部 `${KEY:-}` 可选，缺失只让对应路由 503，
   不影响 Hive 启动）；改完必须 `docker compose ... up -d api` 重建 api 容器才生效。
 
+### 2.1 应用中心（center.fde2e.com；change `feat-hive-center-management`）
+
+控制台「应用中心」页（`/apps/center`）是 center.fde2e.com 的 Hive 管理面：读取中心静态
+站点、登记/编辑应用公开信息与图标母图，并把增量静态包写入中心静态根。两个 env 键：
+
+| 键 | 默认 | 作用 |
+|---|---|---|
+| `CENTER_ORIGIN` | `https://center.fde2e.com` | 管理面读取中心静态站点的 origin（只填 scheme+host，非 development 必须 https；`scripts/hive-env-check` 校验）。留空时管理页 503 `E_APP_NOT_CONFIGURED`。 |
+| `CENTER_PUBLISH_DIR` | （空） | 中心静态根的**已存在可写绝对路径目录**（compose 内建议挂 `/opt/fde2e/hive/center:/var/lib/hive/center`，然后 `CENTER_PUBLISH_DIR=/var/lib/hive/center`）。未配置/目录不存在/不可写时管理页仍可登记，列表 `publishConfigured:false`，发布返回 503 `E_CENTER_PUBLISH_UNCONFIGURED`（界面显示只读提示）。 |
+
+- **发布目录布局**（全部增量，不删除既有文件）：`api/v1/app-public/<key>.json` +
+  `index.json`（重建自目录扫描）；`icons/<key>/<size>.png`（名称路由，nginx no-cache）、
+  `icons/<sha256>/<size>.png`（内容寻址，immutable）、`icons/index.json`（与既有 CI 条目
+  合并；既有 index 损坏时 fail-closed 拒绝覆盖）。
+- **CI 生成的图标不可覆盖**：中心 CI 从主仓 `apps-catalog` 生成图标并写入
+  `icons/index.json`（无 `namespace` 字段）。Hive 派生图标是独立命名空间
+  `hive-local-v1`（Go 盒式降采样 + Go PNG 编码 ≠ CI sips 字节），只允许写/覆盖带该
+  namespace 的条目；对 CI 图标 key 发布返回 409 `E_CENTER_ICON_OWNED_BY_CI`，需改主仓
+  `apps-catalog/icons/<key>/master.png` 并重跑 `gen-api`。
+- **持久化边界**：Hive 只写增量包到 `CENTER_PUBLISH_DIR`；该目录须由运维挂载/同步进中心
+  静态根（`/www/center`，中心 nginx `/api/` 与 `/icons/` 直出）才能上公网，本仓库的
+  `deploy-go.sh` 不负责中心同步。**注意**：主仓 apps-catalog 的 CI 生成是「整份重写」
+  `icons/index.json` 与 `api/v1/manifest`；Hive 增量条目若要长期保留，须把对应应用并入
+  主仓 catalog（Hive 对 CI 拥有的图标 key 会 409 拒绝，不能靠覆盖绕过）。未配置发布目录
+  的部署是只读模式：只做登记，不发布。
+- **图标输入限制**：`POST /api/admin/center/icons/{key}` 接受非隔行 8-bit PNG 母图，正方形
+  512..1536 px，≤8 MiB，60 秒读超时；16-bit 与隔行 PNG 返回 400（提示导出 8-bit）。管线
+  单并发（429 `E_RATE_LIMITED` + `Retry-After: 1`），每管理员 20 次/分（burst 10）；后台上传
+  与发布共用容量 1 门禁。内存峰值由 48 MiB api 容器预算约束：上传体落临时文件（页缓存）、
+  publish 以 1 MiB SQL 分块流式读母图并逐档编码直写文件，同进程「上传→立即发布」在 48m
+  容器实测 `memory.events max/oom=0`（`memory.peak` ~38–42 MB）。详见 `server/docs/contract.md` §5.3。
+- 上线增量：新增 pg 迁移 0060（`center_apps` / `center_icons`）；可选挂载发布目录 + 配
+  `CENTER_PUBLISH_DIR`；重建 api 镜像（新源码）。未配 `CENTER_PUBLISH_DIR` 也可先上只读
+  登记模式。
+
 ## 3. DNS
 
 - `hive.fde2e.com`、`site.fde2e.com`、`webrtc.worker.fde2e.com`、`auth.worker.fde2e.com`

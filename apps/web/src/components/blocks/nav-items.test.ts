@@ -40,6 +40,7 @@ describe("hive 管理端导航分组", () => {
     expect(itemTitles(groups, "系统")).toEqual(["OIDC 应用", "API 令牌", "审计日志", "注册策略"]);
     const appTitles = itemTitles(groups, "应用");
     expect(appTitles).toContain("应用目录");
+    expect(appTitles).toContain("应用中心");
     expect(appTitles).toContain("联系线索");
     expect(appTitles).toContain("错误监控");
     expect(appTitles).toContain("域名管理");
@@ -308,6 +309,7 @@ describe("ROUTE_META 与最长前缀匹配", () => {
     expect(ROUTE_META["/customers"]).toEqual({ title: "客户列表", group: "客户管理" });
     expect(ROUTE_META["/orgs"]).toEqual({ title: "组织列表", group: "企业管理" });
     expect(ROUTE_META["/apps"]).toEqual({ title: "应用目录", group: "应用" });
+    expect(ROUTE_META["/apps/center"]).toEqual({ title: "应用中心", group: "应用" });
     expect(ROUTE_META["/permission-templates"]).toEqual({ title: "权限模板", group: "权限模板" });
     expect(ROUTE_META["/oauth-clients"]).toEqual({ title: "OIDC 应用", group: "系统" });
     expect(ROUTE_META["/contact"]).toEqual({ title: "联系线索", group: "应用" });
