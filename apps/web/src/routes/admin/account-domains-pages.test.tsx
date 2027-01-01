@@ -298,7 +298,8 @@ describe("管理端客户页操作（详情 / 线索转客户 / 套用模板）"
     expect(await within(dialog).findByText(/预览结果/)).toBeInTheDocument();
     expect(within(dialog).getByText("chat.basic")).toBeInTheDocument();
 
-    fireEvent.click(within(dialog).getByRole("button", { name: /确认套用/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步：确认套用/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /^确认套用$/ }));
     await waitFor(() => {
       expect(applyCalls.length).toBe(2);
     });

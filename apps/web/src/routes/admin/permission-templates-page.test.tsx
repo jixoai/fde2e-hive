@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter } from "react-router";
 
 import { AdminPermissionTemplatesPage } from "@/routes/admin/permission-templates-page";
+import { mountMobileViewport, resetViewport } from "@/test/list-harness";
 import type { PermissionTemplate } from "@/lib/api";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -79,8 +80,8 @@ function mockApi(overrides: {
   create?: () => Response;
   update?: () => Response;
   remove?: () => Response;
-  apply?: (body: Record<string, unknown>) => Response;
-  batchApply?: (body: Record<string, unknown>) => Response;
+  apply?: (body: Record<string, unknown>) => Response | Promise<Response>;
+  batchApply?: (body: Record<string, unknown>) => Response | Promise<Response>;
 } = {}) {
   fetchMock.mockImplementation((input, init) => {
     const url = String(input);
@@ -171,9 +172,16 @@ async function selectOption(label: string, optionName: RegExp) {
   fireEvent.click(option);
 }
 
+function stepOf(dialog: HTMLElement, id: string): HTMLElement {
+  const el = dialog.querySelector(`[data-slot="step"][data-step="${id}"]`);
+  if (!el) throw new Error(`step ${id} not found`);
+  return el as HTMLElement;
+}
+
 afterEach(() => {
   fetchMock.mockReset();
   vi.unstubAllGlobals();
+  resetViewport();
 });
 
 describe("AdminPermissionTemplatesPage", () => {
@@ -249,13 +257,19 @@ describe("AdminPermissionTemplatesPage", () => {
     expect(await within(dialog).findByText("模板正在被邀请或应用引用，不可删除")).toBeInTheDocument();
   });
 
-  it("套用：先 dryRun 预览（added/removed/unchanged/skipped + previewHash），确认带 previewHash", async () => {
+  it("套用：Steps 三步（选择目标与方式 → 预览差异 → 确认写入）；dryRun 预览后确认带 previewHash", async () => {
     mockApi();
     renderPage();
     await screen.findByText("客户默认");
     await openRowMenu("客户默认");
     fireEvent.click(await screen.findByRole("menuitem", { name: /套用模板/ }));
     const dialog = await screen.findByRole("dialog", { name: /套用模板「客户默认」/ });
+
+    /* 对话框标题固定、无手写步骤文案；步骤条为 3 步 Steps（ol/li + aria-current）。 */
+    expect(within(dialog).getByRole("navigation", { name: "套用模板步骤" })).toBeInTheDocument();
+    expect(dialog.querySelectorAll('[data-slot="step"]')).toHaveLength(3);
+    expect(stepOf(dialog, "select")).toHaveAttribute("aria-current", "step");
+    expect(within(dialog).queryByText(/第\s*[一二三1-3]\s*步|\d+\s*\/\s*3/)).toBeNull();
 
     const accountBox = await within(dialog).findByRole("checkbox", { name: /选择 林晓/ });
     fireEvent.click(accountBox);
@@ -268,11 +282,15 @@ describe("AdminPermissionTemplatesPage", () => {
         accountIds: ["u1"],
       });
     });
+    expect(stepOf(dialog, "preview")).toHaveAttribute("aria-current", "step");
+    expect(stepOf(dialog, "select")).toHaveAttribute("data-status", "done");
     expect(await within(dialog).findByText("预览标识：")).toBeInTheDocument();
     expect(within(dialog).getByText("hash-1")).toBeInTheDocument();
     expect(within(dialog).getByText("新增 1")).toBeInTheDocument();
     expect(within(dialog).getByText("回收 1")).toBeInTheDocument();
 
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步：确认写入/ }));
+    expect(stepOf(dialog, "confirm")).toHaveAttribute("aria-current", "step");
     fireEvent.click(within(dialog).getByRole("button", { name: /确认写入（1）/ }));
     await waitFor(() => {
       expect(lastBody("/api/admin/permission-templates/tpl-1/apply", "POST")).toEqual({
@@ -284,7 +302,38 @@ describe("AdminPermissionTemplatesPage", () => {
     });
   });
 
-  it("套用：预览变化 409 提示重新预览并禁用确认", async () => {
+  it("套用：已完成步回跳保留草稿；前进/后退与焦点归还", async () => {
+    mockApi();
+    renderPage();
+    await screen.findByText("客户默认");
+    await openRowMenu("客户默认");
+    fireEvent.click(await screen.findByRole("menuitem", { name: /套用模板/ }));
+    const dialog = await screen.findByRole("dialog", { name: /套用模板「客户默认」/ });
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /选择 林晓/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "预览差异" }));
+    await waitFor(() => expect(stepOf(dialog, "preview")).toHaveAttribute("aria-current", "step"));
+
+    /* 上一步回退到选择步：目标勾选保留。 */
+    fireEvent.click(within(dialog).getByRole("button", { name: /上一步/ }));
+    expect(stepOf(dialog, "select")).toHaveAttribute("aria-current", "step");
+    expect(within(dialog).getByRole("checkbox", { name: /选择 林晓/ })).toHaveAttribute("aria-checked", "true");
+
+    /* 重跑预览后进入确认步，再点已完成步（预览差异）回跳，草稿与预览结果保留。 */
+    fireEvent.click(within(dialog).getByRole("button", { name: "预览差异" }));
+    await waitFor(() => expect(stepOf(dialog, "preview")).toHaveAttribute("aria-current", "step"));
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步：确认写入/ }));
+    expect(stepOf(dialog, "confirm")).toHaveAttribute("aria-current", "step");
+    const previewTrigger = within(stepOf(dialog, "preview")).getByRole("button");
+    previewTrigger.focus();
+    fireEvent.click(previewTrigger);
+    expect(stepOf(dialog, "preview")).toHaveAttribute("aria-current", "step");
+    const currentLabel = stepOf(dialog, "preview").querySelector('[data-slot="step-label"]');
+    expect(currentLabel).toHaveAttribute("tabindex", "-1");
+    expect(document.activeElement).toBe(currentLabel);
+    expect(within(dialog).getByText("hash-1")).toBeInTheDocument();
+  });
+
+  it("套用：未选目标时预览按钮禁用；预览变化 409 提示重新预览并退回预览步禁用确认", async () => {
     let applyCount = 0;
     mockApi({
       apply: (body) => {
@@ -317,15 +366,18 @@ describe("AdminPermissionTemplatesPage", () => {
     await openRowMenu("客户默认");
     fireEvent.click(await screen.findByRole("menuitem", { name: /套用模板/ }));
     const dialog = await screen.findByRole("dialog", { name: /套用模板「客户默认」/ });
+    expect(within(dialog).getByRole("button", { name: "预览差异" })).toBeDisabled();
+
     fireEvent.click(await within(dialog).findByRole("checkbox", { name: /选择 林晓/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "预览差异" }));
     await waitFor(() => expect(applyCount).toBe(1));
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步：确认写入/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: /确认写入（1）/ }));
     await waitFor(() => expect(applyCount).toBe(2));
 
     expect(await within(dialog).findByText("授权已变化，需要重新预览")).toBeInTheDocument();
-    const confirm = within(dialog).getByRole("button", { name: /确认写入（1）/ }) as HTMLButtonElement;
-    expect(confirm.disabled).toBe(true);
+    expect(stepOf(dialog, "preview")).toHaveAttribute("aria-current", "step");
+    expect(within(dialog).getByRole("button", { name: /下一步：确认写入/ })).toBeDisabled();
   });
 
   it("套用到组织：发送 orgId", async () => {
@@ -347,13 +399,66 @@ describe("AdminPermissionTemplatesPage", () => {
     });
   });
 
-  it("批量套用：多选账号与组织 → dryRun 预览 → confirmed 提交并展示逐项结果", async () => {
+  it("套用：在途禁回跳（完成步降级为标签）、禁用页脚与关闭；取消后重开回到选择步并重置", async () => {
+    let resolvePreview: (response: Response) => void = () => undefined;
+    mockApi({
+      apply: (body) => {
+        if (body.dryRun === true) {
+          return new Promise<Response>((resolve) => {
+            resolvePreview = resolve;
+          });
+        }
+        return json({ templateId: "tpl-1", mode: "replace", preview: false, applied: 1, results: [] });
+      },
+    });
+    renderPage();
+    await screen.findByText("客户默认");
+    await openRowMenu("客户默认");
+    fireEvent.click(await screen.findByRole("menuitem", { name: /套用模板/ }));
+    let dialog = await screen.findByRole("dialog", { name: /套用模板「客户默认」/ });
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /选择 林晓/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "预览差异" }));
+    /* 等 dryRun 请求真正发出（在途）：预览按钮禁用（含 Spinner）、取消禁用、对话框不可关闭。 */
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u, init]) => String(u).endsWith("/tpl-1/apply") && (init as RequestInit | undefined)?.method === "POST")).toBe(true));
+    expect(within(dialog).getByRole("button", { name: /预览差异/ })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "取消" })).toBeDisabled();
+
+    resolvePreview(
+      json({
+        templateId: "tpl-1",
+        mode: "replace",
+        preview: true,
+        applied: 0,
+        results: [
+          { targetType: "account", targetId: "u1", added: ["chat.basic"], removed: [], unchanged: [], skipped: [], previewHash: "hash-1" },
+        ],
+      }),
+    );
+    await waitFor(() => expect(stepOf(dialog, "preview")).toHaveAttribute("aria-current", "step"));
+
+    /* 取消关闭后重新打开：步骤回到选择步、勾选清空、预览结果重置。 */
+    fireEvent.click(within(dialog).getByRole("button", { name: /上一步/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /套用模板「客户默认」/ })).toBeNull());
+    await openRowMenu("客户默认");
+    fireEvent.click(await screen.findByRole("menuitem", { name: /套用模板/ }));
+    dialog = await screen.findByRole("dialog", { name: /套用模板「客户默认」/ });
+    expect(stepOf(dialog, "select")).toHaveAttribute("aria-current", "step");
+    expect(stepOf(dialog, "preview")).toHaveAttribute("data-status", "upcoming");
+    expect(within(dialog).getByRole("checkbox", { name: /选择 林晓/ })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("批量套用：Steps 三步 → dryRun 预览 → confirmed 提交并展示逐项结果；已有完成步回跳", async () => {
     mockApi();
     renderPage();
     await screen.findByText("客户默认");
     fireEvent.click(screen.getByRole("button", { name: "批量套用" }));
     const dialog = await screen.findByRole("dialog", { name: "批量套用权限模板" });
     expect(await within(dialog).findByLabelText("权限模板")).toBeInTheDocument();
+    expect(within(dialog).getByRole("navigation", { name: "批量套用权限模板步骤" })).toBeInTheDocument();
+    expect(stepOf(dialog, "select")).toHaveAttribute("aria-current", "step");
+    /* 未选目标时预览禁用。 */
+    expect(within(dialog).getByRole("button", { name: "预览差异" })).toBeDisabled();
 
     fireEvent.click(await within(dialog).findByRole("checkbox", { name: /账号 林晓/ }));
     fireEvent.click(await within(dialog).findByRole("checkbox", { name: /组织 远山设计/ }));
@@ -367,8 +472,11 @@ describe("AdminPermissionTemplatesPage", () => {
         orgIds: ["o1"],
       });
     });
+    expect(stepOf(dialog, "preview")).toHaveAttribute("aria-current", "step");
     expect(await within(dialog).findByText("逐项结果")).toBeInTheDocument();
 
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步：确认写入/ }));
+    expect(stepOf(dialog, "confirm")).toHaveAttribute("aria-current", "step");
     fireEvent.click(within(dialog).getByRole("button", { name: /确认写入（1）/ }));
     await waitFor(() => {
       expect(lastBody("/api/admin/permission-templates/tpl-1/batch-apply", "POST")).toEqual({
@@ -379,9 +487,66 @@ describe("AdminPermissionTemplatesPage", () => {
       });
     });
   });
+
+  it("批量套用：取消后重开重置步骤与勾选", async () => {
+    mockApi();
+    renderPage();
+    await screen.findByText("客户默认");
+    fireEvent.click(screen.getByRole("button", { name: "批量套用" }));
+    let dialog = await screen.findByRole("dialog", { name: "批量套用权限模板" });
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /账号 林晓/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "预览差异" }));
+    await waitFor(() => expect(stepOf(dialog, "preview")).toHaveAttribute("aria-current", "step"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "批量套用权限模板" })).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "批量套用" }));
+    dialog = await screen.findByRole("dialog", { name: "批量套用权限模板" });
+    expect(stepOf(dialog, "select")).toHaveAttribute("aria-current", "step");
+    expect(within(dialog).getByRole("checkbox", { name: /账号 林晓/ })).toHaveAttribute("aria-checked", "false");
+  });
 });
 
-describe("AdminPermissionTemplatesPage 触控面（390）", () => {
+describe("AdminPermissionTemplatesPage 套用流程 · 窄屏触控与可访问性（390）", () => {
+  it("390 窄屏：Steps dialog 内嵌、内容区独立滚动、步骤触发器与页脚按钮 44px 触控类", async () => {
+    mountMobileViewport();
+    mockApi();
+    renderPage();
+    await screen.findByText("客户默认");
+    await openRowMenu("客户默认");
+    fireEvent.click(await screen.findByRole("menuitem", { name: /套用模板/ }));
+    const dialog = await screen.findByRole("dialog", { name: /套用模板「客户默认」/ });
+    const stepsRoot = dialog.querySelector('[data-slot="steps"]') as HTMLElement;
+    expect(stepsRoot).toHaveAttribute("data-variant", "dialog");
+    expect(stepsRoot.className).toContain("min-h-0");
+    const content = dialog.querySelector('[data-slot="steps-content"]') as HTMLElement;
+    expect(content.className).toContain("overflow-y-auto");
+
+    const footerButtons = Array.from(
+      dialog.querySelectorAll('[data-slot="steps-footer"] button'),
+    ) as HTMLButtonElement[];
+    expect(footerButtons.length).toBe(2);
+    for (const button of footerButtons) {
+      expect(button.className).toContain("max-md:h-11");
+      expect(button.className).toContain("pointer-coarse:h-11");
+    }
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /选择 林晓/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "预览差异" }));
+    await waitFor(() => expect(stepOf(dialog, "preview")).toHaveAttribute("aria-current", "step"));
+    const doneTrigger = within(stepOf(dialog, "select")).getByRole("button");
+    expect(doneTrigger.className).toContain("max-md:min-h-11");
+    expect(doneTrigger.className).toContain("pointer-coarse:min-h-11");
+    /* 对话框内容区在 dialog 内独立滚动（DialogContent 不承担滚动）。 */
+    const dialogContent = dialog.matches('[data-slot="dialog-content"]')
+      ? dialog
+      : (dialog.closest('[data-slot="dialog-content"]') as HTMLElement);
+    expect(dialogContent.className).toContain("flex-col");
+    expect(dialogContent.className).toContain("p-0");
+    expect(dialogContent.className).toContain("max-h-");
+    /* 当前步内容区由当前步标题命名。 */
+    expect(within(dialog).getByRole("region", { name: "预览差异" })).toBeInTheDocument();
+  });
+
   it("页头主按钮与行操作菜单带 44px 触控类", async () => {
     mockApi();
     renderPage();

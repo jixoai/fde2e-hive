@@ -292,6 +292,80 @@ describe("AdminOrgDetailPage", () => {
     });
   });
 
+  it("组织授权页签：套用模板走 Steps 三步（选择模板与方式 → 预览变更 → 确认套用），确认带 previewHash", async () => {
+    const applyCalls: Array<Record<string, unknown>> = [];
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      const method = (init as RequestInit | undefined)?.method ?? "GET";
+      if (url === "/api/admin/orgs/org-ys" && method === "GET") return Promise.resolve(json(DETAIL));
+      if (url === "/api/admin/orgs/org-ys/grants/apply-template" && method === "POST") {
+        const body = JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>;
+        applyCalls.push(body);
+        return Promise.resolve(
+          json({
+            templateId: body.templateId,
+            mode: body.mode,
+            preview: Boolean(body.dryRun),
+            applied: body.confirmed ? 1 : 0,
+            results: [
+              {
+                targetType: "org",
+                targetId: "org-ys",
+                added: ["tunnels:read"],
+                removed: [],
+                unchanged: ["chat.basic"],
+                skipped: [],
+                previewHash: "hash-org",
+              },
+            ],
+          }),
+        );
+      }
+      if (url.startsWith("/api/admin/permission-templates")) {
+        return Promise.resolve(
+          json({
+            items: [{ id: "tpl-ext", name: "客户默认", scope: "external", slugs: ["chat.basic"], builtin: true }],
+          }),
+        );
+      }
+      if (url === "/api/admin/apps") return Promise.resolve(json({ items: [] }));
+      return Promise.resolve(json({ code: "E_NOT_FOUND", message: "not found" }, 404));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderDetail();
+
+    await screen.findByRole("heading", { name: "远山设计" });
+    fireEvent.click(screen.getByRole("tab", { name: /组织授权/ }));
+    await screen.findByText("基础对话");
+    fireEvent.click(screen.getByRole("button", { name: "套用模板" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "套用权限模板" });
+    expect(within(dialog).getByRole("navigation", { name: "套用权限模板步骤" })).toBeInTheDocument();
+    expect(dialog.querySelectorAll('[data-slot="step"]')).toHaveLength(3);
+
+    const trigger = within(dialog).getByLabelText("模板", { selector: "#template-apply-id" });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    const option = await screen.findByRole("option", { name: /客户默认/ });
+    fireEvent.pointerDown(option, { button: 0, ctrlKey: false });
+    fireEvent.pointerUp(option, { button: 0, ctrlKey: false });
+    fireEvent.click(option);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /预览变更/ }));
+    expect(await within(dialog).findByText(/预览结果/)).toBeInTheDocument();
+    expect(within(dialog).getByText("hash-org")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步：确认套用/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /确认套用/ }));
+    await waitFor(() => expect(applyCalls.length).toBe(2));
+    expect(applyCalls[0]).toEqual({ templateId: "tpl-ext", mode: "append", dryRun: true });
+    expect(applyCalls[1]).toEqual({
+      templateId: "tpl-ext",
+      mode: "append",
+      confirmed: true,
+      previewHash: "hash-org",
+    });
+  });
+
   it("组织应用授权：开通 POST apps/:key/authorizations 与回收 DELETE", async () => {
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
