@@ -162,12 +162,12 @@ export function AdminCapabilitiesPage() {
     [capsQuery.data],
   );
 
-  /* 跨步骤保留未保存选择：绑定到账户 id——切到别的账户回落到该账户已保存 baseline
-   * （不把 A 的勾选带到 B），回退步骤 1 再回来也不丢改动。 */
-  const [draft, setDraft] = useState<{ accountId: string; value: string[] } | null>(null);
+  /* 跨步骤保留未保存选择：按账户 id 存草稿（Map）——切到别的账户回落到该账户已保存 baseline
+   * （不把 A 的勾选带到 B），来回切换账户也不丢各自未保存改动。 */
+  const [drafts, setDrafts] = useState<Record<string, string[]>>({});
   const selectedValue =
-    accountId !== null && draft?.accountId === accountId
-      ? draft.value
+    accountId !== null && drafts[accountId] !== undefined
+      ? drafts[accountId]
       : model
         ? [...model.value]
         : [];
@@ -199,7 +199,8 @@ export function AdminCapabilitiesPage() {
     /* 当前账户保存/回收在途时不允许改选（浏览器后退可绕过 UI 禁用直接回到步骤 2）：
        改选会 put.reset() detach 在途 PUT，丢掉 per-call onSuccess 回执。 */
     if (putPending || revokePending) return;
-    setDraft({ accountId, value: next });
+    const targetAccountId = accountId;
+    setDrafts((previous) => ({ ...previous, [targetAccountId]: next }));
     setSavedNotice(null);
     setGateWarning(null);
     /* 选择变了，破坏性授予的确认勾选需要按新集合重新确认（与 PermissionPicker 原口径一致）。 */
@@ -240,17 +241,25 @@ export function AdminCapabilitiesPage() {
     setSearchParams({ accountId: id });
   };
 
+  /* 异步回调里判断「回调所属账户是否仍是当前账户」（render 时读 accountId 会拿到旧闭包）。 */
+  const currentAccountIdRef = useRef<string | null>(accountId);
+  currentAccountIdRef.current = accountId;
+
   const commit = (next: readonly string[]) => {
     if (!accountId || !capsQuery.data) return;
+    const targetAccountId = accountId;
     const grants = buildGrantPayload(next, capsQuery.data.items);
     setSavedNotice(null);
     put.mutate(
-      { accountId, grants },
+      { accountId: targetAccountId, grants },
       {
         onSuccess: () => {
-          /* 以本次可调整选择计数（与选择器「已保存 · 共 N」同口径；过期保留项不在计数内）。 */
-          setDraft({ accountId, value: [...next] });
-          setSavedNotice({ accountId, count: next.length });
+          /* 以本次可调整选择计数（与选择器「已保存 · 共 N」同口径；过期保留项不在计数内）。
+             回执只在目标账户仍是当前账户时落到界面状态；跨账户在途完成不得覆盖当前账户草稿。 */
+          if (currentAccountIdRef.current === targetAccountId) {
+            setDrafts((previous) => ({ ...previous, [targetAccountId]: [...next] }));
+            setSavedNotice({ accountId: targetAccountId, count: next.length });
+          }
           toast.success(`已保存 ${next.length} 项能力`);
         },
         onError: (error) => toast.error(errorMessage(error)),
@@ -514,9 +523,11 @@ export function AdminCapabilitiesPage() {
             {
               onSuccess: () => {
                 /* 回收后立即从缓存与待保存选择里剔除：refetch 完成前保存也不会把已回收的
-                   过期项经 buildGrantPayload「保留」重新写回去。 */
+                   过期项经 buildGrantPayload「保留」重新写回去。缓存/状态按回收账户更新，
+                   回执只在仍是当前账户时清/关弹层。 */
+                const targetAccountId = accountId;
                 queryClient.setQueryData<CapabilityAdminResponse>(
-                  queryKeys.adminCapabilities(accountId),
+                  queryKeys.adminCapabilities(targetAccountId),
                   (previous) =>
                     previous
                       ? {
@@ -527,14 +538,19 @@ export function AdminCapabilitiesPage() {
                         }
                       : previous,
                 );
-                setDraft((previous) =>
-                  previous && previous.accountId === accountId
-                    ? { accountId, value: previous.value.filter((item) => item !== slug) }
-                    : previous,
-                );
-                setSavedNotice(null);
+                if (currentAccountIdRef.current === targetAccountId) {
+                  setDrafts((previous) =>
+                    previous[targetAccountId] !== undefined
+                      ? {
+                          ...previous,
+                          [targetAccountId]: previous[targetAccountId].filter((item) => item !== slug),
+                        }
+                      : previous,
+                  );
+                  setSavedNotice(null);
+                  setRevokeTarget(null);
+                }
                 toast.success(`已回收「${name}」`);
-                setRevokeTarget(null);
               },
               onError: (error) => toast.error(errorMessage(error)),
             },

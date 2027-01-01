@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useNavigate } from "react-router";
 
 import { AdminCapabilitiesPage } from "@/routes/admin/capabilities-page";
 import type { AccountsPage, Capability, CapabilityAdminResponse } from "@/lib/api";
@@ -77,11 +77,16 @@ type MockOptions = {
   capsError?: boolean;
   /** PUT 第 N 次（1-based）返回 500，用于验证失败后重试路径。 */
   putFailOnce?: boolean;
+  /** 为 true 时 PUT 挂起，返回 { resolvePut } 由测试手动放行（验证在途态）。 */
+  deferPut?: boolean;
 };
 
-function mockApi(options: MockOptions = {}) {
+type DeferredPut = { resolve: () => void; accountId?: string };
+
+function mockApi(options: MockOptions = {}): { pendingPuts: DeferredPut[] } {
   let items: Capability[] = BASE_ITEMS;
   let putAttempts = 0;
+  const pendingPuts: DeferredPut[] = [];
   fetchMock.mockImplementation((input, init) => {
     const url = String(input);
     const method = (init as RequestInit | undefined)?.method ?? "GET";
@@ -95,11 +100,26 @@ function mockApi(options: MockOptions = {}) {
           return Promise.resolve(json({ code: "E_INTERNAL", message: "保存服务暂时不可用" }, 500));
         }
         const body = JSON.parse(String((init as RequestInit).body)) as { grants: GrantInput[] };
-        items = body.grants.map((grant) => ({
-          capability: grant.capability,
-          source: "manual" as const,
-          expiresAt: grant.expiresAt ?? null,
-        }));
+        const accountMatch = url.match(/accounts\/([^/]+)\/capabilities/);
+        const apply = () => {
+          items = body.grants.map((grant) => ({
+            capability: grant.capability,
+            source: "manual" as const,
+            expiresAt: grant.expiresAt ?? null,
+          }));
+        };
+        if (options.deferPut) {
+          return new Promise<Response>((resolve) => {
+            pendingPuts.push({
+              accountId: accountMatch?.[1],
+              resolve: () => {
+                apply();
+                resolve(json(capsResponse(items)));
+              },
+            });
+          });
+        }
+        apply();
         return Promise.resolve(json(capsResponse(items)));
       }
       if (method === "DELETE") {
@@ -115,6 +135,15 @@ function mockApi(options: MockOptions = {}) {
     return Promise.resolve(json(ACCOUNTS));
   });
   vi.stubGlobal("fetch", fetchMock);
+  return { pendingPuts };
+}
+
+let navigateRef: ((to: string) => void) | null = null;
+
+function Navigator() {
+  const navigate = useNavigate();
+  navigateRef = (to: string) => navigate(to, { replace: true });
+  return null;
 }
 
 function renderPage(entry = "/capabilities") {
@@ -124,6 +153,7 @@ function renderPage(entry = "/capabilities") {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[entry]}>
+        <Navigator />
         <AdminCapabilitiesPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -658,6 +688,109 @@ describe("AdminCapabilitiesPage · 跨账户确认门与告警", () => {
     expect(screen.queryByText(/保存前请勾选/)).not.toBeInTheDocument();
     clickNext();
     expect(screen.queryByText(/保存前请勾选/)).not.toBeInTheDocument();
+  });
+});
+
+describe("AdminCapabilitiesPage · 保存中与账户归属", () => {
+  it("confirmDanger 账户归属隔离：Bob 预置 danger 草稿 → 切 Alice 勾选确认 → 切回 Bob 不经改选 gate 仍为未勾选，点保存不发 PUT", async () => {
+    mockApi();
+    renderPage("/capabilities?accountId=u2");
+
+    /* Bob 先勾选危险项（产生草稿），然后进确认步看到 gate。 */
+    await screen.findByText("能力目录");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "释放域名" }));
+    clickNext();
+    const bobRegion1 = currentRegion(/确认并保存/);
+    expect(
+      within(bobRegion1).getByRole("checkbox", { name: /我确认这些能力可释放或吊销资源/ }),
+    ).toHaveAttribute("aria-checked", "false");
+
+    /* 切到 Alice 并勾选确认。 */
+    fireEvent.click(within(stepEl("select")).getByRole("button"));
+    fireEvent.click(await screen.findByRole("radio", { name: /Alice/ }));
+    await screen.findByRole("heading", { name: "Alice" });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "释放域名" }));
+    clickNext();
+    const aliceRegion = currentRegion(/确认并保存/);
+    fireEvent.click(
+      within(aliceRegion).getByRole("checkbox", { name: /我确认这些能力可释放或吊销资源/ }),
+    );
+    expect(
+      within(aliceRegion).getByRole("checkbox", { name: /我确认这些能力可释放或吊销资源/ }),
+    ).toHaveAttribute("aria-checked", "true");
+
+    /* 切回 Bob：草稿按账户保留（危险项仍选中），但确认勾选不继承；不经改选直接下一步保存 → 不发 PUT。 */
+    fireEvent.click(within(stepEl("select")).getByRole("button"));
+    fireEvent.click(await screen.findByRole("radio", { name: /Bob/ }));
+    await screen.findByRole("heading", { name: "Bob" });
+    clickNext();
+    const bobRegion2 = currentRegion(/确认并保存/);
+    expect(within(bobRegion2).getByText("1 项破坏性能力待授予")).toBeInTheDocument();
+    const bobGate = within(bobRegion2).getByRole("checkbox", {
+      name: /我确认这些能力可释放或吊销资源/,
+    });
+    expect(bobGate).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(screen.getByRole("button", { name: /保存变更/ }));
+    expect(putCalls()).toHaveLength(0);
+    expect(within(bobRegion2).getByText(/保存前请勾选/)).toBeInTheDocument();
+  });
+
+  it("保存在途：选择器只读、步骤回跳禁用、页脚禁用；PUT 完成后回执出现", async () => {
+    const { pendingPuts } = mockApi({ deferPut: true });
+    renderPage("/capabilities?accountId=u1");
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: "查看隧道" }));
+    clickNext();
+    fireEvent.click(screen.getByRole("button", { name: /保存变更/ }));
+    await waitFor(() => expect(pendingPuts).toHaveLength(1));
+
+    /* 页脚按钮与步骤条触发器在途禁用/降级。 */
+    expect(screen.getByRole("button", { name: /上一步：返回配置/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /保存变更/ })).toBeDisabled();
+    expect(within(stepEl("configure")).queryByRole("button")).toBeNull();
+
+    /* 浏览器后退到步骤 2：选择器只读（改选被拒），在途 PUT 不被 detach。 */
+    navigateRef?.("/capabilities?accountId=u1");
+    await waitFor(() => expect(screen.getByText("能力目录")).toBeInTheDocument());
+    const domainBox = await screen.findByRole("checkbox", { name: "查看域名" });
+    expect(domainBox).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getAllByText("只读").length).toBeGreaterThan(0);
+    fireEvent.click(domainBox);
+    expect(domainBox).toHaveAttribute("aria-checked", "true");
+
+    pendingPuts[0].resolve();
+    /* 回到确认步：回执出现（在途 PUT 的 per-call onSuccess 没有被 detach）。 */
+    navigateRef?.("/capabilities?accountId=u1&step=confirm");
+    await waitFor(() => expect(screen.getByText(/已保存 3 项能力/)).toBeInTheDocument());
+  });
+
+  it("跨账户在途 PUT 完成不覆盖当前账户草稿：Alice 在途 → 浏览器后退切 Bob 改选 → 放行 Alice PUT 后 Bob 草稿仍在", async () => {
+    const { pendingPuts } = mockApi({ deferPut: true });
+    renderPage("/capabilities?accountId=u1");
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: "查看隧道" }));
+    clickNext();
+    fireEvent.click(screen.getByRole("button", { name: /保存变更/ }));
+    await waitFor(() => expect(pendingPuts).toHaveLength(1));
+
+    /* 模拟浏览器后退到步骤 2/步骤 1 并改选 Bob（不经过 goStep 守卫，直接改 URL）。 */
+    navigateRef?.("/capabilities?accountId=u2");
+    await screen.findByRole("heading", { name: "Bob" });
+    const bobBox = await screen.findByRole("checkbox", { name: "查看域名" });
+    expect(bobBox).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(bobBox); // 取消勾选 → Bob 有了未保存草稿
+    expect(await screen.findByRole("checkbox", { name: "查看域名" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+
+    /* 放行 Alice 的在途 PUT：其 onSuccess 不得把 Bob 的草稿覆盖回 u1 的集合。 */
+    pendingPuts[0].resolve();
+    await waitFor(() => expect(putCalls()).toHaveLength(1));
+    /* 给 microtask/refetch 一点时间。 */
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument());
+    expect(screen.getByRole("checkbox", { name: "查看域名" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("button", { name: /下一步：确认并保存/ })).toBeInTheDocument();
   });
 });
 
