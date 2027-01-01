@@ -343,6 +343,9 @@ accounts 用户自助面；`hive.fde2e.com` 企业管理端不暴露该面。
 - 图标管线预算（48 MiB api 容器 + `GOMEMLIMIT=24MiB` + `GOGC=50`，change 复核 P1-1 第三轮实测）：
   上传接受**非隔行 8-bit PNG** 正方形 512..1536 px、≤8 MiB；16-bit（DecodeConfig 的 RGBA64/
   NRGBA64/Gray16 模型）与 Adam7 隔行在解码前拒绝（400 `E_VALIDATION`，提示导出 8-bit）。
+  解码上界：PNG 块按规范长度上限分配（IHDR 13、PLTE ≤768、tRNS ≤256），ancillary/未知块用固定
+  32 KiB 缓冲流式丢弃，绝不按块头声明的 length 分配（44 字节 tEXt length=2 GiB 攻击输入 400 且
+  无大分配）。
   内存路径：上传中间件把请求体**流式落盘**到临时文件（页缓存，不在 Go 堆；≤8 MiB → 413
   `E_CENTER_ICON_TOO_LARGE`，60s 读截止 → 408 `E_CENTER_ICON_TIMEOUT`）；`ProcessIconFile` 从该文件
   按行流式解码（>1024 母图解码时盒式滤波到 1024 基图，不分配 1536² RGBA）、只保留 128px 预览、

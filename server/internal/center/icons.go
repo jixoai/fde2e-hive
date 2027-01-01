@@ -68,15 +68,6 @@ func ProcessIcon(raw []byte) (*GeneratedIcon, error) {
 	return processIcon(raw, nil)
 }
 
-// ProcessIconForUpload is ProcessIcon for the upload endpoint: it derives the
-// same ladder and the same IconSha256 but retains only the 128px preview (the
-// upload persists just master + preview + hashes; the full ladder is
-// re-derived at publish time). Dropping the other six steps keeps the worst
-// case (≤8 MiB noise master) well inside the 48 MiB container budget.
-func ProcessIconForUpload(raw []byte) (*GeneratedIcon, error) {
-	return processIcon(raw, map[int]bool{128: true})
-}
-
 func validateMasterBytes(raw []byte) (image.Config, error) {
 	if len(raw) == 0 {
 		return image.Config{}, ErrIconEmpty

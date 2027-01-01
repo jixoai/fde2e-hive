@@ -162,7 +162,7 @@ func parsePNGHeader(data []byte) (pngHeaderInfo, error) {
 	}
 	w := int(binary.BigEndian.Uint32(data[0:4]))
 	h := int(binary.BigEndian.Uint32(data[4:8]))
-	if w <= 0 || h <= 0 || w > MaxMasterPx || h > MaxMasterPx {
+	if w < MinMasterPx || h < MinMasterPx || w > MaxMasterPx || h > MaxMasterPx || w != h {
 		return pngHeaderInfo{}, ErrIconDimensions
 	}
 	depth := int(data[8])
@@ -304,13 +304,39 @@ func decodePNGReaderToBase(r io.Reader) (*image.NRGBA, int, int, error) {
 		}
 		crc := crc32.NewIEEE()
 		crc.Write(head[4:8])
-		readChunkData := func(n int) ([]byte, error) {
+		// readChunkData reads a known chunk whose length the PNG spec caps at
+		// max bytes. The declared length is checked against that spec cap BEFORE
+		// the buffer is allocated (so the allocation is at most max bytes), and
+		// a header claiming a huge length is rejected with no allocation — a
+		// 44-byte file cannot force a multi-GiB make().
+		readChunkData := func(n, max int) ([]byte, error) {
+			if n < 0 || n > max {
+				return nil, fmt.Errorf("%w: chunk length %d exceeds spec cap %d", ErrIconNotPNG, n, max)
+			}
 			buf := make([]byte, n)
 			if _, err := io.ReadFull(br, buf); err != nil {
 				return nil, fmt.Errorf("%w: truncated chunk data", ErrIconNotPNG)
 			}
 			crc.Write(buf)
 			return buf, nil
+		}
+		// discardChunk streams an ancillary/unknown chunk through the CRC with
+		// a fixed 32 KiB buffer: its declared length never drives an allocation,
+		// and a truncated stream fails when the reader hits EOF before the
+		// declared length is consumed.
+		discardChunk := func(n int) error {
+			if n == 0 {
+				return nil
+			}
+			dst := io.MultiWriter(io.Discard, crc)
+			got, err := io.CopyBuffer(dst, io.LimitReader(br, int64(n)), make([]byte, 32<<10))
+			if err != nil {
+				return fmt.Errorf("%w: chunk data read failed", ErrIconNotPNG)
+			}
+			if got != int64(n) {
+				return fmt.Errorf("%w: truncated chunk data", ErrIconNotPNG)
+			}
+			return nil
 		}
 		verifyChunkCRC := func() error {
 			var want [4]byte
@@ -330,7 +356,7 @@ func decodePNGReaderToBase(r io.Reader) (*image.NRGBA, int, int, error) {
 			if length != 13 {
 				return nil, 0, 0, fmt.Errorf("%w: bad IHDR length", ErrIconNotPNG)
 			}
-			data, dErr := readChunkData(13)
+			data, dErr := readChunkData(13, 13)
 			if dErr != nil {
 				return nil, 0, 0, dErr
 			}
@@ -350,7 +376,7 @@ func decodePNGReaderToBase(r io.Reader) (*image.NRGBA, int, int, error) {
 			if length > 256*3 || length%3 != 0 {
 				return nil, 0, 0, fmt.Errorf("%w: bad PLTE length", ErrIconNotPNG)
 			}
-			data, dErr := readChunkData(int(length))
+			data, dErr := readChunkData(int(length), 768)
 			if dErr != nil {
 				return nil, 0, 0, dErr
 			}
@@ -371,7 +397,7 @@ func decodePNGReaderToBase(r io.Reader) (*image.NRGBA, int, int, error) {
 			if length > 256 {
 				return nil, 0, 0, fmt.Errorf("%w: bad tRNS length", ErrIconNotPNG)
 			}
-			data, dErr := readChunkData(int(length))
+			data, dErr := readChunkData(int(length), 256)
 			if dErr != nil {
 				return nil, 0, 0, dErr
 			}
@@ -440,10 +466,8 @@ func decodePNGReaderToBase(r io.Reader) (*image.NRGBA, int, int, error) {
 			if typ == "IDAT" {
 				return nil, 0, 0, fmt.Errorf("%w: unexpected IDAT", ErrIconNotPNG)
 			}
-			if length > 0 {
-				if _, dErr := readChunkData(int(length)); dErr != nil {
-					return nil, 0, 0, dErr
-				}
+			if dErr := discardChunk(int(length)); dErr != nil {
+				return nil, 0, 0, dErr
 			}
 			if cErr := verifyChunkCRC(); cErr != nil {
 				return nil, 0, 0, cErr

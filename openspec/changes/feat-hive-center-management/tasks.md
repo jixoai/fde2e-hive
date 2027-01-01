@@ -46,3 +46,11 @@
 - [x] R24 P2 palette+tRNS 舍入：对齐 stdlib 语义（`nrgbaThroughStdlibPremul` 对 palette 条目复现 `draw.Draw` 到 NRGBA 的预乘/反预乘舍入），测试用低 alpha `{1,254,7,37}`（期望 `[0,254,7,37]`）逐字节对比 stdlib 参考通过；注释写明
 - [x] R25 P2 死代码：删除生产路径不再使用的 `toNRGBA`/`opaqueRGBA`/`Is16BitPNGConfig`（参考实现 `toNRGBA` 移入 `center_test.go` 仅作测试对照）；文档/PR 不再把「零拷贝 toNRGBA」称作生产路径
 - [x] R26 P2 分块母图测试：`TestCenterChunkedMasterRoundTrip`（~3 MiB 噪声母图跨 ≥3 个 1 MiB 块）：upload→DB 拼回字节与原文相等 + sha256 匹配→publish 分块读回并写盘→hash/index/七档文件断言→篡改 hash 后 heal 只改派生列且母图字节不变；变异自证（跳 1 字节 / 跳中间 1 MiB 块均失败）
+
+## 第四轮复核返修（PR #58 @e36570f4 NO-MERGE → 返修：Reader 解码器按声明 length 直接分配的单请求 OOM 回归）
+
+- [x] R27 P1 `pngstream.go` reader 解码器不再按块头声明 length 分配：`readChunkData(n, max)` 按规范上限校验后再分配（IHDR 13、PLTE ≤768 且 %3==0、tRNS ≤256）；ancillary/未知块改 `discardChunk` 用 32 KiB 固定缓冲流式读+CRC（读不够即截断 400）；`parsePNGHeader` 追加 512..1536 正方形校验（与 `validateMasterBytes` 对齐）
+- [x] R28 P1 44 字节攻击样例（sig+IHDR(512² RGBA)+tEXt 头 length=0x7ffffff0，共 41 字节）：`TestProcessIconFileMatchesProcessIcon` 含 2G/1G/64M length 负例 + `TestProcessIconFileHugeChunkLengthNoAlloc`（24MiB 软限+GOGC=50，断言 HeapSys 增幅 <8MiB、采样峰值 <16MiB）；48m 容器实测旧二进制（e36570f4）第 2 次请求 OOMKilled=true/exit 137，新二进制连续 5 次请求 400 且 anon 稳定 18.9MB、oom=false/events max=0
+- [x] R29 P1 上传新路径测试覆盖：`TestProcessIconFileMatchesProcessIcon` 覆盖 truecolor/truecolor-alpha/palette+tRNS/gray/gray-alpha/1536 母图（与 `ProcessIcon` 逐字节同阶梯与同 hash、`MasterPNG==nil`）、上传 keep={128} 仅留 128px 且 hash 一致、16-bit/Adam7/非 PNG/256px/截断拒绝；截断 IDAT/IEND/PLTE 负例由 `TestDecodePNGReaderRejectsTruncated`/`TestProcessIconRejectsBadInputs` 覆盖
+- [x] R30 P2 `publishIcon` `release()` 改 `defer release()`（panic 不永久占门；upload 中间件已是 `defer release()`）；上传中间件 spool 临时文件 `defer os.Remove(spoolPath)`（成功/失败/panic 都清）
+- [x] R31 P2 删除已无生产调用方的 `ProcessIconForUpload`（测试改用 `ProcessIconFile`）；`center_admin.go` 上传中间件注释更正为「流式落盘到临时文件（io.CopyBuffer 64KiB，页缓存）；仅路径+长度传上下文」（不再写 Content-Length 定容）

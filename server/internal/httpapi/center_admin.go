@@ -111,12 +111,13 @@ type centerIconBody struct {
 
 // centerIconUploadMiddleware runs before huma dispatch: it enforces the admin
 // browser-session boundary, the per-admin upload budget and Content-Type:
-// image/png, takes the capacity-1 icon gate BEFORE buffering the body, then
-// reads the body itself once under a 60s read deadline with an exact 8 MiB
-// hard limit. The bytes travel to uploadIcon in the request context
-// (centerIconBodyKey), so the request body is allocated exactly once (sized
-// from Content-Length when present) and huma never buffers a second copy.
-// The gate is held until the handler finishes (defer release below).
+// image/png, takes the capacity-1 icon gate BEFORE reading the body, then
+// streams the body to a temp file (io.CopyBuffer, 64 KiB buffer; page cache,
+// not Go heap) under a 60s read deadline with an exact 8 MiB hard limit. Only
+// the file path and size travel to uploadIcon in the request context
+// (centerIconBodyKey); huma never reads or buffers the body. The temp file is
+// removed by defer after next() returns; the gate is held until the handler
+// finishes (defer release).
 func (s *centerAPI) centerIconUploadMiddleware(ctx huma.Context, next func(huma.Context)) {
 	_, w := humachi.Unwrap(ctx)
 	ctx2 := ctx.Context()
@@ -179,6 +180,11 @@ func (s *centerAPI) centerIconUploadMiddleware(ctx huma.Context, next func(huma.
 		return
 	}
 	spoolPath := spool.Name()
+	// Release the temp file on every path (success, validation error, or panic
+	// in next()); removing an already-removed path is ignored.
+	defer func() {
+		_ = os.Remove(spoolPath)
+	}()
 	cleanup := func() {
 		_ = spool.Close()
 		_ = os.Remove(spoolPath)
@@ -207,9 +213,6 @@ func (s *centerAPI) centerIconUploadMiddleware(ctx huma.Context, next func(huma.
 	}
 	ctx3 := context.WithValue(ctx2, centerIconBodyKey{}, &centerIconBody{path: spoolPath, size: written})
 	next(huma.WithContext(ctx, ctx3))
-	if err := os.Remove(spoolPath); err != nil && !os.IsNotExist(err) {
-		s.api.logger.Warn("remove center icon spool", "error", err)
-	}
 }
 
 // centerIconBodyFromContext returns the spooled upload placed in the request
@@ -1161,10 +1164,13 @@ func (s *centerAPI) publishIcon(ctx context.Context, in *centerIconPublishInput)
 	if gateErr != nil {
 		return nil, gateErr
 	}
+	// Deferred release: a panic inside the streaming publish must not leave the
+	// capacity-1 gate permanently held.
+	defer release()
 	if s.processHook != nil {
 		_ = s.processHook(ctx)
 	}
-	// PublishIconStream decodes the master straight into the ≤1024 base and
+	// PublishIconReader decodes the master straight into the ≤1024 base and
 	// streams each ladder step to its temp file while feeding the IconSet
 	// hash: the seven PNG byte slices are never held in memory.
 	var published *center.PublishedApp
@@ -1173,7 +1179,6 @@ func (s *centerAPI) publishIcon(ctx context.Context, in *centerIconPublishInput)
 	withLowGC(func() {
 		published, iconSha, masterSha, pubErr = s.publisher.PublishIconReader(row.Key, row.Name, masterReader, masterLen)
 	})
-	release()
 	if pubErr != nil {
 		return nil, s.publishFailure(ctx, "publish center icon", pubErr)
 	}

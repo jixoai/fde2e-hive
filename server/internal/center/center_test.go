@@ -237,31 +237,196 @@ func TestProcessIconBoxFilterMatchesReference(t *testing.T) {
 	}
 }
 
-// TestProcessIconUploadRetainsOnlyPreview pins ProcessIconForUpload: same
-// IconSha256 as ProcessIcon for the same master, but only 128px kept.
-func TestProcessIconUploadRetainsOnlyPreview(t *testing.T) {
-	raw := fixturePNG(t, 1536, 1536)
-	full, err := ProcessIcon(raw)
-	if err != nil {
-		t.Fatalf("ProcessIcon: %v", err)
+// TestProcessIconFileHugeChunkLengthNoAlloc pins the 44-byte attack fix: a
+// tiny PNG whose ancillary chunk header declares a multi-GiB length must be
+// rejected without allocating from the declared length. The old reader decoder
+// did make([]byte, declaredLength) and OOM-killed the 48 MiB api container;
+// this test runs the attack under a 24 MiB soft memory limit and asserts the
+// heap barely moves (declared lengths 2 GiB, 1 GiB, 64 MiB).
+func TestProcessIconFileHugeChunkLengthNoAlloc(t *testing.T) {
+	oldLimit := debug.SetMemoryLimit(24 << 20)
+	oldGC := debug.SetGCPercent(50)
+	defer debug.SetMemoryLimit(oldLimit)
+	defer debug.SetGCPercent(oldGC)
+
+	attacks := []struct {
+		name string
+		len  uint32
+	}{
+		{"2g", 0x7ffffff0},
+		{"1g", 1 << 30},
+		{"64m", 64 << 20},
 	}
-	up, err := ProcessIconForUpload(raw)
-	if err != nil {
-		t.Fatalf("ProcessIconForUpload: %v", err)
-	}
-	if up.IconSha256 != full.IconSha256 || up.MasterSha256 != full.MasterSha256 {
-		t.Fatalf("upload hash mismatch: %s vs %s", up.IconSha256, full.IconSha256)
-	}
-	if len(up.Sizes) != 1 || up.Sizes[128] == nil {
-		t.Fatalf("upload retained sizes = %v, want only 128", len(up.Sizes))
-	}
-	if !bytes.Equal(up.Sizes[128], full.Sizes[128]) {
-		t.Fatal("upload 128px preview bytes differ")
+	for _, a := range attacks {
+		raw := hugeTextChunkPNG(t, 512, a.len)
+		path := writeTempMaster(t, raw)
+		runtime.GC()
+		debug.FreeOSMemory()
+		var before runtime.MemStats
+		runtime.ReadMemStats(&before)
+		sampler := startPeakHeapSampler()
+		_, err := ProcessIconFile(path, map[int]bool{128: true})
+		peak := sampler.Stop()
+		if !errors.Is(err, ErrIconNotPNG) {
+			t.Fatalf("%s-length attack: err = %v, want ErrIconNotPNG", a.name, err)
+		}
+		var after runtime.MemStats
+		runtime.ReadMemStats(&after)
+		// HeapSys must not grow by anything close to the declared length; a
+		// make([]byte, declaredLength) would raise HeapSys by the declared size.
+		if after.HeapSys > before.HeapSys+8<<20 {
+			t.Fatalf("%s-length attack grew HeapSys from %d MiB to %d MiB", a.name, before.HeapSys>>20, after.HeapSys>>20)
+		}
+		if peak > 16<<20 {
+			t.Fatalf("%s-length attack sampled peak HeapAlloc = %d MiB, want <= 16 MiB", a.name, peak>>20)
+		}
 	}
 }
 
-// truncatePNG returns raw with the last n bytes removed, producing a
-// truncated file (no IEND when n>=12).
+// writeTempMaster writes raw to a temp file and returns its path.
+func writeTempMaster(t *testing.T, raw []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "master.png")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatalf("write temp master: %v", err)
+	}
+	return path
+}
+
+// TestProcessIconFileMatchesProcessIcon pins the upload path (ProcessIconFile
+// on a spooled file) against ProcessIcon(raw):
+//   - same ladder bytes and hashes for truecolor, truecolor-alpha, palette+tRNS,
+//     gray, gray-alpha (all 8-bit layouts) and a 1536² master that exercises the
+//     on-the-fly box filter;
+//   - with keep={128} only the 128px preview is retained while the hash still
+//     matches the full ProcessIcon ladder;
+//   - 16-bit, Adam7-interlaced and malformed/oversized-length inputs are rejected
+//     with the same typed errors as ProcessIcon.
+func TestProcessIconFileMatchesProcessIcon(t *testing.T) {
+	pal := color.Palette{
+		color.NRGBA{R: 0x10, G: 0x20, B: 0x30, A: 0xff},
+		color.NRGBA{R: 0xf0, G: 0x40, B: 0x80, A: 0xfe},
+		color.NRGBA{R: 0x01, G: 0xfe, B: 0x07, A: 37},
+		color.NRGBA{R: 0xaa, G: 0xbb, B: 0xcc, A: 0x00},
+	}
+	paletted := image.NewPaletted(image.Rect(0, 0, 512, 512), pal)
+	gray := image.NewGray(image.Rect(0, 0, 512, 512))
+	grayAlpha := image.NewNRGBA(image.Rect(0, 0, 512, 512))
+	for y := 0; y < 512; y++ {
+		for x := 0; x < 512; x++ {
+			paletted.SetColorIndex(x, y, uint8((x+y)%4))
+			gray.SetGray(x, y, color.Gray{Y: uint8(x + y)})
+			grayAlpha.SetNRGBA(x, y, color.NRGBA{R: uint8(x), G: uint8(y), B: 0x33, A: uint8(255 - (x+y)%64)})
+		}
+	}
+	cases := []struct {
+		name string
+		img  image.Image
+	}{
+		{"truecolor-512", truecolorFixture(512)},
+		{"truecolor-alpha-512", truecolorAlphaFixture(512)},
+		{"paletted-512", paletted},
+		{"gray-512", gray},
+		{"gray-alpha-512", grayAlpha},
+		{"truecolor-1536", truecolorFixture(1536)},
+	}
+	for _, c := range cases {
+		raw := encodeFixture(t, c.img)
+		want, err := ProcessIcon(raw)
+		if err != nil {
+			t.Fatalf("%s: ProcessIcon: %v", c.name, err)
+		}
+		gotFull, err := ProcessIconFile(writeTempMaster(t, raw), nil)
+		if err != nil {
+			t.Fatalf("%s: ProcessIconFile(full): %v", c.name, err)
+		}
+		if gotFull.IconSha256 != want.IconSha256 || gotFull.MasterSha256 != want.MasterSha256 {
+			t.Fatalf("%s: hash mismatch %s/%s vs %s/%s", c.name, gotFull.IconSha256, gotFull.MasterSha256, want.IconSha256, want.MasterSha256)
+		}
+		if len(gotFull.Sizes) != len(Sizes) {
+			t.Fatalf("%s: full sizes = %d", c.name, len(gotFull.Sizes))
+		}
+		for _, size := range Sizes {
+			if !bytes.Equal(gotFull.Sizes[size], want.Sizes[size]) {
+				t.Fatalf("%s: size %d bytes differ from ProcessIcon", c.name, size)
+			}
+		}
+		if gotFull.MasterPNG != nil {
+			t.Fatalf("%s: ProcessIconFile must not retain master bytes on heap", c.name)
+		}
+		// Upload retention: only 128px kept, hash identical.
+		up, err := ProcessIconFile(writeTempMaster(t, raw), map[int]bool{128: true})
+		if err != nil {
+			t.Fatalf("%s: ProcessIconFile(upload): %v", c.name, err)
+		}
+		if up.IconSha256 != want.IconSha256 {
+			t.Fatalf("%s: upload hash mismatch", c.name)
+		}
+		if len(up.Sizes) != 1 || up.Sizes[128] == nil {
+			t.Fatalf("%s: upload retained sizes = %d, want only 128", c.name, len(up.Sizes))
+		}
+		if !bytes.Equal(up.Sizes[128], want.Sizes[128]) {
+			t.Fatalf("%s: upload 128px preview bytes differ", c.name)
+		}
+	}
+	// Rejections match ProcessIcon's typed errors.
+	rejectCases := []struct {
+		name string
+		raw  []byte
+		want error
+	}{
+		{"16bit", fixturePNG16(t, 1024, 1024), ErrIconBitDepth},
+		{"interlaced", fixtureInterlacedPNG(t, 1024, 1024), ErrIconInterlaced},
+		{"not-png", []byte("hello"), ErrIconNotPNG},
+		{"too-small", fixturePNG(t, 256, 256), ErrIconDimensions},
+		{"truncated-no-iend", truncatePNG(t, fixturePNG(t, 512, 512), 12), ErrIconNotPNG},
+		// 44-byte attack: sig+IHDR+tEXt header declaring ~2 GiB. Must be
+		// rejected with no large allocation (the old make([]byte, n) path
+		// OOM-killed the 48 MiB container).
+		{"huge-tEXt-2g", hugeTextChunkPNG(t, 512, 0x7ffffff0), ErrIconNotPNG},
+		{"huge-tEXt-1g", hugeTextChunkPNG(t, 512, 1<<30), ErrIconNotPNG},
+		{"huge-tEXt-64m", hugeTextChunkPNG(t, 512, 64<<20), ErrIconNotPNG},
+	}
+	for _, tc := range rejectCases {
+		if _, err := ProcessIconFile(writeTempMaster(t, tc.raw), map[int]bool{128: true}); !errors.Is(err, tc.want) {
+			t.Errorf("%s: ProcessIconFile err = %v, want %v", tc.name, err, tc.want)
+		}
+		if _, _, _, err := decodePNGReaderToBase(bytes.NewReader(tc.raw)); !errors.Is(err, tc.want) {
+			t.Errorf("%s: decodePNGReaderToBase err = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}
+
+// hugeTextChunkPNG builds a tiny valid-signature PNG: 8-byte signature + a
+// 25-byte IHDR for size×size 8-bit RGBA + an ancillary tEXt chunk header (type
+// + declared length) with NO payload. This is the 44-byte attack shape: the
+// old reader decoder did make([]byte, declaredLength) from the header alone.
+func hugeTextChunkPNG(t *testing.T, size int, declaredLen uint32) []byte {
+	t.Helper()
+	out := make([]byte, 0, 8+25+8)
+	out = append(out, 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n')
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:4], uint32(size))
+	binary.BigEndian.PutUint32(ihdr[4:8], uint32(size))
+	ihdr[8] = 8  // bit depth
+	ihdr[9] = 6  // RGBA
+	ihdr[10] = 0 // compression
+	ihdr[11] = 0 // filter
+	ihdr[12] = 0 // interlace
+	chunk := make([]byte, 4+4+13+4)
+	binary.BigEndian.PutUint32(chunk[0:4], 13)
+	copy(chunk[4:8], "IHDR")
+	copy(chunk[8:21], ihdr)
+	binary.BigEndian.PutUint32(chunk[21:25], crc32.ChecksumIEEE(chunk[4:21]))
+	out = append(out, chunk...)
+	// tEXt chunk header only (length + type); payload absent.
+	head := make([]byte, 8)
+	binary.BigEndian.PutUint32(head[0:4], declaredLen)
+	copy(head[4:8], "tEXt")
+	out = append(out, head...)
+	return out
+}
+
 func truncatePNG(t *testing.T, raw []byte, n int) []byte {
 	t.Helper()
 	if n >= len(raw) {
