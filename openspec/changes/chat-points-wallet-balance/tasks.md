@@ -11,8 +11,11 @@
 
 ## 验证
 
+- PR #75 复核修复：P1-1 去掉对外 cap 语义（`E_POINTS_BALANCE_TOO_LARGE` / `balance_too_large` / 「最大记账值」文案，guard 扩到 contract.md + Go 对外字符串字面）；P1-2 refresh OpenAPI Description 改为 cost（已用）+costLeft（余额）写 used/balance；P1-3 仅改分组保留现有余额（defaultBalanceCents 仅首次绑定）；P2 去除「额度」措辞、probe fallback/costLeft=0 off 语义写入 contract 与注释、新增 stale-refresh 不抬高余额测试
 - `cd server && go build ./... && go vet ./...` → pass（0 错误）
-- `cd server && go test ./... -count=1` → pass（38 个包 ok / 0 FAIL，EXIT=0；`internal/httpapi` 107.8s，`internal/db` 7.3s）
+- `cd server && go test ./internal/db -count=1` → ok 4.3s；`go test ./internal/httpapi -count=1` → ok 100.4s（EXIT=0）
+- 全量 `go test ./... -count=1`（上一提交轮次）→ 38 个包 ok / 0 FAIL
+- `cd server && go run ./cmd/hive spec emit` → `spec emitted: api/openapi.json (1788827 bytes)`；`cd cli && go run . gen` → `operations_generated.go (63308 bytes)`
 - `cd server && go run ./cmd/hive spec check` → `spec check: OK (api/openapi.json)`
 - `cd server && go run ./cmd/hive spec lint-cli` → exit 0
 - `cd cli && go test ./internal/cmd -run 'TestGeneratedTableFresh|TestOpenAPICoverage' -count=1` → ok

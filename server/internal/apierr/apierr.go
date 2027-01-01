@@ -77,10 +77,13 @@ const (
 	// code; the raw provider code travels in technical details only.
 	CodeSmsProvider Code = "E_SMS_PROVIDER"
 	// Trade points P2P codes (change trade-points-p2p).
-	CodeTradeActivePending      Code = "E_TRADE_ACTIVE_PENDING"
-	CodeTradeIntentExpired      Code = "E_TRADE_INTENT_EXPIRED"
-	CodeTradeInvalidState       Code = "E_TRADE_INVALID_STATE"
-	CodePointsCapExceeded       Code = "E_POINTS_CAP_EXCEEDED"
+	CodeTradeActivePending Code = "E_TRADE_ACTIVE_PENDING"
+	CodeTradeIntentExpired Code = "E_TRADE_INTENT_EXPIRED"
+	CodeTradeInvalidState  Code = "E_TRADE_INVALID_STATE"
+	// CodePointsBalanceTooLarge is the internal per-account ledger guard: the
+	// wallet balance would exceed the maximum single-account bookkeeping value.
+	// It carries no Magpie cap semantics.
+	CodePointsBalanceTooLarge   Code = "E_POINTS_BALANCE_TOO_LARGE"
 	CodeInsufficientPoints      Code = "E_INSUFFICIENT_POINTS"
 	CodeChannelSignatureInvalid Code = "E_CHANNEL_SIGNATURE_INVALID"
 	// Generic Aliyun provider code: credential validation (STS) and DNS
@@ -172,7 +175,7 @@ var AllCodes = []Code{
 	CodeTradeActivePending,
 	CodeTradeIntentExpired,
 	CodeTradeInvalidState,
-	CodePointsCapExceeded,
+	CodePointsBalanceTooLarge,
 	CodeInsufficientPoints,
 	CodeChannelSignatureInvalid,
 	CodeAliyunProvider,

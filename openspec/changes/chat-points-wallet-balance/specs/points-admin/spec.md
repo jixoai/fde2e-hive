@@ -7,7 +7,8 @@
 `/apps/points` 账户积分与流水页 MUST 展示余额（`balance_cents`，可花费）与流水后的余额（`balance_after_cents`），
 说明文案 MUST NOT 出现「上限 / cap / Magpie total cost」；`/apps/points/stats` 的 `totalPointsCents` 为全部绑定余额之和。
 `/api/apps/magpie/bindings` 与 accounts 选项 MUST 只返回余额（`balanceCents`，语义=余额）、`usedCents`、`usageSyncedAt`
-与分组/并发/掩码，不再返回 `remainingCents`；`defaultBalanceCents` 语义为「新绑定用户的初始余额」。
+与分组/并发/掩码，不再返回 `remainingCents`；`defaultBalanceCents` 语义为「新绑定用户的初始余额」，只在首次绑定（`/api/chat/key/ensure`）时使用；
+调整绑定只改分组/并发时必须保留现有余额。
 
 #### Scenario: 绑定列表只显示余额与已用
 - GIVEN 用户余额 967、已用 33

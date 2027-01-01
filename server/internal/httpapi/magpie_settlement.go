@@ -60,6 +60,10 @@ func (a *api) settlementGatewayProbe(ctx context.Context, q *sqlcgen.Queries, de
 		client = a.magpieClientFor(svc.BaseUrl, webKey)
 		gateway.clients[detail.ServiceID] = client
 	}
+	// Fallback semantics when the probe is unavailable or the record has no
+	// total limit: use the local row, clamping negatives to 0 (the local
+	// balance is the last known spendable amount; used stays the local cache so
+	// limit = balance + used never under-skews below 0).
 	state := settlementBindingState{balance: int(detail.BalanceCents), used: int(detail.UsedCents)}
 	if state.balance < 0 {
 		state.balance = 0

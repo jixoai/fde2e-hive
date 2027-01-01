@@ -323,7 +323,7 @@ type magpieBindingDTO struct {
 	GroupName       string     `json:"groupName" doc:"分组名称"`
 	Concurrency     int        `json:"concurrency" doc:"该用户 Key 的分组并发"`
 	BalanceCents    int        `json:"balanceCents" doc:"积分余额（分；可花费）"`
-	QuotasEnabled   bool       `json:"quotasEnabled" doc:"Magpie Key 是否已开启可看额度（quotas-key）"`
+	QuotasEnabled   bool       `json:"quotasEnabled" doc:"Magpie Key 是否已开启可看用量（quotas-key）"`
 	UsedCents       int        `json:"usedCents" doc:"已使用（分；同步自 Magpie used.cost，缺失用 spend.total.cost）"`
 	UsageSyncedAt   *time.Time `json:"usageSyncedAt,omitempty" doc:"用量缓存最近同步时间（尚未同步为空）"`
 	CreatedAt       time.Time  `json:"createdAt" doc:"绑定时间"`
@@ -366,7 +366,7 @@ type magpieAccountOptionDTO struct {
 	Bound         bool       `json:"bound" doc:"是否已绑定 Magpie Key"`
 	GroupKey      string     `json:"groupKey,omitempty" doc:"已绑定分组"`
 	BalanceCents  int        `json:"balanceCents,omitempty" doc:"积分余额（分；可花费）"`
-	QuotasEnabled bool       `json:"quotasEnabled" doc:"Magpie Key 是否已开启可看额度（quotas-key）"`
+	QuotasEnabled bool       `json:"quotasEnabled" doc:"Magpie Key 是否已开启可看用量（quotas-key）"`
 	UsedCents     int        `json:"usedCents" doc:"已使用（分；同步自 Magpie cost）"`
 	UsageSyncedAt *time.Time `json:"usageSyncedAt,omitempty" doc:"用量缓存最近同步时间"`
 }
@@ -388,7 +388,7 @@ type magpieGrantInput struct {
 	Body struct {
 		GroupKey    string   `json:"groupKey,omitempty" doc:"目标分组（与 accountIds 二选一）"`
 		AccountIDs  []string `json:"accountIds,omitempty" doc:"目标账号 id 列表（与 groupKey 二选一）"`
-		AmountCents int      `json:"amountCents" doc:"分发额度（分）"`
+		AmountCents int      `json:"amountCents" doc:"分发积分（分）"`
 		Mode        string   `json:"mode,omitempty" doc:"add＝在现有余额上累加（默认）；set＝设为指定余额"`
 	}
 }
@@ -397,7 +397,7 @@ type magpieGrantOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
 		Mode        string                  `json:"mode" doc:"add | set"`
-		AmountCents int                     `json:"amountCents" doc:"分发额度（分）"`
+		AmountCents int                     `json:"amountCents" doc:"分发积分（分）"`
 		Total       int                     `json:"total" doc:"目标总数"`
 		Succeeded   int                     `json:"succeeded" doc:"成功数"`
 		Failed      []magpieGrantFailureDTO `json:"failed" doc:"失败项"`
@@ -472,7 +472,7 @@ func registerMagpieOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/apps/magpie/groups",
 		Summary:     "列出 Magpie 用户分组（管理员）",
-		Description: "返回分组默认余额额度（分）、并发与成员数。",
+		Description: "返回分组初始积分余额（分）、并发与成员数。",
 		Tags:        []string{"apps", "magpie"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
@@ -483,7 +483,7 @@ func registerMagpieOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/apps/magpie/groups/{key}",
 		Summary:     "修改 Magpie 分组（管理员）",
-		Description: "更新分组名称、默认余额额度与并发；传入 concurrency 时逐一对组内用户 Key 调用 Magpie concurrency-key 批量下发并返回结果。",
+		Description: "更新分组名称、初始积分余额与并发；传入 concurrency 时逐一对组内用户 Key 调用 Magpie concurrency-key 批量下发并返回结果。",
 		Tags:        []string{"apps", "magpie"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 500, 502, 503},
@@ -505,7 +505,7 @@ func registerMagpieOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/apps/magpie/accounts",
 		Summary:     "列出账号（附 Magpie 绑定状态，管理员）",
-		Description: "一次性返回账号列表及是否绑定 Magpie Key、所属分组与余额额度，供批量分发余额选择目标。",
+		Description: "一次性返回账号列表及是否绑定 Magpie Key、所属分组与积分余额，供批量分发积分选择目标。",
 		Tags:        []string{"apps", "magpie"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
@@ -1011,7 +1011,7 @@ func (a *api) updateMagpieGroup(ctx context.Context, in *magpieGroupUpdateInput)
 		}
 	}
 	if flags.DefaultBalanceCents != nil && (*flags.DefaultBalanceCents < 0 || *flags.DefaultBalanceCents > magpieMaxBalanceCents) {
-		return nil, chatValidationError("初始余额必须在 0 到 100000000 分之间", "body.defaultBalanceCents")
+		return nil, chatValidationError("初始余额必须在 0 到 100000000 分之间（单账号最大记账值）", "body.defaultBalanceCents")
 	}
 	if flags.Concurrency != nil && (*flags.Concurrency < 1 || *flags.Concurrency > magpieMaxConcurrency) {
 		return nil, chatValidationError("并发必须在 1 到 1000 之间", "body.concurrency")
@@ -1370,7 +1370,7 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 		return nil, chatValidationError("groupKey 不能为空", "body.groupKey")
 	}
 	if flags.BalanceCents != nil && (*flags.BalanceCents < 0 || *flags.BalanceCents > magpieMaxBalanceCents) {
-		return nil, chatValidationError("余额必须在 0 到 100000000 分之间", "body.balanceCents")
+		return nil, chatValidationError("余额必须在 0 到 100000000 分之间（单账号最大记账值）", "body.balanceCents")
 	}
 
 	// Hold the per-account magpie-binding advisory lock (the same key used by
@@ -1452,14 +1452,12 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 	if remote.offOK {
 		oldOff = remote.off
 	}
-	// New balance: explicit flag wins; a group change resets to the new
-	// group's initial balance; otherwise keep the fresh costLeft-derived
-	// balance so a concurrency-only patch cannot clobber recent spend.
+	// New balance: explicit flag wins; otherwise keep the existing (fresh
+	// costLeft-derived) balance. defaultBalanceCents applies ONLY to the first
+	// binding (chat key ensure), never to a group move.
 	newBalance := oldCents
 	if flags.BalanceCents != nil {
 		newBalance = *flags.BalanceCents
-	} else if groupChanged {
-		newBalance = int(newGroup.DefaultBalanceCents)
 	}
 	newOff := newBalance <= 0
 	// The Magpie total-cost limit is Hive-internal, derived from balance + used.
@@ -1595,7 +1593,7 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 		return nil, chatValidationError("mode 只能是 add 或 set", "body.mode")
 	}
 	if in.Body.AmountCents < 0 || in.Body.AmountCents > magpieMaxBalanceCents {
-		return nil, chatValidationError("amountCents 必须在 0 到 100000000 之间", "body.amountCents")
+		return nil, chatValidationError("amountCents 必须在 0 到 100000000 之间（单账号最大记账值）", "body.amountCents")
 	}
 	if mode == magpieBalanceGrantAdd && in.Body.AmountCents == 0 {
 		return nil, chatValidationError("累加模式下 amountCents 必须大于 0", "body.amountCents")
@@ -1839,7 +1837,7 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 			out.Body.Failed = append(out.Body.Failed, magpieGrantFailureDTO{
 				AccountID: item.accountID,
 				Username:  item.username,
-				Error:     "余额超过单账号最大额度（$1,000,000.00）",
+				Error:     "余额超出单账号最大记账值（$1,000,000.00）",
 			})
 			continue
 		}

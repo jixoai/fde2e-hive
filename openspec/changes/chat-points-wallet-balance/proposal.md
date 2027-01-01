@@ -26,7 +26,7 @@ Owner 2027-01-02 指出：上一版（chat-points-remaining-usage）仍把积分
    并按余额语义使用。
 6. **管理端界面/CLI/契约/规格**：`/apps/magpie` 去掉「余额上限 / Magpie total cost 上限 / cost 上限」文案，
    只显示余额/已用/并发（并发仍叫并发上限，是用户可感知限制）；CLI help、OpenAPI description、
-   `docs/contract.md`、`openspec/specs` 同步，错误码 `E_POINTS_CAP_EXCEEDED` 保留（仅用于单账号余额硬顶
+   `docs/contract.md`、`openspec/specs` 同步，错误码改用 `E_POINTS_BALANCE_TOO_LARGE`（仅用于单账号余额硬顶
    100000000 分的内部保护，文案不再提 Magpie）。
 
 ## Capabilities

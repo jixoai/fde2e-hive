@@ -439,7 +439,7 @@ func newMagpieGroupsUpdateCommand(a *App) *cobra.Command {
 	}
 	flags := command.Flags()
 	flags.StringVar(&name, "name", "", "新名称")
-	flags.IntVar(&defaultBalanceCents, "default-balance-cents", 0, "新默认余额额度（分）")
+	flags.IntVar(&defaultBalanceCents, "default-balance-cents", 0, "新绑定用户的初始积分余额（分）")
 	flags.IntVar(&concurrency, "concurrency", 0, "新并发（批量下发到组内所有用户 Key）")
 	addYesFlag(command, &yes)
 	return command
@@ -528,7 +528,7 @@ func newMagpieBindingsUpdateCommand(a *App) *cobra.Command {
 			}
 			plan := "调整用户 Magpie Key " + accountID
 			if flags.Changed("group") {
-				plan += "\n分组： " + groupKey + "（同步并发；未指定余额时使用分组默认额度）"
+				plan += "\n分组： " + groupKey + "（同步并发；未指定余额时保留现有余额）"
 			}
 			if flags.Changed("balance-cents") {
 				plan += fmt.Sprintf("\n积分余额：%d 分（直接改积分余额，内部会同步 Magpie 限额）", balanceCents)
@@ -626,7 +626,7 @@ func newMagpieBalancesGrantCommand(a *App) *cobra.Command {
 		Short: "批量分发余额（POST /api/apps/magpie/balances/grant）",
 		Long: `按分组或账号列表调整积分余额（充值/调整都直接改余额；Magpie limit 仅内部派生为 余额+已用）。
 
---mode set 把积分余额设为指定额度；--mode add（默认）在现有余额上累加。
+--mode set 把积分余额设为指定余额；--mode add（默认）在现有余额上累加。
 目标二选一：--group <key> 或 --account <id>（可重复/逗号分隔）。
 逐用户执行，成功的落库，失败的在 stderr 逐条列出。`,
 		Args: noArgs,
@@ -697,8 +697,8 @@ func newMagpieBalancesGrantCommand(a *App) *cobra.Command {
 	flags := command.Flags()
 	flags.StringVar(&groupKey, "group", "", "目标分组 key")
 	flags.StringSliceVar(&accountIDs, "account", nil, "目标账号 id（可重复或逗号分隔）")
-	flags.IntVar(&amountCents, "amount-cents", 0, "分发额度（分）")
-	flags.StringVar(&mode, "mode", "add", "add＝累加（默认）；set＝设为指定额度")
+	flags.IntVar(&amountCents, "amount-cents", 0, "分发积分（分）")
+	flags.StringVar(&mode, "mode", "add", "add＝累加（默认）；set＝设为指定余额")
 	addYesFlag(command, &yes)
 	return command
 }

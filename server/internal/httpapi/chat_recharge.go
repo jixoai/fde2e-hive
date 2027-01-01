@@ -849,8 +849,8 @@ func (a *api) chatRechargePayWebhook(w http.ResponseWriter, r *http.Request) {
 	newBalance := int64(state.balance) + int64(row.CreditsCents)
 	if newBalance > magpieMaxBalanceCents {
 		rollback()
-		a.chatRechargeWebhookAuditFailed(ctx, row.AccountID, "pay-webhook", "balance_limit_exceeded", derefText(row.PayOrderID))
-		writeRechargeWebhookError(w, http.StatusUnprocessableEntity, "balance_limit_exceeded", "积分余额将超过单账号最大额度")
+		a.chatRechargeWebhookAuditFailed(ctx, row.AccountID, "pay-webhook", "balance_too_large", derefText(row.PayOrderID))
+		writeRechargeWebhookError(w, http.StatusUnprocessableEntity, "balance_too_large", "积分余额超出单账号最大记账值")
 		return
 	}
 	if syncErr := a.settlementGatewaySync(ctx, qtx, detail, state, int(newBalance), gateway); syncErr != nil {

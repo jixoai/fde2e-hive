@@ -27,7 +27,8 @@ MUST 以 `balanceCents` 返回**可花费余额**（分），并返回 `usedCent
 充值订单 `credited_balance_after_cents` 与审计 `balanceAfterCents` MUST 记录操作后的余额（分），不再记录「上限」。
 写路径 MUST 先读 Magpie 网关最新 `costLeft` 作为操作前余额（`used != null && costLimit > 0`；读不到回退本地行），
 按 余额 ± 金额 计算新余额并内部派生 limit = 余额 + used；余额 ≤ 0 时 off-key。
-单账号余额硬顶 100000000 分（内部数据保护，文案不提 Magpie）超出返回 409 `E_POINTS_CAP_EXCEEDED`。
+单账号余额硬顶 100000000 分（内部数据保护，文案不提 Magpie；错误码 `E_POINTS_BALANCE_TOO_LARGE`，文案为
+「超出单账号最大记账值」）。
 
 #### Scenario: 已用后不能转出超过余额
 - GIVEN 余额 967、已用 33

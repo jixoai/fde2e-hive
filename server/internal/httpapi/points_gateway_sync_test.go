@@ -369,3 +369,60 @@ func rand4(t *testing.T) []byte {
 	}
 	return buf
 }
+
+// TestStaleRefreshCannotRaiseBalance proves the refresh/sync guard: a cache
+// write whose DB snapshot predates a concurrent write path (balance change
+// stamping updated_at) matches zero rows and can neither lower nor raise the
+// fresher wallet balance. This keeps concurrent refresh rounds from writing a
+// stale (higher) costLeft back over a newer balance.
+func TestStaleRefreshCannotRaiseBalance(t *testing.T) {
+	pool := requirePointsGatewayTestDB(t)
+	ctx := context.Background()
+	accountID := randomUUIDv4()
+	serviceID := randomUUIDv4()
+	suffix := fmt.Sprintf("%x", rand4(t))
+	keyID := "mk-stale-" + suffix
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM magpie_user_keys WHERE account_id = $1::uuid`, accountID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM magpie_services WHERE id = $1::uuid`, serviceID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM accounts WHERE id = $1::uuid`, accountID)
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, username, display_name, realm, actor_kind, role, status, created_via)
+VALUES ($1::uuid, $2, $2, 'internal', 'human', 'user', 'active', 'internal')`, accountID, "stale"+suffix); err != nil {
+		t.Fatalf("insert account: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO magpie_services (id, slug, name, base_url, web_key_sealed, enabled, is_default, created_by)
+VALUES ($1::uuid, $2, 'stale-refresh', 'http://127.0.0.1:1', '\x01', true, true, $3::uuid)`, serviceID, "stale-"+suffix, accountID); err != nil {
+		t.Fatalf("insert service: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO magpie_user_keys (account_id, service_id, magpie_key_id, magpie_key_name, magpie_key_masked, magpie_key_secret_sealed, group_key, balance_cents, used_cents)
+VALUES ($1::uuid, $2::uuid, $3, $3, 'sk-stale', '\x01', 'normal', 500, 0)`, accountID, serviceID, keyID); err != nil {
+		t.Fatalf("insert binding: %v", err)
+	}
+	q := sqlcgen.New(pool)
+	a := &api{pool: pool, queries: q, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+
+	// Snapshot BEFORE the concurrent write path (same contract as sync/refresh).
+	snapshotAt, err := q.GetMagpieClockTime(ctx)
+	if err != nil {
+		t.Fatalf("read clock: %v", err)
+	}
+	// A write path lowers the balance to 100 and stamps a newer updated_at.
+	if _, err := q.UpdateMagpieUserBalance(ctx, sqlcgen.UpdateMagpieUserBalanceParams{BalanceCents: 100, AccountID: accountID}); err != nil {
+		t.Fatalf("update balance: %v", err)
+	}
+	// A stale refresh (older snapshot, higher costLeft 300) must be skipped.
+	staleBalance := 300
+	if err := a.persistMagpieUsageCache(ctx, q, accountID, keyID, 50, &staleBalance, true, snapshotAt.Time); err != nil {
+		t.Fatalf("persist stale refresh: %v", err)
+	}
+	var balance, used int
+	if err := pool.QueryRow(ctx, `SELECT balance_cents, used_cents FROM magpie_user_keys WHERE account_id = $1::uuid`, accountID).Scan(&balance, &used); err != nil {
+		t.Fatalf("read wallet: %v", err)
+	}
+	if balance != 100 || used != 0 {
+		t.Errorf("stale refresh wrote balance:%d used:%d, want untouched 100/0", balance, used)
+	}
+}

@@ -369,7 +369,7 @@ describe("MagpieManagePage", () => {
     expect(aliceCells[3]).toBe("$10.00"); // 余额
     expect(aliceCells[4]).toBe("$1.23"); // 已用
     expect(aliceCells[5]).toBe("4"); // 并发
-    expect(aliceCells[6]).toBe("可看额度");
+    expect(aliceCells[6]).toBe("可看用量");
     expect(aliceCells[7]).toContain("同步于 2026-12-30");
 
     const bobCells = Array.from(table.querySelectorAll("tbody tr")[1].querySelectorAll("td")).map(
@@ -377,7 +377,7 @@ describe("MagpieManagePage", () => {
     );
     expect(bobCells[3]).toBe("$2.00"); // 余额（钱包余额，始终展示）
     expect(bobCells[4]).toBe("—"); // 已用（未同步，即使 usedCents=0）
-    expect(bobCells[6]).toBe("不可看额度");
+    expect(bobCells[6]).toBe("不可看用量");
     expect(bobCells[7]).not.toContain("同步于");
   });
 

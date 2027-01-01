@@ -9375,7 +9375,7 @@
               "E_TRADE_ACTIVE_PENDING",
               "E_TRADE_INTENT_EXPIRED",
               "E_TRADE_INVALID_STATE",
-              "E_POINTS_CAP_EXCEEDED",
+              "E_POINTS_BALANCE_TOO_LARGE",
               "E_INSUFFICIENT_POINTS",
               "E_CHANNEL_SIGNATURE_INVALID",
               "E_ALIYUN_PROVIDER",
@@ -10045,7 +10045,7 @@
             "type": "string"
           },
           "quotasEnabled": {
-            "description": "Magpie Key 是否已开启可看额度（quotas-key）",
+            "description": "Magpie Key 是否已开启可看用量（quotas-key）",
             "type": "boolean"
           },
           "role": {
@@ -10153,7 +10153,7 @@
             "type": "string"
           },
           "quotasEnabled": {
-            "description": "Magpie Key 是否已开启可看额度（quotas-key）",
+            "description": "Magpie Key 是否已开启可看用量（quotas-key）",
             "type": "boolean"
           },
           "serviceId": {
@@ -10294,7 +10294,7 @@
             ]
           },
           "amountCents": {
-            "description": "分发额度（分）",
+            "description": "分发积分（分）",
             "format": "int64",
             "type": "integer"
           },
@@ -10316,7 +10316,7 @@
         "additionalProperties": false,
         "properties": {
           "amountCents": {
-            "description": "分发额度（分）",
+            "description": "分发积分（分）",
             "format": "int64",
             "type": "integer"
           },
@@ -33906,7 +33906,7 @@
     },
     "/api/apps/magpie/accounts": {
       "get": {
-        "description": "一次性返回账号列表及是否绑定 Magpie Key、所属分组与余额额度，供批量分发余额选择目标。",
+        "description": "一次性返回账号列表及是否绑定 Magpie Key、所属分组与积分余额，供批量分发积分选择目标。",
         "operationId": "apps-magpie-accounts-list",
         "responses": {
           "200": {
@@ -34342,7 +34342,7 @@
     },
     "/api/apps/magpie/groups": {
       "get": {
-        "description": "返回分组默认余额额度（分）、并发与成员数。",
+        "description": "返回分组初始积分余额（分）、并发与成员数。",
         "operationId": "apps-magpie-groups-list",
         "responses": {
           "200": {
@@ -34415,7 +34415,7 @@
     },
     "/api/apps/magpie/groups/{key}": {
       "put": {
-        "description": "更新分组名称、默认余额额度与并发；传入 concurrency 时逐一对组内用户 Key 调用 Magpie concurrency-key 批量下发并返回结果。",
+        "description": "更新分组名称、初始积分余额与并发；传入 concurrency 时逐一对组内用户 Key 调用 Magpie concurrency-key 批量下发并返回结果。",
         "operationId": "apps-magpie-groups-update",
         "parameters": [
           {
@@ -39821,7 +39821,7 @@
     },
     "/api/chat/points/me": {
       "get": {
-        "description": "返回当前 chat 登录账号基础信息与积分（balanceCents=积分余额（可花费），usedCents=已使用，usageSyncedAt=用量同步时间；未绑定默认 0 与 normal 组），不含任何 trade key 字段。",
+        "description": "返回当前 chat 登录账号基础信息与积分（balanceCents=积分余额（可花费），usedCents=已使用，usageSyncedAt=用量同步时间；未绑定：余额 0、已用 0、usageSyncedAt null、normal 组），不含任何 trade key 字段。",
         "operationId": "chat-points-me",
         "responses": {
           "200": {
@@ -39894,7 +39894,7 @@
     },
     "/api/chat/points/refresh": {
       "post": {
-        "description": "用登录者本人专属 Magpie Key 调 Magpie /v1/magpie/me，取 limits[] 中 period=total（无则首个）的 cost 换算为分写入 used_cents/usage_synced_at（不改余额）并返回与 /api/chat/points/me 相同的 points DTO；每账号 2 秒内重复请求返回缓存不调上游；Magpie 未配置/无绑定 503、上游失败 502 且不改缓存。",
+        "description": "用登录者本人专属 Magpie Key 调 Magpie /v1/magpie/me，取 limits[] 中 period=total（无则首个）的 cost（已用）与 costLeft（余额）换算为分写入 used_cents/usage_synced_at 与 balance_cents 并返回同结构 points DTO；每账号 2 秒内重复请求返回缓存不调上游；Magpie 未配置/无绑定 503、上游失败 502 且不改缓存。",
         "operationId": "chat-points-refresh",
         "requestBody": {
           "content": {

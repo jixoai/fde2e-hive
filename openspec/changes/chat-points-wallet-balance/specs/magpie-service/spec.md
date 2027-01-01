@@ -22,6 +22,11 @@ total cost 上限」等概念（并发上限除外，它是用户可感知限制
 - THEN 下发 `limit-key` (0+20)/100 = 0.20 并 `off-key`；`balance_cents=0`；GET 积分返回余额 0
   （当余额与已用都为 0 时 limit 为 0 分，下发最小正数 0.0001）
 
+#### Scenario: 仅改分组保留余额
+- GIVEN 用户余额 750、已用 0，管理员把绑定分组从 normal 改到 vip（vip 的 defaultBalanceCents=1000）
+- WHEN 调用绑定 patch 且未提供 `balanceCents`
+- THEN `balance_cents` 保持 750、下发 limit 7.50；`defaultBalanceCents` 只在首次绑定时使用
+
 #### Scenario: 管理员文案不再提 Magpie 上限
 - GIVEN `/apps/magpie` 绑定表、编辑弹窗、分组表单、批量分发卡片与 CLI `hive magpie balances|bindings` 帮助
 - WHEN 打开页面或查看 CLI 帮助
@@ -39,6 +44,11 @@ total cost 上限」等概念（并发上限除外，它是用户可感知限制
 - GIVEN 某绑定 Key 的 Magpie `used.cost=1.23`、`costLimit=5`、`costLeft=3.77`
 - WHEN 定时同步执行一轮
 - THEN 该绑定 `used_cents=123`、`balance_cents=377`、`usage_synced_at` 更新
+
+#### Scenario: costLeft 为零的 off 语义
+- GIVEN 某绑定余额 0、已用 20（下发 limit = 0.20）
+- WHEN 定时同步执行一轮
+- THEN 同步只刷新用量/余额（costLeft 0）；网关因 costLeft 0 已拒绝继续消费，同步不额外调用 off-key
 
 #### Scenario: 写响应缺 used 保留旧值
 - GIVEN 写路径的 Magpie 响应缺失该 Key 的 `used`
