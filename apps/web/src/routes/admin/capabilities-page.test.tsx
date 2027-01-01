@@ -887,3 +887,28 @@ describe("AdminCapabilitiesPage · 加载失败", () => {
     expect(screen.getByRole("button", { name: /上一步：选择账户/ })).toBeEnabled();
   });
 });
+
+
+describe("AdminCapabilitiesPage · 壳层页脚接入（feat-hive-mobile-header-autohide）", () => {
+  it("步骤主操作经 PageFooter 渲染：按钮在 page-footer 内，Steps 不再自渲染 steps-footer", async () => {
+    mockApi();
+    const { container } = renderPage();
+    const next = await screen.findByRole("button", { name: /下一步：配置能力/ });
+    const footer = container.querySelector('[data-slot="page-footer"]');
+    expect(footer).not.toBeNull();
+    expect(footer?.contains(next)).toBe(true);
+    expect(container.querySelector('[data-slot="steps-footer"]')).toBeNull();
+  });
+
+  it("步骤 2/3 的页脚按钮同样在 page-footer 内（上一步 / 下一步 / 保存变更）", async () => {
+    mockApi();
+    const { container } = renderPage("/capabilities?accountId=u1");
+    await screen.findByText("能力目录");
+    const footer = () => container.querySelector('[data-slot="page-footer"]');
+    expect(footer()?.contains(screen.getByRole("button", { name: /上一步$/ }))).toBe(true);
+    expect(footer()?.contains(screen.getByRole("button", { name: /下一步：确认并保存/ }))).toBe(true);
+    clickNext();
+    await screen.findByText("变更摘要");
+    expect(footer()?.contains(screen.getByRole("button", { name: /保存变更/ }))).toBe(true);
+  });
+});

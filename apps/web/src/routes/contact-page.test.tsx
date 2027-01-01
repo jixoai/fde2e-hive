@@ -255,8 +255,9 @@ describe("ContactPage workspace", () => {
     expect(workspaceLine).not.toBeNull();
     expect(workspaceLine?.className).not.toMatch(/(?:^|\s)-mx-/);
     expect(workspaceLine?.className).not.toMatch(/lg:-mx-/);
-    expect(workspaceLine?.className).toContain("-mb-4");
-    expect(workspaceLine?.className).toContain("lg:-mb-6");
+    /* 底部贴边与高度扣除改由壳层变量 `--content-inset` 单源驱动（<1024 16px / ≥1024 24px）。 */
+    expect(workspaceLine?.className).toContain("-mb-(--content-inset)");
+    expect(workspaceLine?.className).toContain("h-[calc(100dvh-var(--header-height)-var(--content-inset))]");
 
     const pendingButton = within(statusNav).getByRole("button", { name: /未处理/ });
     expect(within(pendingButton).getByText("1")).toBeInTheDocument();

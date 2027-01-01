@@ -8,7 +8,12 @@ import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
 
-import { PageChromeProvider, usePageIdentity } from "@/components/blocks/page-chrome";
+import {
+  PageChromeProvider,
+  useHasPageFooter,
+  usePageChrome,
+  usePageIdentity,
+} from "@/components/blocks/page-chrome";
 import type { Account, MeResponse } from "@/lib/api";
 import { ScopeProvider, type Scope } from "@/lib/scope";
 
@@ -31,6 +36,30 @@ export function ChromeTitleProbe() {
         <span data-slot="page-meta" title={identity.metaText}>
           {identity.meta}
         </span>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * 单测用壳层页脚探针（change feat-hive-mobile-header-autohide）：镜像 AppShell 的
+ * `[data-slot="app-footer"]` + portal 宿主，仅在页面注册 PageFooter 时渲染（无页脚不渲染、不占位）。
+ * 页面单测里 SaveBar 的「dirty 出现 / !dirty 无 footer」可直接断言 `[data-slot="app-footer"]`。
+ */
+export function ChromeFooterProbe() {
+  const chrome = usePageChrome();
+  const hasFooter = useHasPageFooter();
+  return (
+    <div data-testid="chrome-footer-probe">
+      {hasFooter ? (
+        <footer data-slot="app-footer">
+          <div
+            data-slot="page-footer-slot"
+            ref={(el) => {
+              chrome?.setFooterHost(el);
+            }}
+          />
+        </footer>
       ) : null}
     </div>
   );
@@ -101,6 +130,7 @@ export function renderPage(
         <ScopeProvider isAdmin={options.isAdmin ?? false}>
           <PageChromeProvider>
             <ChromeTitleProbe />
+            <ChromeFooterProbe />
             {element}
           </PageChromeProvider>
         </ScopeProvider>

@@ -3,12 +3,14 @@
 // 覆盖：① 跳过导航链接是 DOM 首个可聚焦元素且落点是 `<main id="main">`；
 // ② `?` 打开快捷键说明（输入态不劫持）；③ 顶栏图标按钮都有可访问名；
 // ④ 表格页的 caption/scope 与 390 卡片的 role=list 由 mobile-lists 用例覆盖。
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router";
 
 import { AppShell } from "@/routes/app-shell";
+import { PageFooter, SaveBar } from "@/components/blocks/page-footer";
 import { PageHeader } from "@/components/blocks/page-header";
 import { EntryProvider } from "@/lib/entry-context";
 import { Toaster } from "@/components/ui/sonner";
@@ -30,7 +32,35 @@ function renderShell(initialPath = "/") {
 afterEach(() => {
   vi.unstubAllGlobals();
   window.localStorage.clear();
+  vi.useRealTimers();
 });
+
+/** 模拟窄屏（<1024）+ 可选 reduced-motion 的 matchMedia。 */
+function stubMedia({ narrow, reducedMotion = false }: { narrow: boolean; reducedMotion?: boolean }) {
+  vi.stubGlobal("matchMedia", (query: string) => {
+    const isNarrow = query.includes("1023px");
+    const isReduced = query.includes("prefers-reduced-motion");
+    return {
+      matches: isNarrow ? narrow : isReduced ? reducedMotion : false,
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    };
+  });
+}
+
+function setScrollY(value: number) {
+  Object.defineProperty(window, "scrollY", { configurable: true, writable: true, value });
+}
+
+function fireScroll(y: number) {
+  setScrollY(y);
+  fireEvent.scroll(window);
+}
 
 describe("AppShell 键盘与可访问性", () => {
   it("跳过导航链接是首个可聚焦元素，落点 main 可聚焦", async () => {
@@ -728,5 +758,373 @@ describe("AppShell 顶栏页面身份（feat-hive-topbar-page-header）", () => 
     const badge = await screen.findByTestId("token-login-badge");
     expect((await topbar()).contains(badge)).toBe(true);
     expect(badge.closest('[data-slot="breadcrumb"]')).not.toBeNull();
+  });
+});
+
+
+describe("AppShell 沉浸式壳层与按需页脚（feat-hive-mobile-header-autohide）", () => {
+  function renderWithFooterRoute(
+    footer: React.ReactNode,
+    initialPath = "/users",
+    routePath = "users",
+  ) {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[initialPath]}>
+          <EntryProvider entry="hive">
+            <Routes>
+              <Route path="/" element={<AppShell />}>
+                <Route path={routePath} element={footer} />
+                <Route path="tunnels" element={<div>隧道内容</div>} />
+              </Route>
+            </Routes>
+          </EntryProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it("沉浸式结构：顶栏框 sticky top-0 + 负 margin 由 CSS 对消；内容区 app-content-safe；默认无页脚不渲染不占位", async () => {
+    renderWithFooterRoute(<div>内容</div>);
+    const main = await screen.findByRole("main");
+    /* 无 PageFooter：main 无 data-has-footer、DOM 无 footer、内容区仍 app-content-safe。 */
+    expect(main).not.toHaveAttribute("data-has-footer");
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    const frame = main.querySelector('[data-slot="topbar-frame"]');
+    expect(frame).not.toBeNull();
+    expect(frame?.className).toContain("sticky");
+    expect(frame?.className).toContain("top-0");
+    expect(frame?.className).toContain("h-(--header-height)");
+    const content = main.querySelector(".app-content-safe");
+    expect(content).not.toBeNull();
+    expect(content?.className.split(" ")).not.toContain("p-4");
+    expect(content?.className.split(" ")).not.toContain("lg:p-6");
+    const header = await topbar();
+    expect(header.className).toContain("glass-panel");
+    expect(header.className).toContain("h-(--header-live)");
+  });
+
+  it("页面挂 PageFooter：壳层渲染 sticky bottom-0 glass-panel footer + 宿主 slot；卸载后消失", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    function PageA() {
+      return (
+        <>
+          <Link to="/tunnels">去隧道</Link>
+          <PageFooter>
+            <button type="button">保存修改</button>
+          </PageFooter>
+        </>
+      );
+    }
+    function PageB() {
+      return <div>另一页</div>;
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/settings"]}>
+          <EntryProvider entry="hive">
+            <Routes>
+              <Route path="/" element={<AppShell />}>
+                <Route path="settings" element={<PageA />} />
+                <Route path="tunnels" element={<PageB />} />
+              </Route>
+            </Routes>
+          </EntryProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const main = await screen.findByRole("main");
+    expect(main).toHaveAttribute("data-has-footer", "true");
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    expect(footer?.className).toContain("glass-panel");
+    expect(footer?.className).toContain("sticky");
+    expect(footer?.className).toContain("bottom-0");
+    expect(footer?.className).toContain("h-(--footer-panel-height)");
+    const slot = footer?.querySelector('[data-slot="page-footer-slot"]');
+    expect(slot).not.toBeNull();
+    expect(slot?.contains(screen.getByRole("button", { name: "保存修改" }))).toBe(true);
+    /* 跳转到未挂 PageFooter 的页面：footer 与 data-has-footer 均消失。 */
+    fireEvent.click(screen.getByRole("link", { name: "去隧道" }));
+    await waitFor(() => expect(main).not.toHaveAttribute("data-has-footer"));
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存修改" })).toBeNull();
+  });
+
+  it("移动端 <1024：下滚收起为单行（data-header-collapsed/data-collapsed），h1 仍在 DOM 且 aria-labelledby 不变；上滚恢复", async () => {
+    stubMedia({ narrow: true });
+    setScrollY(0);
+    renderWithFooterRoute(<div>内容</div>);
+    const main = await screen.findByRole("main");
+    const header = await topbar();
+    expect(main).not.toHaveAttribute("data-header-collapsed");
+    expect(header).not.toHaveAttribute("data-collapsed");
+
+    fireScroll(200);
+    await waitFor(() => expect(main).toHaveAttribute("data-header-collapsed", "true"));
+    expect(header).toHaveAttribute("data-collapsed", "true");
+    expect(main).toHaveAttribute("aria-labelledby", "page-title");
+    const h1 = document.querySelector("h1#page-title");
+    expect(h1).not.toBeNull();
+    expect(header.contains(h1)).toBe(true);
+    expect(document.querySelectorAll("h1")).toHaveLength(1);
+    /* 身份行内无可聚焦元素（收起不引入 Tab 项）；顶栏工具控件仍在。 */
+    const identity = header.querySelector('[data-slot="topbar-identity"]');
+    expect(identity?.querySelector("button, a, input, select, textarea, [tabindex]")).toBeNull();
+    for (const name of ["展开或收起侧栏", "切换作用域", "打开命令面板", "通知", "切换主题", "账户菜单"]) {
+      expect(within(header).getByRole("button", { name })).toBeInTheDocument();
+    }
+
+    /* 上滚 <16px 不恢复；再上滚达到阈值恢复。 */
+    fireScroll(190);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(main).toHaveAttribute("data-header-collapsed", "true");
+    fireScroll(180);
+    await waitFor(() => expect(main).not.toHaveAttribute("data-header-collapsed"));
+    expect(header).not.toHaveAttribute("data-collapsed");
+  });
+
+  it("移动端：路由切换恢复展开态", async () => {
+    stubMedia({ narrow: true });
+    setScrollY(0);
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/users"]}>
+          <EntryProvider entry="hive">
+            <Routes>
+              <Route path="/" element={<AppShell />}>
+                <Route path="users" element={<Link to="/tunnels">去隧道</Link>} />
+                <Route path="tunnels" element={<div>隧道内容</div>} />
+              </Route>
+            </Routes>
+          </EntryProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const main = await screen.findByRole("main");
+    fireScroll(200);
+    await waitFor(() => expect(main).toHaveAttribute("data-header-collapsed", "true"));
+    fireEvent.click(screen.getByRole("link", { name: "去隧道" }));
+    await waitFor(() => expect(main).not.toHaveAttribute("data-header-collapsed"));
+    expect(await screen.findByRole("heading", { level: 1, name: "隧道" })).toBeInTheDocument();
+  });
+
+  it("路由切换 A→B→A：返回原路由不残留收起（scrollY=0 仍展开），A→/mail→A 同理", async () => {
+    stubMedia({ narrow: true });
+    setScrollY(0);
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/users"]}>
+          <EntryProvider entry="hive">
+            <Routes>
+              <Route path="/" element={<AppShell />}>
+                <Route
+                  path="users"
+                  element={
+                    <div>
+                      <Link to="/tunnels">去隧道</Link>
+                      <Link to="/mail">去邮件</Link>
+                    </div>
+                  }
+                />
+                <Route path="tunnels" element={<Link to="/users">回员工</Link>} />
+                <Route path="mail" element={<Link to="/users">回员工</Link>} />
+              </Route>
+            </Routes>
+          </EntryProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const main = await screen.findByRole("main");
+    const header = await topbar();
+    fireScroll(200);
+    await waitFor(() => expect(main).toHaveAttribute("data-header-collapsed", "true"));
+
+    /* A → B：进 /tunnels 后回到 /users（scrollY 归零）→ 不得残留收起。 */
+    fireEvent.click(screen.getByRole("link", { name: "去隧道" }));
+    await screen.findByRole("link", { name: "回员工" });
+    setScrollY(0);
+    fireEvent.click(screen.getByRole("link", { name: "回员工" }));
+    await screen.findByRole("link", { name: "去隧道" });
+    await waitFor(() => expect(main).not.toHaveAttribute("data-header-collapsed"));
+    expect(header).not.toHaveAttribute("data-collapsed");
+
+    /* A → /mail（不启用收起）→ A：回来仍是展开态。 */
+    fireScroll(200);
+    await waitFor(() => expect(main).toHaveAttribute("data-header-collapsed", "true"));
+    fireEvent.click(screen.getByRole("link", { name: "去邮件" }));
+    await screen.findByRole("link", { name: "回员工" });
+    setScrollY(0);
+    fireEvent.click(screen.getByRole("link", { name: "回员工" }));
+    await screen.findByRole("link", { name: "去隧道" });
+    await waitFor(() => expect(main).not.toHaveAttribute("data-header-collapsed"));
+    expect(header).not.toHaveAttribute("data-collapsed");
+  });
+
+  it("≥1024 视口不启用收起：下滚 500px 仍无收起标记", async () => {
+    stubMedia({ narrow: false });
+    setScrollY(0);
+    renderWithFooterRoute(<div>内容</div>);
+    const main = await screen.findByRole("main");
+    fireScroll(500);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(main).not.toHaveAttribute("data-header-collapsed");
+    /* 桌面单行顶栏仍无 data-collapsed（--header-live 恒等于 56px --header-height）。 */
+    expect(await topbar()).not.toHaveAttribute("data-collapsed");
+  });
+
+  it("全高工作区 /contact：不启用收起（下行滚动后无 collapsed 标记）", async () => {
+    stubMedia({ narrow: true });
+    setScrollY(0);
+    renderWithFooterRoute(<div data-testid="contact-workspace">三栏</div>, "/contact", "contact");
+    const main = await screen.findByRole("main");
+    fireScroll(200);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(main).not.toHaveAttribute("data-header-collapsed");
+    expect(await topbar()).not.toHaveAttribute("data-collapsed");
+  });
+
+  it("prefers-reduced-motion：顶栏带 data-motion=reduced（禁用过渡）", async () => {
+    stubMedia({ narrow: true, reducedMotion: true });
+    setScrollY(0);
+    renderWithFooterRoute(<div>内容</div>);
+    const header = await topbar();
+    expect(header).toHaveAttribute("data-motion", "reduced");
+  });
+
+  it("SaveBar 按需出现：!dirty 无 footer 无 data-has-footer；dirty 出现 sticky bottom-0 glass-panel footer + slide-in 类 + data-has-footer；保存后消失", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    function DirtyPage() {
+      const [dirty, setDirty] = useState(false);
+      return (
+        <div>
+          <button type="button" onClick={() => setDirty(true)}>
+            制造改动
+          </button>
+          <button type="button" onClick={() => setDirty(false)}>
+            保存
+          </button>
+          <SaveBar dirty={dirty} onSave={() => setDirty(false)} onRevert={() => setDirty(false)} />
+        </div>
+      );
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/settings"]}>
+          <EntryProvider entry="hive">
+            <Routes>
+              <Route path="/" element={<AppShell />}>
+                <Route path="settings" element={<DirtyPage />} />
+              </Route>
+            </Routes>
+          </EntryProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const main = await screen.findByRole("main");
+    /* 无改动：页脚不渲染、不占位（无 data-has-footer、无 app-footer、无保存键）。 */
+    expect(main).not.toHaveAttribute("data-has-footer");
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存修改" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "制造改动" }));
+    await waitFor(() => expect(main).toHaveAttribute("data-has-footer", "true"));
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    expect(footer?.className).toContain("glass-panel");
+    expect(footer?.className).toContain("sticky");
+    expect(footer?.className).toContain("bottom-0");
+    const bar = footer?.querySelector<HTMLElement>('[data-slot="page-footer"]');
+    expect(bar?.className).toContain("animate-in");
+    expect(bar?.className).toContain("slide-in-from-bottom-2");
+    expect(screen.getByRole("button", { name: "保存修改" })).toBeInTheDocument();
+    expect(footer?.textContent).toContain("有未保存的修改");
+
+    /* 保存后 dirty 归 false：footer 与 data-has-footer 均消失（不再有已保存文案）。 */
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => expect(main).not.toHaveAttribute("data-has-footer"));
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+  });
+
+  it("prefers-reduced-motion：SaveBar 不带 slide-in 类（data-motion=reduced）", async () => {
+    stubMedia({ narrow: true, reducedMotion: true });
+    setScrollY(0);
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/settings"]}>
+          <EntryProvider entry="hive">
+            <Routes>
+              <Route path="/" element={<AppShell />}>
+                <Route
+                  path="settings"
+                  element={<SaveBar dirty onSave={() => undefined} onRevert={() => undefined} />}
+                />
+              </Route>
+            </Routes>
+          </EntryProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const bar = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>('[data-slot="page-footer"]');
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(bar.className).not.toContain("animate-in");
+    expect(bar.className).not.toContain("slide-in-from-bottom-2");
+    expect(bar).toHaveAttribute("data-motion", "reduced");
+  });
+
+  it("webmail 例外：/mail 全高工作区不启用收起、无页脚", async () => {
+    stubMedia({ narrow: true });
+    setScrollY(0);
+    renderWithFooterRoute(<div data-testid="mail-workspace">三栏</div>, "/mail", "mail");
+    const main = await screen.findByRole("main");
+    fireScroll(200);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(main).not.toHaveAttribute("data-header-collapsed");
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    const wrap = main.querySelector('[data-testid="mail-workspace"]')?.parentElement;
+    expect(wrap?.className).toContain("h-[calc(100dvh-var(--header-height))]");
   });
 });

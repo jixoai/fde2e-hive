@@ -157,18 +157,112 @@
 }
 
 :root {
-  /* 全站顶栏高度（单一来源；AppShell 不再内联覆写）：
-     桌面（≥1024）= 56px 单行（工具 + 页面身份）；窄屏（<1024）= 108px 两行
-     （第一行工具 + 第二行页面身份；带动态 meta 时 meta 可折到第三小行）。
-     webmail/contact 全高工作区、吸顶卡与 sticky 偏移统一扣这个变量。 */
+  /* 壳层尺寸单源（change feat-hive-mobile-header-autohide）：
+     - `--header-height`＝顶栏**占位**高度（≥1024 56px 单行；<1024 108px 两行，含 meta 折行），
+       也是沉浸式安全区 top 的基准（webmail/contact 全高工作区、吸顶卡仍扣它）；
+     - `--header-bar-height`＝窄屏收起后的单行工具行高度（56px，与桌面一致）；
+     - `--footer-panel-height`＝按需页脚的面板高度（≥1024 56px；<1024 68px，含 44px 触控）；
+     - `--footer-height`＝内容区底部安全区占位（默认 0px，无页脚不占位；main 带
+       `data-has-footer="true"` 时＝`--footer-panel-height`）；
+     - `--content-inset`＝内容安全区在顶栏/页脚之外保留的常规内距（<1024 16px；≥1024 24px）。 */
   --header-height: calc(var(--spacing) * 14);
+  --header-bar-height: calc(var(--spacing) * 14);
+  --footer-panel-height: calc(var(--spacing) * 14);
+  --footer-height: 0px;
+  --content-inset: calc(var(--spacing) * 6);
 }
 
 @media (max-width: 1023px) {
   :root {
     /* 两行顶栏：工具行 44px + 身份行（标题 24 + meta 16 可折第二行）+ 间距/内边距。 */
     --header-height: calc(var(--spacing) * 27);
+    --footer-panel-height: calc(var(--spacing) * 17);
+    --content-inset: calc(var(--spacing) * 4);
   }
+}
+
+[data-slot="sidebar-inset"] {
+  /* 顶栏实时高度（窄屏收起时降为单行 `--header-bar-height`）；顶栏框 `[data-slot="topbar-frame"]`
+     以 `margin-bottom: calc(-1 * var(--header-height))` 抵消展开态占位，内部 `<header>` 用
+     `h-(--header-live)`，因此收起/展开不改变文档流高度、不引起内容跳动或滚动反馈。 */
+  --header-live: var(--header-height);
+}
+
+@media (max-width: 1023px) {
+  [data-slot="sidebar-inset"][data-header-collapsed="true"] {
+    --header-live: var(--header-bar-height);
+  }
+}
+
+[data-slot="sidebar-inset"][data-has-footer="true"] {
+  --footer-height: var(--footer-panel-height);
+}
+
+/* 沉浸式覆盖：顶栏框占位恒为展开态 `--header-height`（负 margin 对消），顶部网格内的
+   `<header>` 高度随 `--header-live` 在 108↔56 间过渡，因此收起/展开不改变文档高度；
+   页脚用 `--footer-panel-height` 高 + 负 margin-top 对消，覆盖在滚动内容之上。 */
+[data-slot="topbar-frame"] {
+  margin-bottom: calc(-1 * var(--header-height));
+}
+
+/* 全高工作区（webmail）：顶栏保持流内占位，工作区高度仍按 `--header-height` 扣除。 */
+[data-slot="topbar-frame"][data-immersive="false"] {
+  margin-bottom: 0;
+}
+
+[data-slot="app-footer"] {
+  margin-top: calc(-1 * var(--footer-panel-height));
+}
+
+/* 沉浸式壳层：主体内容以 padding 预留顶部（顶栏）与底部（按需页脚）安全区，滚动内容可从
+   header/footer 下方穿过（覆盖式 sticky + backdrop-blur 玻璃材质）。取代原 `p-4 lg:p-6`。 */
+.app-content-safe {
+  padding-top: calc(var(--header-height) + var(--content-inset));
+  padding-inline: var(--content-inset);
+  padding-bottom: calc(var(--footer-height) + var(--content-inset));
+}
+
+/* 顶栏收起/展开的高度过渡与身份行淡出；reduced-motion 下即时切换（功能/高度结果不变）。 */
+[data-slot="app-topbar"] {
+  transition: height 200ms ease-out;
+}
+[data-slot="app-topbar"] [data-slot="topbar-identity"] {
+  transition: opacity 150ms ease;
+}
+
+/* 窄屏两行顶栏收起为单行（change feat-hive-mobile-header-autohide）：只视觉折叠身份行
+   （h1#page-title 仍在 DOM，aria-labelledby 语义不变）；高度走 `--header-live`（main 的
+   data-header-collapsed 切换），顶栏用 `h-(--header-live)` + 负 margin 对消流内占位。 */
+@media (max-width: 1023px) {
+  [data-slot="app-topbar"][data-collapsed="true"] {
+    overflow: hidden;
+  }
+  [data-slot="app-topbar"][data-collapsed="true"] [data-slot="topbar-grid"] {
+    grid-template-rows: minmax(0, 1fr) 0px;
+    row-gap: 0;
+    padding-block: 0;
+  }
+  [data-slot="app-topbar"][data-collapsed="true"] [data-slot="topbar-identity"] {
+    height: 0;
+    min-height: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="app-topbar"],
+  [data-slot="app-topbar"] [data-slot="topbar-identity"] {
+    transition: none;
+  }
+}
+
+/* 显式态钩子（壳层按 matchMedia 输出 data-motion="reduced"）：与媒体查询同效，
+   保证系统偏好与运行时状态一致时过渡一定被禁用。 */
+[data-slot="app-topbar"][data-motion="reduced"],
+[data-slot="app-topbar"][data-motion="reduced"] [data-slot="topbar-identity"] {
+  transition: none;
 }
 
 :root {

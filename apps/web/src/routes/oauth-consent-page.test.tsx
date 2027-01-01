@@ -268,6 +268,19 @@ describe("OAuthConsentPage 第三方授权", () => {
     expect(container.querySelector('[data-slot="app-icon"] img')).not.toBeNull();
   });
 
+  it("动作区经沉浸式 PageFooter 渲染（无自写 sticky bottom-4 卡片；在 app-footer 内）", async () => {
+    renderPage();
+    const allow = await screen.findByRole("button", { name: "允许" });
+    const footer = document.querySelector('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    expect(footer?.textContent).toContain("你的密码不会提供给该应用");
+    expect(footer?.querySelector('[data-slot="page-footer"]')).not.toBeNull();
+    expect(footer?.contains(allow)).toBe(true);
+    expect(footer?.contains(screen.getByRole("button", { name: "拒绝" }))).toBe(true);
+    /* 自写悬浮卡已移除。 */
+    expect(document.querySelector(".sticky.bottom-4")).toBeNull();
+  });
+
   it("无效请求（缺 request 参数）：渲染「授权请求无效」错误态 + 返回我的账号", async () => {
     renderPage({ path: "/oauth/authorize/consent" });
     expect(await screen.findByText("授权请求无效")).toBeInTheDocument();

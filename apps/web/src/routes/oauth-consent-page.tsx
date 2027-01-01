@@ -13,7 +13,7 @@
 // 主按钮，移动端 44px 满宽）+ 安全脚注。五态：加载同形骨架 / 可重试错误 / 无效请求 /
 // 已允许过提示（alreadyApproved）/ 成功回执（已允许·已拒绝，正在返回）。
 // 文案消费级白话：不出现 client_id、OIDC、scope 等内部术语（console-ux「用户端边界与内部术语排他」）。
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import {
   AppWindowIcon,
@@ -30,6 +30,12 @@ import {
 import { AccountBrandMark } from "@/components/blocks/account-brand-mark";
 import { AppIcon } from "@/components/blocks/app-icon";
 import { ErrorState } from "@/components/blocks/error-state";
+import { PageFooter } from "@/components/blocks/page-footer";
+import {
+  PageChromeProvider,
+  useHasPageFooter,
+  usePageChrome,
+} from "@/components/blocks/page-chrome";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -169,6 +175,37 @@ function isTerminalConsentError(error: unknown): boolean {
 }
 
 export function OAuthConsentPage() {
+  return (
+    <PageChromeProvider>
+      <OAuthConsentInner />
+    </PageChromeProvider>
+  );
+}
+
+/** 沉浸式底部决策栏宿主（本页不挂 AppShell，独立渲染 footer 壳 + portal 宿主）。 */
+function ConsentFooterShell({ children }: { children: ReactNode }) {
+  const chrome = usePageChrome();
+  const hasFooter = useHasPageFooter();
+  return (
+    <>
+      {children}
+      {hasFooter ? (
+        <footer
+          data-slot="app-footer"
+          className="glass-panel sticky bottom-0 z-10 -mt-(--footer-panel-height) flex min-h-(--footer-panel-height) w-full shrink-0 items-center overflow-hidden"
+        >
+          <div
+            data-slot="page-footer-slot"
+            ref={chrome?.setFooterHost}
+            className="flex w-full min-w-0 items-center px-4 py-3"
+          />
+        </footer>
+      ) : null}
+    </>
+  );
+}
+
+function OAuthConsentInner() {
   const [search] = useSearchParams();
   const requestId = (search.get("request") ?? "").trim();
   const me = useMe();
@@ -251,11 +288,12 @@ export function OAuthConsentPage() {
   const actionsDisabled = busy !== null || view === null || outcome !== null;
 
   return (
-    <div className="flex min-h-svh flex-col bg-muted">
+    <ConsentFooterShell>
+      <div className="flex min-h-svh flex-col bg-muted">
       <header className="flex h-16 shrink-0 items-center px-4 lg:px-6">
         <BrandHeader />
       </header>
-      <main className="flex flex-1 flex-col items-center justify-center p-4 md:p-10">
+      <main className="flex flex-1 flex-col items-center justify-center p-4 pb-[calc(var(--footer-panel-height)+1.5rem)] md:p-10 md:pb-[calc(var(--footer-panel-height)+2rem)]">
         <div className="flex w-full max-w-lg flex-col gap-4">
           {loadFailure !== null ? (
             <Card>
@@ -372,7 +410,7 @@ export function OAuthConsentPage() {
           )}
 
           {loadFailure === null ? (
-            <div className="sticky bottom-4 z-10 flex flex-col gap-3 rounded-xl border bg-surface-card p-4">
+            <PageFooter className="flex-col items-stretch gap-2">
               <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
                 <Button
                   variant="outline"
@@ -400,10 +438,11 @@ export function OAuthConsentPage() {
                 <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                 <span>你的密码不会提供给该应用。若不是你发起的操作，请点击「拒绝」。</span>
               </p>
-            </div>
+            </PageFooter>
           ) : null}
         </div>
       </main>
-    </div>
+      </div>
+    </ConsentFooterShell>
   );
 }

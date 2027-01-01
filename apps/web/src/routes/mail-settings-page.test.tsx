@@ -1,9 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import type { Mailbox } from "@/lib/api";
 import { MailSettingsPage } from "@/routes/mail-settings-page";
 import { json, makeMe, mountApi, renderPage } from "@/test/list-harness";
+import { toast } from "sonner";
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 function makeMailbox(overrides: Partial<Mailbox> = {}): Mailbox {
   return {
@@ -64,7 +67,8 @@ describe("MailPage", () => {
     expect(screen.getByText("hello@fde2e.com")).toBeInTheDocument();
   });
 
-  it("签名：加载当前身份签名并保存到引擎", async () => {
+  it("签名：无改动无 SaveBar；改动后 SaveBar 进 app-footer 并保存到引擎（成功后消失 + toast）", async () => {
+    let currentSignature = "-- \nAlice";
     const { calls, initOf } = mountApi((url, init) => {
       if (url === "/api/auth/me") return json(meWithMailCapability());
       if (url === "/api/mail/me") return json(makeMailbox());
@@ -85,12 +89,14 @@ describe("MailPage", () => {
               id: "i1",
               name: "Alice",
               email: "alice@fde2e.com",
-              textSignature: "-- \nAlice",
+              textSignature: currentSignature,
             },
           ],
         });
       }
       if (url === "/api/mail/webmail/identities/i1" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as { textSignature: string };
+        currentSignature = body.textSignature;
         return json({ ok: true });
       }
       return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
@@ -102,8 +108,18 @@ describe("MailPage", () => {
     expect(screen.getByRole("heading", { level: 1, name: "邮箱设置" })).toBeInTheDocument();
     const textarea = await screen.findByLabelText("签名内容");
     expect((textarea as HTMLTextAreaElement).value).toContain("Alice");
+    /* 无改动：SaveBar 按需隐藏（无保存签名按钮、无 app-footer）。 */
+    expect(screen.queryByRole("button", { name: "保存签名" })).toBeNull();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+
     fireEvent.change(textarea, { target: { value: "-- \nAlice · FDE2E" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存签名" }));
+    const save = await waitFor(() => {
+      const button = screen.getByRole("button", { name: "保存签名" });
+      expect(document.querySelector('[data-slot="app-footer"]')).not.toBeNull();
+      return button;
+    });
+    vi.mocked(toast.success).mockClear();
+    fireEvent.click(save);
 
     await waitFor(() => {
       expect(calls.some((url) => url === "/api/mail/webmail/identities/i1")).toBe(true);
@@ -112,6 +128,32 @@ describe("MailPage", () => {
       String(initOf("/api/mail/webmail/identities/i1").body),
     );
     expect(body.textSignature).toContain("Alice · FDE2E");
+    /* 保存成功 + 列表失效重读后 dirty 归 false → SaveBar 消失 + toast。 */
+    await waitFor(() => expect(screen.queryByRole("button", { name: "保存签名" })).toBeNull());
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(toast.success).toHaveBeenCalledWith("签名已保存");
+  });
+
+  it("签名：还原按钮恢复到已保存签名（SaveBar 消失）", async () => {
+    mountApi((url) => {
+      if (url === "/api/auth/me") return json(meWithMailCapability());
+      if (url === "/api/mail/me") return json(makeMailbox());
+      if (url === "/api/mail/webmail/session") {
+        return json({ address: "alice@fde2e.com", displayName: "Alice", status: "active", followsHive: true, quota: null, capabilities: null });
+      }
+      if (url === "/api/mail/webmail/identities") {
+        return json({ items: [{ id: "i1", name: "Alice", email: "alice@fde2e.com", textSignature: "-- \nAlice" }] });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPage(<MailSettingsPage />, { route: "/mail/settings" });
+    const textarea = await screen.findByLabelText("签名内容");
+    fireEvent.change(textarea, { target: { value: "改动内容" } });
+    expect(await screen.findByRole("button", { name: "保存签名" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "还原" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "保存签名" })).toBeNull());
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect((screen.getByLabelText("签名内容") as HTMLTextAreaElement).value).toContain("Alice");
   });
 
   it("空态：没有邮箱时给出管理员开通指引", async () => {
