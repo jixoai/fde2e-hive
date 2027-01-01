@@ -1,14 +1,13 @@
 /**
- * /capabilities 能力分配页 · PermissionPicker 接线截图矩阵（change hive-console-ux-v2 W2.7）
+ * /capabilities 能力分配 · Steps 3 步工作流截图矩阵（change feat-hive-capabilities-steps）
  *
- * 用法：
- *   pnpm --filter @fde2e-hive/web dev            # 15434
- *   SHOT_SET=before node tools/screenshot-capabilities-picker.mjs
- *   SHOT_SET=after  node tools/screenshot-capabilities-picker.mjs
+ * 用法（两棵 worktree 各自起 `pnpm --filter @fde2e-hive/web dev`，端口 15434）：
+ *   SHOT_SET=before node tools/screenshot-capabilities-steps.mjs   # main（平铺单页）
+ *   SHOT_SET=after  node tools/screenshot-capabilities-steps.mjs   # 本分支（3 步 Steps）
  *
  * 依赖本机 playwright-core / Chrome（不引入仓库依赖；PLAYWRIGHT_CORE_PATH / CHROME_PATH 可覆盖）。
- * 产物落**主仓** `.agents/reports/hive/console-w2/picker-capabilities/`（SHOT_OUT_DIR 可覆盖），
- * 并合并写 `manifest.json`（set → 状态 → 视口/主题 → 文件）。
+ * 产物落主仓 `.agents/reports/hive/hive-capabilities-steps/{before,after}/`（SHOT_OUT_DIR 覆盖），
+ * 并合并写 `manifest.json`。
  * 所有 API 走 mock（确定性数据），不触真实后端/生产。
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -22,13 +21,13 @@ const mainRepoRoot = path.resolve(worktreeRoot, "../..");
 const shotSet = process.env.SHOT_SET === "before" ? "before" : "after";
 const outRoot =
   process.env.SHOT_OUT_DIR ??
-  path.join(mainRepoRoot, ".agents/reports/hive/console-w2/picker-capabilities");
+  path.join(mainRepoRoot, ".agents/reports/hive/hive-capabilities-steps");
 const outDir = path.join(outRoot, shotSet);
 const baseUrl = process.env.SCREENSHOT_BASE_URL ?? "http://localhost:15434";
 
 const playwrightCandidates = [
   process.env.PLAYWRIGHT_CORE_PATH,
-  "/Users/kzf/Development/GitHub/jixoai/fde2e/apps/chat-surface-ref/node_modules/playwright-core",
+  "/private/tmp/hive-audit-tools/node_modules/playwright-core",
   path.join(mainRepoRoot, "node_modules/playwright-core"),
 ].filter(Boolean);
 let playwright;
@@ -46,7 +45,7 @@ const { chromium } = playwright;
 const chromeCandidates = [
   process.env.CHROME_PATH,
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`,
+  `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1259/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`,
 ].filter(Boolean);
 
 // —— 固定 fixtures（与页面数据形状一致；不触真实后端）——
@@ -118,7 +117,7 @@ const DIRECT = [
   { capability: "domains:read", source: "manual", expiresAt: null },
   { capability: "domains:write", source: "manual", expiresAt: null },
   { capability: "tunnels:write", source: "manual", expiresAt: null },
-  { capability: "tunnels:revoke", source: "manual", expiresAt: null },
+  { capability: "tunnels:release", source: "manual", expiresAt: null },
   { capability: "invites:read", source: "plan", expiresAt: "2027-03-01T00:00:00.000Z" },
   { capability: "chat.basic", source: "manual", expiresAt: null },
   { capability: "files.read", source: "invite", expiresAt: "2026-01-01T00:00:00.000Z" },
@@ -167,13 +166,14 @@ function mockHandler(state) {
     if (pathname === "/api/admin/accounts" && method === "GET") {
       return json(route, ACCOUNTS);
     }
-    if (/^\/api\/admin\/accounts\/[^/]+\/capabilities$/.test(pathname)) {
+    if (/^\/api\/admin\/accounts\/[^/]+\/capabilities(\/[^/]+)?$/.test(pathname)) {
       if (method === "PUT") {
         if (state.putDelayMs) {
           await new Promise((resolve) => setTimeout(resolve, state.putDelayMs));
         }
         return json(route, CAPABILITIES);
       }
+      if (method === "DELETE") return json(route, { ok: true });
       return json(route, CAPABILITIES);
     }
     if (pathname.startsWith("/api/admin/accounts/") && method === "GET") {
@@ -186,78 +186,92 @@ function mockHandler(state) {
   };
 }
 
+// —— 状态定义 ——
+
 const beforeStates = [
   {
     name: "capabilities-default",
     path: "/capabilities?accountId=acct-ops",
-    readyText: "整套保存",
+    readyText: "能力目录",
+    note: "重构前：/capabilities 平铺单页（选择账户卡 + 主体/目录/摘要三栏 + 直接能力明细）",
   },
 ];
 
 const afterStates = [
   {
-    name: "capabilities-default",
-    path: "/capabilities?accountId=acct-ops",
-    readyText: "能力目录",
+    name: "step1-select",
+    path: "/capabilities",
+    readyText: "选择账户",
+    note: "步骤 1 选择账户：账户搜索 + 单选列表；页脚「下一步：配置能力」未选账户时禁用",
   },
   {
-    name: "capabilities-search-empty",
+    name: "step2-configure",
+    path: "/capabilities?accountId=acct-ops",
+    readyText: "能力目录",
+    note: "步骤 2 配置能力（?accountId= 深链直达）：主体摘要 + 能力目录 + 变更摘要；页脚 上一步/下一步（保存不在本步）",
+  },
+  {
+    name: "step2-search-empty",
     path: "/capabilities?accountId=acct-ops",
     readyText: "能力目录",
     setup: async (page) => {
       await page.getByRole("searchbox", { name: "搜索能力" }).fill("zzzz");
       await page.getByText("没有匹配的能力").waitFor({ timeout: 5_000 });
     },
+    note: "步骤 2 目录搜索无结果（官方 Empty + 清空 CTA）",
   },
   {
-    name: "capabilities-danger-selected",
+    name: "step3-confirm",
+    path: "/capabilities?accountId=acct-ops",
+    readyText: "能力目录",
+    setup: async (page) => {
+      await page.getByRole("checkbox", { name: "发起邀请注册" }).click();
+      await page.getByRole("button", { name: /下一步：确认并保存/ }).click();
+      await page.getByText("变更摘要").waitFor({ timeout: 5_000 });
+    },
+    note: "步骤 3 确认并保存：只读变更清单（新增/回收逐项）+ 直接能力明细 + 页脚保存变更",
+  },
+  {
+    name: "step3-danger-gate",
     path: "/capabilities?accountId=acct-ops",
     readyText: "能力目录",
     setup: async (page) => {
       await page.getByRole("checkbox", { name: "释放域名" }).click();
+      await page.getByRole("button", { name: /下一步：确认并保存/ }).click();
       await page.getByText("项破坏性能力待授予").waitFor({ timeout: 5_000 });
     },
+    note: "步骤 3 危险授予确认门：破坏性能力告警 + 勾选确认（未勾选时点击保存不发 PUT，就地提示勾选）",
   },
   {
-    name: "capabilities-destructive-confirm",
+    name: "step3-destructive-confirm",
     path: "/capabilities?accountId=acct-ops",
     readyText: "能力目录",
     setup: async (page) => {
-      await page.getByRole("checkbox", { name: "吊销通道" }).click();
+      await page.getByRole("checkbox", { name: "释放隧道" }).click();
+      await page.getByRole("button", { name: /下一步：确认并保存/ }).click();
       await page.getByRole("button", { name: /保存变更/ }).click();
       await page.getByRole("alertdialog").waitFor({ timeout: 5_000 });
     },
-  },
-  {
-    name: "capabilities-saving",
-    path: "/capabilities?accountId=acct-ops",
-    readyText: "能力目录",
-    putDelayMs: 8_000,
-    setup: async (page) => {
-      await page.getByRole("checkbox", { name: "发起邀请注册" }).click();
-      await page.getByRole("button", { name: /保存变更/ }).click();
-      await page.waitForTimeout(400);
-    },
+    note: "步骤 3 破坏性移除：保存前官方 AlertDialog 二次确认（取消即不提交）",
   },
 ];
 
 const beforeMatrix = [
-  { viewport: { label: "1440", width: 1440, height: 1000 }, theme: "dark" },
-  { viewport: { label: "1024", width: 1024, height: 900 }, theme: "dark" },
-  { viewport: { label: "1440", width: 1440, height: 1000 }, theme: "light" },
+  { viewport: { label: "1440", width: 1440, height: 1000 }, theme: "dark", states: ["capabilities-default"] },
+  { viewport: { label: "1024", width: 1024, height: 900 }, theme: "dark", states: ["capabilities-default"] },
+  { viewport: { label: "390", width: 390, height: 844 }, theme: "dark", states: ["capabilities-default"] },
 ];
 
 const afterMatrix = [
-  ...beforeMatrix.map((entry) => ({ ...entry, states: ["capabilities-default"] })),
+  { viewport: { label: "1440", width: 1440, height: 1000 }, theme: "dark", states: ["step1-select", "step2-configure", "step3-confirm"] },
+  { viewport: { label: "1024", width: 1024, height: 900 }, theme: "dark", states: ["step2-configure"] },
+  { viewport: { label: "1440", width: 1440, height: 1000 }, theme: "light", states: ["step2-configure", "step3-confirm"] },
+  { viewport: { label: "390", width: 390, height: 844 }, theme: "dark", states: ["step1-select", "step2-configure", "step3-confirm"] },
+  { viewport: { label: "375", width: 375, height: 667 }, theme: "dark", states: ["step2-configure"] },
   {
-    states: [
-      "capabilities-search-empty",
-      "capabilities-danger-selected",
-      "capabilities-destructive-confirm",
-      "capabilities-saving",
-    ],
     viewport: { label: "1440", width: 1440, height: 1000 },
     theme: "dark",
+    states: ["step2-search-empty", "step3-danger-gate", "step3-destructive-confirm"],
   },
 ];
 
@@ -276,13 +290,12 @@ async function launchBrowser() {
 await mkdir(outDir, { recursive: true });
 const browser = await launchBrowser();
 const entries = [];
+const failures = [];
 
 try {
   const states = shotSet === "before" ? beforeStates : afterStates;
-  const matrix =
-    shotSet === "before"
-      ? beforeMatrix.map((entry) => ({ ...entry, states: beforeStates.map((state) => state.name) }))
-      : afterMatrix;
+  const matrix = shotSet === "before" ? beforeMatrix : afterMatrix;
+  const viewportLabel = (v) => `${v.viewport.width}×${v.viewport.height}`;
 
   for (const entry of matrix) {
     for (const stateName of entry.states) {
@@ -299,40 +312,49 @@ try {
       }, entry.theme);
       await context.route("**/api/**", mockHandler(stateDef));
       const page = await context.newPage();
-      await page.goto(`${baseUrl}${stateDef.path}`, { waitUntil: "domcontentloaded" });
-      await page.getByRole("heading", { name: "能力分配" }).waitFor({ timeout: 15_000 });
-      await page.getByText(stateDef.readyText).first().waitFor({ timeout: 15_000 });
-      await page.waitForTimeout(300);
-      if (stateDef.setup) {
-        await stateDef.setup(page);
-        await page.waitForTimeout(250);
+      const pageErrors = [];
+      page.on("pageerror", (error) => pageErrors.push(String(error)));
+      try {
+        await page.goto(`${baseUrl}${stateDef.path}`, { waitUntil: "domcontentloaded" });
+        await page.getByRole("heading", { name: "能力分配" }).waitFor({ timeout: 15_000 });
+        await page.getByText(stateDef.readyText).first().waitFor({ timeout: 15_000 });
+        await page.waitForTimeout(300);
+        if (stateDef.setup) {
+          await stateDef.setup(page);
+          await page.waitForTimeout(250);
+        }
+        /* 交互会把页面滚到目标行；fullPage + sticky 顶栏会在中段重绘。
+         * 截图前回到顶部，保证整页证据的行序与真实阅读顺序一致。 */
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.waitForTimeout(200);
+        /* 无横向溢出的几何断言（390/375 必测）。 */
+        const overflow = await page.evaluate(() => ({
+          doc: document.documentElement.scrollWidth,
+          win: window.innerWidth,
+        }));
+        const overflowOk = overflow.doc <= overflow.win;
+        if (!overflowOk) failures.push(`${stateName}@${viewportLabel(entry)} 横向溢出 ${overflow.doc}>${overflow.win}`);
+        if (pageErrors.length > 0) failures.push(`${stateName}@${viewportLabel(entry)} pageerror: ${pageErrors[0]}`);
+        const fileName = `${stateName}__${entry.viewport.label}__${entry.theme}.png`;
+        await page.screenshot({ path: path.join(outDir, fileName), fullPage: true });
+        entries.push({
+          set: shotSet,
+          state: stateName,
+          path: stateDef.path,
+          viewport: entry.viewport.label,
+          theme: entry.theme,
+          file: `${shotSet}/${fileName}`,
+          overflowOk,
+          pageErrors,
+          note: stateDef.note,
+        });
+        console.log(`[shot] ${shotSet}/${fileName}`);
+      } catch (error) {
+        failures.push(`${stateName}@${viewportLabel(entry)} 截图失败: ${error instanceof Error ? error.message : error}`);
+        console.error(`[fail] ${stateName}@${viewportLabel(entry)}`, error);
+      } finally {
+        await context.close();
       }
-      /* 交互会把页面滚到目标行；fullPage + sticky 顶栏会在中段重绘。
-       * 截图前回到顶部，保证整页证据的行序与真实阅读顺序一致。 */
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await page.waitForTimeout(200);
-      const fileName = `${stateName}__${entry.viewport.label}__${entry.theme}.png`;
-      await page.screenshot({ path: path.join(outDir, fileName), fullPage: true });
-      entries.push({
-        set: shotSet,
-        state: stateName,
-        path: stateDef.path,
-        viewport: entry.viewport.label,
-        theme: entry.theme,
-        file: `${shotSet}/${fileName}`,
-        note:
-          stateName === "capabilities-default"
-            ? "默认：主体面板 + 22 项目录（含继承/过期/目录外项）+ 变更摘要 + 直接能力明细"
-            : stateName === "capabilities-search-empty"
-              ? "目录搜索无结果（官方 Empty + 清空 CTA）"
-              : stateName === "capabilities-danger-selected"
-                ? "新授予破坏性能力：风险告警 + 组件内确认勾选（保存按钮锁定）"
-                : stateName === "capabilities-destructive-confirm"
-                  ? "移除已授予的破坏性能力：保存前官方 AlertDialog 二次确认（取消即不提交）"
-                  : "保存中：保存按钮 Spinner + 全表单禁用（PUT 挂起）",
-      });
-      console.log(`[shot] ${shotSet}/${fileName}`);
-      await context.close();
     }
   }
 } finally {
@@ -353,14 +375,19 @@ await writeFile(
   JSON.stringify(
     {
       page: "/capabilities（管理面 · 能力分配）",
-      component: "PermissionPicker variant=page",
+      change: "feat-hive-capabilities-steps",
       baseUrl,
       generatedAt: new Date().toISOString(),
       entries: Object.values(sets).flat(),
       sets,
+      failures,
     },
     null,
     2,
   ),
 );
-console.log(`[shot] 完成 ${entries.length} 张 → ${outDir}`);
+console.log(`[shot] 完成 ${entries.length} 张 → ${outDir}；失败 ${failures.length}`);
+if (failures.length > 0) {
+  console.error(failures.join("\n"));
+  process.exit(1);
+}

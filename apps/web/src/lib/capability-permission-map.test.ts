@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { CapabilityAdminResponse } from "@/lib/api";
 import { CAPABILITY_CATALOG } from "@/lib/capability-catalog";
+import { pendingDangerAdditions } from "@/lib/permission-picker-model";
 import {
   buildCapabilityPickerModel,
   buildGrantPayload,
@@ -203,5 +204,40 @@ describe("工具函数", () => {
     expect(
       isExpiredCapability({ capability: "x", source: "manual", expiresAt: "not-a-date" }, NOW),
     ).toBe(false);
+  });
+});
+
+describe("pendingDangerAdditions · 危险授予确认门口径", () => {
+  const model = buildCapabilityPickerModel(response(), NOW);
+
+  it("新授予 danger 才算待确认（baseline 已有/继承的 danger 不算）", () => {
+    const baseline = model.baseline; // 含 tunnels:release（danger）
+    const withNewDanger = pendingDangerAdditions(model.items, baseline, [
+      ...baseline,
+      "domains:release",
+    ]);
+    expect(withNewDanger.map((item) => item.slug)).toEqual(["domains:release"]);
+
+    /* 只保留既有 danger、不加新的 → 空（不打扰无关保存）。 */
+    expect(pendingDangerAdditions(model.items, baseline, baseline)).toEqual([]);
+  });
+
+  it("危险项被移除后待确认清单随之变化；继承的 danger 永不计入", () => {
+    const baseline = model.baseline;
+    const next = baseline.filter((slug) => slug !== "tunnels:release");
+    /* 移除危险不触发「授予确认」，由 findDangerRemovals 走二次确认。 */
+    expect(pendingDangerAdditions(model.items, baseline, next)).toEqual([]);
+    /* 初始无 danger 选入一个 danger → 命中；再选第二个 → 两个都列出。 */
+    const two = pendingDangerAdditions(model.items, [], ["domains:release", "accounts:ban"]);
+    expect(two.map((item) => item.slug).sort()).toEqual(["accounts:ban", "domains:release"]);
+  });
+
+  it("继承能力（state=inherited）即使是 danger 也不计入待确认", () => {
+    const items = [
+      { slug: "custom:release", name: "释放 X", group: "custom", risk: "danger" as const, state: "inherited" as const, reason: "继承" },
+      { slug: "custom:delete", name: "删除 X", group: "custom", risk: "danger" as const, state: "available" as const },
+    ];
+    const pending = pendingDangerAdditions(items, [], ["custom:release", "custom:delete"]);
+    expect(pending.map((item) => item.slug)).toEqual(["custom:delete"]);
   });
 });
