@@ -18081,38 +18081,6 @@
         ],
         "type": "object"
       },
-      "TokenValidateResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "account": {
-            "$ref": "#/components/schemas/AccountDTO",
-            "description": "当前账号快照"
-          },
-          "audience": {
-            "description": "由请求 Host 决定的受众（account.fde2e.com→accounts，hive.fde2e.com→hive）",
-            "enum": [
-              "accounts",
-              "hive"
-            ],
-            "type": "string"
-          },
-          "mustChangePassword": {
-            "description": "固定 false：令牌身份豁免首登强改密门",
-            "type": "boolean"
-          },
-          "tokenLogin": {
-            "description": "固定 true：当前请求以 URL 令牌身份访问",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "account",
-          "mustChangePassword",
-          "tokenLogin",
-          "audience"
-        ],
-        "type": "object"
-      },
       "TokenHandle": {
         "additionalProperties": false,
         "properties": {
@@ -18166,6 +18134,38 @@
           "id",
           "accountKey",
           "kind"
+        ],
+        "type": "object"
+      },
+      "TokenValidateResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountDTO",
+            "description": "当前账号快照"
+          },
+          "audience": {
+            "description": "由请求 Host 决定的受众（account.fde2e.com→accounts，hive.fde2e.com→hive）",
+            "enum": [
+              "accounts",
+              "hive"
+            ],
+            "type": "string"
+          },
+          "mustChangePassword": {
+            "description": "固定 false：令牌身份豁免首登强改密门",
+            "type": "boolean"
+          },
+          "tokenLogin": {
+            "description": "固定 true：当前请求以 URL 令牌身份访问",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "account",
+          "mustChangePassword",
+          "tokenLogin",
+          "audience"
         ],
         "type": "object"
       },
