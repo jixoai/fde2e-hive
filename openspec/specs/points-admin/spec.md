@@ -1,7 +1,7 @@
 # points-admin Specification
 
 ## Purpose
-TBD - created by archiving change feat-hive-stats-rollout. Update Purpose after archive.
+`/apps/points` 管理端：账户积分余额与流水的事实行展示、按天积分流转统计，以及管理员查看/调整用户可花费积分余额时的口径（只暴露余额与已用，不暴露 Magpie 内部 limit）。
 
 ## Requirements
 
@@ -31,3 +31,21 @@ MUST NOT 做成大字统计卡；MUST 展示 1 张可溯源统计卡「近 7 天
 #### Scenario: 权限与参数校验
 - WHEN 非管理员调用 `stats?bucket=day` 或传 `bucket=week`/`from>to`
 - THEN 非管理员 403；非法参数 400
+
+### Requirement: 积分管理按余额展示
+
+`/apps/points` 账户积分与流水页 MUST 展示余额（`balance_cents`，可花费）与流水后的余额（`balance_after_cents`），
+说明文案 MUST NOT 出现「上限 / cap / Magpie total cost」；`/apps/points/stats` 的 `totalPointsCents` 为全部绑定余额之和。
+`/api/apps/magpie/bindings` 与 accounts 选项 MUST 只返回余额（`balanceCents`，语义=余额）、`usedCents`、`usageSyncedAt`
+与分组/并发/掩码，不再返回 `remainingCents`；`defaultBalanceCents` 语义为「新绑定用户的初始余额」，只在首次绑定（`/api/chat/key/ensure`）时使用；
+调整绑定只改分组（未提供 `balanceCents`）时必须保留现有余额。
+
+#### Scenario: 绑定列表只显示余额与已用
+- GIVEN 用户余额 967、已用 33
+- WHEN 管理员查询 `/api/apps/magpie/bindings`
+- THEN 项含 `balanceCents=967`、`usedCents=33`、无 `remainingCents`；`/apps/magpie` 表头为「余额 / 已用 / 并发」，不再有「余额上限 / 上限」列
+
+#### Scenario: 积分账户列表展示余额
+- GIVEN 用户绑定余额 967
+- WHEN 管理员查看 `/apps/points` 账户积分
+- THEN 显示 967 积分（余额），页面说明不提「上限」

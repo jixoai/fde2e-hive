@@ -7,7 +7,7 @@
 - [x] 1.5 定时同步与 refresh 写 `used_cents`（cost）与 `balance_cents`（costLeft）；refresh 在调 Magpie 前取 DB clock 快照并受 `updated_at < snapshot_at` 与 `usage_synced_at < snapshot_at` 双守卫（并用该快照写 `usage_synced_at`）；refresh 返回 DTO 同 1.3；管理端 `/api/apps/points` 与 `/api/apps/magpie` DTO 文案/字段改余额（`defaultBalanceCents` 语义「新绑定初始余额」，绑定列表仅余额/已用/并发）
 - [x] 1.6 Hive web `/apps/magpie`、`/apps/points`、`lib/api.ts`、CLI `hive magpie` help/plan、OpenAPI 重生成、`docs/contract.md`（`openspec/specs` 按指示不动，归档阶段再投影）；全部「余额上限 / 积分上限 / Magpie cost 上限 / total cost 上限」文案清除（仅内部代码注释/并发上限保留）
 - [x] 1.7 测试：更新/新增 Go 测试（DTO 无 remaining、充值/转账/管理分发余额语义、limit=余额+已用、迁移、sync/refresh 写 used+costLeft、无「cap」对外文案断言）；web vitest/typecheck；`go vet`、`go test ./...`、`spec emit` + `lint-cli`
-- [ ] 1.8 独立复核 + PR（Hive）
+- [x] 1.8 独立复核 + PR（Hive）→ PR #75 第 4 轮 delta 复核 VERDICT: MERGE（含 758bccf2 / 9a3c9cbb 两次 delta 确认），rebase 合并 `95cb9c45`（CI 8/8 绿）
 
 ## 验证
 
