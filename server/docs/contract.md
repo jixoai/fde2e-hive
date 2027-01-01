@@ -259,7 +259,7 @@ event_subscriptions / event_log）与旧路由（`/api/chat/trade/*`、`/api/cha
 - `POST /api/chat/points/refresh` `{}` → 200 与 `points/me` 相同结构；用登录者本人专属 Magpie key 调 `/v1/magpie/me`，
   取 `limits[]` 中 `period=total`（无则首个）的 `cost`（已用）与 `costLeft`（余额）换算为分写入
   `used_cents`/`usage_synced_at` 与 `balance_cents`，并返回同结构 points DTO（聊天消耗会同时降低余额）。
-  快照时间在调 Magpie 前取 DB clock，并受 `updated_at < snapshot_at` 守卫（并发写路径的新值胜出；
+  快照时间在调 Magpie 前取 DB clock，并受 `updated_at < snapshot_at` 与 `usage_synced_at < snapshot_at` 双守卫（并发写路径的新值胜出；
   被守卫跳过时仍重读行返回）；每账号 2 秒内重复请求返回缓存不调上游；Magpie 未配置/无绑定 503、
   上游失败 502 且不改缓存。
 - `GET /api/chat/users?q=`（只读 accounts，最多 20 条，q 1..64）→ `{items:[{accountId,username,displayName}],total}`。

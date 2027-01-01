@@ -17,10 +17,10 @@ Owner 2027-01-02 指出：上一版（chat-points-remaining-usage）仍把积分
    `from.balance -= amount`、`to.balance += amount`；管理端 grant `mode=add|set` 与绑定 patch 直接改余额；
    账本 `balance_after_cents`、充值订单 `credited_balance_after_cents`、审计 `balanceAfterCents` 全部记录余额。
 4. **Magpie limit 仅为内部派生**：每次余额变化后下发 `limit-key` = 余额 + 已用（`balance <= 0` 映射最小正数
-   并 `off-key`，`> 0` 置 on）；`applyMagpieCapChange` 等内部命名保留但文档注明「仅内部派生，不是用户概念」。
+   并 `off-key`，`> 0` 置 on）；内部函数 `applyMagpieLimitChange`（`limit = 余额 + 已用`）只存在于服务端，文档注明「仅内部派生，不是用户概念」。
 5. **同步/刷新写 used + balance（costLeft）**：`POST /api/chat/points/refresh` 与定时同步从 Magpie 记录同时写
    `used_cents = cost` 与 `balance_cents = costLeft`（无 total limit 时只写 used，balance 不变）；刷新在调
-   Magpie 前取 DB clock 快照并受 `updated_at < snapshot_at` 守卫。聊天消耗因此会按 costLeft 下降，余额随时可见。
+   Magpie 前取 DB clock 快照，缓存写入受 `updated_at < snapshot_at` 与 `usage_synced_at < snapshot_at` 双守卫（并以快照写 `usage_synced_at`）。聊天消耗因此会按 costLeft 下降，余额随时可见。
    写路径（转账/充值/分发/调整绑定）先读网关最新 costLeft 作为操作前余额（读不到回退本地行），再按余额 ± 金额
    计算并下发 limit = 余额 + used。`remaining_cents` 列不存在后不再写。管理端分组默认额度改名「新绑定初始余额」
    并按余额语义使用。
