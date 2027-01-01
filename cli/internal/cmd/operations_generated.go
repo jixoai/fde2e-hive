@@ -84,6 +84,7 @@ var generatedOperations = []generatedOperation{
 	{Key: "GET /api/admin/permission-templates/{id}", OperationID: "admin-permission-template-get", Command: "hive accounts templates show", Audience: "admin", Destructive: false},
 	{Key: "GET /api/admin/settings/auth", OperationID: "security-admin-settings-auth-get", Command: "hive settings get", Audience: "admin", Destructive: false},
 	{Key: "GET /api/agent-attachments", OperationID: "agent-attachments-self-list", Command: "", Audience: "browser", Destructive: false},
+	{Key: "GET /api/agent-quick-access", OperationID: "agent-quick-access-list", Command: "", Audience: "browser", Destructive: false},
 	{Key: "GET /api/aliyun-ram/accounts", OperationID: "aliyun-ram-accounts-list", Command: "hive aliyun-ram accounts list", Audience: "admin", Destructive: false},
 	{Key: "GET /api/aliyun-ram/accounts/{id}", OperationID: "aliyun-ram-accounts-get", Command: "hive aliyun-ram accounts get", Audience: "admin", Destructive: false},
 	{Key: "GET /api/apps/bugsink/events/{eventID}", OperationID: "apps-bugsink-event-get", Command: "hive bugsink event", Audience: "user", Destructive: false},

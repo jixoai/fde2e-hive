@@ -945,27 +945,16 @@ func (a *api) issueAttachmentToken(ctx context.Context, snap session.Snapshot, i
 		}
 	}
 
-	plaintext, randErr := newOpaqueToken(tokenRandomBytes)
-	if randErr != nil {
-		return nil, internalError(a.logger, "generate attachment token", randErr)
+	// 挂靠令牌可确定性推导（change feat-agent-default-quick-access）：令牌 id
+	// 由应用侧生成，明文由 id + AUTH_SECRET 推导，数据库仍只存哈希；因此受托方
+	// 之后可在 /agent-quick-access 重新取得同一明文，无需再轮换。
+	deriveKey, keyErr := a.agentQuickTokenKey()
+	if keyErr != nil {
+		return nil, keyErr
 	}
-	plaintext = tokenPlaintextPrefix + plaintext
-	if len(plaintext) < tokenPrefixLength {
-		return nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "令牌生成失败，请稍后重试")
-	}
-	prefix := plaintext[:tokenPrefixLength]
-	name := attachmentTokenName(agent.Username)
-	created, createErr := qtx.CreateAttachmentToken(ctx, sqlcgen.CreateAttachmentTokenParams{
-		AccountID:    row.AgentAccountID,
-		Name:         name,
-		Prefix:       prefix,
-		TokenHash:    hashSecret(plaintext),
-		Scopes:       scopes,
-		ExpiresAt:    pgtype.Timestamptz{Time: expiresAt, Valid: true},
-		AttachmentID: row.ID,
-	})
+	created, plaintext, createErr := a.createDerivedAttachmentTokenTx(ctx, qtx, deriveKey, row.AgentAccountID, row.ID, scopes, expiresAt)
 	if createErr != nil {
-		if isUniqueViolation(createErr) {
+		if errors.Is(createErr, errAttachmentTokenRace) {
 			return fail("already_has_token", map[string]any{"agentAccountId": row.AgentAccountID},
 				apierr.New(http.StatusConflict, apierr.CodeConflict, "该挂靠已有有效访问令牌").
 					WithHint("请使用轮换生成新令牌"))

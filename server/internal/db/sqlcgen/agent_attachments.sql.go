@@ -95,23 +95,25 @@ func (q *Queries) CreateAgentAttachment(ctx context.Context, arg CreateAgentAtta
 
 const createAttachmentToken = `-- name: CreateAttachmentToken :one
 INSERT INTO api_tokens (
-  account_id, name, prefix, token_hash, scopes, expires_at, issued_via, attachment_id, created_at
+  id, account_id, name, prefix, token_hash, scopes, expires_at, issued_via, attachment_id, created_at
 )
 VALUES (
   $1::text::uuid,
-  $2::text,
+  $2::text::uuid,
   $3::text,
   $4::text,
-  $5::text[],
-  $6::timestamptz,
+  $5::text,
+  $6::text[],
+  $7::timestamptz,
   'attachment',
-  $7::text::uuid,
+  $8::text::uuid,
   now()
 )
 RETURNING id::text AS id, name, prefix, scopes, expires_at, last_used_at, revoked_at, created_at
 `
 
 type CreateAttachmentTokenParams struct {
+	ID           string             `json:"id"`
 	AccountID    string             `json:"account_id"`
 	Name         string             `json:"name"`
 	Prefix       string             `json:"prefix"`
@@ -134,6 +136,7 @@ type CreateAttachmentTokenRow struct {
 
 func (q *Queries) CreateAttachmentToken(ctx context.Context, arg CreateAttachmentTokenParams) (CreateAttachmentTokenRow, error) {
 	row := q.db.QueryRow(ctx, createAttachmentToken,
+		arg.ID,
 		arg.AccountID,
 		arg.Name,
 		arg.Prefix,
@@ -261,6 +264,102 @@ func (q *Queries) GetTokenLoginCandidate(ctx context.Context, tokenHash string) 
 		&i.AttachmentInactive,
 	)
 	return i, err
+}
+
+const getUnrevokedAttachmentTokenForUpdate = `-- name: GetUnrevokedAttachmentTokenForUpdate :one
+SELECT
+  id::text AS id,
+  token_hash,
+  prefix,
+  expires_at,
+  created_at
+FROM api_tokens
+WHERE attachment_id = $1::text::uuid
+  AND revoked_at IS NULL
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+FOR UPDATE
+`
+
+type GetUnrevokedAttachmentTokenForUpdateRow struct {
+	ID        string             `json:"id"`
+	TokenHash string             `json:"token_hash"`
+	Prefix    string             `json:"prefix"`
+	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+// 挂靠当前未吊销令牌（至多一枚，由 api_tokens_attachment_active_uq 部分唯一索引
+// 保证）加行锁读取，用于 AI 员工直达的幂等确保/升级判定（是否过期由应用层按
+// expires_at 判断）。
+func (q *Queries) GetUnrevokedAttachmentTokenForUpdate(ctx context.Context, attachmentID string) (GetUnrevokedAttachmentTokenForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getUnrevokedAttachmentTokenForUpdate, attachmentID)
+	var i GetUnrevokedAttachmentTokenForUpdateRow
+	err := row.Scan(
+		&i.ID,
+		&i.TokenHash,
+		&i.Prefix,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const listActiveAttachmentsForMentor = `-- name: ListActiveAttachmentsForMentor :many
+SELECT
+  aa.id::text AS id,
+  aa.agent_account_id::text AS agent_account_id,
+  ag.username AS agent_username,
+  ag.display_name AS agent_display_name,
+  aa.expires_at,
+  aa.created_at
+FROM agent_attachments aa
+JOIN accounts ag ON ag.id = aa.agent_account_id
+WHERE aa.mentor_account_id = $1::text::uuid
+  AND aa.revoked_at IS NULL
+  AND (aa.expires_at IS NULL OR aa.expires_at > now())
+  AND ag.realm = 'internal'
+  AND ag.actor_kind = 'agent'
+  AND ag.status = 'active'
+ORDER BY aa.created_at DESC, aa.id DESC
+`
+
+type ListActiveAttachmentsForMentorRow struct {
+	ID               string             `json:"id"`
+	AgentAccountID   string             `json:"agent_account_id"`
+	AgentUsername    string             `json:"agent_username"`
+	AgentDisplayName string             `json:"agent_display_name"`
+	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
+// 受托方有效挂靠列表（AI 员工直达页）：只含 active 未过期挂靠且 AI 员工仍为
+// internal active agent；按挂靠创建时间倒序。
+func (q *Queries) ListActiveAttachmentsForMentor(ctx context.Context, mentorAccountID string) ([]ListActiveAttachmentsForMentorRow, error) {
+	rows, err := q.db.Query(ctx, listActiveAttachmentsForMentor, mentorAccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveAttachmentsForMentorRow
+	for rows.Next() {
+		var i ListActiveAttachmentsForMentorRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentAccountID,
+			&i.AgentUsername,
+			&i.AgentDisplayName,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAgentAttachments = `-- name: ListAgentAttachments :many

@@ -372,6 +372,91 @@ func TestEnsureMailboxProvisionsAgentMailboxOnce(t *testing.T) {
 	}
 }
 
+// TestEnsureAgentAccountDefaultAttachment pins the contact-hub default
+// attachment (change feat-agent-default-quick-access): the contact AI employee
+// is idempotently attached to the default HiveOwner (earliest active internal
+// human admin), only an actual insert writes the audit fact, and a revoked
+// attachment is not resurrected.
+func TestEnsureAgentAccountDefaultAttachment(t *testing.T) {
+	pool := requireDatabase(t)
+	ctx := context.Background()
+	adminID, err := defaultMentorAccountID(ctx, pool, "")
+	if err != nil {
+		t.Fatalf("resolve default mentor: %v", err)
+	}
+	var tempAdminID string
+	if adminID == "" {
+		// No admin seeded yet: create one for this test and remove it after.
+		username := "ctadm" + strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
+			VALUES ($1, $1, 'internal', 'human', 'admin', 'active', 'internal')
+			RETURNING id::text`, username).Scan(&tempAdminID); err != nil {
+			t.Fatalf("seed temp admin: %v", err)
+		}
+		adminID = tempAdminID
+	}
+	svc, _ := newDBService(t, pool, "contact-attach@fde2e.com")
+	agentID, err := svc.ensureAgentAccount(ctx)
+	if err != nil {
+		t.Fatalf("ensureAgentAccount: %v", err)
+	}
+	var pairID string
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM audit_events WHERE target_id IN (SELECT id::text FROM agent_attachments WHERE agent_account_id=$1::text::uuid) OR (event_type='agent.attachment.create' AND meta->>'agentAccountId'=$1)`, agentID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM agent_attachments WHERE agent_account_id=$1::text::uuid`, agentID)
+		// The contact agent account is shared; only delete it when this test created it
+		// (no mailbox references it in the isolated test db).
+		if tempAdminID != "" {
+			_, _ = pool.Exec(cleanupCtx, `DELETE FROM accounts WHERE id=$1::text::uuid`, tempAdminID)
+		}
+		if countContactRows(t, pool, `SELECT count(*) FROM mailboxes WHERE owner_account_id=$1::text::uuid`, agentID) == 0 {
+			_, _ = pool.Exec(cleanupCtx, `DELETE FROM accounts WHERE id=$1::text::uuid`, agentID)
+		}
+	})
+	if err := pool.QueryRow(ctx, `
+		SELECT id::text FROM agent_attachments
+		WHERE agent_account_id=$1::text::uuid AND mentor_account_id=$2::text::uuid AND revoked_at IS NULL`,
+		agentID, adminID).Scan(&pairID); err != nil {
+		t.Fatalf("default attachment missing for contact agent: %v", err)
+	}
+	auditCount := func() int {
+		return countContactRows(t, pool, `
+			SELECT count(*) FROM audit_events
+			WHERE actor_name='contact' AND event_type='agent.attachment.create' AND meta->>'attachmentId'=$1`, pairID)
+	}
+	if got := auditCount(); got != 1 {
+		t.Errorf("contact default attachment audit rows = %d, want 1", got)
+	}
+	// Idempotent: repeated ensure writes no new row and no new audit.
+	if _, err := svc.ensureAgentAccount(ctx); err != nil {
+		t.Fatalf("second ensureAgentAccount: %v", err)
+	}
+	if got := countContactRows(t, pool, `
+		SELECT count(*) FROM agent_attachments WHERE agent_account_id=$1::text::uuid AND mentor_account_id=$2::text::uuid AND revoked_at IS NULL`,
+		agentID, adminID); got != 1 {
+		t.Errorf("active pairs after repeat = %d, want 1", got)
+	}
+	if got := auditCount(); got != 1 {
+		t.Errorf("audit rows after repeat = %d, want 1 (no spam)", got)
+	}
+	// A revoked attachment is preserved as revoked and a fresh active row is
+	// ensured on the next pass.
+	if _, err := pool.Exec(ctx, `UPDATE agent_attachments SET revoked_at = now() WHERE id=$1::text::uuid`, pairID); err != nil {
+		t.Fatalf("revoke default attachment: %v", err)
+	}
+	if _, err := svc.ensureAgentAccount(ctx); err != nil {
+		t.Fatalf("ensureAgentAccount after revoke: %v", err)
+	}
+	if got := countContactRows(t, pool, `
+		SELECT count(*) FROM agent_attachments WHERE agent_account_id=$1::text::uuid AND mentor_account_id=$2::text::uuid AND revoked_at IS NULL`,
+		agentID, adminID); got != 1 {
+		t.Errorf("active pairs after revoke+ensure = %d, want 1", got)
+	}
+}
+
 func TestSeedSubscribersIsIdempotentAndNeverReactivates(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")

@@ -85,6 +85,11 @@ type Config struct {
 	// origin the accounts SSO redirectTo allowlist accepts.
 	HiveOrigin string
 
+	// AdminUsername is HIVE_ADMIN_USERNAME: the preferred default mentor for
+	// newly created AI employees. When unset or not matching an active
+	// internal human admin, the earliest active internal human admin is used.
+	AdminUsername string
+
 	// Magpie holds the Token API usage-query upstream (MAGPIE_* env).
 	Magpie Magpie
 
@@ -345,9 +350,10 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 	webAuthNCfg := deriveWebAuthNConfig(r, oidcIssuer)
 
 	cfg := &Config{
-		Env:         r.str("HIVE_ENV", "development"),
-		HiveOrigin:  strings.TrimRight(r.str("HIVE_ORIGIN", "https://hive.fde2e.com"), "/"),
-		DatabaseURL: r.required("DATABASE_URL"),
+		Env:           r.str("HIVE_ENV", "development"),
+		HiveOrigin:    strings.TrimRight(r.str("HIVE_ORIGIN", "https://hive.fde2e.com"), "/"),
+		AdminUsername: strings.TrimSpace(r.str("HIVE_ADMIN_USERNAME", "")),
+		DatabaseURL:   r.required("DATABASE_URL"),
 		DB: DB{
 			PoolMax:                 r.intRange("DB_POOL_MAX", 10, 1, 1000),
 			InvitePoolMax:           r.intRange("DB_INVITE_POOL_MAX", 2, 1, 1000),

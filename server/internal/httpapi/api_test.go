@@ -83,6 +83,10 @@ func newTestEnv(t *testing.T, pool *pgxpool.Pool, mutate func(*httpapi.Config)) 
 		Version:           "test",
 		SessionTTL:        time.Hour,
 		CookieSecure:      false, // httptest serves plain http, like local dev
+		// Attachment tokens are deterministically derived from AUTH_SECRET
+		// (change feat-agent-default-quick-access); tests that need an
+		// unconfigured secret clear it in mutate.
+		AuthSecret: testAuthSecret,
 	}
 	if mutate != nil {
 		mutate(&cfg)

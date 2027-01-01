@@ -571,6 +571,50 @@ func (a *api) adminCreateAccount(ctx context.Context, in *adminCreateAccountInpu
 			map[string]any{"username": username, "operatorId": snap.AccountID, "realm": realm, "actorKind": actorKind}); err != nil {
 			return err
 		}
+		if realm == "internal" && actorKind == "agent" {
+			// Owner 需求（change feat-agent-default-quick-access）：AI 员工创建时
+			// 默认挂靠到 HiveOwner（默认管理员解析见 defaultMentorID）；没有合格
+			// 管理员时跳过且不影响建号。与建号同事务。
+			mentorID, mentorErr := a.defaultMentorID(ctx, q)
+			if mentorErr != nil {
+				return mentorErr
+			}
+			if mentorID != "" && mentorID != created.ID {
+				expiresParam := pgtype.Timestamptz{}
+				createdBy := snap.AccountID
+				att, attErr := q.CreateAgentAttachment(ctx, sqlcgen.CreateAgentAttachmentParams{
+					AgentAccountID:  created.ID,
+					MentorAccountID: mentorID,
+					ExpiresAt:       expiresParam,
+					CreatedBy:       &createdBy,
+				})
+				if attErr != nil {
+					return attErr
+				}
+				reqMeta := requestMetaFrom(ctx)
+				if auditErr := audit.Insert(ctx, q, audit.Event{
+					AccountID:  &snap.AccountID,
+					ActorName:  snap.Account.Username,
+					EventType:  "agent.attachment.create",
+					Summary:    audit.Summary("agent.attachment.create", ""),
+					Severity:   audit.SeverityInfo,
+					IP:         reqMeta.IP,
+					UserAgent:  reqMeta.UserAgent,
+					TargetKind: "agent_attachment",
+					TargetID:   &att.ID,
+					Meta: map[string]any{
+						"attachmentId":    att.ID,
+						"agentAccountId":  created.ID,
+						"mentorAccountId": mentorID,
+						"auto":            true,
+						"reason":          "default_owner",
+						"operatorId":      snap.AccountID,
+					},
+				}); auditErr != nil {
+					return auditErr
+				}
+			}
+		}
 		return a.auditAccountEvent(ctx, q, snap.Account.Username, "account.create", created.ID, audit.SeverityInfo,
 			map[string]any{
 				"username":                 username,

@@ -13,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jixoai/fde2e-hive/server/internal/audit"
 	"github.com/jixoai/fde2e-hive/server/internal/contact/export"
+	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/webmail"
 )
@@ -166,34 +168,129 @@ func contactAgentUsername() string {
 }
 
 // ensureAgentAccount finds or creates the contact-hub AI employee account
-// (realm=internal, actor_kind=agent) that owns the contact mailbox.
+// (realm=internal, actor_kind=agent) that owns the contact mailbox, then
+// idempotently ensures its default attachment to the HiveOwner (Owner
+// requirement: every AI employee is attached to the super admin by default;
+// change feat-agent-default-quick-access). Attach failures never fail mailbox
+// provisioning; no qualifying admin skips silently.
 func (s *Service) ensureAgentAccount(ctx context.Context) (string, error) {
 	username := contactAgentUsername()
 	var id string
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text FROM accounts
 		WHERE username = $1 AND realm = 'internal' AND actor_kind = 'agent'`, username).Scan(&id)
-	if err == nil {
-		return id, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return "", fmt.Errorf("contact: load agent account: %w", err)
-	}
-	err = s.pool.QueryRow(ctx, `
-		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status,
-		                      must_change_password, initial_password_expires_at, created_via)
-		VALUES ($1, 'FDE2E Contact', 'internal', 'agent', 'user', 'active',
-		        true, now(), 'internal')
-		ON CONFLICT (username) DO NOTHING
-		RETURNING id::text`, username).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		if err := s.pool.QueryRow(ctx, `SELECT id::text FROM accounts WHERE username = $1`, username).Scan(&id); err != nil {
-			return "", fmt.Errorf("contact: reload agent account: %w", err)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return "", fmt.Errorf("contact: load agent account: %w", err)
 		}
-		return id, nil
+		err = s.pool.QueryRow(ctx, `
+			INSERT INTO accounts (username, display_name, realm, actor_kind, role, status,
+			                      must_change_password, initial_password_expires_at, created_via)
+			VALUES ($1, 'FDE2E Contact', 'internal', 'agent', 'user', 'active',
+			        true, now(), 'internal')
+			ON CONFLICT (username) DO NOTHING
+			RETURNING id::text`, username).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			if err := s.pool.QueryRow(ctx, `SELECT id::text FROM accounts WHERE username = $1`, username).Scan(&id); err != nil {
+				return "", fmt.Errorf("contact: reload agent account: %w", err)
+			}
+		} else if err != nil {
+			return "", fmt.Errorf("contact: create agent account: %w", err)
+		}
+	}
+	s.ensureDefaultAttachment(ctx, id)
+	return id, nil
+}
+
+// ensureDefaultAttachment idempotently attaches the contact AI employee to the
+// default HiveOwner (HIVE_ADMIN_USERNAME when it resolves to an active internal
+// human admin, otherwise the earliest active internal human admin). Only an
+// actual insert writes the audit fact; a missing admin skips silently.
+func (s *Service) ensureDefaultAttachment(ctx context.Context, agentAccountID string) {
+	mentorID, err := defaultMentorAccountID(ctx, s.pool, s.cfg.AdminUsername)
+	if err != nil {
+		s.log.Warn("contact: resolve default mentor failed", "error", err)
+		return
+	}
+	if mentorID == "" || mentorID == agentAccountID {
+		return
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		s.log.Warn("contact: begin default attachment tx failed", "error", err)
+		return
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var attachmentID string
+	// created_by = the admin (non-null): NULL is reserved as the migration 0061
+	// marker so migration Down only removes backfilled rows, never runtime rows.
+	err = tx.QueryRow(ctx, `
+INSERT INTO agent_attachments (agent_account_id, mentor_account_id, expires_at, created_by)
+SELECT $1::text::uuid, $2::text::uuid, NULL, $2::text::uuid
+WHERE EXISTS (SELECT 1 FROM accounts a WHERE a.id = $1::text::uuid)
+  AND EXISTS (SELECT 1 FROM accounts m WHERE m.id = $2::text::uuid)
+ON CONFLICT (agent_account_id, mentor_account_id) WHERE revoked_at IS NULL DO NOTHING
+RETURNING id::text`, agentAccountID, mentorID).Scan(&attachmentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return // already attached (idempotent)
 	}
 	if err != nil {
-		return "", fmt.Errorf("contact: create agent account: %w", err)
+		s.log.Warn("contact: ensure default attachment failed", "error", err)
+		return
+	}
+	if auditErr := audit.Insert(ctx, sqlcgen.New(tx), audit.Event{
+		AccountID:  &agentAccountID,
+		ActorName:  "contact",
+		EventType:  "agent.attachment.create",
+		Summary:    "默认挂靠 contact AI 员工到 HiveOwner",
+		Severity:   audit.SeverityInfo,
+		TargetKind: "agent_attachment",
+		TargetID:   &attachmentID,
+		Meta: map[string]any{
+			"attachmentId":    attachmentID,
+			"agentAccountId":  agentAccountID,
+			"mentorAccountId": mentorID,
+			"auto":            true,
+			"reason":          "default_owner",
+			"source":          "contact",
+		},
+	}); auditErr != nil {
+		s.log.Warn("contact: default attachment audit failed", "error", auditErr)
+		return
+	}
+	if commitErr := tx.Commit(ctx); commitErr != nil {
+		s.log.Warn("contact: commit default attachment failed", "error", commitErr)
+	}
+}
+
+// defaultMentorAccountID resolves the default HiveOwner mentor: the configured
+// HIVE_ADMIN_USERNAME when it matches an active internal human admin, otherwise
+// the earliest active internal human admin. Empty means no qualifying admin.
+func defaultMentorAccountID(ctx context.Context, pool *pgxpool.Pool, adminUsername string) (string, error) {
+	if name := strings.ToLower(strings.TrimSpace(adminUsername)); name != "" {
+		var id string
+		err := pool.QueryRow(ctx, `
+			SELECT id::text FROM accounts
+			WHERE username = $1 AND realm = 'internal' AND actor_kind = 'human'
+			  AND role = 'admin' AND status = 'active'`, name).Scan(&id)
+		if err == nil {
+			return id, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
+	}
+	var id string
+	err := pool.QueryRow(ctx, `
+		SELECT id::text FROM accounts
+		WHERE realm = 'internal' AND actor_kind = 'human' AND role = 'admin' AND status = 'active'
+		ORDER BY created_at ASC, id ASC
+		LIMIT 1`).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
 	}
 	return id, nil
 }

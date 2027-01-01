@@ -330,6 +330,53 @@ func (q *Queries) GetAccountAdminByID(ctx context.Context, accountID string) (Ge
 	return i, err
 }
 
+const getEarliestInternalAdmin = `-- name: GetEarliestInternalAdmin :one
+SELECT id::text AS id, username
+FROM accounts
+WHERE realm = 'internal'
+  AND actor_kind = 'human'
+  AND role = 'admin'
+  AND status = 'active'
+ORDER BY created_at ASC, id ASC
+LIMIT 1
+`
+
+type GetEarliestInternalAdminRow struct {
+	ID       string `json:"id"`
+	Username string `json:"username"`
+}
+
+func (q *Queries) GetEarliestInternalAdmin(ctx context.Context) (GetEarliestInternalAdminRow, error) {
+	row := q.db.QueryRow(ctx, getEarliestInternalAdmin)
+	var i GetEarliestInternalAdminRow
+	err := row.Scan(&i.ID, &i.Username)
+	return i, err
+}
+
+const getInternalAdminByUsername = `-- name: GetInternalAdminByUsername :one
+SELECT id::text AS id, username
+FROM accounts
+WHERE username = $1::text
+  AND realm = 'internal'
+  AND actor_kind = 'human'
+  AND role = 'admin'
+  AND status = 'active'
+`
+
+type GetInternalAdminByUsernameRow struct {
+	ID       string `json:"id"`
+	Username string `json:"username"`
+}
+
+// 默认 AI 员工挂靠的 HiveOwner 解析：优先 HIVE_ADMIN_USERNAME 指定的 active
+// internal human admin；未命中时回退到最早创建的 active internal human admin。
+func (q *Queries) GetInternalAdminByUsername(ctx context.Context, username string) (GetInternalAdminByUsernameRow, error) {
+	row := q.db.QueryRow(ctx, getInternalAdminByUsername, username)
+	var i GetInternalAdminByUsernameRow
+	err := row.Scan(&i.ID, &i.Username)
+	return i, err
+}
+
 const getPasswordCredential = `-- name: GetPasswordCredential :one
 SELECT account_id::text AS account_id, password_hash, expires_at, updated_at
 FROM credentials

@@ -83,6 +83,10 @@ type Config struct {
 	PollInterval time.Duration
 	// SeedSubscribers is CONTACT_SEED_SUBSCRIBERS, inserted once (idempotent).
 	SeedSubscribers []string
+	// AdminUsername is HIVE_ADMIN_USERNAME: the preferred default mentor for the
+	// contact-hub AI employee account. Empty or unmatched falls back to the
+	// earliest active internal human admin.
+	AdminUsername string
 }
 
 // Service owns the contact tables and the contact@ worker.

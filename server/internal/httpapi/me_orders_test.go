@@ -535,6 +535,7 @@ func TestMeOrdersWithoutPayStore(t *testing.T) {
 	// Same pool, but AuthSecret empty -> the PAY store is nil.
 	provider := testChatOIDCProvider(t, f.pool)
 	noPayEnv := newTestEnv(t, f.pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = "" // newTestEnv defaults a secret; this test needs the PAY store disabled
 		cfg.SMSAllowLoopback = true
 		cfg.ChatClientOrigins = []string{"https://chat.fde2e.com"}
 		cfg.OIDC = provider

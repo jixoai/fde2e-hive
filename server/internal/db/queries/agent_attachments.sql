@@ -109,9 +109,10 @@ RETURNING id::text AS id, name, prefix;
 
 -- name: CreateAttachmentToken :one
 INSERT INTO api_tokens (
-  account_id, name, prefix, token_hash, scopes, expires_at, issued_via, attachment_id, created_at
+  id, account_id, name, prefix, token_hash, scopes, expires_at, issued_via, attachment_id, created_at
 )
 VALUES (
+  sqlc.arg('id')::text::uuid,
   sqlc.arg('account_id')::text::uuid,
   sqlc.arg('name')::text,
   sqlc.arg('prefix')::text,
@@ -166,3 +167,40 @@ UPDATE api_tokens
 SET last_used_at = now()
 WHERE id = sqlc.arg('token_id')::text::uuid
   AND revoked_at IS NULL;
+
+-- 受托方有效挂靠列表（AI 员工直达页）：只含 active 未过期挂靠且 AI 员工仍为
+-- internal active agent；按挂靠创建时间倒序。
+-- name: ListActiveAttachmentsForMentor :many
+SELECT
+  aa.id::text AS id,
+  aa.agent_account_id::text AS agent_account_id,
+  ag.username AS agent_username,
+  ag.display_name AS agent_display_name,
+  aa.expires_at,
+  aa.created_at
+FROM agent_attachments aa
+JOIN accounts ag ON ag.id = aa.agent_account_id
+WHERE aa.mentor_account_id = sqlc.arg('mentor_account_id')::text::uuid
+  AND aa.revoked_at IS NULL
+  AND (aa.expires_at IS NULL OR aa.expires_at > now())
+  AND ag.realm = 'internal'
+  AND ag.actor_kind = 'agent'
+  AND ag.status = 'active'
+ORDER BY aa.created_at DESC, aa.id DESC;
+
+-- 挂靠当前未吊销令牌（至多一枚，由 api_tokens_attachment_active_uq 部分唯一索引
+-- 保证）加行锁读取，用于 AI 员工直达的幂等确保/升级判定（是否过期由应用层按
+-- expires_at 判断）。
+-- name: GetUnrevokedAttachmentTokenForUpdate :one
+SELECT
+  id::text AS id,
+  token_hash,
+  prefix,
+  expires_at,
+  created_at
+FROM api_tokens
+WHERE attachment_id = sqlc.arg('attachment_id')::text::uuid
+  AND revoked_at IS NULL
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+FOR UPDATE;

@@ -877,6 +877,7 @@ func TestChatRechargeOrderCreateWithoutPayStore(t *testing.T) {
 	provider := testChatOIDCProvider(t, pool)
 	// Pay store is disabled because AuthSecret is empty; OIDC chat login still works.
 	env := newTestEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = "" // newTestEnv defaults a secret; this test needs the PAY store disabled
 		cfg.SMSAllowLoopback = true
 		cfg.ChatClientOrigins = []string{"https://chat.fde2e.com"}
 		cfg.OIDC = provider

@@ -270,3 +270,24 @@ WHERE account_id = sqlc.arg('account_id')::text::uuid
 DELETE FROM capability_grants
 WHERE account_id = sqlc.arg('account_id')::text::uuid
   AND capability_slug = sqlc.arg('capability_slug')::text;
+
+-- 默认 AI 员工挂靠的 HiveOwner 解析：优先 HIVE_ADMIN_USERNAME 指定的 active
+-- internal human admin；未命中时回退到最早创建的 active internal human admin。
+-- name: GetInternalAdminByUsername :one
+SELECT id::text AS id, username
+FROM accounts
+WHERE username = sqlc.arg('username')::text
+  AND realm = 'internal'
+  AND actor_kind = 'human'
+  AND role = 'admin'
+  AND status = 'active';
+
+-- name: GetEarliestInternalAdmin :one
+SELECT id::text AS id, username
+FROM accounts
+WHERE realm = 'internal'
+  AND actor_kind = 'human'
+  AND role = 'admin'
+  AND status = 'active'
+ORDER BY created_at ASC, id ASC
+LIMIT 1;

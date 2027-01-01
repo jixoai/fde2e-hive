@@ -101,6 +101,8 @@ const (
 	// credential must not print those or extend its own authority.
 	reasonAgentAttachmentSelfRead   = "受托人挂靠自助列表按浏览器/令牌会话身份读取本人挂靠关系，CLI 管理员应使用 hive accounts agent-attachments 管理面"
 	reasonAgentAttachmentSelfMutate = "受托人挂靠自助的签发/轮换/撤销/放弃挂靠仅限受托方浏览器会话并一次性回显 AI 员工明文令牌，CLI 机器凭据不得代持"
+	// AI 员工直达返回可推导的挂靠令牌明文（快速登录链接），仅限受托方浏览器会话。
+	reasonAgentQuickAccess = "AI 员工直达返回可推导的挂靠令牌明文（快速登录链接），仅限受托方浏览器会话（令牌会话与机器凭据 403）；CLI 不得打印 AI 员工明文令牌，管理面用 hive accounts agent-attachments"
 )
 
 func browser(reason string) cliOperation {
@@ -382,6 +384,7 @@ var cliOperations = map[string]cliOperation{
 	"agent-attachments-self-token-rotate": browser(reasonAgentAttachmentSelfMutate),
 	"agent-attachments-self-token-revoke": browser(reasonAgentAttachmentSelfMutate),
 	"agent-attachments-self-revoke":       browser(reasonAgentAttachmentSelfMutate),
+	"agent-quick-access-list":             browser(reasonAgentQuickAccess),
 
 	// audit / personal tokens
 	"security-audit-list":    {Name: "hive audit list", Audience: cliAudienceUser},
