@@ -1,7 +1,7 @@
 # token-browser-login Specification
 
 ## Purpose
-令牌快速登录：以 AI 员工的 API 令牌（含挂靠令牌）免登录换取浏览器会话，覆盖 `account.fde2e.com?token=…`、`hive.fde2e.com?token=…` 与 `/mail?token=…`，并保证令牌不落日志/Referer、受众不串、会话作用域不放大。
+URL 令牌登录：AI 员工的 API 令牌（含挂靠令牌）常留 URL（`?token=`/`#token=`）作为当前标签页的每请求凭证，覆盖 `account.fde2e.com?token=…`、`hive.fde2e.com?token=…` 与 `/mail?token=…`；令牌不写 DB、不建会话、不签 Cookie，同浏览器可同时打开多个 AI 员工链接，并保证令牌不落日志/Referer、受众不串、作用域不放大。
 
 ## Requirements
 

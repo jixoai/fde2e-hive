@@ -247,16 +247,18 @@ func (a *api) payEventsStream(ctx context.Context, _ *struct{}) (*huma.StreamRes
 	}}, nil
 }
 
-// payStreamSessionAlive re-validates the session and pay entry capability so
-// a live stream cannot outlive a logout, ban or capability revocation.
+// payStreamSessionAlive re-validates the identity and pay entry capability so
+// a live stream cannot outlive a logout, ban, token revocation or capability
+// revocation. URL-token identities re-validate their token (no session row);
+// cookie sessions keep the sessions-table lookup.
 func (a *api) payStreamSessionAlive(ctx context.Context, snap session.Snapshot) bool {
 	if snap.TokenHash == "" {
 		return false
 	}
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	fresh, err := a.sessions.LookupByHash(checkCtx, snap.TokenHash)
-	if err != nil || fresh.AccountID != snap.AccountID || fresh.Account.Banned() {
+	fresh, ok := a.revalidatedStreamIdentity(checkCtx, snap)
+	if !ok {
 		return false
 	}
 	// Re-evaluate against the freshly re-read account snapshot (role, realm,

@@ -520,7 +520,7 @@ func attachmentNotFound() *apierr.Error {
 
 func attachmentBrowserOnly() *apierr.Error {
 	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "挂靠管理仅支持浏览器登录会话").
-		WithHint("令牌登录会话与 API 令牌不能管理挂靠（防止续命或越权）")
+		WithHint("令牌登录身份与 API 令牌不能管理挂靠（防止续命或越权）")
 }
 
 func attachmentAdminOnly() *apierr.Error {

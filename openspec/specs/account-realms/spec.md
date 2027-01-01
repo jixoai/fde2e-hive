@@ -43,7 +43,7 @@
 - **WHEN** 普通 internal 账号（非 admin）登录 account.fde2e.com 后经 `redirectTo` 进入 hive.fde2e.com 或经「Hive」应用打开
 - **THEN** 可换取 hive 会话并进入 hive 管理端壳层，侧栏仅显示其能力门通过的应用自助条目（如 `tunnels:read` → 隧道），不显示员工管理/客户管理/企业管理/应用目录/权限模板/系统等管理组；访问 `/api/admin/*` 仍 403；accounts 用户端仍呈现消费级扁平一级导航
 
-#### Scenario: 令牌快速登录入口与身份标识
+#### Scenario: URL 令牌登录入口与身份标识
 
 - **WHEN** 用户打开 `hive.fde2e.com/mail?token=<AI 员工令牌>` 或 `account.fde2e.com?token=<AI 员工令牌>`
 - **THEN** 两入口（`?token=`，见 token-browser-login）由令牌兑换建立对应 host-only 受众会话（不走 `/authorize`、不采集密码），进入目标页并显示「令牌登录」身份标识；external/human 令牌被拒并显示可读错误
@@ -112,7 +112,7 @@ hive.fde2e.com 未登录 MUST 渲染 Hive 登录页并提供「使用 FDE2E 账�
 - **WHEN** 已登录 hive.fde2e.com 的 internal 账号（或令牌登录的 AI 员工）请求 `GET /api/mail/me`
 - **THEN** 接受 hive 受众会话并返回自己的邮箱信息；无 `mail.basic` 能力或无邮箱返回 403/404；external 账号仍被拒
 
-#### Scenario: 令牌会话受众不串与吊销传播
+#### Scenario: URL 令牌身份受众不串与吊销传播
 
 - **WHEN** 以令牌兑换建立的 hive 会话复制 cookie 调 `/api/me/*`，或令牌被吊销后继续使用该会话
 - **THEN** 前者因受众不符 403；后者 401 且令牌会话无法访问任何受保护 API；令牌会话按令牌 `origin_token_id` 的当前有效性与作用域逐请求强制

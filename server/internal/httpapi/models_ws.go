@@ -35,6 +35,11 @@ const (
 	modelsWSAuthTimeout      = 10 * time.Second
 )
 
+// modelsWSRecheckInterval bounds how long an accepted WS socket can outlive its
+// credential (session logout/expiry, URL-token revocation/expiry, account
+// ban). A failed recheck closes the socket. Tests may lower it.
+var modelsWSRecheckInterval = 30 * time.Second
+
 type modelsWSClientMessage struct {
 	Type string `json:"type"`
 }
@@ -113,6 +118,29 @@ func (a *api) modelsWebSocket(w http.ResponseWriter, r *http.Request) {
 			if msg.Type == "ping" {
 				_ = a.modelsUpsertDeviceSeen(context.Background(), snap.AccountID, deviceID)
 				_ = writeMessage([]byte(`{"type":"pong"}`))
+			}
+		}
+	}()
+
+	// Long-lived sockets must not outlive their credential: re-check every
+	// modelsWSRecheckInterval (URL-token identities re-validate the token row,
+	// cookie sessions the sessions row). A failed check cancels ctx and closes
+	// the socket.
+	go func() {
+		ticker := time.NewTicker(modelsWSRecheckInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				checkCtx, cancelCheck := context.WithTimeout(ctx, 5*time.Second)
+				_, alive := a.revalidatedStreamIdentity(checkCtx, snap)
+				cancelCheck()
+				if !alive {
+					cancel()
+					return
+				}
 			}
 		}
 	}()
@@ -199,9 +227,10 @@ func (a *api) modelsWSAuthenticate(r *http.Request) (session.Snapshot, *apierr.E
 		return snap, apierr.New(http.StatusUnauthorized, apierr.CodeAccountBanned, "账号已被禁用，请联系管理员")
 	}
 	// WS is mounted outside the session middleware: enforce the same host
-	// audience boundary here (browser cookie sessions must be accounts-audience;
-	// machine credentials are not host-bound, matching enforceSessionAudience).
-	if viaCookie && snap.Audience != session.AudienceAccounts {
+	// audience boundary here. Browser identities (cookie sessions AND
+	// URL-token identities, which carry the request Host audience) must be
+	// accounts-audience; machine credentials are not host-bound.
+	if (viaCookie || snap.TokenSession()) && snap.Audience != session.AudienceAccounts {
 		a.auditFailedGate(r.Context(), snap, "admin.access.denied", "wrong_session_audience", map[string]any{"path": r.URL.Path, "method": r.Method})
 		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该接口只接受 accounts 用户端会话").
 			WithHint("当前会话属于 hive 管理端").

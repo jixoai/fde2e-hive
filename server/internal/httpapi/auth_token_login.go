@@ -161,12 +161,19 @@ func (a *api) resolveURLTokenLogin(ctx context.Context, raw, host string) (snap 
 // SessionID stays empty (no DB session row exists); OriginTokenID is set so
 // TokenSession() and every existing scope/audience/mustChange guard applies.
 func buildURLTokenSnapshot(candidate sqlcgen.GetTokenLoginCandidateRow, raw, host string) session.Snapshot {
+	return buildURLTokenSnapshotWithAudience(candidate, session.HashToken(raw), audienceForHost(host))
+}
+
+// buildURLTokenSnapshotWithAudience is the shared snapshot builder for a
+// URL-token identity with an explicit TokenHash and Audience (the per-request
+// resolver and the long-lived stream revalidation both use it).
+func buildURLTokenSnapshotWithAudience(candidate sqlcgen.GetTokenLoginCandidateRow, tokenHash, audience string) session.Snapshot {
 	snap := session.Snapshot{
 		SessionID:      "",
 		AccountID:      candidate.AccountID,
-		TokenHash:      session.HashToken(raw),
+		TokenHash:      tokenHash,
 		CreatedAt:      time.Now(),
-		Audience:       audienceForHost(host),
+		Audience:       audience,
 		AuthSource:     session.AuthSourceURLToken,
 		TokenScopes:    candidate.Scopes,
 		TokenIssuedVia: candidate.IssuedVia,

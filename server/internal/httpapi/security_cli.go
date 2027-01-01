@@ -186,7 +186,7 @@ func (a *api) cliToken(ctx context.Context, in *cliTokenInput) (*cliTokenOutput,
 	// URL 令牌身份与机器凭据一样受令牌作用域封顶：CLI 授权会签发全作用域
 	// issued_via=cli 令牌，令牌身份不得借它放大作用域（防提权）。
 	if snap.TokenSession() {
-		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "令牌登录会话不能授权 CLI 登录").
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "令牌登录身份不能授权 CLI 登录").
 			WithHint("请在浏览器以 FDE2E 账号登录后执行 CLI 授权").
 			WithAction("请重新登录 FDE2E 账号后再授权")
 	}

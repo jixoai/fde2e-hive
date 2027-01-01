@@ -6,6 +6,23 @@ import (
 	"testing"
 )
 
+// URL-token logout fact: tokenLogin boolean must stay readable (non-secret)
+// while token material stays dropped.
+func TestAuditReadAllowlistTokenLoginKey(t *testing.T) {
+	if !auditMetaReadAllowlist["tokenLogin"] {
+		t.Fatal("audit read allowlist missing tokenLogin key")
+	}
+	meta := sanitizeAuditMeta(json.RawMessage(`{"tokenLogin":true,"tokenId":"tok-1","username":"agt","token":"leak","tokenHash":"leak"}`))
+	if meta["tokenLogin"] != true {
+		t.Errorf("sanitizeAuditMeta dropped tokenLogin: %v", meta)
+	}
+	for _, key := range []string{"token", "tokenHash"} {
+		if _, ok := meta[key]; ok {
+			t.Errorf("sanitizeAuditMeta leaked credential key %q: %v", key, meta)
+		}
+	}
+}
+
 // A-axis P1-8 regression: the read-side audit allowlist keeps the target
 // identifiers and non-secret facts written by the account-domain slices while
 // still dropping credential material.

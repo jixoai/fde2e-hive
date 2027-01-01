@@ -158,6 +158,18 @@ func TestURLTokenMultiTabAndHeaderPrecedence(t *testing.T) {
 	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type='logout' AND meta->>'tokenLogin'='true' AND meta->>'tokenId'<>''`); n == 0 {
 		t.Error("token logout wrote no logout audit with tokenLogin/tokenId")
 	}
+
+	// Audit read surface: the owner's admin session reads its own logout fact
+	// with tokenLogin=true preserved through the read-side allowlist.
+	auditEnv := newTestEnv(t, pool, nil)
+	loginAccountsSession(t, auditEnv, adminName, password)
+	auditRes := auditEnv.do(t, http.MethodGet, "/api/audit?type=logout&pageSize=50&all=1", "", nil)
+	if auditRes.status != http.StatusOK {
+		t.Fatalf("audit list status = %d, body %s", auditRes.status, auditRes.body)
+	}
+	if !strings.Contains(string(auditRes.body), `"tokenLogin":true`) {
+		t.Errorf("audit read dropped tokenLogin=true: %s", auditRes.body)
+	}
 }
 
 // TestURLTokenQueryOnlyGetHead proves the query token param authenticates only
@@ -222,9 +234,17 @@ func TestURLTokenQueryOnlyGetHead(t *testing.T) {
 	if del.status != http.StatusUnauthorized {
 		t.Errorf("DELETE with query token status = %d, want 401 (body %s)", del.status, del.body)
 	}
-	// HEAD is in the allowed query-token method set.
-	if head := anon.doHost(t, "hive.fde2e.com", http.MethodHead, "/api/auth/me?token="+url.QueryEscape(plain), "", nil); head.status == http.StatusUnauthorized {
-		t.Errorf("HEAD with query token status = 401, want authenticated")
+	// HEAD + query token: sessionMiddleware accepts HEAD as a query-token method
+	// (readHeader), but chi/Huma GET-only routes do not auto-register HEAD, so
+	// the router answers 405 (not 401). Accept either 405 (route has no HEAD)
+	// or 200 (route serves HEAD), never 401 (credential rejected). The token is
+	// also still valid when sent via the header on GET.
+	head := anon.doHost(t, "hive.fde2e.com", http.MethodHead, "/api/auth/me?token="+url.QueryEscape(plain), "", nil)
+	if head.status == http.StatusUnauthorized {
+		t.Errorf("HEAD with query token status = 401, want 405 (no HEAD route) or 200")
+	}
+	if head.status != http.StatusMethodNotAllowed && head.status != http.StatusOK {
+		t.Errorf("HEAD with query token status = %d, want 405 or 200 (body %s)", head.status, head.body)
 	}
 }
 

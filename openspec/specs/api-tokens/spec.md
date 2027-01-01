@@ -64,7 +64,7 @@
 - **WHEN** 签发账户被禁用后使用其令牌
 - **THEN** 请求被拒（401/403），不因令牌仍存续而绕过封禁
 
-#### Scenario: 令牌会话作用域封顶
+#### Scenario: URL 令牌身份作用域封顶
 
 - **WHEN** 以仅含 `mail:read` 的令牌快速登录后，以该浏览器会话请求 `POST /api/mail/webmail/send` 或 `/api/admin/*`
 - **THEN** 按令牌 scopes 返回 403（无 `mail:send` / 无管理权限），作用域不因会话建立而放大；以无 scope 限制的浏览器登录会话访问同样接口不受本封顶影响

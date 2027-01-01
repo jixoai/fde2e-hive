@@ -51,7 +51,7 @@
 - **WHEN** 属主 AI 员工 `mustChangePassword=true` 且持有效挂靠令牌，以该 Bearer 调用 HTTP 业务端点（如 `/api/mail/webmail/*`、`/api/models/profiles`）或 `GET /api/models/ws`
 - **THEN** 均按令牌作用域正常放行（200 / WS 建连）；同一账号的自助类 PAT 与人类 must_change PAT 仍返回 403 `E_PASSWORD_CHANGE_REQUIRED`；以 URL 令牌（`X-Hive-Token` 或 GET query `token`）访问同样豁免
 
-#### Scenario: 挂靠令牌与令牌会话不能铸造新自服务令牌
+#### Scenario: 挂靠令牌与 URL 令牌身份不能铸造新自服务令牌
 
 - **WHEN** 以挂靠令牌 Bearer 或 URL 令牌身份请求 `POST /api/tokens`
-- **THEN** 返回 403 可读错误「挂靠令牌不能创建新的 API 令牌」/「令牌会话不能创建新的 API 令牌」；`GET /api/tokens` 不列 attachment 令牌，`DELETE /api/tokens/{id}` 对挂靠令牌（含调用者自己的）返回 404
+- **THEN** 返回 403 可读错误「挂靠令牌不能创建新的 API 令牌」/「令牌登录身份不能创建新的 API 令牌」；`GET /api/tokens` 不列 attachment 令牌，`DELETE /api/tokens/{id}` 对挂靠令牌（含调用者自己的）返回 404

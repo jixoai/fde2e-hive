@@ -294,11 +294,56 @@ func requestURLTokenFrom(ctx context.Context) string {
 	return v
 }
 
+// urlTokenIdentityStillValid re-validates the identity behind a long-lived
+// stream (SSE/WS) without writing the database. URL-token identities have no
+// session row: they are re-checked against their api_tokens row by TokenHash
+// (revoked/rotated/expired/attachment inactive/banned/owner invalid -> false)
+// and must still resolve to the same token id and account. Cookie sessions
+// keep the sessions-table lookup path.
+func (a *api) urlTokenIdentityStillValid(ctx context.Context, snap session.Snapshot) bool {
+	_, ok := a.revalidatedStreamIdentity(ctx, snap)
+	return ok
+}
+
+// revalidatedStreamIdentity re-reads the identity behind a long-lived stream
+// and returns a fresh snapshot for capability/role checks. URL-token identities
+// rebuild the snapshot from their api_tokens candidate row; cookie sessions use
+// the sessions-table lookup. ok=false means the credential is no longer valid.
+func (a *api) revalidatedStreamIdentity(ctx context.Context, snap session.Snapshot) (session.Snapshot, bool) {
+	if snap.TokenHash == "" {
+		return session.Snapshot{}, false
+	}
+	if snap.TokenSession() {
+		if snap.OriginTokenID == "" {
+			return session.Snapshot{}, false
+		}
+		candidate, err := a.queries.GetTokenLoginCandidate(ctx, snap.TokenHash)
+		if err != nil {
+			return session.Snapshot{}, false
+		}
+		if tokenLoginFailureReason(candidate) != "" {
+			return session.Snapshot{}, false
+		}
+		if candidate.ID != snap.OriginTokenID || candidate.AccountID != snap.AccountID {
+			return session.Snapshot{}, false
+		}
+		return buildURLTokenSnapshotWithAudience(candidate, snap.TokenHash, snap.Audience), true
+	}
+	fresh, lookupErr := a.sessions.LookupByHash(ctx, snap.TokenHash)
+	if lookupErr != nil || fresh.AccountID != snap.AccountID || fresh.Account.Banned() {
+		return session.Snapshot{}, false
+	}
+	return fresh, true
+}
+
 // readURLTokenCredential extracts the per-request URL-token credential:
 // the X-Hive-Token header always wins; when absent, GET/HEAD requests may use
 // the `token` query parameter (resource channels such as <img src>, SSE and
 // attachment downloads cannot set headers). Non-GET/HEAD query tokens never
-// authenticate. The caller must never log the returned value.
+// authenticate. HEAD is accepted here for future HEAD-capable resources: chi's
+// Get routes do not auto-register HEAD (a GET-only Huma op still answers 405 to
+// HEAD), so the query-token HEAD allowance only takes effect on routes that
+// explicitly serve HEAD. The caller must never log the returned value.
 func readURLTokenCredential(r *http.Request) (string, bool) {
 	if header := strings.TrimSpace(r.Header.Get(urlTokenHeader)); header != "" {
 		return header, true
@@ -558,7 +603,7 @@ func enforceSessionAudience(path string, snap session.Snapshot) *apierr.Error {
 		// AI employee account at most, never an internal human admin.
 		if strings.HasPrefix(path, "/api/admin/") {
 			return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此操作需要管理员权限").
-				WithHint("令牌登录会话不获得管理端权限")
+				WithHint("令牌登录身份不获得管理端权限")
 		}
 		if isAccountsAudiencePath(path) && snap.Audience != session.AudienceAccounts {
 			return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该接口只接受 accounts 用户端会话").

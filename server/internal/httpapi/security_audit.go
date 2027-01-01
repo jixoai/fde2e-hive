@@ -357,6 +357,8 @@ var auditMetaReadAllowlist = map[string]bool{
 	// attachmentId/agentAccountId/mentorAccountId 与 host/audience。
 	"attachmentId": true, "agentAccountId": true, "mentorAccountId": true, "host": true,
 	"tokenPrefix": true, "tokenStatus": true, "attachmentStatus": true,
+	// tokenLogin marks a URL-token identity logout fact (non-secret boolean).
+	"tokenLogin": true,
 
 	// 应用中心登记事实（无凭据）：应用 key、图标哈希、尺寸与发布路径。
 	"iconSha256": true, "masterSha256": true, "publishPath": true,

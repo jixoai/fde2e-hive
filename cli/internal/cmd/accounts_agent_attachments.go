@@ -211,7 +211,7 @@ func newAgentAttachmentsRevokeCommand(a *App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.confirmDestructive("撤销 AI 员工挂靠 "+id+"\n关联访问令牌将立即吊销，令牌登录会话立即失效。", yes); err != nil {
+			if err := a.confirmDestructive("撤销 AI 员工挂靠 "+id+"\n关联访问令牌将立即吊销，URL 令牌登录身份立即失效。", yes); err != nil {
 				return err
 			}
 			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodDelete, agentAttachmentPath(id, ""), nil)

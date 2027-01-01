@@ -488,11 +488,7 @@ func (a *api) adminContactEvents(ctx context.Context, _ *struct{}) (*huma.Stream
 				}
 				flushWriter(writer)
 			case <-sessionCheck.C:
-				if snap.TokenHash == "" {
-					return
-				}
-				fresh, lookupErr := a.sessions.LookupByHash(hctx.Context(), snap.TokenHash)
-				if lookupErr != nil || fresh.AccountID != snap.AccountID || fresh.Account.Banned() {
+				if !a.urlTokenIdentityStillValid(hctx.Context(), snap) {
 					return
 				}
 				// A live stream must not outlive a capability revocation.

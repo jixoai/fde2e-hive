@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -818,8 +819,23 @@ func TestModelsWebSocketMustChangeExemptsAttachmentBearer(t *testing.T) {
 	}
 
 	// 3. URL-token identity built from the same attachment token passes via
-	// X-Hive-Token (snapshot already exempts URL-token identities).
-	conn, _, err = dial(http.Header{
+	// X-Hive-Token ONLY on the accounts host (browser identity audience
+	// boundary, same as cookie sessions).
+	accountsDial := func(header http.Header) (*websocket.Conn, *http.Response, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: header, Host: "account.fde2e.com"})
+	}
+	// Hive host URL token is refused 403 (wrong session audience + audit).
+	if _, resp, err := dial(http.Header{
+		"X-Hive-Token":          []string{attachmentBearer},
+		"X-Model-Device-Secret": []string{secret},
+	}); err == nil {
+		t.Fatal("ws with URL token on hive host accepted")
+	} else if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("ws hive-host URL token status = %v, want 403", resp)
+	}
+	conn, _, err = accountsDial(http.Header{
 		"X-Hive-Token":          []string{attachmentBearer},
 		"X-Model-Device-Secret": []string{secret},
 	})
@@ -849,5 +865,97 @@ func TestModelsWebSocketMustChangeExemptsAttachmentBearer(t *testing.T) {
 	}
 	if resp == nil || resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("ws invalid X-Hive-Token status = %v, want 401", resp)
+	}
+}
+
+// TestModelsWebSocketRechecksCredential pins the WS periodic credential
+// recheck (P3-11): an accepted socket closes once its credential (URL token or
+// cookie session) is revoked/deleted; valid credentials keep the socket open.
+func TestModelsWebSocketRechecksCredential(t *testing.T) {
+	pool := requireDatabase(t)
+	env := modelsEnv(t, pool)
+	suffix := randomSuffix(t)
+	password := "models ws recheck 123"
+	_, _, agentID, _ := seedAdminAndAgent(t, pool, suffix, password)
+	for _, slug := range []string{"models:read", "models:write"} {
+		grantCapability(t, pool, agentID, slug, nil)
+	}
+	mentorID := seedAccount(t, pool, accountSeed{Username: "mntr" + suffix, Password: password})
+	adminEnv := newTestEnv(t, pool, nil)
+	loginAccountsSession(t, adminEnv, "adt"+suffix, password)
+	exchangeHiveSession(t, adminEnv, "/users")
+	create := adminEnv.do(t, http.MethodPost, "/api/admin/agent-attachments",
+		mustJSON(t, map[string]any{"agentAccountId": agentID, "mentorAccountId": mentorID}), nil)
+	if create.status != http.StatusCreated {
+		t.Fatalf("attachment create status = %d, body %s", create.status, create.body)
+	}
+	attID := attachmentIDFromResponse(t, decode(t, create.body))
+	issue := adminEnv.do(t, http.MethodPost, "/api/admin/agent-attachments/"+attID+"/token",
+		mustJSON(t, map[string]any{"scopes": []string{"models:read", "models:write"}}), nil)
+	if issue.status != http.StatusCreated {
+		t.Fatalf("issue token status = %d, body %s", issue.status, issue.body)
+	}
+	issueBody := decode(t, issue.body)
+	plain := stringField(t, issueBody, "token")
+	tokenID := stringField(t, objectField(t, objectField(t, issueBody, "attachment"), "token"), "id")
+
+	device := "ws-rc-" + suffix
+	secret := "ws-rc-secret-" + suffix
+	register := doBearer(t, env, http.MethodPost, "/api/models/devices/register",
+		fmt.Sprintf(`{"deviceId":%q,"name":"ws-rc","platform":"macOS","secretHash":%q}`, device, sha256HexOf(secret)), plain)
+	if register.status != http.StatusOK {
+		t.Fatalf("register device status = %d, body %s", register.status, register.body)
+	}
+
+	prev := httpapi.SetModelsWSRecheckInterval(80 * time.Millisecond)
+	t.Cleanup(func() { httpapi.SetModelsWSRecheckInterval(prev) })
+
+	wsURL := "ws" + strings.TrimPrefix(env.server.URL, "http") + "/api/models/ws?deviceId=" + device
+	dial := func() (*websocket.Conn, *http.Response, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+			Host: "account.fde2e.com",
+			HTTPHeader: http.Header{
+				"X-Hive-Token":          []string{plain},
+				"X-Model-Device-Secret": []string{secret},
+			},
+		})
+	}
+	conn, _, err := dial()
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	defer conn.CloseNow()
+	readCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_, data, readErr := conn.Read(readCtx)
+	cancel()
+	if readErr != nil {
+		t.Fatalf("read first message: %v", readErr)
+	}
+	var first map[string]any
+	if err := json.Unmarshal(data, &first); err != nil || first["type"] != "revision" {
+		t.Fatalf("first message = %s, want revision", data)
+	}
+	// Multiple recheck ticks while the token is valid: socket stays open.
+	time.Sleep(350 * time.Millisecond)
+	quietCtx, quietCancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	_, _, quietErr := conn.Read(quietCtx)
+	quietCancel()
+	if quietErr == nil {
+		t.Fatal("unexpected message while idle")
+	}
+	if !errors.Is(quietErr, context.DeadlineExceeded) {
+		t.Fatalf("socket closed while credential still valid: %v", quietErr)
+	}
+
+	// Revoke the token: the next recheck closes the socket (read error).
+	if _, err := pool.Exec(context.Background(), `UPDATE api_tokens SET revoked_at = now() WHERE id = $1::uuid`, tokenID); err != nil {
+		t.Fatalf("revoke token: %v", err)
+	}
+	closedCtx, closedCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer closedCancel()
+	if _, _, err := conn.Read(closedCtx); err == nil {
+		t.Fatal("ws socket stayed open after token revoked")
 	}
 }

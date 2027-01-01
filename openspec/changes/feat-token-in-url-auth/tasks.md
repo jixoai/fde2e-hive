@@ -31,3 +31,14 @@
 - [x] 4.2 `hive spec emit/check/lint-cli`，`cli gen --check` 与 CLI 全量测试
 - [x] 4.3 Web `vitest` + `tsc --noEmit` + 对比度/nginx 配置测试
 - [x] 4.4 提交、推送、开 PR；清理测试库
+
+## 5. 独立复核修复（PR #69 复核 NO-MERGE → 修复）
+
+- [x] 5.1 共享 `urlTokenIdentityStillValid`/`revalidatedStreamIdentity`：Pay SSE、Contact SSE、Webmail SSE 对 URL 令牌身份改按令牌候选复查（不再查会话表），并补单测
+- [x] 5.2 原生下载/外链锚点带 token：`payOrdersExportUrl`、`skillsApi.downloadUrl`、`account-security-page`/`hive-index-redirect`/`guards`/`domains`/`sms`/`app-entry` 的 hive/accounts 外链；同源 `/`、`/audit` 改 SPA `Link`
+- [x] 5.3 Models WS：URL 令牌身份同样要求 accounts 受众（hive host 403 + 审计），并加 30s 周期凭证复查（`modelsWSRecheckInterval` 可测）
+- [x] 5.4 审计读侧 allowlist 补 `tokenLogin`，补 `GET /api/audit` 读取断言与写侧键核对
+- [x] 5.5 `readURLTokenCredential` 的 HEAD 语义注释 + 中间件层单测，避免 chi 405 假绿；`TestURLTokenQueryOnlyGetHead` 改为诚实断言
+- [x] 5.6 `useLogout`/审计页 `TokenScopeRelogin` 清本标签活动令牌，补测试
+- [x] 5.7 `#token=` 链接不再补双份 query（`urlHasTokenParam` 识别 hash token），补门组件测试
+- [x] 5.8 规格核对：`token-browser-login` delta REMOVED 3 旧 + ADDED 4 新；补 `account-realms`/`api-tokens`/`mail-service`/`console-ux`/`agent-attachment` delta 并本地试归档确认无旧契约残留；nginx 注释与错误文案「令牌登录会话/令牌会话」改「URL 令牌身份/令牌登录身份」

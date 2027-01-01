@@ -980,27 +980,9 @@ var webmailEventsRecheckInterval = 30 * time.Second
 // webmailStreamStillValid re-checks the identity backing a long-lived Webmail
 // stream. Cookie sessions are looked up in the sessions table (revocation /
 // expiry); URL-token identities have no session row and are re-validated
-// against their api_tokens row (revoked/rotated/expired/attachment off/banned
-// -> stream closes).
+// against their api_tokens row via the shared helper.
 func (a *api) webmailStreamStillValid(ctx context.Context, snap session.Snapshot) bool {
-	if snap.TokenHash == "" {
-		return false
-	}
-	if snap.TokenSession() {
-		if snap.OriginTokenID == "" {
-			return false
-		}
-		candidate, err := a.queries.GetTokenLoginCandidate(ctx, snap.TokenHash)
-		if err != nil {
-			return false
-		}
-		if tokenLoginFailureReason(candidate) != "" {
-			return false
-		}
-		return candidate.ID == snap.OriginTokenID && candidate.AccountID == snap.AccountID
-	}
-	fresh, lookupErr := a.sessions.LookupByHash(ctx, snap.TokenHash)
-	return lookupErr == nil && fresh.AccountID == snap.AccountID && !fresh.Account.Banned()
+	return a.urlTokenIdentityStillValid(ctx, snap)
 }
 
 func (a *api) webmailIdentities(ctx context.Context, _ *struct{}) (*webmailIdentitiesOutput, error) {
