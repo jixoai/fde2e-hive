@@ -4,7 +4,7 @@
 //   - Magpie 实例（base_url + AES-256-GCM 加密存储的 web key，不返回明文）
 //   - 用户分组（普通组 / VIP 组 / SVIP 组；默认余额额度与并发；修改并发时经
 //     Magpie Web API 批量更新该分组所有用户 Key 的 maxConcurrency）
-//   - 用户专属 Magpie Key 的绑定与余额（充值＝修改 Magpie total-period cost 上限）
+//   - 用户专属 Magpie Key 的绑定与余额（积分余额＝Hive 钱包；Magpie limit 仅内部派生为 余额+已用，不是用户概念）
 //
 // 边界：用户自己的 gateway key 只在登录者的 /api/chat/key/ensure 响应里出现；
 // 管理面只回显掩码；审计只记变更事实，不含 Key 或 Web Key 明文。
@@ -59,10 +59,10 @@ func magpieUserKeyAAD(accountID, serviceID string) []byte {
 	return []byte("magpie-user-key/" + accountID + "/" + serviceID)
 }
 
-// magpieCostDollarsFromCents converts a Hive balance cap (cents) into the
-// total-period cost cap sent to Magpie. A zero balance must still block usage,
-// but Magpie treats cost 0 as "no limit", so it maps to the smallest positive
-// cap (0.0001 USD, Magpie's rounding precision).
+// magpieCostDollarsFromCents converts an INTERNAL derived Magpie total-cost
+// limit (cents; balance + used) into the USD cost value sent to Magpie. A zero
+// limit must still block usage, but Magpie treats cost 0 as "no limit", so it
+// maps to the smallest positive cap (0.0001 USD, Magpie's rounding precision).
 func magpieCostDollarsFromCents(cents int32) float64 {
 	if cents <= 0 {
 		return magpieMinCostDollars
@@ -281,7 +281,7 @@ type magpieServiceTestOutput struct {
 type magpieGroupDTO struct {
 	Key                 string    `json:"key" doc:"分组标识"`
 	Name                string    `json:"name" doc:"分组名称"`
-	DefaultBalanceCents int       `json:"defaultBalanceCents" doc:"默认余额额度（分；新绑定用户使用）"`
+	DefaultBalanceCents int       `json:"defaultBalanceCents" doc:"新绑定用户的初始余额（分）"`
 	Concurrency         int       `json:"concurrency" doc:"并发上限"`
 	SortOrder           int       `json:"sortOrder" doc:"排序"`
 	MemberCount         int       `json:"memberCount" doc:"组内用户 Key 数"`
@@ -311,7 +311,7 @@ type magpieGroupUpdateInput struct {
 	Key  string `path:"key" doc:"分组标识"`
 	Body struct {
 		Name                *string `json:"name,omitempty" doc:"新名称"`
-		DefaultBalanceCents *int    `json:"defaultBalanceCents,omitempty" doc:"新默认余额额度（分）"`
+		DefaultBalanceCents *int    `json:"defaultBalanceCents,omitempty" doc:"新绑定用户的初始余额（分）"`
 		Concurrency         *int    `json:"concurrency,omitempty" doc:"新并发（传入即向组内所有用户 Key 批量下发 maxConcurrency）"`
 	}
 }
@@ -338,10 +338,9 @@ type magpieBindingDTO struct {
 	GroupKey        string     `json:"groupKey" doc:"分组标识"`
 	GroupName       string     `json:"groupName" doc:"分组名称"`
 	Concurrency     int        `json:"concurrency" doc:"该用户 Key 的分组并发"`
-	BalanceCents    int        `json:"balanceCents" doc:"下发的上限（分；即 Magpie total cost 上限，不等于余额）"`
+	BalanceCents    int        `json:"balanceCents" doc:"积分余额（分；可花费）"`
 	QuotasEnabled   bool       `json:"quotasEnabled" doc:"Magpie Key 是否已开启可看额度（quotas-key）"`
-	UsedCents       int        `json:"usedCents" doc:"已用（分；同步自 Magpie used.cost，缺失用 spend.total.cost）"`
-	RemainingCents  *int       `json:"remainingCents" nullable:"true" doc:"剩余额度（分；同步自 Magpie used.costLeft；null＝未知/无限）"`
+	UsedCents       int        `json:"usedCents" doc:"已使用（分；同步自 Magpie used.cost，缺失用 spend.total.cost）"`
 	UsageSyncedAt   *time.Time `json:"usageSyncedAt,omitempty" doc:"用量缓存最近同步时间（尚未同步为空）"`
 	CreatedAt       time.Time  `json:"createdAt" doc:"绑定时间"`
 	UpdatedAt       time.Time  `json:"updatedAt" doc:"更新时间"`
@@ -362,8 +361,8 @@ type magpieBindingsListOutput struct {
 type magpieBindingUpdateInput struct {
 	AccountID string `path:"accountId" doc:"账号 id"`
 	Body      struct {
-		GroupKey     *string `json:"groupKey,omitempty" doc:"新分组；未提供 balanceCents 时使用新分组默认余额额度"`
-		BalanceCents *int    `json:"balanceCents,omitempty" doc:"新余额上限（分）"`
+		GroupKey     *string `json:"groupKey,omitempty" doc:"新分组；未提供 balanceCents 时使用新分组初始余额"`
+		BalanceCents *int    `json:"balanceCents,omitempty" doc:"新积分余额（分）"`
 	}
 }
 
@@ -382,10 +381,9 @@ type magpieAccountOptionDTO struct {
 	Status         string     `json:"status" doc:"状态"`
 	Bound          bool       `json:"bound" doc:"是否已绑定 Magpie Key"`
 	GroupKey       string     `json:"groupKey,omitempty" doc:"已绑定分组"`
-	BalanceCents   int        `json:"balanceCents,omitempty" doc:"已绑定上限（分；即 Magpie total cost 上限，不等于余额）"`
+	BalanceCents   int        `json:"balanceCents,omitempty" doc:"积分余额（分；可花费）"`
 	QuotasEnabled  bool       `json:"quotasEnabled" doc:"Magpie Key 是否已开启可看额度（quotas-key）"`
-	UsedCents      int        `json:"usedCents" doc:"已用（分；同步自 Magpie cost）"`
-	RemainingCents *int       `json:"remainingCents" nullable:"true" doc:"剩余额度（分；同步自 Magpie costLeft；null＝未知/无限）"`
+	UsedCents      int        `json:"usedCents" doc:"已使用（分；同步自 Magpie cost）"`
 	UsageSyncedAt  *time.Time `json:"usageSyncedAt,omitempty" doc:"用量缓存最近同步时间"`
 }
 
@@ -407,7 +405,7 @@ type magpieGrantInput struct {
 		GroupKey    string   `json:"groupKey,omitempty" doc:"目标分组（与 accountIds 二选一）"`
 		AccountIDs  []string `json:"accountIds,omitempty" doc:"目标账号 id 列表（与 groupKey 二选一）"`
 		AmountCents int      `json:"amountCents" doc:"分发额度（分）"`
-		Mode        string   `json:"mode,omitempty" doc:"add＝在现有余额上限上累加（默认）；set＝设为指定额度"`
+		Mode        string   `json:"mode,omitempty" doc:"add＝在现有余额上累加（默认）；set＝设为指定余额"`
 	}
 }
 
@@ -512,7 +510,7 @@ func registerMagpieOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/apps/magpie/bindings",
 		Summary:     "列出用户 Magpie Key 绑定（管理员）",
-		Description: "返回已绑定用户专属 Key 的分组、掩码、余额上限与更新时间（绝不含 Key 明文）。",
+		Description: "返回已绑定用户专属 Key 的分组、掩码、积分余额、已使用与更新时间（绝不含 Key 明文）。",
 		Tags:        []string{"apps", "magpie"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
@@ -534,7 +532,7 @@ func registerMagpieOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/apps/magpie/bindings/{accountId}",
 		Summary:     "调整用户 Magpie Key（管理员）",
-		Description: "修改绑定用户的分组和/或余额额度；分组变更时会调用 Magpie 更新该 Key 的并发，余额变更调用 limit-key 修改 total cost 上限。",
+		Description: "修改绑定用户的分组和/或积分余额；分组变更时调用 Magpie 更新该 Key 的并发，余额变更后内部派生下发 Magpie limit（余额+已用）与 on/off。",
 		Tags:        []string{"apps", "magpie"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 502, 503},
@@ -545,7 +543,7 @@ func registerMagpieOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/apps/magpie/balances/grant",
 		Summary:     "批量分发 Magpie 余额（管理员）",
-		Description: "对指定分组或一批账号调整 Magpie total cost 上限（充值＝修改 cost 上限）；mode=add 累加、mode=set 设为指定额度；逐用户报告成功与失败。",
+		Description: "对指定分组或一批账号调整积分余额（mode=add 累加、mode=set 设为指定余额）；内部派生下发 Magpie limit 与 on/off；逐用户报告成功与失败。",
 		Tags:        []string{"apps", "magpie"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 500, 502, 503},
@@ -1029,7 +1027,7 @@ func (a *api) updateMagpieGroup(ctx context.Context, in *magpieGroupUpdateInput)
 		}
 	}
 	if flags.DefaultBalanceCents != nil && (*flags.DefaultBalanceCents < 0 || *flags.DefaultBalanceCents > magpieMaxBalanceCents) {
-		return nil, chatValidationError("默认余额额度必须在 0 到 100000000 分之间", "body.defaultBalanceCents")
+		return nil, chatValidationError("初始余额必须在 0 到 100000000 分之间", "body.defaultBalanceCents")
 	}
 	if flags.Concurrency != nil && (*flags.Concurrency < 1 || *flags.Concurrency > magpieMaxConcurrency) {
 		return nil, chatValidationError("并发必须在 1 到 1000 之间", "body.concurrency")
@@ -1242,13 +1240,9 @@ func (a *api) updateMagpieGroup(ctx context.Context, in *magpieGroupUpdateInput)
 
 // magpieBindingCacheFields fills the cached usage/quota fields shared by every
 // binding DTO mapping.
-func magpieBindingCacheFields(dto *magpieBindingDTO, quotasEnabled bool, usedCents int32, remaining *int32, syncedAt pgtype.Timestamptz) {
+func magpieBindingCacheFields(dto *magpieBindingDTO, quotasEnabled bool, usedCents int32, syncedAt pgtype.Timestamptz) {
 	dto.QuotasEnabled = quotasEnabled
 	dto.UsedCents = int(usedCents)
-	if remaining != nil {
-		v := int(*remaining)
-		dto.RemainingCents = &v
-	}
 	if syncedAt.Valid {
 		t := syncedAt.Time
 		dto.UsageSyncedAt = &t
@@ -1272,7 +1266,7 @@ func magpieBindingDTOFromRow(row sqlcgen.ListMagpieBindingsRow) magpieBindingDTO
 		Concurrency:     int(row.Concurrency),
 		BalanceCents:    int(row.BalanceCents),
 	}
-	magpieBindingCacheFields(&dto, row.QuotasEnabled, row.UsedCents, row.RemainingCents, row.UsageSyncedAt)
+	magpieBindingCacheFields(&dto, row.QuotasEnabled, row.UsedCents, row.UsageSyncedAt)
 	if row.CreatedAt.Valid {
 		dto.CreatedAt = row.CreatedAt.Time
 	}
@@ -1296,7 +1290,7 @@ func magpieBindingDTOFromAccountRow(row sqlcgen.ListMagpieBindingsByAccountsRow)
 		GroupKey:        row.GroupKey,
 		BalanceCents:    int(row.BalanceCents),
 	}
-	magpieBindingCacheFields(&dto, row.QuotasEnabled, row.UsedCents, row.RemainingCents, row.UsageSyncedAt)
+	magpieBindingCacheFields(&dto, row.QuotasEnabled, row.UsedCents, row.UsageSyncedAt)
 	if row.CreatedAt.Valid {
 		dto.CreatedAt = row.CreatedAt.Time
 	}
@@ -1365,10 +1359,6 @@ func (a *api) listMagpieAccounts(ctx context.Context, _ *struct{}) (*magpieAccou
 			item.BalanceCents = int(binding.BalanceCents)
 			item.QuotasEnabled = binding.QuotasEnabled
 			item.UsedCents = int(binding.UsedCents)
-			if binding.RemainingCents != nil {
-				v := int(*binding.RemainingCents)
-				item.RemainingCents = &v
-			}
 			if binding.UsageSyncedAt.Valid {
 				t := binding.UsageSyncedAt.Time
 				item.UsageSyncedAt = &t
@@ -1396,7 +1386,7 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 		return nil, chatValidationError("groupKey 不能为空", "body.groupKey")
 	}
 	if flags.BalanceCents != nil && (*flags.BalanceCents < 0 || *flags.BalanceCents > magpieMaxBalanceCents) {
-		return nil, chatValidationError("余额额度必须在 0 到 100000000 分之间", "body.balanceCents")
+		return nil, chatValidationError("余额必须在 0 到 100000000 分之间", "body.balanceCents")
 	}
 
 	// Hold the per-account magpie-binding advisory lock (the same key used by
@@ -1459,7 +1449,11 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 	client := a.magpieClientFor(svc.BaseUrl, webKey)
 	oldConcurrency := int(detail.Concurrency)
 	oldCents := int(detail.BalanceCents)
-	oldOff := oldCents <= 0
+	oldUsed := int(detail.UsedCents)
+	if oldUsed < 0 {
+		oldUsed = 0
+	}
+	newOff := newBalance <= 0
 	// Prefer the gateway's real pre-change state so a rollback never flips a
 	// key the operator enabled/disabled manually; fall back to the balance
 	// derivation when the list is unavailable. Bound the probe so a slow
@@ -1467,10 +1461,13 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 	probeCtx, cancelProbe := context.WithTimeout(ctx, 3*time.Second)
 	actualOff, probeOK := magpieKeyOffState(probeCtx, client, detail.MagpieKeyID)
 	cancelProbe()
+	oldOff := oldCents <= 0
 	if probeOK {
 		oldOff = actualOff
 	}
-	newOff := newBalance <= 0
+	// The Magpie total-cost limit is Hive-internal, derived from balance + used.
+	newLimitCents := magpieLimitCents(newBalance, oldUsed)
+	oldLimitCents := magpieLimitCents(oldCents, oldUsed)
 	// Roll back the gateway to its pre-change state with a short bounded
 	// context so a failing Magpie call cannot hold the binding lock for the
 	// client's full timeout chain. Callers release the transaction and its
@@ -1481,7 +1478,7 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 		if _, restoreErr := client.SetConcurrency(undo, detail.MagpieKeyID, oldConcurrency); restoreErr != nil {
 			a.logger.Warn("magpie binding rollback concurrency failed", "error", restoreErr)
 		}
-		if _, restoreErr := client.SetTotalCostLimit(undo, detail.MagpieKeyID, magpieCostDollarsFromCents(int32(oldCents))); restoreErr != nil {
+		if _, restoreErr := client.SetTotalCostLimit(undo, detail.MagpieKeyID, magpieCostDollarsFromCents(int32(oldLimitCents))); restoreErr != nil {
 			a.logger.Warn("magpie binding rollback cost limit failed", "error", restoreErr)
 		}
 		if _, restoreErr := client.SetKeyOff(undo, detail.MagpieKeyID, oldOff); restoreErr != nil {
@@ -1495,7 +1492,7 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 	if _, callErr := client.SetConcurrency(ctx, detail.MagpieKeyID, int(newGroup.Concurrency)); callErr != nil {
 		return nil, magpieAdminError(callErr)
 	}
-	updatedKey, hasUpdatedKey, callErr := a.applyMagpieCapChange(ctx, client, detail.MagpieKeyID, newBalance)
+	updatedKey, hasUpdatedKey, callErr := a.applyMagpieLimitChange(ctx, client, detail.MagpieKeyID, newLimitCents, newBalance)
 	if callErr != nil {
 		rollbackAndRelease()
 		return nil, magpieAdminError(callErr)
@@ -1508,16 +1505,16 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 		rollbackAndRelease()
 		return nil, internalError(a.logger, "update magpie binding", err)
 	}
-	usedCents, remainingCents, fresh, cacheOK := magpieUsageCacheFromKey(updatedKey, hasUpdatedKey, newBalance, int(detail.UsedCents))
+	usedCents, fresh, cacheOK := magpieUsedCacheFromKey(updatedKey, hasUpdatedKey, int(detail.UsedCents))
 	if cacheOK {
-		// Snapshot AFTER the cap update stamped updated_at so the guard never
-		// skips this write path's own refresh.
+		// Snapshot AFTER the balance update stamped updated_at so the guard
+		// never skips this write path's own refresh.
 		snapshotAt, clockErr := qtx.GetMagpieClockTime(ctx)
 		if clockErr != nil {
 			rollbackAndRelease()
 			return nil, internalError(a.logger, "update magpie binding read db clock", clockErr)
 		}
-		if err := a.persistMagpieUsageCache(ctx, qtx, accountID, detail.MagpieKeyID, usedCents, remainingCents, fresh, snapshotAt.Time); err != nil {
+		if err := a.persistMagpieUsageCache(ctx, qtx, accountID, detail.MagpieKeyID, usedCents, fresh, snapshotAt.Time); err != nil {
 			rollbackAndRelease()
 			return nil, internalError(a.logger, "update magpie binding usage cache", err)
 		}
@@ -1812,10 +1809,12 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 			out.Body.Failed = append(out.Body.Failed, magpieGrantFailureDTO{
 				AccountID: item.accountID,
 				Username:  item.username,
-				Error:     "余额超过上限（$1,000,000.00）",
+				Error:     "余额超过单账号最大额度（$1,000,000.00）",
 			})
 			continue
 		}
+		limitCents := magpieLimitCents(next, item.currentUsedCents)
+		prevLimitCents := magpieLimitCents(item.currentCents, item.currentUsedCents)
 		client, clientMsg := clientFor(item.serviceID)
 		if client == nil {
 			out.Body.Failed = append(out.Body.Failed, magpieGrantFailureDTO{
@@ -1832,12 +1831,12 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 		if probeOK {
 			prevOff = actualOff
 		}
-		updatedKey, hasUpdatedKey, callErr := a.applyMagpieCapChange(ctx, client, item.magpieKeyID, next)
+		updatedKey, hasUpdatedKey, callErr := a.applyMagpieLimitChange(ctx, client, item.magpieKeyID, limitCents, next)
 		if callErr != nil {
-			// applyMagpieCapChange may have applied the cap before off-key
+			// applyMagpieLimitChange may have applied the limit before off-key
 			// failed; restore both best-effort to keep the gateway consistent.
 			undo, cancelUndo := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			if _, restoreErr := client.SetTotalCostLimit(undo, item.magpieKeyID, magpieCostDollarsFromCents(int32(item.currentCents))); restoreErr != nil {
+			if _, restoreErr := client.SetTotalCostLimit(undo, item.magpieKeyID, magpieCostDollarsFromCents(int32(prevLimitCents))); restoreErr != nil {
 				a.logger.Warn("magpie balance grant rollback cost limit failed", "error", restoreErr)
 			}
 			if _, restoreErr := client.SetKeyOff(undo, item.magpieKeyID, prevOff); restoreErr != nil {
@@ -1852,15 +1851,16 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 			continue
 		}
 		succeeded = append(succeeded, magpieGrantApplied{
-			accountID:     item.accountID,
-			serviceID:     item.serviceID,
-			magpieKeyID:   item.magpieKeyID,
-			previousCents: item.currentCents,
-			previousOff:   prevOff,
-			cents:         next,
-			updatedKey:    updatedKey,
-			hasUpdatedKey: hasUpdatedKey,
-			prevUsedCents: item.currentUsedCents,
+			accountID:      item.accountID,
+			serviceID:      item.serviceID,
+			magpieKeyID:    item.magpieKeyID,
+			previousCents:  item.currentCents,
+			previousLimit:  prevLimitCents,
+			previousOff:    prevOff,
+			cents:          next,
+			updatedKey:     updatedKey,
+			hasUpdatedKey:  hasUpdatedKey,
+			prevUsedCents:  item.currentUsedCents,
 		})
 	}
 
@@ -1877,7 +1877,7 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 			a.rollbackMagpieGrant(ctx, succeeded, rollbackClientFor)
 			return nil, internalError(a.logger, "persist magpie balance grant", err)
 		}
-		usedCents, remainingCents, fresh, cacheOK := magpieUsageCacheFromKey(item.updatedKey, item.hasUpdatedKey, item.cents, item.prevUsedCents)
+		usedCents, fresh, cacheOK := magpieUsedCacheFromKey(item.updatedKey, item.hasUpdatedKey, item.prevUsedCents)
 		if cacheOK {
 			snapshotAt, clockErr := qtx.GetMagpieClockTime(ctx)
 			if clockErr != nil {
@@ -1885,7 +1885,7 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 				a.rollbackMagpieGrant(ctx, succeeded, rollbackClientFor)
 				return nil, internalError(a.logger, "persist magpie balance grant read db clock", clockErr)
 			}
-			if err := a.persistMagpieUsageCache(ctx, qtx, item.accountID, item.magpieKeyID, usedCents, remainingCents, fresh, snapshotAt.Time); err != nil {
+			if err := a.persistMagpieUsageCache(ctx, qtx, item.accountID, item.magpieKeyID, usedCents, fresh, snapshotAt.Time); err != nil {
 				_ = tx.Rollback(ctx)
 				a.rollbackMagpieGrant(ctx, succeeded, rollbackClientFor)
 				return nil, internalError(a.logger, "persist magpie balance grant usage cache", err)
@@ -1935,6 +1935,7 @@ type magpieGrantApplied struct {
 	serviceID     string
 	magpieKeyID   string
 	previousCents int
+	previousLimit int
 	previousOff   bool
 	cents         int
 	updatedKey    magpie.AdminKey
@@ -1957,7 +1958,7 @@ func (a *api) rollbackMagpieGrant(ctx context.Context, succeeded []magpieGrantAp
 			cancel()
 			continue
 		}
-		if _, restoreErr := client.SetTotalCostLimit(itemCtx, item.magpieKeyID, magpieCostDollarsFromCents(int32(item.previousCents))); restoreErr != nil {
+		if _, restoreErr := client.SetTotalCostLimit(itemCtx, item.magpieKeyID, magpieCostDollarsFromCents(int32(item.previousLimit))); restoreErr != nil {
 			a.logger.Warn("magpie balance rollback failed", "error", restoreErr)
 		}
 		if _, restoreErr := client.SetKeyOff(itemCtx, item.magpieKeyID, item.previousOff); restoreErr != nil {

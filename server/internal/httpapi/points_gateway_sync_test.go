@@ -237,7 +237,7 @@ VALUES ($1::uuid, $2::uuid, $3, $3, 'sk-…to', $4, 'normal', 0)`, toID, service
 		passwordVerify: make(chan struct{}, 1),
 		commHub:        newCommHub(),
 		pointsIntents:  newPointsIntentStore(),
-		persistMagpieUsageCacheFn: func(_ context.Context, _ *sqlcgen.Queries, accountID, _ string, _ int, _ *int, _ bool) error {
+		persistMagpieUsageCacheFn: func(_ context.Context, _ *sqlcgen.Queries, accountID, _ string, _ int, _ bool) error {
 			if accountID == failAccountID.Load().(string) {
 				persistFailed.Add(1)
 				return errors.New("injected cache persist failure")

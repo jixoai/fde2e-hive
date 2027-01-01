@@ -10,11 +10,12 @@
 //	GET     /api/chat/recharge/ws            充值队列与状态推送 WebSocket（首帧 hello 鉴权）
 //	POST    /api/chat/recharge/pay-webhook   PAY 通知回调（raw 路由；perpay:webhook:v1 验签 → 入账）
 //
-// 积分语义：chat 的积分即 magpie_user_keys.balance_cents（Magpie total cost 上限，分）。
+// 积分语义：chat 的积分即 magpie_user_keys.balance_cents（Hive 钱包中的可花费余额，分）。
 // 充值流程：用户下单 → PAY 生成订单与收银台链接 → 用户付款 → PAY scheduler 对账确认并
-// 以 PAYMENT_CONFIRMED webhook 回调本服务 → 验签后在同一事务内提高 Magpie cost 上限 +
-// 写 points_ledger(reason=recharge) + 记审计。同一充值订单只入账
-// 一次（chat_recharge_orders.status credited + points_ledger 唯一索引兜底），重复回调幂等 ACK。
+// 以 PAYMENT_CONFIRMED webhook 回调本服务 → 验签后在同一事务内增加余额（balance += credits）
+// 并同步内部派生的 Magpie limit（balance + used）与 on/off + 写 points_ledger(reason=recharge)
+// + 记审计。同一充值订单只入账一次（chat_recharge_orders.status credited + points_ledger 唯一索引兜底），
+// 重复回调幂等 ACK。
 // 语义：商品来自 pay_products（category=chat-points 由 /pay/products 上架）；每个用户最多一个
 // 「充值中」（queued/pending）订单；pending 有效期 5 分钟、activated_at+2 分钟为可回收点；
 // 二维码池耗尽或金额被锁时进入 queued，由秒级 sweeper 在释放/回收后按队列顺序分配。
@@ -826,10 +827,10 @@ func (a *api) chatRechargePayWebhook(w http.ResponseWriter, r *http.Request) {
 		writeRechargeWebhookError(w, http.StatusInternalServerError, "internal_error", "服务暂时不可用")
 		return
 	}
-	newCap := int64(detail.BalanceCents) + int64(row.CreditsCents)
-	if newCap > magpieMaxBalanceCents {
-		a.chatRechargeWebhookAuditFailed(ctx, row.AccountID, "pay-webhook", "cap_exceeded", derefText(row.PayOrderID))
-		writeRechargeWebhookError(w, http.StatusUnprocessableEntity, "cap_exceeded", "积分将超过账号上限")
+	newBalance := int64(detail.BalanceCents) + int64(row.CreditsCents)
+	if newBalance > magpieMaxBalanceCents {
+		a.chatRechargeWebhookAuditFailed(ctx, row.AccountID, "pay-webhook", "balance_limit_exceeded", derefText(row.PayOrderID))
+		writeRechargeWebhookError(w, http.StatusUnprocessableEntity, "balance_limit_exceeded", "积分余额将超过单账号最大额度")
 		return
 	}
 	gateway := &settlementGateway{clients: map[string]*magpie.Client{}}
@@ -837,7 +838,7 @@ func (a *api) chatRechargePayWebhook(w http.ResponseWriter, r *http.Request) {
 		_ = tx.Rollback(ctx)
 		a.settlementGatewayRollback(ctx, gateway)
 	}
-	if syncErr := a.settlementGatewaySync(ctx, qtx, detail, int(newCap), gateway); syncErr != nil {
+	if syncErr := a.settlementGatewaySync(ctx, qtx, detail, int(newBalance), gateway); syncErr != nil {
 		rollback()
 		a.chatRechargeWebhookAuditFailed(ctx, row.AccountID, "pay-webhook", "gateway_sync_failed", derefText(row.PayOrderID))
 		status := syncErr.Status()
@@ -848,7 +849,7 @@ func (a *api) chatRechargePayWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := qtx.UpdateMagpieUserBalance(ctx, sqlcgen.UpdateMagpieUserBalanceParams{
-		BalanceCents: int32(newCap),
+		BalanceCents: int32(newBalance),
 		AccountID:    row.AccountID,
 	}); err != nil {
 		rollback()
@@ -856,17 +857,14 @@ func (a *api) chatRechargePayWebhook(w http.ResponseWriter, r *http.Request) {
 		writeRechargeWebhookError(w, http.StatusInternalServerError, "internal_error", "服务暂时不可用")
 		return
 	}
-	// points_ledger.balance_after_cents records the spendable remainder after
-	// the credit: new cap − used (clamped ≥ 0 for the schema CHECK).
-	rechargeRemaining := newCap - int64(detail.UsedCents)
-	if rechargeRemaining < 0 {
-		rechargeRemaining = 0
-	}
+	// points_ledger.balance_after_cents records the wallet balance after the
+	// credit (= new balance).
+	balanceAfter := int(newBalance)
 	if _, err := qtx.InsertPointsLedger(ctx, sqlcgen.InsertPointsLedgerParams{
 		ID:                    randomUUIDv4(),
 		AccountID:             row.AccountID,
 		DeltaCents:            int32(row.CreditsCents),
-		BalanceAfterCents:     int32(rechargeRemaining),
+		BalanceAfterCents:     int32(balanceAfter),
 		CounterpartyAccountID: nil,
 		CounterpartyUsername:  "",
 		Reason:                "recharge",
@@ -885,7 +883,7 @@ func (a *api) chatRechargePayWebhook(w http.ResponseWriter, r *http.Request) {
 	if tag, err := tx.Exec(ctx, `
 		UPDATE chat_recharge_orders
 		   SET status = 'credited', credited_at = $2, credited_balance_after_cents = $3
-		 WHERE id = $1::uuid AND status = 'pending'`, row.ID, now, newCap); err != nil {
+		 WHERE id = $1::uuid AND status = 'pending'`, row.ID, now, balanceAfter); err != nil {
 		rollback()
 		a.logger.Error("chat recharge webhook mark credited failed", "error", err)
 		writeRechargeWebhookError(w, http.StatusInternalServerError, "internal_error", "服务暂时不可用")
@@ -915,7 +913,7 @@ func (a *api) chatRechargePayWebhook(w http.ResponseWriter, r *http.Request) {
 			"productId":         row.ProductID,
 			"creditsCents":      row.CreditsCents,
 			"priceCents":        int(row.PriceCents),
-			"balanceAfterCents": int(newCap),
+			"balanceAfterCents": balanceAfter,
 		},
 	}); err != nil {
 		rollback()

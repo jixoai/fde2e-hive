@@ -2,7 +2,7 @@
 //
 // 触发式：既有绑定的写路径（管理员调整绑定/分发、积分转账结算）在 per-account
 // binding advisory lock 内，拿 Magpie 写动作响应里的更新后 AdminKey 顺手刷新
-// used_cents / remaining_cents / usage_synced_at。首绑/改绑是新 Key 无历史用量，
+// used_cents / usage_synced_at（余额 balance_cents 是 Hive 钱包余额，只由写路径改）。首绑/改绑是新 Key 无历史用量，
 // 只写初始列（used=0、remaining=balanceCents、usage_synced_at=NULL）。
 //
 // 兜底：SyncMagpieUsage 按服务枚举 CallerKeys → 按 magpie_key_id 匹配本地绑定 →
@@ -50,9 +50,21 @@ func magpieRoundCents(usd float64) int {
 	return cents
 }
 
-// magpieUsedFromRemote extracts used cents from a Magpie caller-key record:
-// preferred is used.cost (when the key has limits), falling back to
-// spend.total.cost (Magpie omits `used` for unlimited keys).
+// magpieLimitCents is the INTERNAL Magpie total-cost limit derived from the
+// Hive wallet balance and the cached used amount: balance + used. Users and
+// admin surfaces never see this number — Hive treats Magpie as a new-api
+// replacement and only exposes the spendable balance (plus concurrency).
+func magpieLimitCents(balanceCents, usedCents int) int {
+	if balanceCents < 0 {
+		balanceCents = 0
+	}
+	if usedCents < 0 {
+		usedCents = 0
+	}
+	return balanceCents + usedCents
+}
+
+// magpieUsedFromRemote extracts used cents from a Magpie caller-key record.
 func magpieUsedFromRemote(key magpie.AdminKey) (int, bool) {
 	if key.Used != nil {
 		return magpieRoundCents(key.Used.Cost), true
@@ -63,44 +75,24 @@ func magpieUsedFromRemote(key magpie.AdminKey) (int, bool) {
 	return 0, false
 }
 
-// magpieRemainingFromRemote extracts remaining cents: used.costLeft when the
-// key has a cost limit, otherwise nil (unknown / unlimited).
-func magpieRemainingFromRemote(key magpie.AdminKey) *int {
-	if key.Used == nil || key.Used.CostLimit <= 0 {
-		return nil
-	}
-	cents := magpieRoundCents(key.Used.CostLeft)
-	return &cents
-}
-
-// magpieUsageCacheFromKey derives the cached usage columns from a write-action
-// response record. hasKey is false when Magpie's key list omitted the key, in
-// which case the cache must not be overwritten. When Magpie omitted `used`
-// (fresh=false), remaining is derived from newCapCents minus the used value
-// (spend.total.cost when present, else the previously cached used_cents) and
-// usage_synced_at must NOT be bumped.
-func magpieUsageCacheFromKey(key magpie.AdminKey, hasKey bool, newCapCents, prevUsedCents int) (usedCents int, remainingCents *int, fresh bool, ok bool) {
+// magpieUsedCacheFromKey derives used_cents/fresh from a write-action response
+// record. hasKey is false when Magpie's key list omitted the key, in which case
+// the cache must not be overwritten. When Magpie omitted `used` (fresh=false),
+// used falls back to spend.total.cost when present, else the previously cached
+// used_cents, and usage_synced_at is not bumped. The wallet balance is never
+// derived from Magpie responses.
+func magpieUsedCacheFromKey(key magpie.AdminKey, hasKey bool, prevUsedCents int) (usedCents int, fresh bool, ok bool) {
 	if !hasKey {
-		return 0, nil, false, false
+		return 0, false, false
 	}
 	if key.Used != nil {
-		used := magpieRoundCents(key.Used.Cost)
-		var rem *int
-		if key.Used.CostLimit > 0 {
-			c := magpieRoundCents(key.Used.CostLeft)
-			rem = &c
-		}
-		return used, rem, true, true
+		return magpieRoundCents(key.Used.Cost), true, true
 	}
 	used := prevUsedCents
 	if key.Spend != nil {
 		used = magpieRoundCents(key.Spend.Total.Cost)
 	}
-	remaining := newCapCents - used
-	if remaining < 0 {
-		remaining = 0
-	}
-	return used, &remaining, false, true
+	return used, false, true
 }
 
 // persistMagpieUsageCache writes the cached usage columns for one binding
@@ -115,48 +107,43 @@ func magpieUsageCacheFromKey(key magpie.AdminKey, hasKey bool, newCapCents, prev
 // A write path captures snapshotAt AFTER its own cap update, so its own bump
 // never guards out its cache refresh. fresh=true bumps usage_synced_at;
 // otherwise only used/remaining change.
-func (a *api) persistMagpieUsageCache(ctx context.Context, q *sqlcgen.Queries, accountID, magpieKeyID string, usedCents int, remainingCents *int, fresh bool, snapshotAt time.Time) error {
+func (a *api) persistMagpieUsageCache(ctx context.Context, q *sqlcgen.Queries, accountID, magpieKeyID string, usedCents int, fresh bool, snapshotAt time.Time) error {
 	if a.persistMagpieUsageCacheFn != nil {
-		return a.persistMagpieUsageCacheFn(ctx, q, accountID, magpieKeyID, usedCents, remainingCents, fresh)
-	}
-	var remaining *int32
-	if remainingCents != nil {
-		v := int32(*remainingCents)
-		remaining = &v
+		return a.persistMagpieUsageCacheFn(ctx, q, accountID, magpieKeyID, usedCents, fresh)
 	}
 	snapshot := pgtype.Timestamptz{Time: snapshotAt, Valid: true}
 	if fresh {
 		_, err := q.UpdateMagpieUserUsage(ctx, sqlcgen.UpdateMagpieUserUsageParams{
-			UsedCents:      int32(usedCents),
-			RemainingCents: remaining,
-			AccountID:      accountID,
-			MagpieKeyID:    magpieKeyID,
-			SnapshotAt:     snapshot,
+			UsedCents:   int32(usedCents),
+			AccountID:   accountID,
+			MagpieKeyID: magpieKeyID,
+			SnapshotAt:  snapshot,
 		})
 		return err
 	}
 	_, err := q.UpdateMagpieUserUsageCached(ctx, sqlcgen.UpdateMagpieUserUsageCachedParams{
-		UsedCents:      int32(usedCents),
-		RemainingCents: remaining,
-		AccountID:      accountID,
-		MagpieKeyID:    magpieKeyID,
-		SnapshotAt:     snapshot,
+		UsedCents:   int32(usedCents),
+		AccountID:   accountID,
+		MagpieKeyID: magpieKeyID,
+		SnapshotAt:  snapshot,
 	})
 	return err
 }
 
-// applyMagpieCapChange sets a binding's total cost cap and on/off gate through
-// one Magpie service client and returns the updated AdminKey plus whether the
-// response contained it, for immediate cache refresh. Caller MUST hold the
-// per-account magpie binding advisory lock and MUST be inside the transaction
-// that persists the new cap; on error the caller runs its existing rollback.
-func (a *api) applyMagpieCapChange(ctx context.Context, client *magpie.Client, keyID string, newCapCents int) (magpie.AdminKey, bool, error) {
-	updated, err := client.SetTotalCostLimit(ctx, keyID, magpieCostDollarsFromCents(int32(newCapCents)))
+// applyMagpieLimitChange pushes the INTERNAL derived Magpie total-cost limit
+// (balance + used) and the on/off gate (balance <= 0 -> off) through one
+// Magpie service client. The limit is Hive-internal plumbing — never a user
+// concept. Returns the updated AdminKey plus whether the response contained
+// it, for immediate usage-cache refresh. Caller MUST hold the per-account
+// magpie binding advisory lock and MUST be inside the transaction that
+// persists the balance; on error the caller runs its existing rollback.
+func (a *api) applyMagpieLimitChange(ctx context.Context, client *magpie.Client, keyID string, limitCents int, balanceCents int) (magpie.AdminKey, bool, error) {
+	updated, err := client.SetTotalCostLimit(ctx, keyID, magpieCostDollarsFromCents(int32(limitCents)))
 	if err != nil {
 		return magpie.AdminKey{}, false, err
 	}
 	hasKey := updated.ID == keyID
-	final, err := client.SetKeyOff(ctx, keyID, newCapCents <= 0)
+	final, err := client.SetKeyOff(ctx, keyID, balanceCents <= 0)
 	if err != nil {
 		return magpie.AdminKey{}, false, err
 	}
@@ -281,18 +268,11 @@ func (a *api) syncMagpieServiceUsage(ctx context.Context, serviceID string) (syn
 			cancelKey()
 			continue
 		}
-		remaining := magpieRemainingFromRemote(remote)
-		var remainingArg *int32
-		if remaining != nil {
-			v := int32(*remaining)
-			remainingArg = &v
-		}
 		rows, updateErr := a.queries.UpdateMagpieUserUsage(keyCtx, sqlcgen.UpdateMagpieUserUsageParams{
-			UsedCents:      int32(usedCents),
-			RemainingCents: remainingArg,
-			AccountID:      binding.AccountID,
-			MagpieKeyID:    binding.MagpieKeyID,
-			SnapshotAt:     snapshotTS,
+			UsedCents:   int32(usedCents),
+			AccountID:   binding.AccountID,
+			MagpieKeyID: binding.MagpieKeyID,
+			SnapshotAt:  snapshotTS,
 		})
 		cancelKey()
 		if updateErr != nil {

@@ -7,10 +7,9 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/magpie"
 )
 
-// TestMagpieUsageCacheHelpers pins the cents conversion and fallback rules:
-// negative USD values clamp to 0, used.costLeft becomes remaining only when a
-// cost limit exists, and a response omitting `used` derives remaining from the
-// new cap without claiming freshness.
+// TestMagpieUsageCacheHelpers pins the cents conversion and used-cache rules:
+// negative USD values clamp to 0, used.cost is preferred over spend.total.cost
+// and the wallet balance is never derived from Magpie responses.
 func TestMagpieUsageCacheHelpers(t *testing.T) {
 	if got := magpieRoundCents(-0.5); got != 0 {
 		t.Errorf("magpieRoundCents(-0.5) = %d, want 0", got)
@@ -19,40 +18,41 @@ func TestMagpieUsageCacheHelpers(t *testing.T) {
 		t.Errorf("magpieRoundCents(1.239) = %d, want 124", got)
 	}
 
-	// used.cost present with a limit: remaining = costLeft.
-	limited := magpie.AdminKey{Used: &magpie.AdminStatus{Cost: 1.23, CostLimit: 5, CostLeft: 3.77}}
-	used, remaining, fresh, ok := magpieUsageCacheFromKey(limited, true, 500, 0)
-	if !ok || !fresh || used != 123 || remaining == nil || *remaining != 377 {
-		t.Errorf("limited key cache = used:%d remaining:%v fresh:%v ok:%v", used, remaining, fresh, ok)
+	// used.cost present: used = cost, fresh=true.
+	withUsed := magpie.AdminKey{Used: &magpie.AdminStatus{Cost: 1.23, CostLimit: 5, CostLeft: 3.77}}
+	used, fresh, ok := magpieUsedCacheFromKey(withUsed, true, 0)
+	if !ok || !fresh || used != 123 {
+		t.Errorf("used cache = used:%d fresh:%v ok:%v, want 123/true/true", used, fresh, ok)
 	}
 
-	// used.cost present without a limit (negative costLeft clamps).
-	unlimited := magpie.AdminKey{Used: &magpie.AdminStatus{Cost: 2, CostLimit: 0, CostLeft: -1}}
-	used, remaining, fresh, ok = magpieUsageCacheFromKey(unlimited, true, 500, 0)
-	if !ok || !fresh || used != 200 || remaining != nil {
-		t.Errorf("unlimited used cache = used:%d remaining:%v fresh:%v ok:%v", used, remaining, fresh, ok)
-	}
-
-	// used absent: spend.total.cost fallback, remaining = newCap - used (clamped).
+	// used absent: spend.total.cost fallback, fresh=false (usage_synced_at not bumped).
 	spendOnly := magpie.AdminKey{Spend: &magpie.AdminSpend{Total: magpie.AdminSpendWindow{Cost: 0.5}}}
-	used, remaining, fresh, ok = magpieUsageCacheFromKey(spendOnly, true, 100, 0)
-	if !ok || fresh || used != 50 || remaining == nil || *remaining != 50 {
-		t.Errorf("spend cache = used:%d remaining:%v fresh:%v ok:%v", used, remaining, fresh, ok)
+	used, fresh, ok = magpieUsedCacheFromKey(spendOnly, true, 0)
+	if !ok || fresh || used != 50 {
+		t.Errorf("spend cache = used:%d fresh:%v ok:%v, want 50/false/true", used, fresh, ok)
 	}
-	spendOverCap := magpie.AdminKey{Spend: &magpie.AdminSpend{Total: magpie.AdminSpendWindow{Cost: 2}}}
-	_, remaining, fresh, _ = magpieUsageCacheFromKey(spendOverCap, true, 100, 0)
-	if fresh || remaining == nil || *remaining != 0 {
-		t.Errorf("over-cap derived remaining = %v fresh:%v, want 0/false", remaining, fresh)
-	}
-	// Neither used nor spend: keep previous used, derive remaining from new cap.
+
+	// Neither used nor spend: keep previous used, fresh=false.
 	empty := magpie.AdminKey{}
-	used, remaining, fresh, ok = magpieUsageCacheFromKey(empty, true, 1000, 123)
-	if !ok || fresh || used != 123 || remaining == nil || *remaining != 877 {
-		t.Errorf("empty cache = used:%d remaining:%v fresh:%v ok:%v, want 123/877/false/true", used, remaining, fresh, ok)
+	used, fresh, ok = magpieUsedCacheFromKey(empty, true, 123)
+	if !ok || fresh || used != 123 {
+		t.Errorf("empty cache = used:%d fresh:%v ok:%v, want 123/false/true", used, fresh, ok)
 	}
+
 	// Key omitted from response: no cache write.
-	if _, _, _, ok := magpieUsageCacheFromKey(magpie.AdminKey{}, false, 500, 0); ok {
+	if _, _, ok := magpieUsedCacheFromKey(magpie.AdminKey{}, false, 0); ok {
 		t.Error("missing key must not produce a cache update")
+	}
+
+	// Internal derived Magpie limit = balance + used (clamped >= 0).
+	if got := magpieLimitCents(967, 33); got != 1000 {
+		t.Errorf("magpieLimitCents(967, 33) = %d, want 1000", got)
+	}
+	if got := magpieLimitCents(0, 33); got != 33 {
+		t.Errorf("magpieLimitCents(0, 33) = %d, want 33", got)
+	}
+	if got := magpieLimitCents(-5, -7); got != 0 {
+		t.Errorf("magpieLimitCents(-5, -7) = %d, want 0", got)
 	}
 }
 

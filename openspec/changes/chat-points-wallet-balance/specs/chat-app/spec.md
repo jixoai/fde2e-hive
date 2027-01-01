@@ -1,0 +1,65 @@
+# chat-app — delta
+
+## ADDED Requirements
+
+### Requirement: 积分即以 Hive 钱包余额记账
+
+`GET /api/chat/points/me`、`GET /api/chat/config`（`key`）、`POST /api/chat/key/ensure` 与转账 confirm 的 `points`
+MUST 以 `balanceCents` 返回**可花费余额**（分），并返回 `usedCents` 与 `usageSyncedAt`；响应 MUST NOT 再含
+`remainingCents` 或任何「上限 / cap」字段或文案。未绑定账号 `balanceCents=0`、`usedCents=0`、`usageSyncedAt=null`。
+返回 MUST NOT 含 Key 明文（`/api/chat/key/ensure` 除外）。
+
+#### Scenario: 已绑定用户返回余额
+- GIVEN 迁移后用户 `balance_cents=967`（原上限 1000 − 已用 33）、`used_cents=33`
+- WHEN 调用 `/api/chat/points/me`
+- THEN 返回 `balanceCents=967`、`usedCents=33` 与非空 `usageSyncedAt`，JSON 不含 `remainingCents` 与任何含「上限」的字段说明
+
+#### Scenario: 未绑定用户
+- GIVEN 用户尚无 Magpie 绑定
+- WHEN 调用 `/api/chat/points/me`
+- THEN 返回 `balanceCents=0`、`usedCents=0`、`usageSyncedAt=null`
+
+### Requirement: 余额写路径（充值 / 转账 / 管理分发）
+
+充值 PAY 回调到账 MUST 执行 `balance_cents += credits`；转账确认 MUST 校验 `from.balance_cents >= amountCents`
+（不足 400 `E_INSUFFICIENT_POINTS`），成功后 `from.balance_cents -= amount`、`to.balance_cents += amount`；
+管理员 grant `mode=add` 累加余额、`mode=set` 设余额，绑定 patch 直接设余额。账本 `points_ledger.balance_after_cents`、
+充值订单 `credited_balance_after_cents` 与审计 `balanceAfterCents` MUST 记录操作后的余额（分），不再记录「上限」。
+单账号余额硬顶 100000000 分（内部数据保护，文案不提 Magpie）超出返回 409 `E_POINTS_CAP_EXCEEDED`。
+
+#### Scenario: 已用后不能转出超过余额
+- GIVEN 余额 967、已用 33
+- WHEN 确认 968 积分转账
+- THEN 返回 400 `E_INSUFFICIENT_POINTS`，双方余额/账本/网关不变
+
+#### Scenario: 转账后余额与账本
+- GIVEN 发起方余额 967、收款方余额 10
+- WHEN 转账 100 成功
+- THEN 发起方 `balanceCents=867`、收款方 `balanceCents=110`；发起方账本 `balanceAfterCents=867`、收款方 `balanceAfterCents=110`；confirm 返回 `points.balanceCents=867`、`usedCents` 不变
+
+#### Scenario: 充值只加余额
+- GIVEN 用户余额 0、已用 33
+- WHEN 充值订单到账 100 积分
+- THEN `balance_cents=100`；账本 `reason=recharge` 行 `balance_after_cents=100`；`credited_balance_after_cents=100`；审计 `creditsCents=100`、`balanceAfterCents=100`
+
+#### Scenario: 管理员分发余额
+- GIVEN 某用户余额 500
+- WHEN 管理员 grant `amountCents=750, mode=add`
+- THEN 该用户 `balanceCents=1250`（超过 100000000 的用户返回失败项且不改动）
+
+### Requirement: 积分按需刷新只更新已用
+
+`POST /api/chat/points/refresh` SHALL 使用登录者本人专属 Magpie key 调 `/v1/magpie/me`，取 `limits[]` 中
+`period=total`（无则首个）的 `cost` 按分四舍五入写入 `magpie_user_keys.used_cents` 与 `usage_synced_at`（不写余额，
+余额只由充值/转账/管理写路径改变），并返回与 `/api/chat/points/me` 相同的积分 DTO。每账号 2 秒内重复请求 MUST
+返回缓存而不调上游；Magpie 未配置返回 503、上游失败返回 502 且 MUST NOT 修改缓存。
+
+#### Scenario: 刷新取到新用量
+- GIVEN 缓存 `used_cents=33`、余额 967，Magpie 返回 `cost=0.40`、`costLimit=10`
+- WHEN 调用 `/api/chat/points/refresh`
+- THEN 返回 `usedCents=40`、`balanceCents` 仍为 967（余额不受 Magpie 返回值影响），`usage_synced_at` 更新
+
+#### Scenario: 节流与上游失败
+- GIVEN 2 秒内已成功刷新一次或 Magpie 不可达
+- WHEN 再次调用
+- THEN 窗口内返回当前缓存且不发新请求；上游失败返回 502 且 `used_cents`/`usage_synced_at`/`balance_cents` 保持原值

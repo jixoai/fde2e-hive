@@ -351,9 +351,8 @@ type chatKeyStatusDTO struct {
 	APIKey          string     `json:"apiKey,omitempty" doc:"登录者本人专属 Magpie Key（仅 /api/chat/key/ensure 返回）"`
 	GroupKey        string     `json:"groupKey,omitempty" doc:"分组标识"`
 	GroupName       string     `json:"groupName,omitempty" doc:"分组名称"`
-	BalanceCents    int        `json:"balanceCents,omitempty" doc:"余额上限（分；Magpie total cost 上限）"`
-	UsedCents       int        `json:"usedCents" doc:"已用积分（分；同步自 Magpie used.cost）"`
-	RemainingCents  *int       `json:"remainingCents" nullable:"true" doc:"剩余积分（分；上限−已用；null＝未知/无限）"`
+	BalanceCents    int        `json:"balanceCents,omitempty" doc:"积分余额（分；可花费）"`
+	UsedCents       int        `json:"usedCents" doc:"已使用积分（分；同步自 Magpie used.cost）"`
 	UsageSyncedAt   *time.Time `json:"usageSyncedAt" nullable:"true" doc:"用量缓存最近同步时间（尚未同步为 null）"`
 	Concurrency     int        `json:"concurrency,omitempty" doc:"并发上限"`
 	MagpieKeyMasked string     `json:"magpieKeyMasked,omitempty" doc:"Key 掩码"`
@@ -364,9 +363,8 @@ type chatKeyPublicDTO struct {
 	Bound           bool       `json:"bound" doc:"是否已绑定专属 Magpie Key"`
 	GroupKey        string     `json:"groupKey" doc:"分组标识（未绑定默认 normal）"`
 	GroupName       string     `json:"groupName,omitempty" doc:"分组名称"`
-	BalanceCents    int        `json:"balanceCents" doc:"积分上限（分；即 Magpie total cost 上限，不等于剩余）"`
-	UsedCents       int        `json:"usedCents" doc:"已用积分（分；同步自 Magpie used.cost）"`
-	RemainingCents  *int       `json:"remainingCents" nullable:"true" doc:"剩余积分（分；上限−已用；null＝未知/无限）"`
+	BalanceCents    int        `json:"balanceCents" doc:"积分余额（分；可花费）"`
+	UsedCents       int        `json:"usedCents" doc:"已使用积分（分；同步自 Magpie used.cost）"`
 	UsageSyncedAt   *time.Time `json:"usageSyncedAt" nullable:"true" doc:"用量缓存最近同步时间（尚未同步为 null）"`
 	Concurrency     int        `json:"concurrency" doc:"并发上限"`
 	MagpieKeyMasked string     `json:"magpieKeyMasked,omitempty" doc:"Key 掩码"`
@@ -386,9 +384,8 @@ type chatKeyEnsureOutput struct {
 		APIKey          string     `json:"apiKey,omitempty" doc:"登录者本人专属 Magpie Key"`
 		GroupKey        string     `json:"groupKey,omitempty" doc:"分组标识"`
 		GroupName       string     `json:"groupName,omitempty" doc:"分组名称"`
-		BalanceCents    int        `json:"balanceCents" doc:"积分上限（分；即 Magpie total cost 上限，不等于剩余）"`
-		UsedCents       int        `json:"usedCents" doc:"已用积分（分；同步自 Magpie used.cost）"`
-		RemainingCents  *int       `json:"remainingCents" nullable:"true" doc:"剩余积分（分；上限−已用；null＝未知/无限）"`
+		BalanceCents    int        `json:"balanceCents" doc:"积分余额（分；可花费）"`
+		UsedCents       int        `json:"usedCents" doc:"已使用积分（分；同步自 Magpie used.cost）"`
 		UsageSyncedAt   *time.Time `json:"usageSyncedAt" nullable:"true" doc:"用量缓存最近同步时间（尚未同步为 null）"`
 		Concurrency     int        `json:"concurrency" doc:"并发上限"`
 		MagpieKeyMasked string     `json:"magpieKeyMasked,omitempty" doc:"Key 掩码"`
@@ -476,7 +473,7 @@ func registerChatAuthOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/chat/key/ensure",
 		Summary:     "获取/首次创建登录者的专属 Magpie Key",
-		Description: "若当前登录者尚未绑定 Magpie Key，则以 chat 配置绑定的已启用 Magpie 服务（未配置时回退默认启用服务）创建专属 Key 并保存加密凭据，同步并发、total cost 上限与 on/off 状态；幂等。响应返回该登录者本人的唯一 Key 明文（仅此接口）。",
+		Description: "若当前登录者尚未绑定 Magpie Key，则以 chat 配置绑定的已启用 Magpie 服务（未配置时回退默认启用服务）创建专属 Key 并保存加密凭据，同步并发、初始余额与 on/off 状态（Magpie limit 仅内部派生）；幂等。响应返回该登录者本人的唯一 Key 明文（仅此接口）。",
 		Tags:        []string{"chat"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 409, 500, 502, 503},
@@ -536,18 +533,13 @@ func magpieBindingPublic(row sqlcgen.GetMagpieUserKeyDetailByAccountRow) chatKey
 		MagpieKeyMasked: row.MagpieKeyMasked,
 		BaseURL:         row.BaseUrl,
 	}
-	fillChatKeyUsage(&dto, row.UsedCents, row.RemainingCents, row.UsageSyncedAt)
+	fillChatKeyUsage(&dto, row.UsedCents, row.UsageSyncedAt)
 	return dto
 }
 
-// fillChatKeyUsage copies the cached usage columns onto the chat key DTO.
-// remainingCents is nil when Magpie reports no total limit (unknown/unlimited).
-func fillChatKeyUsage(dto *chatKeyPublicDTO, usedCents int32, remaining *int32, syncedAt pgtype.Timestamptz) {
+// fillChatKeyUsage copies the cached used-cents columns onto the chat key DTO.
+func fillChatKeyUsage(dto *chatKeyPublicDTO, usedCents int32, syncedAt pgtype.Timestamptz) {
 	dto.UsedCents = int(usedCents)
-	if remaining != nil {
-		v := int(*remaining)
-		dto.RemainingCents = &v
-	}
 	if syncedAt.Valid {
 		t := syncedAt.Time
 		dto.UsageSyncedAt = &t
@@ -555,16 +547,13 @@ func fillChatKeyUsage(dto *chatKeyPublicDTO, usedCents int32, remaining *int32, 
 }
 
 // unboundChatKeyPublicDTO returns the key view for an account without a
-// Magpie binding: used=0, remaining=0 (spec: unbound users report 0/0) and no
-// usageSyncedAt.
+// Magpie binding: balance=0, used=0 and no usageSyncedAt.
 func unboundChatKeyPublicDTO(groupKey string) chatKeyPublicDTO {
-	zero := 0
 	return chatKeyPublicDTO{
-		Bound:          false,
-		GroupKey:       groupKey,
-		BalanceCents:   0,
-		UsedCents:      0,
-		RemainingCents: &zero,
+		Bound:        false,
+		GroupKey:     groupKey,
+		BalanceCents: 0,
+		UsedCents:    0,
 	}
 }
 
@@ -759,6 +748,8 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 		removeOrphan()
 		return "", false, "", magpieAdminError(callErr)
 	}
+	// Magpie total cost limit is Hive-internal: a fresh key has used=0, so
+	// the derived limit equals the initial wallet balance.
 	if _, callErr := client.SetTotalCostLimit(ctx, created.ID, magpieCostDollarsFromCents(groupRow.DefaultBalanceCents)); callErr != nil {
 		a.logger.Warn("chat key apply cost limit failed; removing orphaned key", "error", callErr)
 		removeOrphan()
@@ -798,7 +789,6 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 		BalanceCents:          groupRow.DefaultBalanceCents,
 		QuotasEnabled:         true,
 		UsedCents:             0,
-		RemainingCents:        groupRow.DefaultBalanceCents,
 	}); err != nil {
 		removeOrphan()
 		return "", false, "", internalError(a.logger, "chat key persist binding", err)
@@ -896,7 +886,7 @@ func (a *api) chatRebindUserKey(ctx context.Context, tx pgx.Tx, qtx *sqlcgen.Que
 		removeOrphan()
 		return "", false, magpieAdminError(callErr)
 	}
-	if _, callErr := client.SetTotalCostLimit(ctx, created.ID, magpieCostDollarsFromCents(row.BalanceCents)); callErr != nil {
+	if _, callErr := client.SetTotalCostLimit(ctx, created.ID, magpieCostDollarsFromCents(int32(magpieLimitCents(int(row.BalanceCents), 0)))); callErr != nil {
 		a.logger.Warn("chat key rebind apply cost limit failed; removing orphaned key", "error", callErr)
 		removeOrphan()
 		return "", false, magpieAdminError(callErr)
@@ -1018,10 +1008,6 @@ func (a *api) chatKeyEnsure(ctx context.Context, _ *struct{}) (*chatKeyEnsureOut
 	out.Body.MagpieKeyMasked = detail.MagpieKeyMasked
 	out.Body.Created = created
 	out.Body.UsedCents = int(detail.UsedCents)
-	if detail.RemainingCents != nil {
-		v := int(*detail.RemainingCents)
-		out.Body.RemainingCents = &v
-	}
 	if detail.UsageSyncedAt.Valid {
 		t := detail.UsageSyncedAt.Time
 		out.Body.UsageSyncedAt = &t
