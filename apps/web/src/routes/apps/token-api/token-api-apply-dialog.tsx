@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -81,7 +82,6 @@ export function TokenApiApplyDialog({
     setFormError(null);
     setServerError(null);
     // 仅在弹窗打开时按初始值初始化一次；弹窗打开期间列表刷新不重置已填内容。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   /** 打开时模板/主体列表可能尚未加载完：数据到达后补齐默认模板与初始值。 */
@@ -91,7 +91,6 @@ export function TokenApiApplyDialog({
     if (!preferred) return;
     setTemplateId(preferred.id);
     setValues(applyValuesForCodes(codes, selectedIds, preferred));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, templateId, templates, codes]);
 
   const handleTemplateChange = (nextId: string) => {
@@ -126,6 +125,7 @@ export function TokenApiApplyDialog({
   const setParamValue = (codeId: string, key: string, value: string) => {
     setValues((current) => ({
       ...current,
+      // oxlint-disable-next-line unicorn/no-useless-fallback-in-spread -- 兼容旧版 TS 对可选索引展开的推断
       [codeId]: { ...(current[codeId] ?? {}), [key]: value },
     }));
   };
@@ -181,7 +181,7 @@ export function TokenApiApplyDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-2xl">
+      <DialogContent layout="split" className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{dialogTitle}</DialogTitle>
           <DialogDescription>
@@ -191,6 +191,7 @@ export function TokenApiApplyDialog({
           </DialogDescription>
         </DialogHeader>
 
+        <DialogBody>
         {serverError ? (
           <Alert variant="destructive">
             <AlertTitle>应用失败</AlertTitle>
@@ -386,11 +387,13 @@ export function TokenApiApplyDialog({
             </div>
           ) : null}
         </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button
             type="button"
             variant="outline"
+            className="max-md:h-11 pointer-coarse:h-11"
             onClick={() => onOpenChange(false)}
             disabled={pending}
           >
@@ -398,6 +401,7 @@ export function TokenApiApplyDialog({
           </Button>
           <Button
             type="button"
+            className="max-md:h-11 pointer-coarse:h-11"
             onClick={submit}
             disabled={pending || templates.length === 0 || codes.length === 0}
           >

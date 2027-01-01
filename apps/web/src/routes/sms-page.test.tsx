@@ -8,6 +8,7 @@ import { hiveOrigin } from "@/lib/entry";
 import type { SmsGroup, SmsTemplate } from "@/lib/sms-api";
 import { SmsPage } from "@/routes/sms-page";
 import { json, makeMe, mountApi, mountMobileViewport, renderPage, resetViewport } from "@/test/list-harness";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -569,6 +570,7 @@ describe("SmsPage", () => {
     expect(screen.getAllByText("95.7%").length).toBeGreaterThan(0);
     fireEvent.click(trigger);
     const dialog = await screen.findByRole("dialog");
+    expect(splitDialogSummary(dialog).allOk).toBe(true);
     expect(within(dialog).getByText("近 7 天发送")).toBeInTheDocument();
     expect(within(dialog).getByRole("img", { name: "近 7 天发送详细图表" })).toBeInTheDocument();
     const dayTable = within(dialog).getByRole("table", { name: "按天明细" });
@@ -1369,4 +1371,26 @@ describe("SmsPage", () => {
     expect(screen.queryByRole("button", { name: /标记通过/ })).toBeNull();
     expect(screen.getByRole("button", { name: "删除 Hive" })).toBeInTheDocument();
   });
+
+describe("SmsPage · 对话框三段标准布局", () => {
+  it("新建短信分组对话框为 split 三段：header 固定、DialogBody 唯一滚动、footer 固定", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url.startsWith("/api/sms/groups")) return json({ items: [], total: 0 });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("还没有短信分组");
+    fireEvent.click(screen.getByRole("button", { name: /新建分组/ }));
+    const dialog = await screen.findByRole("dialog");
+    const info = splitDialogSummary(dialog);
+    expect(info.isSplit).toBe(true);
+    expect(info.headerHasPadding).toBe(true);
+    expect(info.bodyIsScrollContainer).toBe(true);
+    expect(info.footerFixed).toBe(true);
+    expect(info.footerNoNegativeMargin).toBe(true);
+    expect(info.allOk).toBe(true);
+  });
+});
+
 });

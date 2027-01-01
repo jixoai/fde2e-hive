@@ -8,6 +8,7 @@ import { AdminCenterPage } from "@/routes/admin/center-page";
 import { PageChromeProvider } from "@/components/blocks/page-chrome";
 import { ChromeTitleProbe } from "@/test/list-harness";
 import type { CenterApp, CenterIcon } from "@/lib/api";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -632,3 +633,25 @@ function withinDialog(dialog: HTMLElement) {
     findByText: (text: string | RegExp) => within(dialog).findByText(text),
   };
 }
+
+describe("AdminCenterPage · 对话框三段标准布局", () => {
+  it("编辑公开信息对话框为 split 三段：header 固定、DialogBody 唯一滚动、footer 固定", async () => {
+    mockApi();
+    renderPage();
+    await screen.findByText("FDE2E 账号");
+    fireEvent.click(screen.getAllByRole("button", { name: /编辑信息/ })[1]);
+    const dialog = await screen.findByRole("dialog", { name: /编辑「FDE2E 账号」公开信息/ });
+    const info = splitDialogSummary(dialog);
+    expect(info.allOk).toBe(true);
+  });
+
+  it("登记新应用对话框为 split 三段：header 固定、DialogBody 唯一滚动、footer 固定", async () => {
+    mockApi();
+    renderPage();
+    await screen.findByText("FDE2E 账号");
+    fireEvent.click(screen.getByRole("button", { name: /登记新应用/ }));
+    const dialog = await screen.findByRole("dialog", { name: "登记新应用" });
+    const info = splitDialogSummary(dialog);
+    expect(info.allOk).toBe(true);
+  });
+});

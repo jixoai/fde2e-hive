@@ -512,9 +512,30 @@ describe("OIDCClientsPage · 注册向导 Steps 步骤流", () => {
     const dialogContent = dialog.matches('[data-slot="dialog-content"]')
       ? dialog
       : (dialog.closest('[data-slot="dialog-content"]') as HTMLElement);
+    expect(dialogContent).toHaveAttribute("data-layout", "split");
     expect(dialogContent.className).toContain("flex-col");
     expect(dialogContent.className).toContain("p-0");
     expect(dialogContent.className).toContain("max-h-");
+    /* 三段标准：header 固定并带三段内距（px-4 pt-4 pb-2），步骤条在 DialogBody 内（不滚动，
+       由 steps-content 自身滚动）；DialogFooter 抵消官方负 margin、固定底部。 */
+    const header = dialogContent.querySelector('[data-slot="dialog-header"]') as HTMLElement;
+    expect(header.className).toContain("shrink-0");
+    expect(header.className).toContain("px-4");
+    expect(header.className).toContain("pt-4");
+    expect(header.className).toContain("pb-2");
+    const body = dialogContent.querySelector('[data-slot="dialog-body"]') as HTMLElement;
+    expect(body).toHaveAttribute("data-scrollable", "false");
+    expect(body.className).not.toContain("overflow-y-auto");
+    const dialogFooter = dialogContent.querySelector('[data-slot="dialog-footer"]') as HTMLElement;
+    expect(dialogFooter.className).toContain("shrink-0");
+    expect(dialogFooter.className).not.toContain("-mx-4");
+    expect(dialogFooter.className).not.toContain("-mb-4");
+    /* 唯一滚动区仍是步骤内容区：dialog-content 内只有 steps-content 带 overflow-y-auto。 */
+    const scrollables = Array.from(dialogContent.querySelectorAll("*")).filter(
+      (el) => (el.className && typeof el.className === "string") ? el.className.includes("overflow-y-auto") : false,
+    );
+    expect(scrollables.length).toBeGreaterThan(0);
+    expect(scrollables.every((el) => el.getAttribute("data-slot") === "steps-content")).toBe(true);
   });
 
   it("步骤 1「取消」关闭对话框并重置向导；重新打开从步骤 1 开始且无残留错误", async () => {

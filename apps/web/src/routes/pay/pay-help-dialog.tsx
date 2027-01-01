@@ -18,7 +18,9 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
+  DialogFooter,
   DialogDescription,
   DialogHeader,
   DialogTitle,
@@ -248,7 +250,7 @@ export function PayHelpDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const [tab, setTab] = useState<"channel" | "app">("channel");
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-3xl" data-testid="pay-help-dialog">
+      <DialogContent layout="split" className="sm:max-w-3xl" data-testid="pay-help-dialog">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <BookOpenIcon className="size-4 text-muted-foreground" />
@@ -258,7 +260,7 @@ export function PayHelpDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             优先提供可直接复制的 AI 提示词，其次给出人工步骤与协议文档。
           </DialogDescription>
         </DialogHeader>
-
+        <DialogBody>
         <Tabs value={tab} onValueChange={(value) => setTab(value as "channel" | "app")} className="gap-3">
           <TabsList variant="line" aria-label="PAY 帮助主题" className="w-full justify-start">
             <TabsTrigger value="channel" className="max-md:h-11 pointer-coarse:h-11" data-testid="pay-help-tab-channel">
@@ -324,12 +326,12 @@ export function PayHelpDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             </div>
           </TabsContent>
         </Tabs>
-
-        <div className="flex justify-end">
+        </DialogBody>
+        <DialogFooter>
           <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => onOpenChange(false)}>
             关闭
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

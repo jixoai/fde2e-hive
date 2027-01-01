@@ -29,6 +29,7 @@ vi.mock("@/lib/avatar-image", async (importOriginal) => {
 });
 
 import { AvatarUploadDialog } from "@/components/blocks/avatar-upload-dialog";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 function renderDialog(open = true) {
   const queryClient = new QueryClient({
@@ -133,4 +134,19 @@ describe("AvatarUploadDialog", () => {
     expect(slider?.className).toContain("max-md:[&_[data-slot=slider-thumb]]:after:-inset-[17px]");
     expect(slider?.className).toContain("pointer-coarse:[&>div]:min-h-11");
   });
+
+describe("AvatarUploadDialog · 三段标准布局", () => {
+  it("为 split 三段：header 固定、DialogBody 唯一滚动、footer 固定无负 margin", async () => {
+    renderDialog();
+    const dialog = await screen.findByRole("dialog", { name: /更换头像/ });
+    const info = splitDialogSummary(dialog);
+    expect(info.isSplit).toBe(true);
+    expect(info.headerHasPadding).toBe(true);
+    expect(info.bodyIsScrollContainer).toBe(true);
+    expect(info.footerFixed).toBe(true);
+    expect(info.footerNoNegativeMargin).toBe(true);
+    expect(info.allOk).toBe(true);
+  });
+});
+
 });

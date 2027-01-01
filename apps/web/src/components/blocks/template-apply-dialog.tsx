@@ -26,6 +26,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -99,7 +100,9 @@ export function completedTemplateApplyStep(
   return steps[targetIndex]?.id as TemplateApplyStepId;
 }
 
-/** 套用流程 Steps 对话框壳（variant="dialog"）：头部固定标题 + sr-only 描述、独立滚动内容区、DialogFooter 承接页脚。 */
+/** 套用流程 Steps 对话框壳（variant="dialog"）：三段标准布局（固定 header / 步骤区 / 固定 footer）。
+ *  Steps 放在 DialogBody 内（scrollable=false、padded=false）：步骤条固定、步骤内容区（steps-content）
+ *  自身为唯一滚动区，footer 走官方 DialogFooter 三段样式。 */
 export function TemplateApplyStepsDialog({
   open,
   onOpenChange,
@@ -137,28 +140,28 @@ export function TemplateApplyStepsDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent
-        className={`flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 ${contentClassName}`}
-      >
-        <DialogHeader className="shrink-0 gap-1 px-4 pt-4 pr-12 max-md:pr-16">
+      <DialogContent layout="split" className={contentClassName}>
+        <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="sr-only">{description}</DialogDescription>
         </DialogHeader>
-        <Steps
-          steps={steps}
-          current={current}
-          /* 在途时步骤条不可回跳（已完成步触发器降级为非按钮标签）。 */
-          onStepChange={onStepChange}
-          ariaLabel={ariaLabel}
-          variant="dialog"
-          footer={
-            <DialogFooter className="mx-0 mb-0 shrink-0 flex-row items-center justify-between gap-2 rounded-b-none p-0 px-4 py-3 sm:justify-between">
-              {footer}
-            </DialogFooter>
-          }
-        >
-          {children}
-        </Steps>
+        <DialogBody scrollable={false} padded={false} className="pt-2">
+          <Steps
+            steps={steps}
+            current={current}
+            /* 在途时步骤条不可回跳（已完成步触发器降级为非按钮标签）。 */
+            onStepChange={onStepChange}
+            ariaLabel={ariaLabel}
+            variant="dialog"
+            footer={
+              <DialogFooter className="flex-row items-center justify-between gap-2 sm:justify-between">
+                {footer}
+              </DialogFooter>
+            }
+          >
+            {children}
+          </Steps>
+        </DialogBody>
       </DialogContent>
     </Dialog>
   );

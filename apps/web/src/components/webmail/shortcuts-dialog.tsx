@@ -6,6 +6,7 @@ import { KeyboardIcon } from "lucide-react";
 
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -40,8 +41,8 @@ export function KeyboardShortcutsDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md gap-0 p-0">
-        <DialogHeader className="border-b px-5 py-4">
+      <DialogContent layout="split" className="max-w-md">
+        <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <KeyboardIcon className="size-4 text-muted-foreground" />
             键盘快捷键
@@ -50,7 +51,8 @@ export function KeyboardShortcutsDialog({
             列表聚焦时可用；输入框和写信弹窗内不会劫持按键。按 ? 可打开全局快捷键说明。
           </DialogDescription>
         </DialogHeader>
-        <dl className="grid gap-1 p-3" aria-label="快捷键列表">
+        <DialogBody>
+        <dl className="grid gap-1" aria-label="快捷键列表">
           {WEBMAIL_SHORTCUTS.map((shortcut) => (
             <div
               key={shortcut.keys.join("+")}
@@ -67,6 +69,7 @@ export function KeyboardShortcutsDialog({
             </div>
           ))}
         </dl>
+        </DialogBody>
       </DialogContent>
     </Dialog>
   );

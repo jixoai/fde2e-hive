@@ -20,6 +20,7 @@ import { TableSkeletonRows } from "@/components/blocks/table-states";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -242,13 +243,14 @@ function CreateChannelDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
+      <DialogContent layout="split" className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>新建交易渠道</DialogTitle>
           <DialogDescription>
             支付宝个人收款码渠道：保存后经支付宝账务 API 查账，并按应付金额（原价 ±0.10 元的幸运红包/手续费）自动匹配订单。敏感字段（私钥）只写不回显。
           </DialogDescription>
         </DialogHeader>
+        <DialogBody>
         <div className="flex flex-col gap-3">
           <Field>
             <FieldLabel htmlFor="pay-ch-kind">渠道类型</FieldLabel>
@@ -432,6 +434,7 @@ function CreateChannelDialog({
             <p role="alert" className="text-sm text-danger">{serverError}</p>
           ) : null}
         </div>
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => onOpenChange(false)} disabled={create.isPending}>
             取消

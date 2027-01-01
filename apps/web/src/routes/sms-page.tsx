@@ -54,6 +54,7 @@ import {
 } from "@/components/ui/collapsible";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -265,11 +266,12 @@ function GroupCreateDialog({
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="grid-cols-1 overflow-y-auto">
+      <DialogContent layout="split">
         <DialogHeader>
           <DialogTitle>新建短信分组</DialogTitle>
         </DialogHeader>
-        <form onSubmit={submit} className="flex flex-col gap-4">
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+          <DialogBody>
           <FieldGroup className="gap-4">
             <Field>
               <FieldLabel htmlFor="sms-group-slug">分组标识</FieldLabel>
@@ -300,11 +302,12 @@ function GroupCreateDialog({
             </Field>
           </FieldGroup>
           {error ? <FieldError>{error}</FieldError> : null}
+          </DialogBody>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button className="max-md:h-11 pointer-coarse:h-11" type="button" variant="outline" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={pending || !slug.trim() || !name.trim()}>
+            <Button className="max-md:h-11 pointer-coarse:h-11" type="submit" disabled={pending || !slug.trim() || !name.trim()}>
               {pending ? <Spinner /> : null}
               创建分组
             </Button>
@@ -373,17 +376,19 @@ function TemplateCreateDialog({
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="grid-cols-1 w-[calc(100vw-2rem)] sm:max-w-lg overflow-y-auto">
+      <DialogContent layout="split" className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>新建模板</DialogTitle>
           <DialogDescription>{group.name}</DialogDescription>
         </DialogHeader>
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col" noValidate>
+          <DialogBody>
         {error ? (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
-        <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+
           <FieldGroup className="gap-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <Field data-invalid={touched && nameError ? true : undefined}>
@@ -451,11 +456,12 @@ function TemplateCreateDialog({
               />
             </Field>
           </FieldGroup>
+          </DialogBody>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button className="max-md:h-11 pointer-coarse:h-11" type="button" variant="outline" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={create.isPending}>
+            <Button className="max-md:h-11 pointer-coarse:h-11" type="submit" disabled={create.isPending}>
               {create.isPending ? <Spinner /> : <PlusIcon data-icon="inline-start" />}
               创建模板
             </Button>
@@ -506,17 +512,19 @@ function SignatureCreateDialog({
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="grid-cols-1 overflow-y-auto">
+      <DialogContent layout="split">
         <DialogHeader>
           <DialogTitle>登记签名</DialogTitle>
           <DialogDescription>{group.name}</DialogDescription>
         </DialogHeader>
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col" noValidate>
+          <DialogBody>
         {error ? (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
-        <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+
           <FieldGroup className="gap-4">
             <Field data-invalid={touched && nameError ? true : undefined}>
               <FieldLabel htmlFor="sms-signature-name">签名名称（2–25 字）</FieldLabel>
@@ -538,11 +546,12 @@ function SignatureCreateDialog({
               />
             </Field>
           </FieldGroup>
+          </DialogBody>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button className="max-md:h-11 pointer-coarse:h-11" type="button" variant="outline" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={create.isPending}>
+            <Button className="max-md:h-11 pointer-coarse:h-11" type="submit" disabled={create.isPending}>
               {create.isPending ? <Spinner /> : <PlusIcon data-icon="inline-start" />}
               登记签名
             </Button>
@@ -750,17 +759,19 @@ function ChannelCreateDialog({
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="grid-cols-1 overflow-y-auto">
+      <DialogContent layout="split">
         <DialogHeader>
           <DialogTitle>新建上游通道</DialogTitle>
           <DialogDescription>{groupName}</DialogDescription>
         </DialogHeader>
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+          <DialogBody>
         {error ? (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
-        <form onSubmit={submit} className="flex flex-col gap-4">
+
           <FieldGroup className="gap-4">
             <Field>
               <FieldLabel htmlFor="sms-channel-name">通道名称</FieldLabel>
@@ -826,11 +837,12 @@ function ChannelCreateDialog({
               </Select>
             </Field>
           </FieldGroup>
+          </DialogBody>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button className="max-md:h-11 pointer-coarse:h-11" type="button" variant="outline" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={pending || !name.trim() || !ramAccountId}>
+            <Button className="max-md:h-11 pointer-coarse:h-11" type="submit" disabled={pending || !name.trim() || !ramAccountId}>
               {pending ? <Spinner /> : null}
               创建通道
             </Button>
@@ -905,7 +917,7 @@ function ChannelEditDialog({
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="grid-cols-1 overflow-y-auto">
+      <DialogContent layout="split">
         <DialogHeader>
           <DialogTitle>编辑上游通道</DialogTitle>
           {channel ? (
@@ -914,12 +926,14 @@ function ChannelEditDialog({
             </DialogDescription>
           ) : null}
         </DialogHeader>
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+          <DialogBody>
         {error ? (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
-        <form onSubmit={submit} className="flex flex-col gap-4">
+
           <FieldGroup className="gap-4">
             <Field>
               <FieldLabel htmlFor="sms-channel-edit-name">通道名称</FieldLabel>
@@ -989,11 +1003,12 @@ function ChannelEditDialog({
               </Select>
             </Field>
           </FieldGroup>
+          </DialogBody>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button className="max-md:h-11 pointer-coarse:h-11" type="button" variant="outline" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={pending || !name.trim() || !ramAccountId}>
+            <Button className="max-md:h-11 pointer-coarse:h-11" type="submit" disabled={pending || !name.trim() || !ramAccountId}>
               {pending ? <Spinner /> : null}
               保存修改
             </Button>
@@ -1080,17 +1095,19 @@ function SendDialog({
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="grid-cols-1 overflow-y-auto">
+      <DialogContent layout="split">
         <DialogHeader>
           <DialogTitle>发送短信</DialogTitle>
           <DialogDescription>{group.name} · 仅可使用已审核模板</DialogDescription>
         </DialogHeader>
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+          <DialogBody>
         {error ? (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
-        <form onSubmit={submit} className="flex flex-col gap-4">
+
           <FieldGroup className="gap-4">
             <Field>
               <FieldLabel htmlFor="sms-send-template">模板</FieldLabel>
@@ -1186,11 +1203,12 @@ function SendDialog({
               </CollapsibleContent>
             </Collapsible>
           </FieldGroup>
+          </DialogBody>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button className="max-md:h-11 pointer-coarse:h-11" type="button" variant="outline" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={pending || !effectiveTemplateId || !to.trim()}>
+            <Button className="max-md:h-11 pointer-coarse:h-11" type="submit" disabled={pending || !effectiveTemplateId || !to.trim()}>
               {pending ? <Spinner /> : <SendIcon data-icon="inline-start" />}
               发送短信
             </Button>
@@ -1683,19 +1701,21 @@ function SubmitSignatureDialog({
   };
   return (
     <Dialog open={signature !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="grid-cols-1 overflow-y-auto">
+      <DialogContent layout="split">
         <DialogHeader>
           <DialogTitle>提交签名审核</DialogTitle>
           <DialogDescription>
             {signature?.name ?? ""} · 提交后由阿里云审核，结果以阿里云为准
           </DialogDescription>
         </DialogHeader>
+        <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col" noValidate>
+          <DialogBody>
         {error ? (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
-        <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
+
           <FieldGroup className="gap-4">
             <Field data-invalid={touched && qualificationError ? true : undefined}>
               <FieldLabel htmlFor="sms-signature-qualification">资质 id</FieldLabel>
@@ -1757,11 +1777,12 @@ function SubmitSignatureDialog({
               {touched && remarkLengthError ? <FieldError>{remarkLengthError}</FieldError> : null}
             </Field>
           </FieldGroup>
+          </DialogBody>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button className="max-md:h-11 pointer-coarse:h-11" type="button" variant="outline" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={submit.isPending}>
+            <Button className="max-md:h-11 pointer-coarse:h-11" type="submit" disabled={submit.isPending}>
               {submit.isPending ? <Spinner /> : null}
               提交审核
             </Button>

@@ -12,6 +12,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogFooter,
   DialogHeader,
@@ -245,11 +246,12 @@ export function AvatarUploadDialog({ open, onOpenChange }: AvatarUploadDialogPro
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
+      <DialogContent layout="split" className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>更换头像</DialogTitle>
         </DialogHeader>
 
+        <DialogBody>
         {error ? (
           <Alert variant="destructive">
             <AlertTitle>无法更新头像</AlertTitle>
@@ -346,6 +348,7 @@ export function AvatarUploadDialog({ open, onOpenChange }: AvatarUploadDialogPro
             </Button>
           </div>
         )}
+        </DialogBody>
 
         <DialogFooter>
           <Button

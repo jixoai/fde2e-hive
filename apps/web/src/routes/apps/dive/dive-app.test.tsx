@@ -5,6 +5,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { DiveDevice, DiveProfile } from "@/lib/api";
 import { DiveApp } from "@/routes/apps/dive-app";
 import { json, makeMe, mountApi, renderPage } from "@/test/list-harness";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 const NOW = "2026-12-17T10:00:00.000Z";
 
@@ -310,6 +311,7 @@ describe("Dive 远程配置 /apps/dive", () => {
     expect(await screen.findByText("还没有 Dive 配置档")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: /新建配置档/ })[0]!);
     const dialog = await screen.findByRole("dialog");
+    expect(splitDialogSummary(dialog).allOk).toBe(true);
 
     fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "新配置" } });
     fireEvent.change(within(dialog).getByLabelText("provider"), { target: { value: "openai" } });

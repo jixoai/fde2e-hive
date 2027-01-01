@@ -10,6 +10,7 @@ import {
   ONE_TIME_SECRET_DEFAULT_NOTE,
   OneTimeSecretDialog,
 } from "@/components/blocks/one-time-secret-dialog";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -136,4 +137,19 @@ describe("OneTimeSecretDialog", () => {
     renderDialog({ open: false });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+describe("OneTimeSecretDialog · 三段标准布局", () => {
+  it("为 split 三段：header 固定、DialogBody 唯一滚动、footer 固定无负 margin", () => {
+    renderDialog();
+    const dialog = screen.getByRole("dialog");
+    const info = splitDialogSummary(dialog);
+    expect(info.isSplit).toBe(true);
+    expect(info.headerHasPadding).toBe(true);
+    expect(info.bodyIsScrollContainer).toBe(true);
+    expect(info.footerFixed).toBe(true);
+    expect(info.footerNoNegativeMargin).toBe(true);
+    expect(info.allOk).toBe(true);
+  });
+});
+
 });

@@ -10,6 +10,7 @@ import { StatusBadge } from "@/components/blocks/status-badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -66,7 +67,7 @@ export function TokenApiDevicesDialog({
           onOpenChange(next);
         }}
       >
-        <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-xl">
+        <DialogContent layout="split" className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>
               {`设备详情 · ${subject ? tokenApiSubjectTitle(subject) : ""}`}
@@ -75,7 +76,7 @@ export function TokenApiDevicesDialog({
               {subject ? tokenApiSubjectSecondary(subject) : ""}
             </DialogDescription>
           </DialogHeader>
-
+          <DialogBody>
           {detail ? (
             <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
               <span>{`设备席位 ${detail.deviceCount}/${detail.maxDevices}`}</span>
@@ -166,9 +167,10 @@ export function TokenApiDevicesDialog({
               ))}
             </div>
           )}
+          </DialogBody>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" className="max-md:h-11 pointer-coarse:h-11" onClick={() => onOpenChange(false)}>
               关闭
             </Button>
           </DialogFooter>

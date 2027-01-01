@@ -1355,6 +1355,7 @@ export function PermissionPicker({
                   type="button"
                   variant="ghost"
                   size="sm"
+                  className="max-md:h-11 pointer-coarse:h-11"
                   onClick={onCancel}
                   disabled={saving}
                 >
@@ -1364,7 +1365,7 @@ export function PermissionPicker({
               <Button
                 type="button"
                 size="sm"
-                className="flex-1"
+                className="flex-1 max-md:h-11 pointer-coarse:h-11"
                 onClick={handleSave}
                 disabled={!canSave}
                 aria-describedby={pendingDangerItems.length > 0 ? gateHintId : undefined}

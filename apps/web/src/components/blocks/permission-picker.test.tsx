@@ -546,7 +546,11 @@ describe("PermissionPicker · dialog 形态 hideSave（外层 Steps 页脚承接
       />,
     );
     expect(screen.getByRole("button", { name: "取消" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /授予 \d+ 项能力/ })).toBeInTheDocument();
+    const saveBtn = screen.getByRole("button", { name: /授予 \d+ 项能力/ });
+    expect(saveBtn).toBeInTheDocument();
+    /* 390 触控：摘要条动作带 44px 触控类。 */
+    expect(screen.getByRole("button", { name: "取消" }).className).toContain("max-md:h-11");
+    expect(saveBtn.className).toContain("max-md:h-11");
     fireEvent.click(rowCheckbox("释放域名"));
     /* 危险授予门仍生效：出现破坏性告警与确认勾选，未勾选确认时内置保存被禁用。 */
     expect(screen.getByText(/项破坏性能力/)).toBeInTheDocument();

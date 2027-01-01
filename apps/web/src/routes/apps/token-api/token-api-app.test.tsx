@@ -12,6 +12,7 @@ import type {
 import { TokenApiApp } from "@/routes/apps/token-api-app";
 import { DEFAULT_TEMPLATE_BODY } from "@/routes/apps/token-api/token-api-model";
 import { json, makeMe, mountApi, renderPage } from "@/test/list-harness";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -848,6 +849,7 @@ describe("Token API /apps/token-api", () => {
     expect(await screen.findByText("设计部")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "设备详情" }));
     const dialog = await screen.findByRole("dialog", { name: /设备详情/ });
+    expect(splitDialogSummary(dialog).allOk).toBe(true);
 
     expect(await within(dialog).findByText("MacBook Pro")).toBeInTheDocument();
     expect(within(dialog).getByText("设备席位 2/3")).toBeInTheDocument();
@@ -904,6 +906,7 @@ describe("Token API /apps/token-api", () => {
     expect(await screen.findByText("还没有配置模板")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: /新建模板/ })[0]!);
     const dialog = await screen.findByRole("dialog", { name: "新建模板" });
+    expect(splitDialogSummary(dialog).allOk).toBe(true);
 
     const bodyInput = within(dialog).getByLabelText("模板内容（JSON）");
     expect(bodyInput).toHaveValue(DEFAULT_TEMPLATE_BODY);
@@ -1548,4 +1551,27 @@ describe("Token API /apps/token-api", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(toast.success).toHaveBeenCalled();
   });
+
+describe("TokenApiApp · 对话框三段标准布局", () => {
+  it("批量应用模板对话框为 split 三段（header 固定 / DialogBody 唯一滚动 / footer 固定）", async () => {
+    mountTokenApi({
+      templates: [makeTemplate()],
+      codes: [makeCode({ id: "c-1", name: "设计部" }), makeCode({ id: "c-2", name: "运营部" })],
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
+    await screen.findByText("设计部");
+    fireEvent.click(screen.getByRole("tab", { name: "配置模板" }));
+    await screen.findByText("Magpie 线路");
+    fireEvent.click(screen.getByRole("button", { name: "批量应用" }));
+    const dialog = await screen.findByRole("dialog", { name: "批量应用模板" });
+    const info = splitDialogSummary(dialog);
+    expect(info.isSplit).toBe(true);
+    expect(info.headerHasPadding).toBe(true);
+    expect(info.bodyIsScrollContainer).toBe(true);
+    expect(info.footerFixed).toBe(true);
+    expect(info.footerNoNegativeMargin).toBe(true);
+    expect(info.allOk).toBe(true);
+  });
+});
+
 });

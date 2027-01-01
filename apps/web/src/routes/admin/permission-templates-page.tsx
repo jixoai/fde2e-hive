@@ -51,7 +51,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -484,13 +484,14 @@ function TemplateFormDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-2xl">
+      <DialogContent layout="split" className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{editing ? `编辑模板「${template?.name}」` : "创建权限模板"}</DialogTitle>
           <DialogDescription>
             修改模板不会影响已经套用的账号或组织；只有之后的套用使用新内容。
           </DialogDescription>
         </DialogHeader>
+        <DialogBody>
         <FieldGroup>
           <Field data-invalid={nameError ? true : undefined}>
             <FieldLabel htmlFor="tpl-name">模板名称</FieldLabel>
@@ -600,6 +601,7 @@ function TemplateFormDialog({
 
           {formError ? <FieldError>{formError}</FieldError> : null}
         </FieldGroup>
+        </DialogBody>
         <DialogFooter>
           <Button
             variant="outline"

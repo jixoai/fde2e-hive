@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router";
 
 import { AdminAppsPage } from "@/routes/admin/apps-catalog-page";
 import type { AdminApp } from "@/lib/api";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -255,4 +256,18 @@ describe("AdminAppsPage 触控面（390）", () => {
     const manage = screen.getByRole("button", { name: "管理应用" });
     expect(manage.className).toContain("max-md:h-11");
   });
+describe("AdminAppsPage · 管理应用对话框三段标准布局", () => {
+  it("管理应用对话框为 split 三段：header 固定、DialogBody 唯一滚动、footer 固定", async () => {
+    mockApi();
+    const dialog = await openManage();
+    const info = splitDialogSummary(dialog);
+    expect(info.isSplit).toBe(true);
+    expect(info.headerHasPadding).toBe(true);
+    expect(info.bodyIsScrollContainer).toBe(true);
+    expect(info.footerFixed).toBe(true);
+    expect(info.footerNoNegativeMargin).toBe(true);
+    expect(info.allOk).toBe(true);
+  });
+});
+
 });

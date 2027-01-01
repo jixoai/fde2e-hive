@@ -20,6 +20,7 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -461,7 +462,7 @@ function AppManageDialog({
           if (!open) onClose();
         }}
       >
-        <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-2xl">
+        <DialogContent layout="split" className="sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>管理应用「{app.name}」</DialogTitle>
             <DialogDescription>
@@ -469,6 +470,7 @@ function AppManageDialog({
             </DialogDescription>
           </DialogHeader>
 
+          <DialogBody className="flex flex-col gap-4">
           <FieldGroup>
             <Field>
               <FieldLabel>发布状态</FieldLabel>
@@ -751,6 +753,7 @@ function AppManageDialog({
             </div>
             {grantError ? <FieldError>{grantError}</FieldError> : null}
           </div>
+          </DialogBody>
 
           <DialogFooter>
             <Button

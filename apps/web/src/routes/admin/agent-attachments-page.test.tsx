@@ -9,6 +9,7 @@ import type { AgentAttachment } from "@/lib/api";
 import { AdminAgentAttachmentsPage } from "@/routes/admin/agent-attachments-page";
 import { AgentAttachmentsPage } from "@/routes/agent-attachments-page";
 import { json, makeMe, mountApi, renderPage, type ApiHandler } from "@/test/list-harness";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -231,8 +232,17 @@ describe("AdminAgentAttachmentsPage", () => {
     // 空态主按钮 + 页头按钮均可打开；取页头按钮（第一个）
     fireEvent.click(screen.getAllByRole("button", { name: "添加挂靠" })[0]);
     expect(await screen.findByText("添加 AI 员工挂靠")).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog");
     // 提交按钮在未选人时禁用
-    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "挂靠" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "挂靠" })).toBeDisabled();
+    /* 三段标准布局：header 固定 / DialogBody 唯一滚动 / footer 固定无负 margin。 */
+    const info = splitDialogSummary(dialog);
+    expect(info.isSplit).toBe(true);
+    expect(info.headerHasPadding).toBe(true);
+    expect(info.bodyIsScrollContainer).toBe(true);
+    expect(info.footerFixed).toBe(true);
+    expect(info.footerNoNegativeMargin).toBe(true);
+    expect(info.allOk).toBe(true);
   });
 });
 

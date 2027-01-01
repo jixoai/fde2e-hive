@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -130,7 +131,7 @@ export function ModelsProfileDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="grid-cols-1 w-[calc(100vw-2rem)] sm:max-w-2xl">
+      <DialogContent layout="split" className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{editing ? "编辑模型配置档" : "新建模型配置档"}</DialogTitle>
           <DialogDescription>
@@ -140,21 +141,21 @@ export function ModelsProfileDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {serverError ? (
-          <Alert variant="destructive">
-            <AlertTitle>{editing ? "保存失败" : "创建失败"}</AlertTitle>
-            <AlertDescription>{serverError}</AlertDescription>
-          </Alert>
-        ) : null}
-
         <form
-          className="flex min-w-0 flex-col gap-3"
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
             submit();
           }}
         >
+        <DialogBody>
+        {serverError ? (
+          <Alert variant="destructive">
+            <AlertTitle>{editing ? "保存失败" : "创建失败"}</AlertTitle>
+            <AlertDescription>{serverError}</AlertDescription>
+          </Alert>
+        ) : null}
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             <Field data-invalid={errors.name ? true : undefined}>
               <FieldLabel htmlFor="models-profile-name">名称</FieldLabel>
@@ -330,11 +331,12 @@ export function ModelsProfileDialog({
             })}
           </div>
 
-          <DialogFooter className="mt-1">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
+          </DialogBody>
+          <DialogFooter>
+            <Button type="button" variant="outline" className="max-md:h-11 pointer-coarse:h-11" onClick={() => onOpenChange(false)} disabled={pending}>
               取消
             </Button>
-            <Button type="submit" disabled={pending}>
+            <Button type="submit" className="max-md:h-11 pointer-coarse:h-11" disabled={pending}>
               {pending ? <Spinner data-icon="inline-start" /> : null}
               {editing ? "保存配置档" : "创建配置档"}
             </Button>

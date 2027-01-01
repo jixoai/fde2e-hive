@@ -47,6 +47,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -852,14 +853,18 @@ function CreateInviteRegistrationDialog({
             onOpenChange(next);
           }}
         >
-          <DialogContent className="flex h-[min(760px,88vh)] w-[min(860px,calc(100vw-2rem))] flex-col gap-3 sm:max-w-none md:flex-row max-md:h-auto max-md:max-h-[88vh] max-md:overflow-y-auto">
-            <div className="flex shrink-0 flex-col gap-3 md:w-60">
-              <DialogHeader className="gap-1 pr-8 md:pr-0">
-                <DialogTitle>创建邀请注册</DialogTitle>
-                <DialogDescription>
-                  默认单次使用；勾选预置能力后，核销时自动写入对方账户。
-                </DialogDescription>
-              </DialogHeader>
+          <DialogContent
+            layout="split"
+            className="w-[min(860px,calc(100vw-2rem))] sm:max-w-none md:h-[min(760px,88vh)] md:max-h-[88vh]"
+          >
+            <DialogHeader>
+              <DialogTitle>创建邀请注册</DialogTitle>
+              <DialogDescription>
+                默认单次使用；勾选预置能力后，核销时自动写入对方账户。
+              </DialogDescription>
+            </DialogHeader>
+            <DialogBody className="flex flex-col gap-4 md:flex-row md:overflow-hidden">
+            <div className="flex shrink-0 flex-col gap-3 md:w-60 md:min-h-0 md:overflow-y-auto">
               {serverError && (
                 <Alert variant="destructive">
                   <AlertTitle>创建邀请注册失败</AlertTitle>
@@ -919,6 +924,7 @@ function CreateInviteRegistrationDialog({
                   type="button"
                   variant="ghost"
                   size="sm"
+                  className="max-md:h-11 pointer-coarse:h-11"
                   onClick={() => submit([])}
                 >
                   不预置能力，直接创建
@@ -938,9 +944,10 @@ function CreateInviteRegistrationDialog({
               saving={createInvite.isPending}
               onCancel={() => onOpenChange(false)}
               onSave={(next) => submit(next)}
-              /* <md 与 /tokens 同步：卡片按内容自然长高，由外层对话框滚动；md+ 吃满右栏。 */
+              /* <md 与 /tokens 同步：卡片按内容自然长高，由外层 DialogBody 滚动；md+ 吃满右栏。 */
               className="min-h-0 max-md:flex-none md:flex-1"
             />
+            </DialogBody>
           </DialogContent>
         </Dialog>
       )}
