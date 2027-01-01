@@ -531,7 +531,7 @@ func newMagpieBindingsUpdateCommand(a *App) *cobra.Command {
 				plan += "\n分组： " + groupKey + "（同步并发；未指定余额时使用分组默认额度）"
 			}
 			if flags.Changed("balance-cents") {
-				plan += fmt.Sprintf("\n余额上限：%d 分（修改 Magpie total cost 上限）", balanceCents)
+				plan += fmt.Sprintf("\n积分余额：%d 分（直接改积分余额，内部会同步 Magpie 限额）", balanceCents)
 			}
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
@@ -567,7 +567,7 @@ func newMagpieBindingsUpdateCommand(a *App) *cobra.Command {
 	}
 	flags := command.Flags()
 	flags.StringVar(&groupKey, "group", "", "新分组 key")
-	flags.IntVar(&balanceCents, "balance-cents", 0, "新余额额度（分）")
+	flags.IntVar(&balanceCents, "balance-cents", 0, "新积分余额（分）")
 	addYesFlag(command, &yes)
 	return command
 }
@@ -608,7 +608,7 @@ func newMagpieAccountsCommand(a *App) *cobra.Command {
 }
 
 func newMagpieBalancesCommand(a *App) *cobra.Command {
-	command := &cobra.Command{Use: "balances", Short: "Magpie 余额分发（修改 total cost 上限）"}
+	command := &cobra.Command{Use: "balances", Short: "Magpie 积分余额分发（直接改积分余额）"}
 	command.AddCommand(newMagpieBalancesGrantCommand(a))
 	return command
 }
@@ -624,9 +624,9 @@ func newMagpieBalancesGrantCommand(a *App) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "grant",
 		Short: "批量分发余额（POST /api/apps/magpie/balances/grant）",
-		Long: `按分组或账号列表调整 Magpie total cost 上限（充值＝改 cost 上限）。
+		Long: `按分组或账号列表调整积分余额（充值/调整都直接改余额；Magpie limit 仅内部派生为 余额+已用）。
 
---mode set 把余额上限设为指定额度；--mode add（默认）在现有上限上累加。
+--mode set 把积分余额设为指定额度；--mode add（默认）在现有余额上累加。
 目标二选一：--group <key> 或 --account <id>（可重复/逗号分隔）。
 逐用户执行，成功的落库，失败的在 stderr 逐条列出。`,
 		Args: noArgs,

@@ -643,7 +643,7 @@ func TestChatRechargeOrderAndWebhookCredit(t *testing.T) {
 	if n := countRows(t, f.pool, `SELECT count(*) FROM audit_events WHERE event_type = 'chat.recharge.credited' AND account_id = $1::uuid`, accountID); n != 1 {
 		t.Errorf("chat.recharge.credited audit rows = %d, want 1", n)
 	}
-	// Magpie gateway was raised to the new cap and the key left on.
+	// Magpie gateway limit was derived as balance+used (100+0=1.00) and left on.
 	if key, ok := tradeFakeKey(t, f.fake, "mk-"+userName); !ok {
 		t.Errorf("fake magpie key missing")
 	} else if key.Limit == nil || key.Limit.Cost != 1.0 || key.Off {

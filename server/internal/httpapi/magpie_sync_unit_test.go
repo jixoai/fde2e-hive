@@ -7,9 +7,10 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/magpie"
 )
 
-// TestMagpieUsageCacheHelpers pins the cents conversion and used-cache rules:
-// negative USD values clamp to 0, used.cost is preferred over spend.total.cost
-// and the wallet balance is never derived from Magpie responses.
+// TestMagpieUsageCacheHelpers pins the cents conversion and cache rules:
+// negative USD values clamp to 0, used.cost is preferred over spend.total.cost,
+// the wallet balance is derived from costLeft only when a positive total cost
+// limit exists, and the internal Magpie limit is balance + used.
 func TestMagpieUsageCacheHelpers(t *testing.T) {
 	if got := magpieRoundCents(-0.5); got != 0 {
 		t.Errorf("magpieRoundCents(-0.5) = %d, want 0", got)
@@ -42,6 +43,28 @@ func TestMagpieUsageCacheHelpers(t *testing.T) {
 	// Key omitted from response: no cache write.
 	if _, _, ok := magpieUsedCacheFromKey(magpie.AdminKey{}, false, 0); ok {
 		t.Error("missing key must not produce a cache update")
+	}
+
+	// Balance from remote: costLeft when a positive total limit exists, nil
+	// otherwise (no limit -> wallet balance untouched).
+	if bal := magpieBalanceFromRemote(withUsed); bal == nil || *bal != 377 {
+		t.Errorf("magpieBalanceFromRemote(limited) = %v, want 377", bal)
+	}
+	unlimited := magpie.AdminKey{Used: &magpie.AdminStatus{Cost: 2, CostLimit: 0, CostLeft: 3}}
+	if bal := magpieBalanceFromRemote(unlimited); bal != nil {
+		t.Errorf("magpieBalanceFromRemote(no limit) = %v, want nil", bal)
+	}
+	negLeft := magpie.AdminKey{Used: &magpie.AdminStatus{Cost: 2, CostLimit: 5, CostLeft: -1}}
+	if bal := magpieBalanceFromRemote(negLeft); bal == nil || *bal != 0 {
+		t.Errorf("magpieBalanceFromRemote(negative costLeft) = %v, want 0", bal)
+	}
+	if bal := magpieBalanceFromRemote(magpie.AdminKey{Spend: &magpie.AdminSpend{Total: magpie.AdminSpendWindow{Cost: 1}}}); bal != nil {
+		t.Errorf("magpieBalanceFromRemote(spend only) = %v, want nil", bal)
+	}
+	// Fresh remote snapshot helper: probes off/blance/used from one record.
+	remote := magpieRemoteSnapshotFromKey(magpie.AdminKey{ID: "k", Off: true, Used: &magpie.AdminStatus{Cost: 1.23, CostLimit: 5, CostLeft: 3.77}})
+	if !remote.offOK || !remote.off || !remote.balanceOK || remote.balance != 377 || !remote.usedOK || remote.used != 123 {
+		t.Errorf("remote snapshot = %+v, want off true balance 377 used 123", remote)
 	}
 
 	// Internal derived Magpie limit = balance + used (clamped >= 0).

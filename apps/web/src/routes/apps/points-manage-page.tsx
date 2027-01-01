@@ -263,7 +263,7 @@ function AccountsPanel() {
                 <TableHead scope="col">状态</TableHead>
                 <TableHead scope="col">分组</TableHead>
                 <TableHead scope="col" className="text-right">
-                  积分
+                  余额
                 </TableHead>
                 <TableHead scope="col" className="text-right">
                   累计转入

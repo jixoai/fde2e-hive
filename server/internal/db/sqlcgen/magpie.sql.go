@@ -1326,24 +1326,29 @@ func (q *Queries) UpdateMagpieUserQuotasEnabled(ctx context.Context, arg UpdateM
 const updateMagpieUserUsage = `-- name: UpdateMagpieUserUsage :execrows
 UPDATE magpie_user_keys
 SET used_cents = $1::int,
+    balance_cents = COALESCE($2::int, balance_cents),
     usage_synced_at = now()
-WHERE account_id = $2::text::uuid
-  AND magpie_key_id = $3::text
-  AND updated_at < $4::timestamptz
+WHERE account_id = $3::text::uuid
+  AND magpie_key_id = $4::text
+  AND updated_at < $5::timestamptz
 `
 
 type UpdateMagpieUserUsageParams struct {
-	UsedCents   int32              `json:"used_cents"`
-	AccountID   string             `json:"account_id"`
-	MagpieKeyID string             `json:"magpie_key_id"`
-	SnapshotAt  pgtype.Timestamptz `json:"snapshot_at"`
+	UsedCents    int32              `json:"used_cents"`
+	BalanceCents *int32             `json:"balance_cents"`
+	AccountID    string             `json:"account_id"`
+	MagpieKeyID  string             `json:"magpie_key_id"`
+	SnapshotAt   pgtype.Timestamptz `json:"snapshot_at"`
 }
 
 // updated_at guard: a write-path update (balance/group change) bumps updated_at;
 // a sync snapshot taken before that write must not clobber the fresher cache.
+// balance_cents is the wallet balance derived from Magpie costLeft (sync /
+// refresh); pass NULL from write paths that persist balance separately.
 func (q *Queries) UpdateMagpieUserUsage(ctx context.Context, arg UpdateMagpieUserUsageParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateMagpieUserUsage,
 		arg.UsedCents,
+		arg.BalanceCents,
 		arg.AccountID,
 		arg.MagpieKeyID,
 		arg.SnapshotAt,

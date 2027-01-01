@@ -279,8 +279,11 @@ ORDER BY k.account_id;
 -- name: UpdateMagpieUserUsage :execrows
 -- updated_at guard: a write-path update (balance/group change) bumps updated_at;
 -- a sync snapshot taken before that write must not clobber the fresher cache.
+-- balance_cents is the wallet balance derived from Magpie costLeft (sync /
+-- refresh); pass NULL from write paths that persist balance separately.
 UPDATE magpie_user_keys
 SET used_cents = sqlc.arg('used_cents')::int,
+    balance_cents = COALESCE(sqlc.narg('balance_cents')::int, balance_cents),
     usage_synced_at = now()
 WHERE account_id = sqlc.arg('account_id')::text::uuid
   AND magpie_key_id = sqlc.arg('magpie_key_id')::text

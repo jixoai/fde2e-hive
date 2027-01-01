@@ -81,7 +81,6 @@ const BINDINGS: MagpieBinding[] = [
     balanceCents: 1000,
     quotasEnabled: true,
     usedCents: 123,
-    remainingCents: 877,
     usageSyncedAt: "2026-12-30T08:15:00.000Z",
     createdAt: "2026-12-28T00:00:00.000Z",
     updatedAt: "2026-12-28T00:00:00.000Z",
@@ -100,7 +99,6 @@ const ACCOUNTS: MagpieAccountOption[] = [
     balanceCents: 1000,
     quotasEnabled: true,
     usedCents: 123,
-    remainingCents: 877,
     usageSyncedAt: "2026-12-30T08:15:00.000Z",
   },
   {
@@ -307,7 +305,7 @@ describe("MagpieManagePage", () => {
     expect(screen.queryByText(/sk-magpie-key-0123/)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "调整" }));
-    const balanceInput = screen.getByLabelText("余额上限（USD）") as HTMLInputElement;
+    const balanceInput = screen.getByLabelText("积分余额（USD）") as HTMLInputElement;
     fireEvent.change(balanceInput, { target: { value: "10.00" } });
     fireEvent.click(screen.getByRole("button", { name: "保存并下发" }));
 
@@ -319,14 +317,13 @@ describe("MagpieManagePage", () => {
     });
   });
 
-  it("绑定表展示余额上限、已用、余额、配额可见与同步时间；未同步显示 —", async () => {
+  it("绑定表展示余额、已用、并发、配额可见与同步时间；未同步已用显示 —，且无余额上限列", async () => {
     const synced: MagpieBinding = {
       ...BINDINGS[0],
       accountId: "acct-1",
       username: "alice",
       balanceCents: 1000,
       usedCents: 123,
-      remainingCents: 377,
       quotasEnabled: true,
       usageSyncedAt: "2026-12-30T08:15:00.000Z",
     };
@@ -338,9 +335,8 @@ describe("MagpieManagePage", () => {
       magpieKeyName: "hive-bob",
       balanceCents: 200,
       quotasEnabled: false,
-      // 未同步：即便后端给出初始 used=0 / remaining=cap，也必须显示 —。
+      // 未同步：usedCents 虽为 0 也必须显示 —。余额来自钱包余额列（始终显示）。
       usedCents: 0,
-      remainingCents: 200,
       usageSyncedAt: null,
     };
     mountApi({ bindings: [synced, unsynced] });
@@ -352,35 +348,37 @@ describe("MagpieManagePage", () => {
     await screen.findByText("alice");
     const tables = screen.getAllByRole("table");
     const table = tables.find((candidate) =>
-      Array.from(candidate.querySelectorAll("thead th")).some((th) => th.textContent === "余额上限"),
+      Array.from(candidate.querySelectorAll("thead th")).some((th) => th.textContent === "余额"),
     );
     expect(table).toBeDefined();
     if (!table) return;
     const headers = Array.from(table.querySelectorAll("thead th")).map((th) => th.textContent);
-    expect(headers).toContain("余额上限");
-    expect(headers).toContain("已用");
+    // 表头为 余额 / 已用 / 并发，不再有 余额上限 列。
     expect(headers).toContain("余额");
+    expect(headers).toContain("已用");
+    expect(headers).toContain("并发");
     expect(headers).toContain("配额可见");
+    expect(headers).not.toContain("余额上限");
+    expect(table.textContent ?? "").not.toContain("上限");
 
     const rowText = Array.from(table.querySelectorAll("tbody tr")).map((tr) => tr.textContent);
     expect(rowText).toHaveLength(2);
     const aliceCells = Array.from(table.querySelectorAll("tbody tr")[0].querySelectorAll("td")).map(
       (td) => td.textContent,
     );
-    expect(aliceCells[3]).toBe("$10.00");
-    expect(aliceCells[4]).toBe("$1.23");
-    expect(aliceCells[5]).toBe("$3.77");
-    expect(aliceCells[7]).toBe("可看额度");
-    expect(aliceCells[8]).toContain("同步于 2026-12-30");
+    expect(aliceCells[3]).toBe("$10.00"); // 余额
+    expect(aliceCells[4]).toBe("$1.23"); // 已用
+    expect(aliceCells[5]).toBe("4"); // 并发
+    expect(aliceCells[6]).toBe("可看额度");
+    expect(aliceCells[7]).toContain("同步于 2026-12-30");
 
     const bobCells = Array.from(table.querySelectorAll("tbody tr")[1].querySelectorAll("td")).map(
       (td) => td.textContent,
     );
-    expect(bobCells[3]).toBe("$2.00");
+    expect(bobCells[3]).toBe("$2.00"); // 余额（钱包余额，始终展示）
     expect(bobCells[4]).toBe("—"); // 已用（未同步，即使 usedCents=0）
-    expect(bobCells[5]).toBe("—"); // 余额（未同步，不显示初始 Cap 假余额）
-    expect(bobCells[7]).toBe("不可看额度");
-    expect(bobCells[8]).not.toContain("同步于");
+    expect(bobCells[6]).toBe("不可看额度");
+    expect(bobCells[7]).not.toContain("同步于");
   });
 
   it("分发余额页部分失败时逐条展示失败原因", async () => {

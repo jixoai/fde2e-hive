@@ -83,22 +83,6 @@ func magpieAdminErrorMessage(err error) string {
 	}
 }
 
-// magpieKeyOffState reads the current off state for keyID from the service's
-// caller-key list. ok is false when the list is unavailable or the key is not
-// listed, in which case callers fall back to the balance-derived state.
-func magpieKeyOffState(ctx context.Context, client *magpie.Client, keyID string) (off bool, ok bool) {
-	keys, err := client.CallerKeys(ctx)
-	if err != nil {
-		return false, false
-	}
-	for _, key := range keys {
-		if key.ID == keyID {
-			return key.Off, true
-		}
-	}
-	return false, false
-}
-
 func magpieAdminError(err error) *apierr.Error {
 	switch {
 	case errors.Is(err, magpie.ErrNotConfigured):
@@ -374,17 +358,17 @@ type magpieBindingOutput struct {
 }
 
 type magpieAccountOptionDTO struct {
-	ID             string     `json:"id" doc:"账号 id"`
-	Username       string     `json:"username" doc:"用户名"`
-	DisplayName    string     `json:"displayName" doc:"展示名"`
-	Role           string     `json:"role" doc:"角色"`
-	Status         string     `json:"status" doc:"状态"`
-	Bound          bool       `json:"bound" doc:"是否已绑定 Magpie Key"`
-	GroupKey       string     `json:"groupKey,omitempty" doc:"已绑定分组"`
-	BalanceCents   int        `json:"balanceCents,omitempty" doc:"积分余额（分；可花费）"`
-	QuotasEnabled  bool       `json:"quotasEnabled" doc:"Magpie Key 是否已开启可看额度（quotas-key）"`
-	UsedCents      int        `json:"usedCents" doc:"已使用（分；同步自 Magpie cost）"`
-	UsageSyncedAt  *time.Time `json:"usageSyncedAt,omitempty" doc:"用量缓存最近同步时间"`
+	ID            string     `json:"id" doc:"账号 id"`
+	Username      string     `json:"username" doc:"用户名"`
+	DisplayName   string     `json:"displayName" doc:"展示名"`
+	Role          string     `json:"role" doc:"角色"`
+	Status        string     `json:"status" doc:"状态"`
+	Bound         bool       `json:"bound" doc:"是否已绑定 Magpie Key"`
+	GroupKey      string     `json:"groupKey,omitempty" doc:"已绑定分组"`
+	BalanceCents  int        `json:"balanceCents,omitempty" doc:"积分余额（分；可花费）"`
+	QuotasEnabled bool       `json:"quotasEnabled" doc:"Magpie Key 是否已开启可看额度（quotas-key）"`
+	UsedCents     int        `json:"usedCents" doc:"已使用（分；同步自 Magpie cost）"`
+	UsageSyncedAt *time.Time `json:"usageSyncedAt,omitempty" doc:"用量缓存最近同步时间"`
 }
 
 type magpieAccountsListOutput struct {
@@ -1431,12 +1415,6 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 		}
 		newGroup = groupRow
 	}
-	newBalance := int(detail.BalanceCents)
-	if flags.BalanceCents != nil {
-		newBalance = *flags.BalanceCents
-	} else if groupChanged {
-		newBalance = int(newGroup.DefaultBalanceCents)
-	}
 	svc, svcErr := qtx.GetMagpieServiceByID(ctx, detail.ServiceID)
 	if svcErr != nil {
 		return nil, internalError(a.logger, "load magpie service for binding", svcErr)
@@ -1449,22 +1427,41 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 	client := a.magpieClientFor(svc.BaseUrl, webKey)
 	oldConcurrency := int(detail.Concurrency)
 	oldCents := int(detail.BalanceCents)
+	if oldCents < 0 {
+		oldCents = 0
+	}
 	oldUsed := int(detail.UsedCents)
 	if oldUsed < 0 {
 		oldUsed = 0
 	}
-	newOff := newBalance <= 0
-	// Prefer the gateway's real pre-change state so a rollback never flips a
-	// key the operator enabled/disabled manually; fall back to the balance
-	// derivation when the list is unavailable. Bound the probe so a slow
-	// gateway cannot pin the binding lock for the client's full timeout.
+	// Prefer the gateway's real pre-change state (costLeft-derived balance,
+	// used and off flag) so rollback/derivation use fresh gateway truth and an
+	// operator-disabled key is never silently flipped; fall back to the cached
+	// row when the list is unavailable. Bound the probe so a slow gateway
+	// cannot pin the binding lock for the client's full timeout.
 	probeCtx, cancelProbe := context.WithTimeout(ctx, 3*time.Second)
-	actualOff, probeOK := magpieKeyOffState(probeCtx, client, detail.MagpieKeyID)
+	remote := magpieProbeRemoteKey(probeCtx, client, detail.MagpieKeyID)
 	cancelProbe()
-	oldOff := oldCents <= 0
-	if probeOK {
-		oldOff = actualOff
+	if remote.balanceOK {
+		oldCents = remote.balance
 	}
+	if remote.usedOK {
+		oldUsed = remote.used
+	}
+	oldOff := oldCents <= 0
+	if remote.offOK {
+		oldOff = remote.off
+	}
+	// New balance: explicit flag wins; a group change resets to the new
+	// group's initial balance; otherwise keep the fresh costLeft-derived
+	// balance so a concurrency-only patch cannot clobber recent spend.
+	newBalance := oldCents
+	if flags.BalanceCents != nil {
+		newBalance = *flags.BalanceCents
+	} else if groupChanged {
+		newBalance = int(newGroup.DefaultBalanceCents)
+	}
+	newOff := newBalance <= 0
 	// The Magpie total-cost limit is Hive-internal, derived from balance + used.
 	newLimitCents := magpieLimitCents(newBalance, oldUsed)
 	oldLimitCents := magpieLimitCents(oldCents, oldUsed)
@@ -1505,7 +1502,7 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 		rollbackAndRelease()
 		return nil, internalError(a.logger, "update magpie binding", err)
 	}
-	usedCents, fresh, cacheOK := magpieUsedCacheFromKey(updatedKey, hasUpdatedKey, int(detail.UsedCents))
+	usedCents, fresh, cacheOK := magpieUsedCacheFromKey(updatedKey, hasUpdatedKey, oldUsed)
 	if cacheOK {
 		// Snapshot AFTER the balance update stamped updated_at so the guard
 		// never skips this write path's own refresh.
@@ -1514,7 +1511,7 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 			rollbackAndRelease()
 			return nil, internalError(a.logger, "update magpie binding read db clock", clockErr)
 		}
-		if err := a.persistMagpieUsageCache(ctx, qtx, accountID, detail.MagpieKeyID, usedCents, fresh, snapshotAt.Time); err != nil {
+		if err := a.persistMagpieUsageCache(ctx, qtx, accountID, detail.MagpieKeyID, usedCents, nil, fresh, snapshotAt.Time); err != nil {
 			rollbackAndRelease()
 			return nil, internalError(a.logger, "update magpie binding usage cache", err)
 		}
@@ -1801,20 +1798,6 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 
 	succeeded := make([]magpieGrantApplied, 0, len(targets))
 	for _, item := range targets {
-		next := in.Body.AmountCents
-		if mode == magpieBalanceGrantAdd {
-			next = item.currentCents + in.Body.AmountCents
-		}
-		if next > magpieMaxBalanceCents {
-			out.Body.Failed = append(out.Body.Failed, magpieGrantFailureDTO{
-				AccountID: item.accountID,
-				Username:  item.username,
-				Error:     "余额超过单账号最大额度（$1,000,000.00）",
-			})
-			continue
-		}
-		limitCents := magpieLimitCents(next, item.currentUsedCents)
-		prevLimitCents := magpieLimitCents(item.currentCents, item.currentUsedCents)
 		client, clientMsg := clientFor(item.serviceID)
 		if client == nil {
 			out.Body.Failed = append(out.Body.Failed, magpieGrantFailureDTO{
@@ -1824,13 +1807,44 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 			})
 			continue
 		}
-		prevOff := item.currentCents <= 0
-		probeCtx, cancelProbe := context.WithTimeout(ctx, 3*time.Second)
-		actualOff, probeOK := magpieKeyOffState(probeCtx, client, item.magpieKeyID)
-		cancelProbe()
-		if probeOK {
-			prevOff = actualOff
+		// Fresh gateway state: the pre-operation wallet balance is costLeft
+		// derived from the live caller-key record when readable, else the
+		// cached row (avoids stale-cache double counting of recent spend).
+		curCents := item.currentCents
+		if curCents < 0 {
+			curCents = 0
 		}
+		usedCents := item.currentUsedCents
+		if usedCents < 0 {
+			usedCents = 0
+		}
+		prevOff := curCents <= 0
+		probeCtx, cancelProbe := context.WithTimeout(ctx, 3*time.Second)
+		remote := magpieProbeRemoteKey(probeCtx, client, item.magpieKeyID)
+		cancelProbe()
+		if remote.balanceOK {
+			curCents = remote.balance
+		}
+		if remote.usedOK {
+			usedCents = remote.used
+		}
+		if remote.offOK {
+			prevOff = remote.off
+		}
+		next := in.Body.AmountCents
+		if mode == magpieBalanceGrantAdd {
+			next = curCents + in.Body.AmountCents
+		}
+		if next > magpieMaxBalanceCents {
+			out.Body.Failed = append(out.Body.Failed, magpieGrantFailureDTO{
+				AccountID: item.accountID,
+				Username:  item.username,
+				Error:     "余额超过单账号最大额度（$1,000,000.00）",
+			})
+			continue
+		}
+		limitCents := magpieLimitCents(next, usedCents)
+		prevLimitCents := magpieLimitCents(curCents, usedCents)
 		updatedKey, hasUpdatedKey, callErr := a.applyMagpieLimitChange(ctx, client, item.magpieKeyID, limitCents, next)
 		if callErr != nil {
 			// applyMagpieLimitChange may have applied the limit before off-key
@@ -1851,16 +1865,16 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 			continue
 		}
 		succeeded = append(succeeded, magpieGrantApplied{
-			accountID:      item.accountID,
-			serviceID:      item.serviceID,
-			magpieKeyID:    item.magpieKeyID,
-			previousCents:  item.currentCents,
-			previousLimit:  prevLimitCents,
-			previousOff:    prevOff,
-			cents:          next,
-			updatedKey:     updatedKey,
-			hasUpdatedKey:  hasUpdatedKey,
-			prevUsedCents:  item.currentUsedCents,
+			accountID:     item.accountID,
+			serviceID:     item.serviceID,
+			magpieKeyID:   item.magpieKeyID,
+			previousCents: curCents,
+			previousLimit: prevLimitCents,
+			previousOff:   prevOff,
+			cents:         next,
+			updatedKey:    updatedKey,
+			hasUpdatedKey: hasUpdatedKey,
+			prevUsedCents: usedCents,
 		})
 	}
 
@@ -1885,7 +1899,7 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 				a.rollbackMagpieGrant(ctx, succeeded, rollbackClientFor)
 				return nil, internalError(a.logger, "persist magpie balance grant read db clock", clockErr)
 			}
-			if err := a.persistMagpieUsageCache(ctx, qtx, item.accountID, item.magpieKeyID, usedCents, fresh, snapshotAt.Time); err != nil {
+			if err := a.persistMagpieUsageCache(ctx, qtx, item.accountID, item.magpieKeyID, usedCents, nil, fresh, snapshotAt.Time); err != nil {
 				_ = tx.Rollback(ctx)
 				a.rollbackMagpieGrant(ctx, succeeded, rollbackClientFor)
 				return nil, internalError(a.logger, "persist magpie balance grant usage cache", err)

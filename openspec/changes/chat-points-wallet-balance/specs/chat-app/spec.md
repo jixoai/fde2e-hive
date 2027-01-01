@@ -25,6 +25,8 @@ MUST 以 `balanceCents` 返回**可花费余额**（分），并返回 `usedCent
 （不足 400 `E_INSUFFICIENT_POINTS`），成功后 `from.balance_cents -= amount`、`to.balance_cents += amount`；
 管理员 grant `mode=add` 累加余额、`mode=set` 设余额，绑定 patch 直接设余额。账本 `points_ledger.balance_after_cents`、
 充值订单 `credited_balance_after_cents` 与审计 `balanceAfterCents` MUST 记录操作后的余额（分），不再记录「上限」。
+写路径 MUST 先读 Magpie 网关最新 `costLeft` 作为操作前余额（`used != null && costLimit > 0`；读不到回退本地行），
+按 余额 ± 金额 计算新余额并内部派生 limit = 余额 + used；余额 ≤ 0 时 off-key。
 单账号余额硬顶 100000000 分（内部数据保护，文案不提 Magpie）超出返回 409 `E_POINTS_CAP_EXCEEDED`。
 
 #### Scenario: 已用后不能转出超过余额
@@ -47,17 +49,19 @@ MUST 以 `balanceCents` 返回**可花费余额**（分），并返回 `usedCent
 - WHEN 管理员 grant `amountCents=750, mode=add`
 - THEN 该用户 `balanceCents=1250`（超过 100000000 的用户返回失败项且不改动）
 
-### Requirement: 积分按需刷新只更新已用
+### Requirement: 按需刷新写已用与余额（costLeft）
 
 `POST /api/chat/points/refresh` SHALL 使用登录者本人专属 Magpie key 调 `/v1/magpie/me`，取 `limits[]` 中
-`period=total`（无则首个）的 `cost` 按分四舍五入写入 `magpie_user_keys.used_cents` 与 `usage_synced_at`（不写余额，
-余额只由充值/转账/管理写路径改变），并返回与 `/api/chat/points/me` 相同的积分 DTO。每账号 2 秒内重复请求 MUST
-返回缓存而不调上游；Magpie 未配置返回 503、上游失败返回 502 且 MUST NOT 修改缓存。
+`period=total`（无则首个，且 `costLimit>0`）的 `cost` 与 `costLeft` 按分四舍五入分别写入
+`magpie_user_keys.used_cents` 与 `balance_cents`，同时更新 `usage_synced_at`（聊天消耗因此降低可花费余额）。
+快照时间 MUST 在调 Magpie 前取 DB clock，缓存写入受 `updated_at < snapshot_at` 守卫（并发写路径胜出；跳过时仍返回
+重读行）。响应 MUST 返回与 `/api/chat/points/me` 相同的积分 DTO。每账号 2 秒内重复请求 MUST 返回缓存而不调上游；
+Magpie 未配置/无绑定返回 503、上游失败返回 502 且 MUST NOT 修改缓存。
 
 #### Scenario: 刷新取到新用量
-- GIVEN 缓存 `used_cents=33`、余额 967，Magpie 返回 `cost=0.40`、`costLimit=10`
+- GIVEN 缓存 `used_cents=33`、余额 967，Magpie 返回 `cost=0.40`、`costLeft=9.60`、`costLimit=10`
 - WHEN 调用 `/api/chat/points/refresh`
-- THEN 返回 `usedCents=40`、`balanceCents` 仍为 967（余额不受 Magpie 返回值影响），`usage_synced_at` 更新
+- THEN 返回 `usedCents=40`、`balanceCents=960`（余额＝costLeft），`usage_synced_at` 更新
 
 #### Scenario: 节流与上游失败
 - GIVEN 2 秒内已成功刷新一次或 Magpie 不可达

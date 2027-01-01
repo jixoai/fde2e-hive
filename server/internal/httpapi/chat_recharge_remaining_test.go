@@ -11,9 +11,10 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/pay"
 )
 
-// TestChatRechargeWebhookLedgerUsesRemaining proves the recharge credit ledger
-// records the remaining amount (new cap − used), not the raw cap.
-func TestChatRechargeWebhookLedgerUsesRemaining(t *testing.T) {
+// TestChatRechargeWebhookLedgerUsesBalance proves the recharge credit adds to
+// the wallet balance (balance += credits) and records the post-credit balance
+// in the ledger (not a cap−used remainder).
+func TestChatRechargeWebhookLedgerUsesBalance(t *testing.T) {
 	suffix := randomSuffix(t)
 	f := newRechargeFixture(t, suffix)
 	f.enableRecharge(t, nil)
@@ -23,9 +24,10 @@ func TestChatRechargeWebhookLedgerUsesRemaining(t *testing.T) {
 	accountID, token := rechargeSeedBoundUser(t, f.env, f.pool, f.fake, userName, 0)
 	ctx := context.Background()
 
-	// Seed the user's cached usage: cap 0, already spent 33 cents.
+	// Seed the user's wallet: balance 0, already spent 33 cents. The gateway
+	// record mirrors the zero balance (costLeft 0) with used 0.33.
 	if _, err := f.pool.Exec(ctx,
-		`UPDATE magpie_user_keys SET used_cents = 33, remaining_cents = 0 WHERE account_id = $1::uuid`, accountID); err != nil {
+		`UPDATE magpie_user_keys SET used_cents = 33 WHERE account_id = $1::uuid`, accountID); err != nil {
 		t.Fatalf("seed used cents: %v", err)
 	}
 	f.fake.mu.Lock()
@@ -104,15 +106,20 @@ func TestChatRechargeWebhookLedgerUsesRemaining(t *testing.T) {
 		t.Fatalf("webhook status = %d, want 200 (body %s)", res.status, res.body)
 	}
 
-	// New cap is 100 (old 0 + credits 100); used stays 33; ledger records 67.
+	// Wallet balance is 100 (old 0 + credits 100); used stays 33; the ledger
+	// records the post-credit balance 100 and the gateway limit is
+	// (100+33)/100 = 1.33.
 	if bal := tradeBalance(t, f.pool, accountID); bal != 100 {
-		t.Errorf("cap after credit = %d, want 100", bal)
+		t.Errorf("balance after credit = %d, want 100", bal)
 	}
 	if n := countRows(t, f.pool,
-		`SELECT count(*) FROM points_ledger WHERE account_id = $1::uuid AND reason = 'recharge' AND ref_id = $2 AND delta_cents = 100 AND balance_after_cents = 67`,
+		`SELECT count(*) FROM points_ledger WHERE account_id = $1::uuid AND reason = 'recharge' AND ref_id = $2 AND delta_cents = 100 AND balance_after_cents = 100`,
 		accountID, orderID); n != 1 {
 		var gotAfter int
 		_ = f.pool.QueryRow(ctx, `SELECT balance_after_cents FROM points_ledger WHERE account_id = $1::uuid AND reason = 'recharge'`, accountID).Scan(&gotAfter)
-		t.Errorf("recharge ledger balance_after_cents = %d, want 67 (new cap 100 - used 33)", gotAfter)
+		t.Errorf("recharge ledger balance_after_cents = %d, want 100 (post-credit balance)", gotAfter)
+	}
+	if key, ok := tradeFakeKey(t, f.fake, "mk-"+userName); !ok || key.Limit == nil || key.Limit.Cost != 1.33 || key.Off {
+		t.Errorf("gateway key after credit = %+v, want total 1.33 on", key)
 	}
 }

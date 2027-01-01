@@ -725,6 +725,13 @@ func (a *api) chatPointsRefresh(ctx context.Context, _ *chatPointsRefreshInput) 
 		return nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal,
 			"已绑定的 Magpie Key 无法解密").WithAction("请联系管理员重新绑定或轮换 Key")
 	}
+	// Capture the DB clock snapshot BEFORE calling Magpie: a write path that
+	// commits while the upstream call is in flight stamps a newer updated_at and
+	// must win the guarded cache update (rows=0 leaves the fresher row intact).
+	snapshotAt, clockErr := a.queries.GetMagpieClockTime(ctx)
+	if clockErr != nil {
+		return nil, internalError(a.logger, "points refresh read db clock", clockErr)
+	}
 	client := magpie.NewGatewayOnlyWithTransport(baseURL, chatProbeTransport(baseURL))
 	callCtx, cancel := context.WithTimeout(ctx, pointsRefreshTimeout)
 	body, callErr := client.Me(callCtx, apiKey)
@@ -732,26 +739,24 @@ func (a *api) chatPointsRefresh(ctx context.Context, _ *chatPointsRefreshInput) 
 	if callErr != nil {
 		return nil, magpieRefreshError(a, callErr)
 	}
-	usedCents, ok := magpieUsageFromMe(body)
+	usage, ok := magpieUsageFromMe(body)
 	if !ok {
 		// No usable total limit: keep the cache untouched; the upstream call
 		// still counts against the 2s throttle so Magpie is never hammered.
 		a.markPointsRefreshed(accountID, now)
 		return a.chatPointsRefreshOutputFromCache(ctx, snap)
 	}
-	// Persist the fresh cache. Snapshot time comes from the DB clock (same
-	// contract as other write paths) so updated_at guards remain deterministic.
+	// Persist the fresh cache (used + costLeft-derived balance). Snapshot time
+	// is captured from the DB clock BEFORE the upstream call so a concurrent
+	// write path that bumped updated_at during the call wins the guard (rows=0
+	// is fine; the DTO below re-reads the authoritative row).
 	tx, txErr := a.pool.Begin(ctx)
 	if txErr != nil {
 		return nil, internalError(a.logger, "points refresh begin tx", txErr)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := a.queries.WithTx(tx)
-	snapshotAt, clockErr := qtx.GetMagpieClockTime(ctx)
-	if clockErr != nil {
-		return nil, internalError(a.logger, "points refresh read db clock", clockErr)
-	}
-	if persistErr := a.persistMagpieUsageCache(ctx, qtx, accountID, detail.MagpieKeyID, usedCents, true, snapshotAt.Time); persistErr != nil {
+	if persistErr := a.persistMagpieUsageCache(ctx, qtx, accountID, detail.MagpieKeyID, usage.usedCents, &usage.balanceCents, true, snapshotAt.Time); persistErr != nil {
 		return nil, internalError(a.logger, "points refresh persist cache", persistErr)
 	}
 	if commitErr := tx.Commit(ctx); commitErr != nil {
@@ -822,24 +827,33 @@ func magpieRefreshError(a *api, err error) *apierr.Error {
 		WithAction("请稍后重试；持续失败请检查 Magpie 服务配置")
 }
 
+// magpieUsageRound is the parsed wallet usage snapshot from Magpie /v1/magpie/me:
+// usedCents = total-period cost, balanceCents = total-period costLeft (the
+// spendable wallet balance, Hive's points semantics; falls back to
+// costLimit - cost when the body omits costLeft).
+type magpieUsageRound struct {
+	usedCents    int
+	balanceCents int
+}
+
 // magpieUsageFromMe parses a /v1/magpie/me JSON body and returns used cents
-// from the total-period limit (first limit when no period is "total").
-// ok=false when the body carries no limit with a positive cost cap, i.e. the
-// key has no total-period limit to measure usage against (cache kept as-is).
-// The wallet balance is never derived from the Magpie body.
-func magpieUsageFromMe(body map[string]json.RawMessage) (usedCents int, ok bool) {
+// (cost) and the spendable balance (costLeft) from the total-period limit
+// (first limit when no period is "total"). ok=false when the body carries no
+// limit with a positive costLimit, i.e. the key has no total-period limit to
+// measure usage against (cache kept as-is).
+func magpieUsageFromMe(body map[string]json.RawMessage) (out magpieUsageRound, ok bool) {
 	raw, has := body["limits"]
 	if !has {
-		return 0, false
+		return magpieUsageRound{}, false
 	}
 	var limits []struct {
-		Period    string  `json:"period"`
-		Cost      float64 `json:"cost"`
-		CostLimit float64 `json:"costLimit"`
-		CostLeft  float64 `json:"costLeft"`
+		Period    string   `json:"period"`
+		Cost      float64  `json:"cost"`
+		CostLimit float64  `json:"costLimit"`
+		CostLeft  *float64 `json:"costLeft"`
 	}
 	if err := json.Unmarshal(raw, &limits); err != nil || len(limits) == 0 {
-		return 0, false
+		return magpieUsageRound{}, false
 	}
 	picked := limits[0]
 	for _, lim := range limits {
@@ -851,9 +865,16 @@ func magpieUsageFromMe(body map[string]json.RawMessage) (usedCents int, ok bool)
 	// A positive costLimit means the total-period limit exists (same rule as
 	// magpieUsedCacheFromKey); without one there is no total limit to read.
 	if picked.CostLimit <= 0 {
-		return 0, false
+		return magpieUsageRound{}, false
 	}
-	return magpieRoundCents(picked.Cost), true
+	balance := picked.CostLimit - picked.Cost
+	if picked.CostLeft != nil {
+		balance = *picked.CostLeft
+	}
+	return magpieUsageRound{
+		usedCents:    magpieRoundCents(picked.Cost),
+		balanceCents: magpieRoundCents(balance),
+	}, true
 }
 
 func (a *api) chatUsersSearch(ctx context.Context, in *chatUsersSearchInput) (*chatUsersSearchOutput, error) {
@@ -1067,13 +1088,22 @@ func (a *api) chatPointsTransferConfirm(ctx context.Context, in *chatPointsTrans
 	if toErr != nil {
 		return nil, internalError(a.logger, "points confirm load recipient binding", toErr)
 	}
-	// Settlement is against the sender's wallet balance_cents (spendable
-	// points). Magpie total cost limits are Hive-internal and never appear in
-	// this calculation.
-	fromAvail := int64(fromDetail.BalanceCents)
-	if fromAvail < 0 {
-		fromAvail = 0
+	gateway := &settlementGateway{clients: map[string]*magpie.Client{}}
+	// Read the fresh gateway state (costLeft-derived balance + used) for both
+	// sides before computing the new balances, so spend since the last sync is
+	// reflected. Settlement is against the wallet balance (spendable points);
+	// Magpie total cost limits are Hive-internal derived as balance + used.
+	fromState, _, probeErr := a.settlementGatewayProbe(ctx, qtx, fromDetail, gateway)
+	if probeErr != nil {
+		_ = tx.Rollback(ctx)
+		return nil, probeErr
 	}
+	toState, _, probeErr := a.settlementGatewayProbe(ctx, qtx, toDetail, gateway)
+	if probeErr != nil {
+		_ = tx.Rollback(ctx)
+		return nil, probeErr
+	}
+	fromAvail := int64(fromState.balance)
 	if fromAvail < amount {
 		return nil, apierr.New(http.StatusBadRequest, apierr.CodeInsufficientPoints, "积分不足，无法完成转账").
 			WithHint("发起方余额小于转账金额").
@@ -1083,22 +1113,21 @@ func (a *api) chatPointsTransferConfirm(ctx context.Context, in *chatPointsTrans
 			})
 	}
 	newFrom := fromAvail - amount
-	newTo := int64(toDetail.BalanceCents) + amount
+	newTo := int64(toState.balance) + amount
 	if newTo > pointsMaxAmountCents {
-		return nil, pointsConflict("收款方积分将超过单账号上限", apierr.CodePointsCapExceeded).
+		return nil, pointsConflict("收款方积分将超过单账号最大额度", apierr.CodePointsCapExceeded).
 			WithHint("单账号积分余额最大为 100000000 分（$1,000,000.00）")
 	}
 
 	// Apply the derived Magpie limits first while holding the locks: failure
 	// rolls back gateway to prior state and the DB transaction, leaving the
 	// intent pending.
-	gateway := &settlementGateway{clients: map[string]*magpie.Client{}}
-	if syncErr := a.settlementGatewaySync(ctx, qtx, fromDetail, int(newFrom), gateway); syncErr != nil {
+	if syncErr := a.settlementGatewaySync(ctx, qtx, fromDetail, fromState, int(newFrom), gateway); syncErr != nil {
 		_ = tx.Rollback(ctx)
 		a.settlementGatewayRollback(ctx, gateway)
 		return nil, syncErr
 	}
-	if syncErr := a.settlementGatewaySync(ctx, qtx, toDetail, int(newTo), gateway); syncErr != nil {
+	if syncErr := a.settlementGatewaySync(ctx, qtx, toDetail, toState, int(newTo), gateway); syncErr != nil {
 		_ = tx.Rollback(ctx)
 		a.settlementGatewayRollback(ctx, gateway)
 		return nil, syncErr
@@ -1172,14 +1201,14 @@ func (a *api) chatPointsTransferConfirm(ctx context.Context, in *chatPointsTrans
 	}
 
 	auditMeta := map[string]any{
-		"intentId":      intent.ID,
-		"kind":          intent.Kind,
-		"fromAccountId": intent.FromAccountID,
-		"toAccountId":   intent.ToAccountID,
-		"amountCents":   int(amount),
+		"intentId":              intent.ID,
+		"kind":                  intent.Kind,
+		"fromAccountId":         intent.FromAccountID,
+		"toAccountId":           intent.ToAccountID,
+		"amountCents":           int(amount),
 		"fromBalanceAfterCents": fromBalanceAfter,
 		"toBalanceAfterCents":   toBalanceAfter,
-		"memoLen":       utf8.RuneCountInString(intent.Memo),
+		"memoLen":               utf8.RuneCountInString(intent.Memo),
 	}
 	meta := requestMetaFrom(ctx)
 	accountID := snap.AccountID
@@ -1215,7 +1244,7 @@ func (a *api) chatPointsTransferConfirm(ctx context.Context, in *chatPointsTrans
 	out := &chatPointsTransferConfirmOutput{CacheControl: "no-store"}
 	out.Body.Intent = *completed
 	out.Body.Points.BalanceCents = fromBalanceAfter
-	out.Body.Points.UsedCents = int(fromDetail.UsedCents)
+	out.Body.Points.UsedCents = int(fromState.used)
 	out.Body.Ledger = []chatPointsLedgerEntryDTO{chatLedgerEntryFromInsert(fromLedger)}
 	return out, nil
 }

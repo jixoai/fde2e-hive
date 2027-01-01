@@ -492,12 +492,11 @@ export type MagpieBinding = {
   groupKey: string;
   groupName: string;
   concurrency: number;
-  /** 下发的 Magpie total cost 上限（不等于当前余额）。 */
+  /** 积分余额（分；可花费）。 */
   balanceCents: number;
   /** 以下为 Magpie 用量/余额缓存字段（服务端同步；旧响应可能缺省）。 */
   quotasEnabled?: boolean;
   usedCents?: number;
-  remainingCents?: number | null;
   usageSyncedAt?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -511,10 +510,10 @@ export type MagpieAccountOption = {
   status: string;
   bound: boolean;
   groupKey?: string;
+  /** 积分余额（分；可花费；未绑定省略）。 */
   balanceCents?: number;
   quotasEnabled?: boolean;
   usedCents?: number;
-  remainingCents?: number | null;
   usageSyncedAt?: string | null;
 };
 
