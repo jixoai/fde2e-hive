@@ -3,7 +3,7 @@
  *
  * 用法（两棵 worktree 各自起 dev server）：
  *   本分支 after：hive 15434 / accounts 15436（VITE_ENTRY=accounts）
- *   before（origin/main 41522687）：hive 15435 / accounts 15436
+ *   before（origin/main e1cbd33e）：hive 15435 / accounts 15436
  *   SHOT_SET=before|after node tools/screenshot-topbar-page-header.mjs
  *
  * 环境变量：
@@ -832,7 +832,7 @@ const STATES = {
     entry: "hive",
     path: "/settings",
     readyText: "注册模式",
-    note: "注册策略：顶栏（系统 › 注册策略），无操作条，吸顶卡与吸底保存栏让开 56/100 顶栏",
+    note: "注册策略：顶栏（系统 › 注册策略），无操作条，吸顶卡与吸底保存栏让开 56/108 顶栏",
   },
   tokens: {
     entry: "hive",
