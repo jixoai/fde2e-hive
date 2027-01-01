@@ -145,9 +145,10 @@ export type PermissionPickerProps = {
   className?: string;
   /** 测试/嵌入时固定 id 前缀（默认 useId 派生）。 */
   idPrefix?: string;
-  /** page 形态下隐藏内置「保存变更」按钮：保存动作交给外层步骤页脚（如 Steps 确认步），
-   *  破坏性能力授予的告警与确认勾选也随保存一起交给外层确认步；「重置」保留在摘要里
-   *  （只把选择恢复为 baseline，供步骤 2 撤改）。dialog 形态忽略。 */
+  /** 隐藏内置保存动作，交给外层步骤页脚承接（如 Steps 确认步；/tokens 创建对话框）：
+   *  page 形态隐藏「保存变更」按钮，保留「重置」与「待确认」摘要；dialog 形态隐藏底部
+   *  取消/保存动作行与危险授予门，保留统计、chips 与未保存提示。破坏性能力授予的告警与
+   *  确认勾选随保存一起交给外层确认步。 */
   hideSave?: boolean;
 };
 
@@ -441,17 +442,22 @@ function PermissionPresetNotice({
   notice,
   presets,
   itemBySlug,
+  collapsible = false,
 }: {
   notice: PresetNotice;
   presets: readonly PermissionPreset[];
   itemBySlug: ReadonlyMap<string, PermissionItem>;
+  /** dialog + hideSave（外层 Steps 承接保存）时默认折叠：预设差异已进入底部 chips/统计与
+      确认步摘要，展开的差异清单会在有限高度内挤占列表视口（1440×900 选「部署」时曾把列表
+      压到 170px < 260px）；其它形态保持展开，/invite-registrations 不回归。 */
+  collapsible?: boolean;
 }) {
   const preset = presets.find((candidate) => candidate.id === notice.presetId);
   const nameOf = (slug: string) => itemBySlug.get(slug)?.name ?? slug;
   return (
     <details
       data-slot="permission-preset-notice"
-      open
+      open={collapsible ? undefined : true}
       className="rounded-lg border border-primary/30 bg-primary/5 px-2 py-1"
     >
       <summary className="flex cursor-pointer items-center justify-between gap-2 py-0.5 text-xs font-medium text-foreground">
@@ -1151,7 +1157,12 @@ export function PermissionPicker({
         </div>
 
         {notice ? (
-          <PermissionPresetNotice notice={notice} presets={presets} itemBySlug={itemBySlug} />
+          <PermissionPresetNotice
+            notice={notice}
+            presets={presets}
+            itemBySlug={itemBySlug}
+            collapsible={variant === "dialog" && hideSave}
+          />
         ) : null}
       </div>
 
@@ -1312,7 +1323,7 @@ export function PermissionPicker({
             className="max-h-16 overflow-y-auto max-md:max-h-none max-md:overflow-x-auto max-md:overflow-y-visible"
             singleLine
           />
-          {pendingDangerItems.length > 0 ? (
+          {!hideSave && pendingDangerItems.length > 0 ? (
             <>
               <Alert variant="destructive" className="px-2 py-1.5">
                 <TriangleAlertIcon aria-hidden />
@@ -1337,34 +1348,36 @@ export function PermissionPicker({
               </Label>
             </>
           ) : null}
-          <div className="flex gap-1.5">
-            {onCancel ? (
+          {hideSave ? null : (
+            <div className="flex gap-1.5">
+              {onCancel ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={onCancel}
+                  disabled={saving}
+                >
+                  {cancelLabel}
+                </Button>
+              ) : null}
               <Button
                 type="button"
-                variant="ghost"
                 size="sm"
-                onClick={onCancel}
-                disabled={saving}
+                className="flex-1"
+                onClick={handleSave}
+                disabled={!canSave}
+                aria-describedby={pendingDangerItems.length > 0 ? gateHintId : undefined}
               >
-                {cancelLabel}
+                {saving ? (
+                  <Spinner data-icon="inline-start" aria-hidden />
+                ) : (
+                  <ShieldCheckIcon data-icon="inline-start" aria-hidden />
+                )}
+                {submitLabel}
               </Button>
-            ) : null}
-            <Button
-              type="button"
-              size="sm"
-              className="flex-1"
-              onClick={handleSave}
-              disabled={!canSave}
-              aria-describedby={pendingDangerItems.length > 0 ? gateHintId : undefined}
-            >
-              {saving ? (
-                <Spinner data-icon="inline-start" aria-hidden />
-              ) : (
-                <ShieldCheckIcon data-icon="inline-start" aria-hidden />
-              )}
-              {submitLabel}
-            </Button>
-          </div>
+            </div>
+          )}
           <span id={gateHintId} className="sr-only">
             包含破坏性能力时，必须先勾选「我确认这些能力可释放或吊销资源」才能授予。
           </span>

@@ -1,16 +1,22 @@
 // FDE2E Hive web —— API 令牌（design §2.3 /tokens、§3.1 吊销键入确认、§6 对齐 Cloudflare 条）
 //
 // 形态：PageHeader + Toolbar（搜索 / 状态筛选 / 刷新）+ 官方 Table（行操作收敛为单一 `⋯`）。
-// 创建：Dialog（名称 + 作用域多选 + 过期天数 ≤90）→ 一次性明文对话框（复制 + 妥善保存警示
-// + `verify` 自测：用明文令牌直调 `/api/auth/me`，仅凭令牌、不带 cookie）。
-// 吊销：ConfirmDestructive（键入令牌名）——不可逆，使用中请求立即 401。
+// 创建（change feat-hive-tokens-steps）：共享 `Steps`（variant="dialog" Dialog 内嵌形态）动态步数——
+// 只读作用域只有 1 步「填写令牌信息」并直接创建（只读令牌不打断流程）；含任一写作用域时 2 步
+// 「填写令牌信息 → 确认写权限范围」。固定 DialogTitle「创建访问令牌」+ sr-only 描述；页脚承接
+// 取消/创建令牌/下一步/上一步/仍要创建，`PermissionPicker` 以 hideSave 隐藏内置动作行。
+// 创建成功后一次性明文对话框（复制 + 妥善保存警示 + `verify` 自测：用明文令牌直调 `/api/auth/me`，
+// 仅凭令牌、不带 cookie）；吊销：ConfirmDestructive（键入令牌名）——不可逆，使用中请求立即 401。
 //
 // 数据契约：`GET /api/tokens` 一次返回本人全量令牌（后端无分页/all 参数），因此搜索与状态
 // 筛选在**完整数据集**上做（真实筛选，不是假筛选）；作用域 `all` 是导航维度，令牌按账号隔离，
 // 页面显式说明（不伪造全站令牌）。
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
   BookOpenIcon,
+  CheckIcon,
   CopyIcon,
   KeyRoundIcon,
   PlusIcon,
@@ -33,6 +39,7 @@ import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog"
 import { PageHeader } from "@/components/blocks/page-header";
 import { PermissionPicker } from "@/components/blocks/permission-picker";
 import { RowActions } from "@/components/blocks/row-actions";
+import { Steps, type StepItem } from "@/components/blocks/steps";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows, TableStateRow } from "@/components/blocks/table-states";
 import { Toolbar } from "@/components/blocks/toolbar";
@@ -121,6 +128,18 @@ const SECONDARY_COLUMN = "max-xl:hidden";
  */
 const DEFAULT_EXPIRES_DAYS = 30;
 const MAX_EXPIRES_DAYS = 90;
+
+/** 创建访问令牌 Steps 步骤 id（稳定；不新增手写「第 N 步 / N/2」文案）。 */
+const STEP_FILL = "fill";
+const STEP_CONFIRM = "confirm";
+const READONLY_TOKEN_STEPS: readonly StepItem[] = [{ id: STEP_FILL, title: "填写令牌信息" }];
+const WRITE_TOKEN_STEPS: readonly StepItem[] = [
+  { id: STEP_FILL, title: "填写令牌信息" },
+  { id: STEP_CONFIRM, title: "确认写权限范围" },
+];
+
+/** 窄屏（<md）与指针粗触控的 44px 触控目标（与 Steps/官方控件同口径）。 */
+const TOUCH = "max-md:h-11 pointer-coarse:h-11";
 
 const TOKEN_USAGE_SNIPPET = `# 以令牌身份调用 Hive API（不需要登录会话）
 curl -H "Authorization: Bearer <令牌明文>" \\
@@ -612,12 +631,16 @@ function CreateTokenDialog({
   const [nameError, setNameError] = useState<string | null>(null);
   const [expiresError, setExpiresError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
-  /** 含写权限时切换到同弹层内的二次确认步（只读令牌不打断流程）。 */
-  const [stage, setStage] = useState<"form" | "confirm">("form");
+  /** 写权限令牌两步：fill（填写）→ confirm（确认写权限范围）；只读令牌只有 fill 一步。 */
+  const [step, setStep] = useState<"fill" | "confirm">("fill");
   const [pendingInput, setPendingInput] = useState<{ name: string; days: number } | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
   const writeScopes = useMemo(() => selectedWriteScopes(scopes), [scopes]);
+  const hasWrite = writeScopes.length > 0;
+  /* 步数由当前作用域动态推导：只读 1 步直创（不打断流程），含写权限 2 步需确认。 */
+  const steps = hasWrite ? WRITE_TOKEN_STEPS : READONLY_TOKEN_STEPS;
+  const activeStep = step === "confirm" && hasWrite ? STEP_CONFIRM : STEP_FILL;
 
   const reset = () => {
     setName("");
@@ -626,8 +649,14 @@ function CreateTokenDialog({
     setNameError(null);
     setExpiresError(null);
     setServerError(null);
-    setStage("form");
+    setStep(STEP_FILL);
     setPendingInput(null);
+  };
+
+  /** 页脚「取消」：先重置草稿再关闭（撤销按钮与右上角 X / Esc 走同一重置口径）。 */
+  const close = () => {
+    reset();
+    onOpenChange(false);
   };
 
   const doCreate = (input: { name: string; days: number }, nextScopes: readonly string[]) => {
@@ -645,14 +674,13 @@ function CreateTokenDialog({
       },
       onError: (error) => {
         setServerError(errorMessage(error));
-        setStage("form");
+        setStep(STEP_FILL);
       },
     });
   };
 
-  /** 选择器「创建令牌」：先校验名称/有效期，写权限再进二次确认。 */
-  const submit = (nextScopes: readonly string[]) => {
-    setScopes([...nextScopes]);
+  /** 填写步页脚主操作：先校验名称/有效期；含写权限进入确认步，只读直接创建。 */
+  const submitFill = () => {
     const trimmed = name.trim();
     const days = Number.parseInt(expiresInDays.trim(), 10);
     let valid = true;
@@ -679,13 +707,26 @@ function CreateTokenDialog({
       return;
     }
 
-    /* 写权限令牌＝可修改/删除资源：先给变更摘要，用户确认后才创建。 */
-    if (selectedWriteScopes(nextScopes).length > 0) {
+    setServerError(null);
+    /* 写权限令牌＝可修改/删除资源：先进入确认步，用户确认后才创建。 */
+    if (selectedWriteScopes(scopes).length > 0) {
       setPendingInput({ name: trimmed, days });
-      setStage("confirm");
+      setStep(STEP_CONFIRM);
       return;
     }
-    doCreate({ name: trimmed, days }, nextScopes);
+    doCreate({ name: trimmed, days }, scopes);
+  };
+
+  const backToFill = () => {
+    setServerError(null);
+    setStep(STEP_FILL);
+  };
+
+  /* Steps 只对已完成步触发回跳（fill 在 confirm 时已完成）；提交在途时步骤条不可回跳
+   *（onStepChange=undefined，已完成步触发器降级为标签，与 /capabilities、/oidc-clients 同口径）。 */
+  const jumpToStep = (id: string) => {
+    if (create.isPending) return;
+    if (id === STEP_FILL && activeStep === STEP_CONFIRM) backToFill();
   };
 
   return (
@@ -697,25 +738,102 @@ function CreateTokenDialog({
       }}
     >
       <DialogContent
-        className={
-          stage === "confirm"
-            ? "sm:max-w-lg"
-            : /* 两栏：左侧主体信息，右侧能力选择器——让选择器拿到设计稿的整高（560×760 里
-                 目录不被表单挤压）。窄屏回落为上下堆叠：
-                 · <md 高度 auto + max-h 88vh，内容超出时整层对话框滚动（单一滚动容器，
-                   列表不做内部滚动，避免双层滚动并把「创建令牌」按钮挤出可视区）；
-                 · md+ 固定两栏整高，列表在自己的 ScrollArea 内滚动。 */
-              "flex h-[min(760px,88vh)] w-[min(860px,calc(100vw-2rem))] flex-col gap-3 sm:max-w-none md:flex-row max-md:h-auto max-md:max-h-[88vh] max-md:overflow-y-auto"
-        }
+        /* Dialog 壳：固定标题头 + Steps（纵向步骤条/独立滚动内容区）+ DialogFooter 页脚。
+           填写步 md+ 定高吃满视口可用高度，给右侧作用域列表留出 ≥260px 滚动视口（api-tokens 规格）；
+           确认步内容短，按内容自然高度收缩（只受 max-h 约束）；窄屏 max-h + Steps 内容区单一滚动。 */
+        className={cn(
+          "flex max-h-[calc(100dvh-2rem)] w-[min(860px,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none",
+          activeStep === STEP_FILL && "md:h-[min(868px,calc(100dvh-2rem))]",
+        )}
       >
-        {stage === "confirm" ? (
-          <>
-            <DialogHeader>
-              <DialogTitle>创建含写权限的令牌？</DialogTitle>
-              <DialogDescription>
-                令牌「{pendingInput?.name}」将获得 {writeScopes.length} 项管理类权限。
-              </DialogDescription>
-            </DialogHeader>
+        <DialogHeader className="shrink-0 gap-1 px-4 pt-4 pr-12 max-md:pr-16">
+          <DialogTitle>创建访问令牌</DialogTitle>
+          <DialogDescription className="sr-only">
+            填写令牌名称、有效期与作用域；含写权限时再确认写权限范围。
+          </DialogDescription>
+        </DialogHeader>
+        <Steps
+          steps={steps}
+          current={activeStep}
+          /* 提交在途时步骤条不可回跳（已完成步触发器降级为非按钮标签）。 */
+          onStepChange={create.isPending ? undefined : jumpToStep}
+          ariaLabel="创建访问令牌步骤"
+          variant="dialog"
+          footer={
+            <DialogFooter className="mx-0 mb-0 shrink-0 flex-row items-center justify-between gap-2 rounded-b-none p-0 px-4 py-3 sm:justify-between">
+              {activeStep === STEP_CONFIRM ? (
+                <>
+                  {/* 步间按钮使用不同 key：切步时按钮重新挂载（不把「下一步」的焦点/外观
+                      过渡带到 destructive「仍要创建」上），焦点由 Steps 交给当前步标签。 */}
+                  <Button
+                    key="confirm-back"
+                    variant="ghost"
+                    onClick={backToFill}
+                    disabled={create.isPending}
+                    className={TOUCH}
+                  >
+                    <ArrowLeftIcon data-icon="inline-start" />
+                    上一步
+                  </Button>
+                  <Button
+                    key="confirm-submit"
+                    variant="destructive"
+                    onClick={() => {
+                      if (pendingInput) doCreate(pendingInput, scopes);
+                    }}
+                    disabled={create.isPending}
+                    className={TOUCH}
+                  >
+                    {create.isPending ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <TriangleAlertIcon data-icon="inline-start" />
+                    )}
+                    仍要创建
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    key="fill-cancel"
+                    variant="ghost"
+                    onClick={close}
+                    disabled={create.isPending}
+                    className={TOUCH}
+                  >
+                    取消
+                  </Button>
+                  {hasWrite ? (
+                    <Button
+                      key="fill-next"
+                      onClick={submitFill}
+                      disabled={create.isPending}
+                      className={TOUCH}
+                    >
+                      下一步：确认写权限
+                      <ArrowRightIcon data-icon="inline-end" />
+                    </Button>
+                  ) : (
+                    <Button
+                      key="fill-create"
+                      onClick={submitFill}
+                      disabled={create.isPending}
+                      className={TOUCH}
+                    >
+                      {create.isPending ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : (
+                        <CheckIcon data-icon="inline-start" />
+                      )}
+                      创建令牌
+                    </Button>
+                  )}
+                </>
+              )}
+            </DialogFooter>
+          }
+        >
+          {activeStep === STEP_CONFIRM ? (
             <div className="flex flex-col gap-3">
               <Alert variant="destructive">
                 <TriangleAlertIcon />
@@ -728,121 +846,95 @@ function CreateTokenDialog({
               </Alert>
               <div className="rounded-lg border bg-muted/40 p-3 text-sm">
                 <p className="text-muted-foreground">
-                  将授予 {scopes.length} 项作用域（{writeScopes.length} 项写权限），
+                  令牌「{pendingInput?.name ?? "未命名"}」将授予 {scopes.length} 项作用域（
+                  {writeScopes.length} 项写权限），
                   {pendingInput?.days ?? DEFAULT_EXPIRES_DAYS} 天后过期。
                 </p>
               </div>
             </div>
-            <DialogFooter>
-              <Button
-                variant="outline"
-                onClick={() => setStage("form")}
-                disabled={create.isPending}
-              >
-                返回修改
-              </Button>
-              <Button
-                variant="destructive"
-                onClick={() => {
-                  if (pendingInput) doCreate(pendingInput, scopes);
-                }}
-                disabled={create.isPending}
-              >
-                {create.isPending ? <Spinner data-icon="inline-start" /> : null}
-                仍要创建
-              </Button>
-            </DialogFooter>
-          </>
-        ) : (
-          <>
-          {/* 窄屏把表单压成一行两列（名称/天数），说明文字转读屏专用、提示段落收起：
-             390 下完整说明会让选择器落到第二屏，作用域列表首屏不可见。md+ 恢复完整左栏。 */}
-          <div className="flex shrink-0 flex-col gap-3 max-md:gap-2.5 md:w-56">
-            <DialogHeader className="gap-1 pr-8 md:pr-0">
-              <DialogTitle>创建 API 令牌</DialogTitle>
-              <DialogDescription className="max-md:sr-only">
-                令牌以你的账户身份调用 Hive API；默认只授予读取类权限，按需再追加。
-              </DialogDescription>
-            </DialogHeader>
+          ) : (
+            /* 两栏：左侧主体信息，右侧作用域选择器——md+ 选择器吃满剩余高度（列表内部滚动）；
+               窄屏回落为上下堆叠，由 Steps 内容区承担唯一滚动。 */
+            <div className="flex flex-col gap-3 md:min-h-0 md:flex-1 md:flex-row md:gap-4">
+              {/* 窄屏把表单压成一行两列（名称/天数），说明文字转读屏专用、提示段落收起：
+                 390 下完整说明会让选择器落到第二屏，作用域列表首屏不可见。md+ 恢复完整左栏。 */}
+              <div className="flex shrink-0 flex-col gap-3 max-md:gap-2.5 md:w-56">
+                {serverError ? (
+                  <Alert variant="destructive">
+                    <AlertTitle>创建失败</AlertTitle>
+                    <AlertDescription>{serverError}</AlertDescription>
+                  </Alert>
+                ) : null}
 
-            {serverError ? (
-              <Alert variant="destructive">
-                <AlertTitle>创建失败</AlertTitle>
-                <AlertDescription>{serverError}</AlertDescription>
-              </Alert>
-            ) : null}
+                <div className="grid gap-2.5 max-md:grid-cols-2 md:gap-3">
+                  <Field data-invalid={nameError ? true : undefined}>
+                    <FieldLabel htmlFor="token-name">名称</FieldLabel>
+                    <Input
+                      id="token-name"
+                      ref={nameRef}
+                      placeholder="例如：CI 部署"
+                      maxLength={64}
+                      value={name}
+                      aria-invalid={nameError ? true : undefined}
+                      onChange={(event) => setName(event.target.value)}
+                    />
+                    {nameError ? (
+                      <FieldError>{nameError}</FieldError>
+                    ) : (
+                      <FieldDescription className="max-md:sr-only">
+                        吊销时需键入此名称。
+                      </FieldDescription>
+                    )}
+                  </Field>
 
-            <div className="grid gap-2.5 max-md:grid-cols-2 md:gap-3">
-              <Field data-invalid={nameError ? true : undefined}>
-                <FieldLabel htmlFor="token-name">名称</FieldLabel>
-                <Input
-                  id="token-name"
-                  ref={nameRef}
-                  placeholder="例如：CI 部署"
-                  maxLength={64}
-                  value={name}
-                  aria-invalid={nameError ? true : undefined}
-                  onChange={(event) => setName(event.target.value)}
-                />
-                {nameError ? (
-                  <FieldError>{nameError}</FieldError>
-                ) : (
-                  <FieldDescription className="max-md:sr-only">
-                    吊销时需键入此名称。
-                  </FieldDescription>
-                )}
-              </Field>
+                  <Field data-invalid={expiresError ? true : undefined}>
+                    <FieldLabel htmlFor="token-expires">过期天数</FieldLabel>
+                    <Input
+                      id="token-expires"
+                      type="number"
+                      min={1}
+                      max={MAX_EXPIRES_DAYS}
+                      inputMode="numeric"
+                      className="font-mono"
+                      value={expiresInDays}
+                      aria-invalid={expiresError ? true : undefined}
+                      onChange={(event) => setExpiresInDays(event.target.value)}
+                    />
+                    {expiresError ? (
+                      <FieldError>{expiresError}</FieldError>
+                    ) : (
+                      <FieldDescription className="max-md:sr-only">
+                        1–{MAX_EXPIRES_DAYS} 天，到期后自动失效。
+                      </FieldDescription>
+                    )}
+                  </Field>
+                </div>
 
-              <Field data-invalid={expiresError ? true : undefined}>
-                <FieldLabel htmlFor="token-expires">过期天数</FieldLabel>
-                <Input
-                  id="token-expires"
-                  type="number"
-                  min={1}
-                  max={MAX_EXPIRES_DAYS}
-                  inputMode="numeric"
-                  className="font-mono"
-                  value={expiresInDays}
-                  aria-invalid={expiresError ? true : undefined}
-                  onChange={(event) => setExpiresInDays(event.target.value)}
-                />
-                {expiresError ? (
-                  <FieldError>{expiresError}</FieldError>
-                ) : (
-                  <FieldDescription className="max-md:sr-only">
-                    1–{MAX_EXPIRES_DAYS} 天，到期后自动失效。
-                  </FieldDescription>
-                )}
-              </Field>
+                <p className="rounded-md border border-border bg-muted/40 p-2 text-xs leading-snug text-muted-foreground max-md:hidden">
+                  写权限令牌在创建前会再确认一次；泄漏后立即吊销，使用中的请求会即刻返回 401。
+                </p>
+              </div>
+
+              <PermissionPicker
+                variant="dialog"
+                items={TOKEN_SCOPE_ITEMS}
+                value={scopes}
+                onChange={(next) => setScopes(next)}
+                baseline={DEFAULT_TOKEN_SCOPES}
+                presets={TOKEN_SCOPE_PRESETS}
+                groupNames={TOKEN_SCOPE_GROUP_NAMES}
+                title="选择作用域"
+                description="写权限不自动包含读权限，需要查看时请一并勾选。"
+                /* 主操作唯一归属 Steps 页脚：隐藏选择器内置取消/保存动作行与危险授予门。 */
+                hideSave
+                /* <md 不参与 flex 分配：卡片按内容自然长高，整段由 Steps 内容区滚动（单一滚动容器）；
+                   md+ 吃满右栏剩余高度，列表在自己的 ScrollArea 内滚动。 */
+                className="min-h-0 max-md:flex-none md:flex-1"
+              />
             </div>
-
-            <p className="rounded-md border border-border bg-muted/40 p-2 text-xs leading-snug text-muted-foreground max-md:hidden">
-              写权限令牌在创建前会再确认一次；泄漏后立即吊销，使用中的请求会即刻返回 401。
-            </p>
-          </div>
-
-          <PermissionPicker
-            variant="dialog"
-            items={TOKEN_SCOPE_ITEMS}
-            value={scopes}
-            onChange={(next) => setScopes(next)}
-            baseline={DEFAULT_TOKEN_SCOPES}
-            presets={TOKEN_SCOPE_PRESETS}
-            groupNames={TOKEN_SCOPE_GROUP_NAMES}
-            title="选择作用域"
-            description="写权限不自动包含读权限，需要查看时请一并勾选。"
-            saveLabel="创建令牌"
-            saving={create.isPending}
-            onCancel={() => onOpenChange(false)}
-            onSave={(next) => submit(next)}
-            /* <md 不参与 flex 分配：卡片按内容自然长高，整段由外层对话框滚动（单一滚动容器）；
-               md+ 吃满右栏剩余高度，列表在自己的 ScrollArea 内滚动。 */
-            className="min-h-0 max-md:flex-none md:flex-1"
-          />
-          </>
-        )}
+          )}
+        </Steps>
       </DialogContent>
-
     </Dialog>
   );
 }
