@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -37,8 +40,20 @@ func TestAttachmentTokenDerivation(t *testing.T) {
 	if len(a1) != 48 || !strings.HasPrefix(a1, tokenPlaintextPrefix) {
 		t.Errorf("plaintext = %q (len %d), want hive_ + 43 chars", a1, len(a1))
 	}
-	if a1[:tokenPrefixLength] != tokenPlaintextPrefix+attachmentTokenPlaintext(key, idA)[len(tokenPlaintextPrefix):len(tokenPlaintextPrefix)+tokenPrefixLength-len(tokenPlaintextPrefix)] {
-		t.Errorf("prefix mismatch")
+	if !strings.HasPrefix(a1, tokenPlaintextPrefix) {
+		t.Errorf("plaintext %q missing tokenPlaintextPrefix %q", a1, tokenPlaintextPrefix)
+	}
+	if got := a1[:tokenPrefixLength]; len(got) != tokenPrefixLength {
+		t.Errorf("prefix length = %d, want %d", len(got), tokenPrefixLength)
+	}
+	// Independent expected-prefix assertion: the first 12 chars are "hive_" + the
+	// first 7 base64url chars of the MAC, computed separately here.
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(attachmentTokenDeriveLabel))
+	mac.Write([]byte(idA))
+	wantPrefix := tokenPlaintextPrefix + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))[:tokenPrefixLength-len(tokenPlaintextPrefix)]
+	if got := a1[:tokenPrefixLength]; got != wantPrefix {
+		t.Errorf("prefix = %q, want %q", got, wantPrefix)
 	}
 	if hashSecret(a1) == a1 || len(hashSecret(a1)) != 64 {
 		t.Errorf("hashSecret output shape unexpected: %q", hashSecret(a1))

@@ -94,8 +94,8 @@ function QuickLinkActions({ item }: { item: AgentQuickAccessItem }) {
 }
 
 export function AgentQuickAccessPage() {
-  /* silent=false：页面需要呈现 403（权限不足）与可重试错误态（导航侧用默认静默）。 */
-  const query = useAgentQuickAccess({ silent: false });
+  /* 页面版不吞错（独立 queryKey），403（权限不足）与可重试错误态在此判定；导航侧用静默版。 */
+  const query = useAgentQuickAccess();
   const isMobile = useIsMobile();
   const forbidden = query.error instanceof ApiError && query.error.status === 403;
   const items = query.data?.items ?? [];

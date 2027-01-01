@@ -173,12 +173,17 @@ func contactAgentUsername() string {
 // requirement: every AI employee is attached to the super admin by default;
 // change feat-agent-default-quick-access). Attach failures never fail mailbox
 // provisioning; no qualifying admin skips silently.
+//
+// The username is globally unique (accounts_username_uq): a same-named
+// human/external account MUST NOT be adopted as the contact agent (the reload
+// path keeps the realm/actor_kind/status filter and fails clearly when the
+// name belongs to another kind of account).
 func (s *Service) ensureAgentAccount(ctx context.Context) (string, error) {
 	username := contactAgentUsername()
 	var id string
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text FROM accounts
-		WHERE username = $1 AND realm = 'internal' AND actor_kind = 'agent'`, username).Scan(&id)
+		WHERE username = $1 AND realm = 'internal' AND actor_kind = 'agent' AND status = 'active'`, username).Scan(&id)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return "", fmt.Errorf("contact: load agent account: %w", err)
@@ -191,8 +196,12 @@ func (s *Service) ensureAgentAccount(ctx context.Context) (string, error) {
 			ON CONFLICT (username) DO NOTHING
 			RETURNING id::text`, username).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
-			if err := s.pool.QueryRow(ctx, `SELECT id::text FROM accounts WHERE username = $1`, username).Scan(&id); err != nil {
-				return "", fmt.Errorf("contact: reload agent account: %w", err)
+			// Lost the insert race or the username belongs to another account
+			// kind: only an active internal agent may be adopted.
+			if reloadErr := s.pool.QueryRow(ctx, `
+				SELECT id::text FROM accounts
+				WHERE username = $1 AND realm = 'internal' AND actor_kind = 'agent' AND status = 'active'`, username).Scan(&id); reloadErr != nil {
+				return "", fmt.Errorf("contact: contact agent username %q is not an active internal agent account: %w", username, reloadErr)
 			}
 		} else if err != nil {
 			return "", fmt.Errorf("contact: create agent account: %w", err)
@@ -221,14 +230,31 @@ func (s *Service) ensureDefaultAttachment(ctx context.Context, agentAccountID st
 		return
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	// Validate the attachment target inside the tx: only an active internal
+	// agent account may be attached (the agent may have been banned or its row
+	// replaced between ensureAgentAccount and here).
+	var targetRealm, targetKind, targetStatus string
+	if err := tx.QueryRow(ctx, `
+		SELECT realm, actor_kind, status FROM accounts WHERE id = $1::text::uuid FOR UPDATE`, agentAccountID).
+		Scan(&targetRealm, &targetKind, &targetStatus); err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			s.log.Warn("contact: load agent for default attachment failed", "error", err)
+		}
+		return
+	}
+	if targetRealm != "internal" || targetKind != "agent" || targetStatus != "active" {
+		s.log.Warn("contact: skip default attachment: target is not an active internal agent",
+			"agent_account_id", agentAccountID, "realm", targetRealm, "actor_kind", targetKind, "status", targetStatus)
+		return
+	}
 	var attachmentID string
-	// created_by = the admin (non-null): NULL is reserved as the migration 0061
-	// marker so migration Down only removes backfilled rows, never runtime rows.
+	// created_by = the admin (non-null): NULL is reserved for migration 0061
+	// backfilled rows so migration Down never touches runtime attachments.
 	err = tx.QueryRow(ctx, `
 INSERT INTO agent_attachments (agent_account_id, mentor_account_id, expires_at, created_by)
 SELECT $1::text::uuid, $2::text::uuid, NULL, $2::text::uuid
-WHERE EXISTS (SELECT 1 FROM accounts a WHERE a.id = $1::text::uuid)
-  AND EXISTS (SELECT 1 FROM accounts m WHERE m.id = $2::text::uuid)
+WHERE EXISTS (SELECT 1 FROM accounts m WHERE m.id = $2::text::uuid)
+  AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = $1::text::uuid AND a.realm = 'internal' AND a.actor_kind = 'agent' AND a.status = 'active')
 ON CONFLICT (agent_account_id, mentor_account_id) WHERE revoked_at IS NULL DO NOTHING
 RETURNING id::text`, agentAccountID, mentorID).Scan(&attachmentID)
 	if errors.Is(err, pgx.ErrNoRows) {

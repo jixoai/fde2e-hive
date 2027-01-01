@@ -11,7 +11,7 @@ import { visibleNavGroups } from "@/components/blocks/nav-items";
 import { Button } from "@/components/ui/button";
 import { useCapabilities } from "@/lib/capability-gate";
 import { accountsOrigin } from "@/lib/entry";
-import { useAgentQuickAccess, useMe } from "@/lib/hooks";
+import { useAgentQuickAccessNav, useMe } from "@/lib/hooks";
 import { isAdminAccount } from "@/lib/scope";
 
 const TOUCH_BUTTON = "max-md:h-11 pointer-coarse:h-11";
@@ -21,9 +21,12 @@ export function HiveIndexRedirect() {
   const { can, isLoading } = useCapabilities();
   const internal = me.data?.account.realm === "internal";
   /* 有挂靠的 internal 账号把「AI 员工直达」作为第一个可见条目（无任何能力时不再落空态）。 */
-  const quickAccess = useAgentQuickAccess({ enabled: internal });
+  const quickAccess = useAgentQuickAccessNav({ enabled: internal });
   /* 壳层 RequireAuth 已保证 me.data 存在；加载期保守返回 null（不闪权限不足）。 */
   if (isLoading && !me.data) return null;
+  /* 挂靠查询未出结果前不渲染空态（避免先闪「没有可用的 Hive 应用」再跳走）；
+     静默版失败已收敛为空列表，等价「无挂靠」。 */
+  if (internal && quickAccess.isPending) return null;
 
   const isAdmin = isAdminAccount(me.data?.account.role);
   const groups = visibleNavGroups({

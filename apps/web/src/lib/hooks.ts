@@ -122,7 +122,12 @@ export const queryKeys = {
   }) => ["admin", "agent-attachments", params] as const,
   myAgentAttachments: (params: { page: number; pageSize: number }) =>
     ["agent-attachments", "self", params] as const,
+  /** AI 员工直达前缀键（attachments/账户创建变更时按前缀失效两个变体）。 */
   agentQuickAccess: ["agent-quick-access"] as const,
+  /** 导航侧（静默：错误兜底为空，focus 不重查）。 */
+  agentQuickAccessNav: ["agent-quick-access", "nav"] as const,
+  /** 页面侧（响亮：错误抛出供 403/错误态判定）。 */
+  agentQuickAccessPage: ["agent-quick-access", "page"] as const,
 };
 
 function invalidateAuth(queryClient: QueryClient): void {
@@ -397,36 +402,45 @@ export function useMyAgentAttachments(params: { page: number; pageSize: number }
   });
 }
 
-/** AI 员工直达（change feat-agent-default-quick-access）：侧栏菜单与直达页共用。
- *  错误兜底为空列表（导航按「无挂靠」隐藏，不崩溃）；retry=false 避免失败重放。 */
-export function useAgentQuickAccess({
-  enabled = true,
-  silent = true,
-}: {
-  enabled?: boolean;
-  /** 默认 true：错误吞成空列表（导航按「无挂靠」处理）；页面传 false 以呈现错误/403 态。 */
-  silent?: boolean;
-} = {}) {
+/** AI 员工直达（导航侧，change feat-agent-default-quick-access）：侧栏 / 命令面板 / 首页落地用。
+ *  与页面版本使用**独立 queryKey**（`["agent-quick-access","nav"]`）：错误吞成空列表
+ *  （导航按「无挂靠」隐藏，不崩溃），且窗口聚焦不重查（避免每次 focus 对每个挂靠做 ensure 查询）。 */
+export function useAgentQuickAccessNav({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery<AgentQuickAccessResponse>({
-    queryKey: queryKeys.agentQuickAccess,
+    queryKey: queryKeys.agentQuickAccessNav,
     queryFn: async (): Promise<AgentQuickAccessResponse> => {
       try {
         return await api.agentQuickAccess();
-      } catch (error) {
-        if (silent) return { items: [] };
-        throw error;
+      } catch {
+        return { items: [] };
       }
     },
     enabled,
     retry: false,
-    refetchOnWindowFocus: true,
-    refetchOnMount: true,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** AI 员工直达页面版（change feat-agent-default-quick-access）：不吞错（403/错误态由页面呈现）。
+ *  与导航版使用**独立 queryKey**（`["agent-quick-access","page"]`），避免导航先缓存到
+ *  静默成功值后页面在 staleTime 内不再请求、把 403/错误态永远显示成空态。 */
+export function useAgentQuickAccess({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery<AgentQuickAccessResponse>({
+    queryKey: queryKeys.agentQuickAccessPage,
+    queryFn: () => api.agentQuickAccess(),
+    enabled,
+    retry: false,
   });
 }
 
 function invalidateAgentAttachments(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: ["admin", "agent-attachments"] });
   void queryClient.invalidateQueries({ queryKey: ["agent-attachments", "self"] });
+  void queryClient.invalidateQueries({ queryKey: ["agent-quick-access"] });
+}
+
+/** 新建 AI 员工会自动挂靠到 HiveOwner（默认管理员），导航/页面侧直达查询需立即失效。 */
+function invalidateAgentQuickAccess(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: ["agent-quick-access"] });
 }
 
@@ -742,7 +756,14 @@ function useAdminMutation<TInput, TResult>(mutationFn: (input: TInput) => Promis
 }
 
 export function useAdminCreateAccount() {
-  return useAdminMutation(api.adminCreateAccount);
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: api.adminCreateAccount,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin"] });
+      invalidateAgentQuickAccess(queryClient);
+    },
+  });
 }
 
 export function useAdminSetAccountRole() {

@@ -37,7 +37,7 @@ import {
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { useCapabilities } from "@/lib/capability-gate";
 import { useEntry } from "@/lib/entry-context";
-import { useAdminAccounts, useAgentQuickAccess, useDebouncedValue } from "@/lib/hooks";
+import { useAdminAccounts, useAgentQuickAccessNav, useDebouncedValue } from "@/lib/hooks";
 import { useScope } from "@/lib/scope";
 import type { Account } from "@/lib/api";
 
@@ -91,7 +91,7 @@ export function CommandPalette({
   /* 组织成员或有待审核/被拒创建申请时都显示「我的组织」。 */
   const hasOrgMembership = (account.orgCount ?? 0) > 0 || (account.orgRequestCount ?? 0) > 0;
   const effectiveAdmin = entry === "hive" && isAdmin;
-  const quickAccess = useAgentQuickAccess({
+  const quickAccess = useAgentQuickAccessNav({
     enabled: entry === "hive" && account.realm === "internal",
   });
   const groups = visibleNavGroups({

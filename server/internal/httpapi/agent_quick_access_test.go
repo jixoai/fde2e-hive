@@ -378,6 +378,72 @@ func TestAgentQuickAccessLegacyUpgradeRenewAndExclusion(t *testing.T) {
 	}
 }
 
+// TestAgentQuickAccessSkipsExpiredRowInList pins the per-row inactive race
+// (review P1-4): when one of the caller's attachments expires after the list
+// read (simulated by placing the expiry in the past just before a second
+// request while another attachment stays active), the endpoint returns 200 with
+// the remaining active row instead of failing the whole request with 404.
+func TestAgentQuickAccessSkipsExpiredRowInList(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	password := "quick race password 123"
+	_, adminName, agentActive, _ := seedAdminAndAgent(t, pool, suffix, password)
+	agentExpiring := seedAccount(t, pool, accountSeed{Username: "agqe" + suffix, Password: password, Realm: "internal", ActorKind: "agent"})
+	mentorName := "mntqe" + suffix
+	mentorID := seedAccount(t, pool, accountSeed{Username: mentorName, Password: password})
+
+	adminEnv := newTestEnv(t, pool, nil)
+	loginAccountsSession(t, adminEnv, adminName, password)
+	exchangeHiveSession(t, adminEnv, "/users")
+	var expiringAttID string
+	for _, agentID := range []string{agentActive, agentExpiring} {
+		create := adminEnv.do(t, http.MethodPost, "/api/admin/agent-attachments",
+			mustJSON(t, map[string]any{"agentAccountId": agentID, "mentorAccountId": mentorID}), nil)
+		if create.status != http.StatusCreated {
+			t.Fatalf("create attachment status = %d, body %s", create.status, create.body)
+		}
+		if agentID == agentExpiring {
+			expiringAttID = attachmentIDFromResponse(t, decode(t, create.body))
+		}
+	}
+
+	mentorEnv := newTestEnv(t, pool, nil)
+	loginAccountsSession(t, mentorEnv, mentorName, password)
+	exchangeHiveSession(t, mentorEnv, "/")
+	first := mentorEnv.do(t, http.MethodGet, "/api/agent-quick-access", "", nil)
+	if first.status != http.StatusOK || len(arrayField(t, decode(t, first.body), "items")) != 2 {
+		t.Fatalf("first quick access = %d %s, want 2 items", first.status, first.body)
+	}
+
+	// One attachment expires just before the next list read (the list SQL excludes
+	// it; also simulate the lock-time race by setting expires_at in the past).
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE agent_attachments SET expires_at = now() - interval '1 second' WHERE id=$1::text::uuid`, expiringAttID); err != nil {
+		t.Fatalf("expire one attachment: %v", err)
+	}
+	second := mentorEnv.do(t, http.MethodGet, "/api/agent-quick-access", "", nil)
+	if second.status != http.StatusOK {
+		t.Fatalf("second quick access after one row expired = %d, want 200 (body %s)", second.status, second.body)
+	}
+	items := arrayField(t, decode(t, second.body), "items")
+	if len(items) != 1 {
+		t.Fatalf("items after one row expired = %d, want 1 (%s)", len(items), second.body)
+	}
+	if got := stringField(t, items[0].(map[string]any), "agentAccountId"); got != agentActive {
+		t.Errorf("remaining item agent = %q, want the still-active agent %q", got, agentActive)
+	}
+
+	// Now expire the remaining attachment too: 200 with empty items, never 404.
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE agent_attachments SET expires_at = now() - interval '1 second' WHERE mentor_account_id=$1::text::uuid`, mentorID); err != nil {
+		t.Fatalf("expire remaining attachments: %v", err)
+	}
+	third := mentorEnv.do(t, http.MethodGet, "/api/agent-quick-access", "", nil)
+	if third.status != http.StatusOK || len(arrayField(t, decode(t, third.body), "items")) != 0 {
+		t.Errorf("all-expired quick access = %d %s, want 200 with empty items", third.status, third.body)
+	}
+}
+
 // TestDefaultAttachmentOnAgentCreate pins the owner requirement: creating an
 // internal AI employee through the admin API attaches it to the default
 // HiveOwner inside the same transaction, leaving the response shape unchanged.

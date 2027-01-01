@@ -23,7 +23,7 @@
 #### Scenario: 受托方取回有效挂靠的直达令牌
 
 - **WHEN** internal human 受托方以浏览器会话调用 `GET /api/agent-quick-access`，其名下有一条 active 未过期挂靠
-- **THEN** 返回 `{items:[{id, agentAccountId, agentUsername, agentDisplayName, createdAt, expiresAt, quickLoginToken, quickLoginTokenPrefix, quickLoginTokenExpiresAt}]}`（按 `created_at DESC`），`Cache-Control: no-store`；响应不含 `token_hash`；该明文可经 `POST /api/auth/token/exchange` 换得 AI 员工会话
+- **THEN** 返回 `{items:[{id, agentAccountId, agentUsername, agentDisplayName, createdAt, expiresAt, quickLoginToken, quickLoginTokenPrefix, quickLoginTokenExpiresAt}]}`（按 `created_at DESC`），`Cache-Control: no-store`；响应不含 `token_hash`；该明文可作为 AI 员工 API 令牌使用（Bearer 或快速登录链接）
 
 #### Scenario: 按 mentor 关系过滤而非 admin 身份
 

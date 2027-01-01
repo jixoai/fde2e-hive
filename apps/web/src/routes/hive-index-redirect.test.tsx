@@ -90,6 +90,53 @@ describe("HiveIndexRedirect", () => {
     expect(await screen.findByText("quick-access-page:/agent-quick-access")).toBeInTheDocument();
   });
 
+  it("非 admin internal 挂靠查询 pending 时不闪「没有可用的 Hive 应用」空态，结果返回后再落 /agent-quick-access", async () => {
+    let release: ((value: Response) => void) | null = null;
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "user", realm: "internal" }));
+      if (url.startsWith("/api/agent-quick-access")) return pending as unknown as Response;
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EntryProvider entry="hive">
+          <MemoryRouter initialEntries={["/"]}>
+            <Routes>
+              <Route path="/" element={<HiveIndexRedirect />} />
+              <Route path="/agent-quick-access" element={<PathStub label="quick-access-page" />} />
+            </Routes>
+          </MemoryRouter>
+        </EntryProvider>
+      </QueryClientProvider>,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByText("当前账号没有可用的 Hive 应用")).toBeNull();
+    release!(
+      json({
+        items: [
+          {
+            id: "att-quick-1",
+            agentAccountId: "agent-1",
+            agentUsername: "apple-agent",
+            agentDisplayName: "Apple",
+            createdAt: "2026-12-20T10:12:00.000Z",
+            expiresAt: null,
+            quickLoginToken: "hive_tok",
+            quickLoginTokenPrefix: "hive_tok",
+            quickLoginTokenExpiresAt: null,
+          },
+        ],
+      }),
+    );
+    expect(await screen.findByText("quick-access-page:/agent-quick-access")).toBeInTheDocument();
+  });
+
   it("admin 有挂靠 → 仍落 /users（AI 员工直达排在 admin 条目之后）", async () => {
     renderIndex([], makeMe({ role: "admin", realm: "internal" }).account, [
       {

@@ -50,6 +50,11 @@ const attachmentTokenDeriveLabel = "attachment-token\x00"
 // retries the transaction once instead of surfacing a 500.
 var errAttachmentTokenRace = errors.New("attachment token unique race")
 
+// errAttachmentSkipped marks one attachment that became inactive (expired or
+// revoked) between the list read and the row lock. The list loops skips that
+// row instead of failing the whole request.
+var errAttachmentSkipped = errors.New("attachment inactive during quick access")
+
 // ---------------------------------------------------------------------------
 // Default mentor resolution
 // ---------------------------------------------------------------------------
@@ -82,6 +87,17 @@ func (a *api) defaultMentorID(ctx context.Context, q *sqlcgen.Queries) (string, 
 
 func normalizeAdminUsername(raw string) string {
 	return strings.ToLower(strings.TrimSpace(raw))
+}
+
+// utcTimePtr renders a nullable timestamp in UTC for the quick-access DTO
+// (all DTO timestamps are UTC; created_at/expires_at otherwise keep the pgx
+// session local offset).
+func utcTimePtr(t pgtype.Timestamptz) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	v := t.Time.UTC()
+	return &v
 }
 
 // ---------------------------------------------------------------------------
@@ -260,7 +276,7 @@ func registerAgentQuickAccess(humaAPI huma.API, a *api) {
 		Description: "仅 internal 浏览器会话（令牌会话、机器凭据、external 403）：按当前账号的受托关系（mentor_account_id，与是否 admin 无关）返回有效挂靠；同一事务内为每个挂靠幂等确保一枚由令牌 id 确定性推导的有效令牌（无则签发、旧随机令牌升级轮换、过期续期），响应含令牌明文（no-store），明文与完整链接绝不进入审计或日志。",
 		Tags:        []string{"agent-attachments"},
 		Middlewares: noStore,
-		Errors:      []int{401, 403, 500, 503},
+		Errors:      []int{400, 401, 403, 409, 500, 503},
 	}, a.listAgentQuickAccess)
 }
 
@@ -362,6 +378,9 @@ func (a *api) listAgentQuickAccessOnce(ctx context.Context, snap session.Snapsho
 		}
 
 		plaintext, prefix, tokenExpiresAt, ensureErr := a.ensureDerivedAttachmentTokenTx(ctx, qtx, snap, key, locked, agent.ID, now)
+		if errors.Is(ensureErr, errAttachmentSkipped) {
+			continue
+		}
 		if ensureErr != nil {
 			return nil, ensureErr
 		}
@@ -370,8 +389,8 @@ func (a *api) listAgentQuickAccessOnce(ctx context.Context, snap session.Snapsho
 			AgentAccountID:         agent.ID,
 			AgentUsername:          agent.Username,
 			AgentDisplayName:       agent.DisplayName,
-			CreatedAt:              row.CreatedAt.Time,
-			ExpiresAt:              timePtr(locked.ExpiresAt),
+			CreatedAt:              row.CreatedAt.Time.UTC(),
+			ExpiresAt:              utcTimePtr(locked.ExpiresAt),
 			QuickLoginToken:        plaintext,
 			QuickLoginTokenPrefix:  prefix,
 			QuickLoginTokenExpires: tokenExpiresAt,
@@ -420,7 +439,7 @@ func (a *api) ensureDerivedAttachmentTokenTx(
 		// rotating it inside the same tx so the old plaintext stops working.
 		exp, ok := attachmentTokenExpiry(now, defaultTokenExpiresDays, row.ExpiresAt)
 		if !ok {
-			return "", "", nil, attachmentNotFound()
+			return "", "", nil, errAttachmentSkipped
 		}
 		scopes, scopeErr := a.resolveAttachmentScopesTx(ctx, qtx, agentID, nil)
 		if scopeErr != nil {
@@ -475,7 +494,7 @@ func (a *api) ensureDerivedAttachmentTokenTx(
 	}
 	exp, ok := attachmentTokenExpiry(now, defaultTokenExpiresDays, row.ExpiresAt)
 	if !ok {
-		return "", "", nil, attachmentNotFound()
+		return "", "", nil, errAttachmentSkipped
 	}
 	scopes, scopeErr := a.resolveAttachmentScopesTx(ctx, qtx, agentID, nil)
 	if scopeErr != nil {

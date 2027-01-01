@@ -36,3 +36,11 @@
 - [x] V2 `gofmt -l .`、`go vet ./...`、`go build ./...`、`spec check`、`spec lint-cli`、`cli gen --check`、`cli go test ./...`
 - [x] V3 Web：`pnpm --filter @fde2e-hive/web test`、`pnpm -r typecheck`、`pnpm audit:contrast`
 - [x] V4 中文 conventional commits + trailer `🤖jixoai/fde2e-hive@loch48⌨️`；push 分支并开 PR（不合并）
+
+## R. 独立复核修复（PR #70 review）
+
+- [x] R1 页面 403/错误态可达：`useAgentQuickAccessNav`（`["agent-quick-access","nav"]` 静默、focus 不重查）与页面 `useAgentQuickAccess`（`["agent-quick-access","page"]` 响亮不吞错）拆分 queryKey；挂靠/账户创建 mutation 按前缀失效；集成测试覆盖「侧栏先缓存 403/500 后页面仍显示权限不足/错误态」
+- [x] R2 迁移 0061：Up 以 `INSERT ... RETURNING` 临时表仅给本次插入行写迁移审计；Down 按 `migration:0061` 审计的 attachmentId 精确删除迁移行并吊销其令牌，手工 NULL 行保留；测试覆盖预置 NULL-creator 手工行、迁移令牌吊销与 re-Up
+- [x] R3 contact-hub：重载查询带 `realm/actor_kind/status` 过滤，查不到明确报错不回落非 agent 账号；`ensureDefaultAttachment` 事务内 `FOR UPDATE` 校验 internal/agent/active；测试覆盖同名 human 账号不被接管/挂靠
+- [x] R4 `GET /api/agent-quick-access` 单条挂靠在列表读取后/锁时过期仅跳过该行（不再整单 404）；OpenAPI Errors 补 400/409；测试覆盖一条过期仍 200 返回其余
+- [x] R5 细节：nav 版 `refetchOnWindowFocus:false`；`hive-index-redirect` pending 返回 null 不闪空态；`useAdminCreateAccount` 成功失效 quick-access；推导单测前缀独立断言；spec 去掉 token/exchange 依赖；DTO 时间 `.UTC()`

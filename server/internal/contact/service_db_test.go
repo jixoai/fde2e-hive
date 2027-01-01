@@ -457,6 +457,48 @@ func TestEnsureAgentAccountDefaultAttachment(t *testing.T) {
 	}
 }
 
+// TestEnsureAgentAccountRejectsNonAgentPayload pins review P1-3: when the
+// contact-hub username belongs to a human/external account (username is
+// globally unique), ensureAgentAccount MUST NOT adopt that account, MUST NOT
+// attach it, and MUST fail clearly instead of creating an attachment for a
+// non-agent account.
+func TestEnsureAgentAccountRejectsNonAgentPayload(t *testing.T) {
+	pool := requireDatabase(t)
+	ctx := context.Background()
+	username := contactAgentUsername()
+	// Seed a human account with the contact username (username is globally unique).
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
+		VALUES ($1, 'Human Hijack', 'internal', 'human', 'user', 'active', 'internal')
+		ON CONFLICT (username) DO NOTHING`, username); err != nil {
+		t.Fatalf("seed human contact username: %v", err)
+	}
+	var humanID string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM accounts WHERE username = $1`, username).Scan(&humanID); err != nil {
+		t.Fatalf("load human contact account: %v", err)
+	}
+	var actorKind, realm string
+	if err := pool.QueryRow(ctx, `SELECT actor_kind, realm FROM accounts WHERE id = $1::text::uuid`, humanID).Scan(&actorKind, &realm); err != nil {
+		t.Fatalf("load human contact account kind: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM audit_events WHERE meta->>'agentAccountId'=$1 OR target_id IN (SELECT id::text FROM agent_attachments WHERE agent_account_id=$1::text::uuid)`, humanID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM agent_attachments WHERE agent_account_id=$1::text::uuid`, humanID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM accounts WHERE id=$1::text::uuid AND actor_kind <> 'agent'`, humanID)
+	})
+	svc, _ := newDBService(t, pool, "contact-hijack@fde2e.com")
+	// Must not return the human account, and must not attach it.
+	id, err := svc.ensureAgentAccount(ctx)
+	if err == nil {
+		t.Fatalf("ensureAgentAccount adopted non-agent account %s (%s/%s); want an error", id, realm, actorKind)
+	}
+	if n := countContactRows(t, pool, `SELECT count(*) FROM agent_attachments WHERE agent_account_id=$1::text::uuid`, humanID); n != 0 {
+		t.Errorf("human account got %d attachment rows, want 0", n)
+	}
+}
+
 func TestSeedSubscribersIsIdempotentAndNeverReactivates(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")
