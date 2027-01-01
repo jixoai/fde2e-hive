@@ -50,8 +50,8 @@
 系统 SHALL 接受 `Authorization: Bearer <token>` 作为 cookie 会话的替代鉴权，用于 API 请求；
 令牌的授权范围 MUST 不超过签发账户的当前有效能力（`can(capability)` 语义），
 且 MUST 受与被禁用账户一致的封禁/限流约束。前端 MUST NOT 参与授权判定。
-令牌快速登录建立的浏览器会话 MUST 同样按令牌 scopes 逐请求封顶（`HasScope` 对令牌会话生效），
-不得因取得会话而放大作用域；挂靠令牌（`issued_via=attachment`）MUST 不出现在属主自服务
+URL 令牌身份（`X-Hive-Token` 头或 GET/HEAD 的 `token` 查询）MUST 同样按令牌 scopes 逐请求封顶（`HasScope` 生效），
+不得因取得身份而放大作用域；挂靠令牌（`issued_via=attachment`）MUST 不出现在属主自服务
 `GET /api/tokens` 列表与 `DELETE /api/tokens/:id` 吊销面，只经挂靠接口管理。
 
 #### Scenario: Bearer 鉴权等价会话
@@ -66,8 +66,8 @@
 
 #### Scenario: URL 令牌身份作用域封顶
 
-- **WHEN** 以仅含 `mail:read` 的令牌快速登录后，以该浏览器会话请求 `POST /api/mail/webmail/send` 或 `/api/admin/*`
-- **THEN** 按令牌 scopes 返回 403（无 `mail:send` / 无管理权限），作用域不因会话建立而放大；以无 scope 限制的浏览器登录会话访问同样接口不受本封顶影响
+- **WHEN** 以仅含 `mail:read` 的 URL 令牌身份请求 `POST /api/mail/webmail/send` 或 `/api/admin/*`
+- **THEN** 按令牌 scopes 返回 403（无 `mail:send` / 无管理权限），作用域不因取得身份而放大；以无 scope 限制的浏览器登录会话访问同样接口不受本封顶影响
 
 #### Scenario: 挂靠令牌不出现在自服务令牌面
 
@@ -98,7 +98,7 @@ AI 员工挂靠签发者为 `attachment`（带 `attachment_id`）。签发来源
 挂靠令牌与 `self_service` 同等：仅可访问属主账号 scope 允许的自助资源，
 MUST NOT 进入 `requireAdminConsole` 保护的全局策略操作，也不享受 admin `cli` 令牌豁免。
 `requireAdminConsole` 保护的全局策略操作（邀请注册/settings）SHALL 接受浏览器管理员会话
-或 **admin 角色账户的 `cli` 来源令牌**；`self_service`、`attachment` 与非 admin 账户的令牌 MUST 拒绝。
+或 **admin 角色账户的 `cli` 来源令牌**；`self_service`、`attachment`、URL 令牌身份与非 admin 账户的令牌 MUST 拒绝。
 
 #### Scenario: 自服务 PAT 仍被拒绝
 
@@ -128,8 +128,8 @@ MUST NOT 进入 `requireAdminConsole` 保护的全局策略操作，也不享受
 
 #### Scenario: 挂靠令牌作用域封顶且不可铸造新令牌
 
-- **WHEN** 以挂靠令牌或其令牌登录会话请求控制台全局策略操作、`POST /api/tokens`
-- **THEN** 分别返回 403「管理员操作不支持 API 令牌」「挂靠令牌不能创建新的 API 令牌」；挂靠令牌仅可访问属主自 service 资源与 scope 允许的自助资源
+- **WHEN** 以挂靠令牌或其 URL 令牌身份请求控制台全局策略操作、`POST /api/tokens`
+- **THEN** 分别返回 403「管理员操作不支持 API 令牌」「挂靠令牌不能创建新的 API 令牌」/「令牌登录身份不能创建新的 API 令牌」；挂靠令牌仅可访问属主自 service 资源与 scope 允许的自助资源
 
 ### Requirement: 令牌作用域选择器可操作
 

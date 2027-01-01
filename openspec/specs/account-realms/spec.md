@@ -46,7 +46,7 @@
 #### Scenario: URL 令牌登录入口与身份标识
 
 - **WHEN** 用户打开 `hive.fde2e.com/mail?token=<AI 员工令牌>` 或 `account.fde2e.com?token=<AI 员工令牌>`
-- **THEN** 两入口（`?token=`，见 token-browser-login）由令牌兑换建立对应 host-only 受众会话（不走 `/authorize`、不采集密码），进入目标页并显示「令牌登录」身份标识；external/human 令牌被拒并显示可读错误
+- **THEN** 两入口（`?token=` 常留地址栏，见 token-browser-login）以 URL 令牌身份访问对应 host 的受众（不建会话、不签 Cookie、不走 `/authorize`、不采集密码），进入目标页并显示「令牌登录」身份标识；external/human 令牌被拒并显示可读错误
 
 ### Requirement: Hive 登录跳转与 SSO 换取会话
 
@@ -75,7 +75,7 @@ hive.fde2e.com 未登录 MUST 渲染 Hive 登录页并提供「使用 FDE2E 账�
 
 ### Requirement: 跨域会话与受众隔离
 
-两入口 SHALL 使用各自 host-only 会话 cookie，MUST NOT 在 `Domain=.fde2e.com` 下共享 cookie；会话记录 SHALL 带受众（`sessions.audience ∈ {accounts, hive}`）。accounts 专属用户 API 只接受 `accounts` 受众会话，hive 管理 API（`/api/admin/*`）只接受 `hive` 受众会话；同库复制会话 cookie 也不被接受。`GET /api/auth/me` SHALL 返回 `sessionAudience`（机器凭据为 `null`）；前端双入口守卫 MUST 将受众不匹配的浏览器会话视为未登录并跳对应入口登录页。internal 与 external 会话 MUST 按 realm 可区分并可在吊销时传播；外部账号 MUST NOT 获得 internal API 的会话。
+两入口 SHALL 使用各自 host-only 会话 cookie，MUST NOT 在 `Domain=.fde2e.com` 下共享 cookie；会话记录 SHALL 带受众（`sessions.audience ∈ {accounts, hive}`）。accounts 专属用户 API 只接受 `accounts` 受众会话，hive 管理 API（`/api/admin/*`）只接受 `hive` 受众会话；同库复制会话 cookie 也不被接受。`GET /api/auth/me` SHALL 返回 `sessionAudience`（机器凭据为 `null`）；前端双入口守卫 MUST 将受众不匹配的浏览器会话视为未登录并跳对应入口登录页。internal 与 external 会话 MUST 按 realm 可区分并可在吊销时传播；外部账号 MUST NOT 获得 internal API 的会话。URL 令牌身份同样带请求 Host 决定的受众（`accounts` 或 `hive`），不落 sessions 表。
 
 #### Scenario: cookie 不跨域
 
@@ -109,17 +109,17 @@ hive.fde2e.com 未登录 MUST 渲染 Hive 登录页并提供「使用 FDE2E 账�
 
 #### Scenario: hive 会话查看工作邮箱设置
 
-- **WHEN** 已登录 hive.fde2e.com 的 internal 账号（或令牌登录的 AI 员工）请求 `GET /api/mail/me`
-- **THEN** 接受 hive 受众会话并返回自己的邮箱信息；无 `mail.basic` 能力或无邮箱返回 403/404；external 账号仍被拒
+- **WHEN** 已登录 hive.fde2e.com 的 internal 账号（或 URL 令牌身份的 AI 员工）请求 `GET /api/mail/me`
+- **THEN** 接受 hive 受众会话/身份并返回自己的邮箱信息；无 `mail.basic` 能力或无邮箱返回 403/404；external 账号仍被拒
 
 #### Scenario: URL 令牌身份受众不串与吊销传播
 
-- **WHEN** 以令牌兑换建立的 hive 会话复制 cookie 调 `/api/me/*`，或令牌被吊销后继续使用该会话
-- **THEN** 前者因受众不符 403；后者 401 且令牌会话无法访问任何受保护 API；令牌会话按令牌 `origin_token_id` 的当前有效性与作用域逐请求强制
+- **WHEN** 在 account 域以 URL 令牌访问后改在 hive 域携带同一令牌访问 `/api/me/*`，或令牌被吊销/轮换/过期后继续使用
+- **THEN** 前者因受众由请求 Host 决定（hive 受众）被 403；后者下一次请求 401 `E_INVALID_CREDENTIALS`，不依赖任何会话行；URL 令牌身份按令牌当前有效性与作用域逐请求强制
 
 #### Scenario: 双受众工作邮箱接口
 
-- **WHEN** 浏览器持 accounts 或 hive 受众会话，或令牌快速登录会话，请求 `/api/mail/me*`
+- **WHEN** 浏览器持 accounts 或 hive 受众会话，或 URL 令牌身份，请求 `/api/mail/me*`
 - **THEN** `/api/mail/me*` 为双受众（accounts 或 hive 会话均可），仍按 `mail.basic` 能力与令牌作用域强制
 
 ### Requirement: 双受众资源 API 端点强制

@@ -46,12 +46,12 @@ AI 员工挂靠 SHALL 以 `agent_attachments` 表承载：委托方 `agent_accou
 #### Scenario: 轮换使旧令牌失效
 
 - **WHEN** 受托人调用轮换（`POST /api/agent-attachments/{id}/token/rotate`）且已有有效挂靠令牌
-- **THEN** 旧令牌被吊销、新令牌一次性返回，旧令牌及其 URL 令牌身份立即 401；写 `agent.attachment.token.rotate` 审计
+- **THEN** 旧令牌被吊销、新令牌一次性返回，旧令牌及其 URL 令牌身份下一次请求立即 401；写 `agent.attachment.token.rotate` 审计
 
 #### Scenario: 撤销挂靠与撤销令牌
 
 - **WHEN** 受托人调用 `DELETE /api/agent-attachments/{id}/token` 或挂靠被撤销/过期
-- **THEN** 对应令牌 `revoked_at` 置位、URL 令牌身份立即失效，写 `agent.attachment.token.revoke` 审计；后续使用返回 401
+- **THEN** 对应令牌 `revoked_at` 置位、URL 令牌身份立即失效（401），写 `agent.attachment.token.revoke` 审计
 
 #### Scenario: 受托人不能越权控制其他 AI 员工
 
@@ -61,7 +61,7 @@ AI 员工挂靠 SHALL 以 `agent_attachments` 表承载：委托方 `agent_accou
 #### Scenario: 管理员创建挂靠并取得快速登录链接
 
 - **WHEN** admin 在员工详情/挂靠管理为某 AI 员工添加受托人并签发挂靠令牌
-- **THEN** 页面一次性展示令牌明文（关闭后不可再见）与快速登录链接复制按钮（accounts/hive/mail）；列表显示前缀/作用域/到期/最近使用，刷新后仅剩前缀；支持撤销挂靠、轮换与撤销令牌
+- **THEN** 页面一次性展示令牌明文（关闭后不可再见）与快速登录链接复制按钮（accounts/hive/mail，均为 `?token=` 形态；文案说明令牌保留在地址栏作为凭证、同一浏览器可同时打开多个 AI 员工链接）；列表显示前缀/作用域/到期/最近使用，刷新后仅剩前缀；支持撤销挂靠、轮换与撤销令牌
 
 #### Scenario: 受托人自助视图与放弃挂靠
 
@@ -76,7 +76,7 @@ AI 员工挂靠 SHALL 以 `agent_attachments` 表承载：委托方 `agent_accou
 #### Scenario: 挂靠令牌豁免首登强改密门（HTTP 与 WS 同口径）
 
 - **WHEN** 属主 AI 员工 `mustChangePassword=true` 且持有效挂靠令牌，以该 Bearer 调用 HTTP 业务端点（如 `/api/mail/webmail/*`、`/api/models/profiles`）或 `GET /api/models/ws`
-- **THEN** 均按令牌作用域正常放行（200 / WS 建连）；同一账号的自助类 PAT 与人类 must_change PAT 仍返回 403 `E_PASSWORD_CHANGE_REQUIRED`；由该令牌换来的 token 登录 cookie 会话保持豁免且同样通过
+- **THEN** 均按令牌作用域正常放行（200 / WS 建连）；同一账号的自助类 PAT 与人类 must_change PAT 仍返回 403 `E_PASSWORD_CHANGE_REQUIRED`；以 URL 令牌（`X-Hive-Token` 或 GET query `token`）访问同样豁免
 
 #### Scenario: 挂靠令牌与 URL 令牌身份不能铸造新自服务令牌
 
