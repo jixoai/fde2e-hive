@@ -141,6 +141,14 @@ func Summary(eventType, reason string) string {
 		return "授权登录 Hive 管理端"
 	case "sso.consent.deny":
 		return "拒绝授权登录 Hive 管理端"
+	case "test_fixture.run.create":
+		return "创建测试夹具运行"
+	case "test_fixture.run.create.fail":
+		return "创建测试夹具运行失败"
+	case "test_fixture.run.cleanup":
+		return "清理测试夹具运行"
+	case "test_fixture.run.cleanup.fail":
+		return "清理测试夹具运行失败"
 	case "session.switch":
 		return "切换账号"
 	case "avatar.update":

@@ -268,6 +268,17 @@ sudo docker compose ... run --rm -T --no-deps \
   `BUGSINK_WEBHOOK_SECRET`、`SKILLS_PUBLIC_URL`/`SKILLS_ADMIN_URL`/`SKILLS_BFF_USER`/`SKILLS_BFF_PASS`/
   `SKILLS_ADMIN_USER`/`SKILLS_ADMIN_PASS`（compose 全部 `${KEY:-}` 可选，缺失只让对应路由 503，
   不影响 Hive 启动）；改完必须 `docker compose ... up -d api` 重建 api 容器才生效。
+- **测试夹具（Shift-Left；change `feat-test-fixture-harness`）**：`TEST_FIXTURES_ENABLED`（默认
+  `false`）、`TEST_FIXTURES_ALLOW_PRODUCTION`（默认 `false`）、`TEST_FIXTURES_TTL_MINUTES`
+  （默认 60，范围 5–1440）、可选 `TEST_FIXTURES_JANITOR_INTERVAL_SECONDS`（默认 60，范围 5–86400）。
+  关闭时 `/api/admin/test-fixtures/*` 一律 404 `E_NOT_FOUND`（不暴露管理面）。**⚠️ 强烈警告**：
+  `HIVE_ENV=production` 下启用夹具仅限**有意为之的验收运行**，必须同时显式设置
+  `TEST_FIXTURES_ALLOW_PRODUCTION=true`（否则 `Config.ValidateForServe` 直接报错、容器 fail-closed
+  拒绝启动），并且必须走专用自动清理流程（`autoCleanup:true` + 合理 TTL 由 janitor 自动清理，或
+  验收结束显式 `DELETE /api/admin/test-fixtures/runs/{id}` 并核对清理输出）。日常 E2E/调试优先使用
+  独立测试库或本地环境，不要把生产库当测试场。清理是两阶段的：先软删邮箱并入队 `mail_jobs('delete')`，
+  邮件 reconciler 确认销毁 Stalwart 引擎账号后才删除账号，未确认前清理返回 409 可重试、run 保持
+  `cleaning`。场景 schema、ops 与迁移指引见 `qa/test-fixtures/README.md`。
 
 ### 2.1 应用中心（center.fde2e.com；change `feat-hive-center-management`）
 

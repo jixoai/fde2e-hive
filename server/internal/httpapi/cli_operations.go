@@ -99,6 +99,12 @@ const (
 	// AI employee attachment mentor self-service: mutations are browser-session
 	// only and return one-time plaintext AI employee tokens; a machine
 	// credential must not print those or extend its own authority.
+	// 测试夹具管理面（change feat-test-fixture-harness）是一次性测试数据
+	// 生成/清理的 QA 管理面，会回显一次性密码/令牌明文或驱动邮件引擎等待，
+	// CLI 机器凭据不得代持或打印这些明文。
+	reasonTestFixturesCreate        = "测试夹具管理面按声明式场景生成一次性测试账号与凭据并回显一次性明文密码/令牌，CLI 机器凭据不得代持或打印这些明文"
+	reasonTestFixturesRead          = "测试夹具运行账本与详情只服务于 QA/验收管理面查看（含一次性 run 元数据），CLI 机器凭据不代持测试数据生成面"
+	reasonTestFixturesCleanup       = "测试夹具两阶段清理依赖管理会话并驱动邮件 reconciler 等待引擎账号销毁，CLI 机器凭据不得代持清理动作"
 	reasonAgentAttachmentSelfRead   = "受托人挂靠自助列表按浏览器/令牌会话身份读取本人挂靠关系，CLI 管理员应使用 hive accounts agent-attachments 管理面"
 	reasonAgentAttachmentSelfMutate = "受托人挂靠自助的签发/轮换/撤销/放弃挂靠仅限受托方浏览器会话并一次性回显 AI 员工明文令牌，CLI 机器凭据不得代持"
 )
@@ -604,6 +610,13 @@ var cliOperations = map[string]cliOperation{
 	"webmail-identities-list":    {Name: "hive mail identities list", Audience: cliAudienceUser},
 	"webmail-recipients-list":    {Name: "hive mail recipients", Audience: cliAudienceUser},
 	"webmail-identity-update":    {Name: "hive mail identities update", Audience: cliAudienceUser},
+
+	// 测试夹具管理面（/api/admin/test-fixtures/*；change feat-test-fixture-harness）
+	"admin-test-fixtures-run-create":      browser(reasonTestFixturesCreate),
+	"admin-test-fixtures-run-list":        browser(reasonTestFixturesRead),
+	"admin-test-fixtures-run-get":         browser(reasonTestFixturesRead),
+	"admin-test-fixtures-run-cleanup":     browser(reasonTestFixturesCleanup),
+	"admin-test-fixtures-cleanup-expired": browser(reasonTestFixturesCleanup),
 }
 
 // validateCLIReason enforces that a browser-only exception is a real,

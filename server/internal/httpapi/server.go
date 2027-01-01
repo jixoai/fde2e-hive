@@ -192,6 +192,11 @@ type Config struct {
 	WebAuthNRPID        string
 	WebAuthNRPOrigins   []string
 	WebAuthNDisplayName string
+
+	// TestFixtures configures the Shift-Left test fixture harness
+	// (change feat-test-fixture-harness). Zero value keeps every
+	// /api/admin/test-fixtures/* endpoint at 404 E_NOT_FOUND.
+	TestFixtures TestFixturesConfig
 }
 
 // Server owns the net/http server and its handler graph.

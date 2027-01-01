@@ -1,0 +1,89 @@
+{
+  "name": "example-two-accounts",
+  "ttlMinutes": 60,
+  "autoCleanup": true,
+  "accounts": [
+    {
+      "key": "a",
+      "displayName": "E2E 账号 A",
+      "capabilities": [
+        "chat.basic",
+        "mail.basic",
+        "tokens:read",
+        "tokens:write"
+      ],
+      "attributes": {
+        "fixture_note": "{\"purpose\": \"e2e-shape\"}"
+      }
+    },
+    {
+      "key": "b",
+      "displayName": "E2E 账号 B",
+      "capabilities": [
+        "chat.basic",
+        "mail.basic"
+      ]
+    },
+    {
+      "key": "agent",
+      "displayName": "E2E AI 员工 C",
+      "actorKind": "agent",
+      "capabilities": [
+        "chat.basic",
+        "mail.basic"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "op": "create_api_token",
+      "account": "a",
+      "label": "a-token",
+      "scopes": [
+        "account:read",
+        "mail:read"
+      ],
+      "expiresInDays": 7
+    },
+    {
+      "op": "create_api_token",
+      "account": "b",
+      "label": "b-token",
+      "scopes": [
+        "account:read"
+      ],
+      "expiresInDays": 7
+    },
+    {
+      "op": "create_mailbox",
+      "account": "a",
+      "label": "a-mail"
+    },
+    {
+      "op": "create_mailbox",
+      "account": "b",
+      "label": "b-mail"
+    },
+    {
+      "op": "attach_agent",
+      "agent": "agent",
+      "mentor": "a",
+      "label": "att-a"
+    },
+    {
+      "op": "issue_attachment_token",
+      "agent": "agent",
+      "mentor": "a",
+      "scopes": [
+        "account:read",
+        "mail:read"
+      ],
+      "expiresInDays": 7,
+      "label": "att-token"
+    },
+    {
+      "op": "reconcile_mail",
+      "timeoutSeconds": 30
+    }
+  ]
+}

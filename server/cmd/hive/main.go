@@ -30,6 +30,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/magpie"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/systemmail"
+	"github.com/jixoai/fde2e-hive/server/internal/testfixture"
 	"github.com/jixoai/fde2e-hive/server/internal/webmail"
 )
 
@@ -225,7 +226,30 @@ func newServeCmd() *cobra.Command {
 				WebAuthNRPID:        cfg.WebAuthN.RPID,
 				WebAuthNRPOrigins:   cfg.WebAuthN.RPOrigins,
 				WebAuthNDisplayName: cfg.WebAuthN.DisplayName,
+				TestFixtures: httpapi.TestFixturesConfig{
+					Enabled:    cfg.TestFixtures.Enabled,
+					TTLMinutes: cfg.TestFixtures.TTLMinutes,
+				},
 			}, pool, logger)
+
+			// 测试夹具 TTL janitor（change feat-test-fixture-harness）：仅夹具启用
+			// 且 pool 非空时启动，与邮件 reconciler 并行；到期 run 自动两阶段清理，
+			// 失败留待重试，ctx 取消即停。
+			if cfg.TestFixtures.Enabled {
+				go testfixture.StartJanitor(ctx, pool, mailSvc, cfg.TestFixtures.JanitorInterval, testfixture.Options{
+					TTLMinutes: cfg.TestFixtures.TTLMinutes,
+					MailDomain: cfg.Mail.Domain,
+				}, func(msg string, args ...any) {
+					logger.Info(msg, args...)
+				})
+				if cfg.TestFixtures.AllowProduction && cfg.Env == "production" {
+					logger.Warn("test fixture harness enabled in PRODUCTION (TEST_FIXTURES_ALLOW_PRODUCTION=true); use dedicated auto-cleanup runs only",
+						"ttl_minutes", cfg.TestFixtures.TTLMinutes, "janitor_interval_seconds", int(cfg.TestFixtures.JanitorInterval.Seconds()))
+				} else {
+					logger.Info("test fixture harness enabled",
+						"ttl_minutes", cfg.TestFixtures.TTLMinutes, "janitor_interval_seconds", int(cfg.TestFixtures.JanitorInterval.Seconds()))
+				}
+			}
 
 			// Magpie usage cache sync: run one round immediately at startup, then
 			// tick per MAGPIE_SYNC_INTERVAL_SECONDS. This is the fallback for the

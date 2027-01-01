@@ -253,6 +253,74 @@
         ],
         "type": "object"
       },
+      "AccountHandle": {
+        "additionalProperties": false,
+        "properties": {
+          "actorKind": {
+            "description": "主体类型",
+            "enum": [
+              "human",
+              "agent"
+            ],
+            "type": "string"
+          },
+          "displayName": {
+            "description": "展示名",
+            "type": "string"
+          },
+          "id": {
+            "description": "账号 id",
+            "type": "string"
+          },
+          "key": {
+            "description": "场景内的账号 key",
+            "type": "string"
+          },
+          "password": {
+            "description": "一次性初始密码明文（仅创建响应出现一次）",
+            "type": "string"
+          },
+          "realm": {
+            "description": "账号 realm",
+            "enum": [
+              "internal",
+              "external"
+            ],
+            "type": "string"
+          },
+          "role": {
+            "description": "角色",
+            "enum": [
+              "user",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "状态",
+            "enum": [
+              "active",
+              "banned"
+            ],
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "id",
+          "username",
+          "displayName",
+          "realm",
+          "actorKind",
+          "role",
+          "status"
+        ],
+        "type": "object"
+      },
       "AccountListItem": {
         "additionalProperties": false,
         "properties": {
@@ -4315,6 +4383,42 @@
         ],
         "type": "object"
       },
+      "AttachmentHandle": {
+        "additionalProperties": false,
+        "properties": {
+          "agentKey": {
+            "description": "AI 员工账号 key",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "到期时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "挂靠 id",
+            "type": "string"
+          },
+          "label": {
+            "description": "挂靠句柄 label",
+            "type": "string"
+          },
+          "mentorKey": {
+            "description": "受托方账号 key",
+            "type": "string"
+          },
+          "token": {
+            "$ref": "#/components/schemas/TokenHandle",
+            "description": "挂靠令牌（签发后出现）"
+          }
+        },
+        "required": [
+          "id",
+          "agentKey",
+          "mentorKey"
+        ],
+        "type": "object"
+      },
       "AttachmentInput": {
         "additionalProperties": false,
         "properties": {
@@ -6966,6 +7070,43 @@
         ],
         "type": "object"
       },
+      "CleanupResult": {
+        "additionalProperties": false,
+        "properties": {
+          "accountsDeleted": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "auditRowsRemoved": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "mailboxesDeleted": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "cleaning",
+              "cleaned",
+              "failed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "runId",
+          "state",
+          "accountsDeleted",
+          "mailboxesDeleted",
+          "auditRowsRemoved"
+        ],
+        "type": "object"
+      },
       "CliTokenBody": {
         "additionalProperties": false,
         "properties": {
@@ -9264,6 +9405,74 @@
         ],
         "type": "object"
       },
+      "ExpiredResult": {
+        "additionalProperties": false,
+        "properties": {
+          "cleaned": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "failed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "scanned": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scanned",
+          "cleaned",
+          "failed"
+        ],
+        "type": "object"
+      },
+      "Handles": {
+        "additionalProperties": false,
+        "properties": {
+          "accounts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AccountHandle"
+            },
+            "type": "object"
+          },
+          "attachments": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AttachmentHandle"
+            },
+            "type": "object"
+          },
+          "mailboxes": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MailboxHandle"
+            },
+            "type": "object"
+          },
+          "tokens": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TokenHandle"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "accounts",
+          "tokens",
+          "attachments",
+          "mailboxes"
+        ],
+        "type": "object"
+      },
       "HealthBody": {
         "additionalProperties": false,
         "properties": {
@@ -10681,6 +10890,38 @@
           "usedBytes",
           "passwordSetAt",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "MailboxHandle": {
+        "additionalProperties": false,
+        "properties": {
+          "accountKey": {
+            "description": "属主账号 key",
+            "type": "string"
+          },
+          "address": {
+            "description": "邮箱地址",
+            "type": "string"
+          },
+          "id": {
+            "description": "邮箱 id",
+            "type": "string"
+          },
+          "label": {
+            "description": "邮箱句柄 label",
+            "type": "string"
+          },
+          "status": {
+            "description": "邮箱状态",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "accountKey",
+          "address",
+          "status"
         ],
         "type": "object"
       },
@@ -15006,6 +15247,310 @@
         ],
         "type": "object"
       },
+      "Run": {
+        "additionalProperties": false,
+        "properties": {
+          "autoCleanup": {
+            "description": "是否由 TTL janitor 自动清理",
+            "type": "boolean"
+          },
+          "cleanedAt": {
+            "description": "清理完成时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "error": {
+            "description": "最近一次清理失败原因",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "自动清理到期时间（null＝无到期）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "夹具运行 id（uuid）",
+            "type": "string"
+          },
+          "name": {
+            "description": "夹具运行名称",
+            "type": "string"
+          },
+          "state": {
+            "description": "运行状态",
+            "enum": [
+              "active",
+              "cleaning",
+              "cleaned",
+              "failed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "autoCleanup",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "RunAccountDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "actorKind": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "realm": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "id",
+          "username",
+          "displayName",
+          "realm",
+          "actorKind",
+          "role"
+        ],
+        "type": "object"
+      },
+      "RunDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/RunAccountDetail"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/RunMetaAttach"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "autoCleanup": {
+            "description": "是否由 TTL janitor 自动清理",
+            "type": "boolean"
+          },
+          "cleanedAt": {
+            "description": "清理完成时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "error": {
+            "description": "最近一次清理失败原因",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "自动清理到期时间（null＝无到期）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "夹具运行 id（uuid）",
+            "type": "string"
+          },
+          "mailboxes": {
+            "items": {
+              "$ref": "#/components/schemas/RunMailboxDetail"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "夹具运行名称",
+            "type": "string"
+          },
+          "state": {
+            "description": "运行状态",
+            "enum": [
+              "active",
+              "cleaning",
+              "cleaned",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/RunTokenDetail"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "accounts",
+          "tokens",
+          "mailboxes",
+          "attachments",
+          "id",
+          "name",
+          "state",
+          "autoCleanup",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "RunMailboxDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "accountKey": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "id",
+          "accountKey",
+          "address"
+        ],
+        "type": "object"
+      },
+      "RunMetaAttach": {
+        "additionalProperties": false,
+        "properties": {
+          "agentKey": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "mentorKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agentKey",
+          "mentorKey"
+        ],
+        "type": "object"
+      },
+      "RunSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "accountCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "autoCleanup": {
+            "type": "boolean"
+          },
+          "cleanedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "accountCount",
+          "autoCleanup",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "RunTokenDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "accountKey": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "id",
+          "prefix",
+          "accountKey",
+          "kind"
+        ],
+        "type": "object"
+      },
       "ScopeDTO": {
         "additionalProperties": false,
         "properties": {
@@ -16553,6 +17098,45 @@
         },
         "type": "object"
       },
+      "TestFixtureRunCreateResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "handles": {
+            "$ref": "#/components/schemas/Handles"
+          },
+          "run": {
+            "$ref": "#/components/schemas/Run"
+          }
+        },
+        "required": [
+          "run",
+          "handles"
+        ],
+        "type": "object"
+      },
+      "TestFixtureRunListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunSummary"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "items"
+        ],
+        "type": "object"
+      },
       "TokenAPIApplyItem": {
         "additionalProperties": false,
         "properties": {
@@ -17428,6 +18012,62 @@
         },
         "required": [
           "token"
+        ],
+        "type": "object"
+      },
+      "TokenHandle": {
+        "additionalProperties": false,
+        "properties": {
+          "accountKey": {
+            "description": "属主账号 key（挂靠令牌为 AI 员工 key）",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "过期时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "令牌 id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "令牌类型",
+            "enum": [
+              "api",
+              "attachment"
+            ],
+            "type": "string"
+          },
+          "label": {
+            "description": "令牌句柄 label",
+            "type": "string"
+          },
+          "plaintext": {
+            "description": "一次性令牌明文（仅创建响应出现一次）",
+            "type": "string"
+          },
+          "prefix": {
+            "description": "可辨识前缀（非凭据）",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "令牌作用域",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "plaintext",
+          "prefix",
+          "id",
+          "accountKey",
+          "kind"
         ],
         "type": "object"
       },
@@ -29737,6 +30377,512 @@
         "x-hive-audience": "admin",
         "x-hive-destructive": false,
         "x-hive-name": "hive settings set"
+      }
+    },
+    "/api/admin/test-fixtures/cleanup-expired": {
+      "post": {
+        "description": "立即执行一次 TTL 到期清扫（与后台 janitor 同一逻辑）：清理 state=active|failed、auto_cleanup=true 且 expires_at\u003cnow 的 run，返回 scanned/cleaned/failed 计数。关闭时 404。",
+        "operationId": "admin-test-fixtures-cleanup-expired",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpiredResult"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "手动清扫过期的测试夹具运行",
+        "tags": [
+          "admin",
+          "test-fixtures"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "测试夹具两阶段清理依赖管理会话并驱动邮件 reconciler 等待引擎账号销毁，CLI 机器凭据不得代持清理动作"
+      }
+    },
+    "/api/admin/test-fixtures/runs": {
+      "get": {
+        "description": "返回最近 50 条夹具运行（id/name/state/accountCount/createdAt/expiresAt/cleanedAt/error），永不返回明文密码或令牌。关闭时 404。",
+        "operationId": "admin-test-fixtures-run-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestFixtureRunListResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出最近的测试夹具运行",
+        "tags": [
+          "admin",
+          "test-fixtures"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "测试夹具运行账本与详情只服务于 QA/验收管理面查看（含一次性 run 元数据），CLI 机器凭据不代持测试数据生成面"
+      },
+      "post": {
+        "description": "按声明式场景 JSON 在单个数据库事务内创建测试账号与多步骤数据（授权/属性/API 令牌/邮箱/挂靠/挂靠令牌）；任一步失败整轮回滚。响应返回 run 与一次性 handles（含生成的密码与令牌明文，仅此一次，Cache-Control: no-store）。需 TEST_FIXTURES_ENABLED=true；关闭时 404。",
+        "operationId": "admin-test-fixtures-run-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "测试夹具场景 JSON（见 qa/test-fixtures/README.md）"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestFixtureRunCreateResponse"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "夹具响应可能含一次性凭据，禁止缓存",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建测试夹具运行（事务化生成测试账号与数据）",
+        "tags": [
+          "admin",
+          "test-fixtures"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "测试夹具管理面按声明式场景生成一次性测试账号与凭据并回显一次性明文密码/令牌，CLI 机器凭据不得代持或打印这些明文"
+      }
+    },
+    "/api/admin/test-fixtures/runs/{id}": {
+      "delete": {
+        "description": "幂等清理：先软删邮箱并入队 mail_jobs('delete') 等邮件 reconciler 销毁引擎账号，确认后才删账号、清除本 run 审计噪声并写一条汇总审计。已清理时返回 200 且计数为 0；引擎删除未排空时返回 409 E_CONFLICT（可重试，run 保持 cleaning）。关闭时 404。",
+        "operationId": "admin-test-fixtures-run-cleanup",
+        "parameters": [
+          {
+            "description": "夹具运行 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "夹具运行 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CleanupResult"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "清理测试夹具运行（两阶段，幂等）",
+        "tags": [
+          "admin",
+          "test-fixtures"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "测试夹具两阶段清理依赖管理会话并驱动邮件 reconciler 等待引擎账号销毁，CLI 机器凭据不得代持清理动作"
+      },
+      "get": {
+        "description": "返回单个夹具运行的账本与非敏感元数据（账号 key/username/id、令牌前缀、邮箱地址）；永不含密码或令牌明文/哈希。关闭时 404。",
+        "operationId": "admin-test-fixtures-run-get",
+        "parameters": [
+          {
+            "description": "夹具运行 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "夹具运行 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDetail"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "测试夹具运行详情",
+        "tags": [
+          "admin",
+          "test-fixtures"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "测试夹具运行账本与详情只服务于 QA/验收管理面查看（含一次性 run 元数据），CLI 机器凭据不代持测试数据生成面"
       }
     },
     "/api/agent-attachments": {
