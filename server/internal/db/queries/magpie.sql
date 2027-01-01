@@ -96,7 +96,7 @@ WHERE account_id = sqlc.arg('account_id')::text::uuid;
 -- name: InsertMagpieUserKey :execrows
 INSERT INTO magpie_user_keys (
   account_id, service_id, magpie_key_id, magpie_key_name, magpie_key_masked,
-  magpie_key_secret_sealed, group_key, balance_cents, quotas_enabled, used_cents, remaining_cents
+  magpie_key_secret_sealed, group_key, balance_cents, quotas_enabled, used_cents
 )
 VALUES (
   sqlc.arg('account_id')::text::uuid,
@@ -108,8 +108,7 @@ VALUES (
   sqlc.arg('group_key')::text,
   sqlc.arg('balance_cents')::int,
   sqlc.arg('quotas_enabled')::bool,
-  sqlc.arg('used_cents')::int,
-  sqlc.arg('remaining_cents')::int
+  sqlc.arg('used_cents')::int
 )
 ON CONFLICT (account_id) DO NOTHING;
 
@@ -118,7 +117,7 @@ SELECT k.account_id::text AS account_id, a.username, a.display_name,
   k.service_id::text AS service_id, s.name AS service_name, s.slug AS service_slug, s.base_url,
   k.magpie_key_id, k.magpie_key_name, k.magpie_key_masked,
   k.group_key, g.name AS group_name, g.concurrency, k.balance_cents,
-  k.quotas_enabled, k.used_cents, k.remaining_cents, k.usage_synced_at,
+  k.quotas_enabled, k.used_cents, k.usage_synced_at,
   k.created_at, k.updated_at
 FROM magpie_user_keys k
 JOIN accounts a ON a.id = k.account_id
@@ -141,7 +140,7 @@ ORDER BY a.username;
 SELECT k.account_id::text AS account_id, a.username, a.display_name,
   k.service_id::text AS service_id, s.name AS service_name, s.base_url,
   k.magpie_key_id, k.magpie_key_name, k.magpie_key_masked,
-  k.group_key, k.balance_cents, k.quotas_enabled, k.used_cents, k.remaining_cents, k.usage_synced_at,
+  k.group_key, k.balance_cents, k.quotas_enabled, k.used_cents, k.usage_synced_at,
   k.created_at, k.updated_at
 FROM magpie_user_keys k
 JOIN accounts a ON a.id = k.account_id
@@ -158,7 +157,6 @@ SET service_id = sqlc.arg('service_id')::text::uuid,
     magpie_key_secret_sealed = sqlc.arg('magpie_key_secret_sealed')::bytea,
     quotas_enabled = true,
     used_cents = 0,
-    remaining_cents = balance_cents,
     usage_synced_at = NULL,
     updated_at = clock_timestamp()
 WHERE account_id = sqlc.arg('account_id')::text::uuid;
@@ -256,7 +254,7 @@ SELECT k.account_id::text AS account_id, a.username, a.display_name,
   s.slug AS service_slug, s.name AS service_name, s.base_url, s.enabled AS service_enabled,
   k.magpie_key_id, k.magpie_key_name, k.magpie_key_masked, k.magpie_key_secret_sealed,
   k.group_key, g.name AS group_name, g.concurrency, g.default_balance_cents,
-  k.balance_cents, k.quotas_enabled, k.used_cents, k.remaining_cents, k.usage_synced_at,
+  k.balance_cents, k.quotas_enabled, k.used_cents, k.usage_synced_at,
   k.created_at, k.updated_at
 FROM magpie_user_keys k
 JOIN accounts a ON a.id = k.account_id
@@ -283,7 +281,6 @@ ORDER BY k.account_id;
 -- a sync snapshot taken before that write must not clobber the fresher cache.
 UPDATE magpie_user_keys
 SET used_cents = sqlc.arg('used_cents')::int,
-    remaining_cents = sqlc.narg('remaining_cents')::int,
     usage_synced_at = now()
 WHERE account_id = sqlc.arg('account_id')::text::uuid
   AND magpie_key_id = sqlc.arg('magpie_key_id')::text
@@ -291,8 +288,7 @@ WHERE account_id = sqlc.arg('account_id')::text::uuid
 
 -- name: UpdateMagpieUserUsageCached :execrows
 UPDATE magpie_user_keys
-SET used_cents = sqlc.arg('used_cents')::int,
-    remaining_cents = sqlc.narg('remaining_cents')::int
+SET used_cents = sqlc.arg('used_cents')::int
 WHERE account_id = sqlc.arg('account_id')::text::uuid
   AND magpie_key_id = sqlc.arg('magpie_key_id')::text
   AND updated_at < sqlc.arg('snapshot_at')::timestamptz;

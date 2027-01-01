@@ -257,7 +257,7 @@ type api struct {
 	// persistMagpieUsageCacheFn replaces persistMagpieUsageCache when set;
 	// tests inject a failing writer to prove write-path cache failures roll
 	// back the gateway and map to an internal error. Production leaves it nil.
-	persistMagpieUsageCacheFn func(context.Context, *sqlcgen.Queries, string, string, int, *int, bool) error
+	persistMagpieUsageCacheFn func(context.Context, *sqlcgen.Queries, string, string, int, bool) error
 
 	// Mail admin write budgets (change feat-hive-mail-hardening task 1.3):
 	// mailbox/alias creation per admin+IP and password resets per admin+IP.
