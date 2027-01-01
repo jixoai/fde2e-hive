@@ -62,6 +62,7 @@ import {
   type AgentQuickAccessResponse,
 } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { clearActiveUrlToken } from "@/lib/url-token";
 import { formatCents } from "@/routes/pay/pay-format";
 
 export const queryKeys = {
@@ -489,6 +490,9 @@ export function useLogout() {
   return useMutation({
     mutationFn: () => api.logout(),
     onSuccess: () => {
+      // Any logout ends this tab's URL-token identity too: clearing the active
+      // token prevents later requests from re-injecting X-Hive-Token.
+      clearActiveUrlToken();
       queryClient.clear();
     },
   });

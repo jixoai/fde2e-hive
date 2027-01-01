@@ -6,6 +6,7 @@
 // 通道状态 / 测试 / 编辑 / 删除 / 新建通道）→ 双栏工作台（左域名列表，右解析记录：
 // 搜索 / 类型筛选 chips / 表格或移动卡片 / 新建 / 编辑 / 删除）。
 // 五态：加载骨架 / 引导式空态 / 错误可重试 / 权限不足 / 成功 toast。
+import { withUrlTokenQuery } from "@/lib/url-token";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -148,7 +149,7 @@ function RamAdminLink({ className, children }: { className: string; children: Re
     );
   }
   return (
-    <a href={`${hiveOrigin()}/aliyun-ram`} className={className}>
+    <a href={withUrlTokenQuery(`${hiveOrigin()}/aliyun-ram`)} className={className}>
       {children}
     </a>
   );

@@ -53,13 +53,28 @@ export function urlTokenHeaders(headers?: HeadersInit): Headers {
 }
 
 /**
+ * URL 是否已自带 token（query `?token=`/`&token=`，或 hash `#token=`/`&token=`）。
+ * hash 形式的 `#token=` 链接已把令牌放在地址栏，不能再补一份 query 造成双份。
+ */
+function urlHasTokenParam(url: string): boolean {
+  const hashIndex = url.indexOf("#");
+  const beforeHash = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
+  if (/[?&]token=/.test(beforeHash)) return true;
+  if (hashIndex < 0) return false;
+  const rawHash = url.slice(hashIndex + 1);
+  if (/^(hive_|hvt_)/.test(rawHash)) return true;
+  const hashParams = new URLSearchParams(rawHash);
+  return hashParams.get("token")?.trim() ? true : false;
+}
+
+/**
  * 给同源 URL 追加 token 查询参数（供 <img src>、SSE EventSource、附件 <a href> 等
- * 无法设置自定义头的通道）。保留 path、其它 query 与 hash；已带 token 或当前标签页
- * 无令牌时原样返回。
+ * 无法设置自定义头的通道）。保留 path、其它 query 与 hash；已带 token（query 或
+ * hash）或当前标签页无令牌时原样返回。
  */
 export function withUrlTokenQuery(url: string): string {
   if (!activeToken) return url;
-  if (/[?&]token=/.test(url)) return url;
+  if (urlHasTokenParam(url)) return url;
   const hashIndex = url.indexOf("#");
   const beforeHash = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
   const hash = hashIndex >= 0 ? url.slice(hashIndex) : "";

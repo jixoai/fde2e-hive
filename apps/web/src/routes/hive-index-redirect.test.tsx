@@ -8,6 +8,7 @@ import { HiveIndexRedirect } from "@/routes/hive-index-redirect";
 import { EntryProvider } from "@/lib/entry-context";
 import type { Capability } from "@/lib/api";
 import { json, makeMe, mountApi } from "@/test/list-harness";
+import { resetUrlTokenForTests, setActiveUrlToken } from "@/lib/url-token";
 
 function PathStub({ label }: { label: string }) {
   const location = useLocation();
@@ -46,6 +47,7 @@ function renderIndex(
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  resetUrlTokenForTests();
 });
 
 describe("HiveIndexRedirect", () => {
@@ -189,5 +191,13 @@ describe("HiveIndexRedirect", () => {
     expect(await screen.findByText("当前账号没有可用的 Hive 应用")).toBeInTheDocument();
     const back = screen.getByRole("button", { name: "返回 FDE2E 账号" });
     expect(back.getAttribute("href")).toBe("https://account.fde2e.com/");
+  });
+
+  it("URL 令牌模式：返回 FDE2E 账号外链带 token 查询", async () => {
+    setActiveUrlToken("tok-tab");
+    renderIndex([], makeMe({ role: "user", realm: "internal" }).account);
+    expect(await screen.findByText("当前账号没有可用的 Hive 应用")).toBeInTheDocument();
+    const back = screen.getByRole("button", { name: "返回 FDE2E 账号" });
+    expect(back.getAttribute("href")).toBe("https://account.fde2e.com/?token=tok-tab");
   });
 });

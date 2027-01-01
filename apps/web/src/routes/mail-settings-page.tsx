@@ -505,7 +505,7 @@ function MailContent({
               className="max-md:h-11 pointer-coarse:h-11"
               onClick={onReset}
               disabled={resetDisabled || mailbox.status !== "active" || tokenLogin}
-              title={tokenLogin ? "令牌登录会话不能重置邮箱密码，请使用 FDE2E 账号登录后操作" : undefined}
+              title={tokenLogin ? "令牌登录身份不能重置邮箱密码，请使用 FDE2E 账号登录后操作" : undefined}
             >
               <KeyRoundIcon data-icon="inline-start" />
               设置邮箱密码

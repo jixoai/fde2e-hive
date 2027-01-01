@@ -154,6 +154,20 @@ describe("TokenLoginGate", () => {
     expect(bodies.some((b) => b.url === "/api/auth/token/validate" && b.headerToken === TOKEN)).toBe(true);
   });
 
+  it("#token= 保持在 hash 中，不被补成双份 query", async () => {
+    window.history.replaceState({}, "", "/#token=" + TOKEN);
+    mountApi((url) => {
+      if (url === "/api/auth/token/validate") return validateOk();
+      if (url.startsWith("/api/auth/me")) return json(tokenLoginMe());
+      return json({});
+    });
+    renderGate("/#token=" + TOKEN);
+    await screen.findByText("目标页");
+    // 校验成功后的地址栏保留 effect：hash 已带 token 时不追加 query。
+    expect(window.location.search).toBe("");
+    expect(window.location.hash).toBe("#token=" + TOKEN);
+  });
+
   it("SPA 内导航后地址栏保留 ?token= 并保留其它 query/hash", async () => {
     // jsdom URL 从 "/" 起，初始 entry 带 token；模拟内部导航去 /mailboxes?tab=2#top。
     window.history.replaceState({}, "", "/users?token=" + TOKEN);

@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useCapabilities } from "@/lib/capability-gate";
 import { hiveOrigin } from "@/lib/entry";
+import { withUrlTokenQuery } from "@/lib/url-token";
 import { useMe } from "@/lib/hooks";
 import { canAccessHive } from "@/lib/scope";
 
@@ -45,7 +46,7 @@ export function AccountSecurityPage() {
                 <Button
                   variant="outline"
                   className={TOUCH_BUTTON}
-                  render={<a href={`${hiveOrigin()}/tokens`} />}
+                  render={<a href={withUrlTokenQuery(`${hiveOrigin()}/tokens`)} />}
                   nativeButton={false}
                 >
                   <KeyRoundIcon data-icon="inline-start" />
@@ -71,7 +72,7 @@ export function AccountSecurityPage() {
                 <Button
                   variant="outline"
                   className={TOUCH_BUTTON}
-                  render={<a href={`${hiveOrigin()}/mail`} />}
+                  render={<a href={withUrlTokenQuery(`${hiveOrigin()}/mail`)} />}
                   nativeButton={false}
                 >
                   <MailIcon data-icon="inline-start" />
