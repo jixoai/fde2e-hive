@@ -25,7 +25,7 @@
 
 ## E. 证据与交付
 
-- [x] E1 `tools/screenshot-dialog-layout.mjs`（before=origin/main `05f83680` / after=`7920e23d`；两套 worktree 重采 64 张；manifest 记录 head/base/setBinding/cleanWorktree；mock API 确定性 fixture；8 代表对话框 × 1440/390 × dark/light；采样 headerGap/bodyScrollable/primaryScroller/footerVisible/footerNoNegativeMargin/overflowOk/touchOk/pageErrors/afterScroll）→ 主仓 `.agents/reports/hive/hive-dialog-layout-standard/{before,after}/` 64 张
-- [x] E2 `.agents/reports/hive/hive-dialog-layout-standard/gen-dialog-layout.mjs` 读 manifest 真实采样（含 head/base/setBinding 提交绑定核验）+ 实跑全量 vitest → `steps.json` → `apps-catalog/scripts/e2e-report-gen.mjs` → `report.html`（绑定最终 head `7920e23d`、base `05f83680`、UNCOVERED=0、断言由采样生成）
+- [x] E1 `tools/screenshot-dialog-layout.mjs`（before=origin/main `05f83680` / after=`96539f3f`；两套 worktree 重采 64 张；manifest 记录 head/base/setBinding/cleanWorktree；mock API 确定性 fixture；8 代表对话框 × 1440/390 × dark/light；采样 headerGap/bodyScrollable/primaryScroller/footerVisible/footerNoNegativeMargin/overflowOk/touchOk/pageErrors/afterScroll）→ 主仓 `.agents/reports/hive/hive-dialog-layout-standard/{before,after}/` 64 张
+- [x] E2 `.agents/reports/hive/hive-dialog-layout-standard/gen-dialog-layout.mjs` 读 manifest 真实采样（含 head/base/setBinding 提交绑定核验）+ 实跑全量 vitest → `steps.json` → `apps-catalog/scripts/e2e-report-gen.mjs` → `report.html`（绑定最终 head `96539f3f`、base `05f83680`、UNCOVERED=0、断言由采样生成）
 - [x] E3 显式路径 `git add` 提交并推送 `origin feat/dialog-layout-standard`（trailer `🤖jixoai/fde2e-hive@tide73⌨️`）；dev server 按 pid 回收
 - [ ] 主代理独立三轴复核 → P0/P1 清零 → PR → CI 绿 → squash merge main → `openspec archive feat-hive-dialog-layout-standard`
