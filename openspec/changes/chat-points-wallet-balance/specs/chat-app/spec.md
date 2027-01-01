@@ -21,14 +21,10 @@ MUST 以 `balanceCents` 返回**可花费余额**（分），并返回 `usedCent
 
 ### Requirement: 余额写路径（充值 / 转账 / 管理分发）
 
-充值 PAY 回调到账 MUST 执行 `balance_cents += credits`；转账确认 MUST 校验 `from.balance_cents >= amountCents`
-（不足 400 `E_INSUFFICIENT_POINTS`），成功后 `from.balance_cents -= amount`、`to.balance_cents += amount`；
-管理员 grant `mode=add` 累加余额、`mode=set` 设余额，绑定 patch 直接设余额。账本 `points_ledger.balance_after_cents`、
-充值订单 `credited_balance_after_cents` 与审计 `balanceAfterCents` MUST 记录操作后的余额（分），不再记录「上限」。
-写路径 MUST 先读 Magpie 网关最新 `costLeft` 作为操作前余额（`used != null && costLimit > 0`；读不到回退本地行），
-按 余额 ± 金额 计算新余额并内部派生 limit = 余额 + used；余额 ≤ 0 时 off-key。
-单账号余额硬顶 100000000 分（内部数据保护，文案不提 Magpie；错误码 `E_POINTS_BALANCE_TOO_LARGE`，文案为
-「超出单账号最大记账值」）。
+充值回调、转账确认、管理员 grant 与绑定 patch MUST 直接增减 `balance_cents`，且账本/充值订单/审计 MUST 记录操作后的余额
+（`balance_after_cents`、`credited_balance_after_cents`、`balanceAfterCents`），不再记录任何「上限」。操作前余额 MUST 取 Magpie
+网关最新 `costLeft`（读不到回退本地行），内部派生 limit = 余额 + used，余额 ≤ 0 则 off-key。单账号余额硬顶 100000000 分，
+超出返回 `E_POINTS_BALANCE_TOO_LARGE`（文案「超出单账号最大记账值」，不提 Magpie）。
 
 #### Scenario: 已用后不能转出超过余额
 - GIVEN 余额 967、已用 33
@@ -49,6 +45,16 @@ MUST 以 `balanceCents` 返回**可花费余额**（分），并返回 `usedCent
 - GIVEN 某用户余额 500
 - WHEN 管理员 grant `amountCents=750, mode=add`
 - THEN 该用户 `balanceCents=1250`（超过 100000000 的用户返回失败项且不改动）
+
+#### Scenario: 操作前余额取网关 costLeft
+- GIVEN 本地行余额 500、已用 0，Magpie 网关 `costLeft=9.30`（930 分）
+- WHEN 管理员 grant `amountCents=100, mode=add`
+- THEN 该用户 `balanceCents=1030`（930 + 100）、已用不变，内部 limit = 1030 + 0
+
+#### Scenario: 只改分组/并发保留余额
+- GIVEN 用户余额 967、已用 33
+- WHEN 绑定 patch 只改并发（未提供 `balanceCents`）
+- THEN `balance_cents` 仍为 967，仅并发下发变化
 
 ### Requirement: 按需刷新写已用与余额（costLeft）
 
