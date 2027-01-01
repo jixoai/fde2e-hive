@@ -10232,7 +10232,7 @@
             "type": "integer"
           },
           "groupKey": {
-            "description": "新分组；未提供 balanceCents 时使用新分组初始余额",
+            "description": "新分组（仅改分组/并发时保留现有余额；未提供 balanceCents 不改变余额）",
             "type": "string"
           }
         },
@@ -61954,7 +61954,7 @@
     },
     "/api/token-api/magpie/me": {
       "post": {
-        "description": "服务端以该 API-KEY 作为 Bearer 调官方 /v1/magpie/me，原样返回模型列表、额度与用量结构。",
+        "description": "服务端以该 API-KEY 作为 Bearer 调官方 /v1/magpie/me，原样返回模型列表与用量结构。",
         "operationId": "tokenapi-magpie-me",
         "requestBody": {
           "content": {
@@ -62066,7 +62066,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "按 API-KEY 查询 Magpie 网关服务信息（模型/额度/用量）",
+        "summary": "按 API-KEY 查询 Magpie 网关服务信息（模型/用量）",
         "tags": [
           "token-api",
           "magpie"

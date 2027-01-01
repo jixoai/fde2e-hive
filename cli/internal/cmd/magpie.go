@@ -531,7 +531,7 @@ func newMagpieBindingsUpdateCommand(a *App) *cobra.Command {
 				plan += "\n分组： " + groupKey + "（同步并发；未指定余额时保留现有余额）"
 			}
 			if flags.Changed("balance-cents") {
-				plan += fmt.Sprintf("\n积分余额：%d 分（直接改积分余额，内部会同步 Magpie 限额）", balanceCents)
+				plan += fmt.Sprintf("\n积分余额：%d 分（直接改积分余额）", balanceCents)
 			}
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err

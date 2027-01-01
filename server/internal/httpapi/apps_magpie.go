@@ -345,7 +345,7 @@ type magpieBindingsListOutput struct {
 type magpieBindingUpdateInput struct {
 	AccountID string `path:"accountId" doc:"账号 id"`
 	Body      struct {
-		GroupKey     *string `json:"groupKey,omitempty" doc:"新分组；未提供 balanceCents 时使用新分组初始余额"`
+		GroupKey     *string `json:"groupKey,omitempty" doc:"新分组（仅改分组/并发时保留现有余额；未提供 balanceCents 不改变余额）"`
 		BalanceCents *int    `json:"balanceCents,omitempty" doc:"新积分余额（分）"`
 	}
 }
