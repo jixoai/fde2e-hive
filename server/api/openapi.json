@@ -6136,7 +6136,7 @@
             "type": "string"
           },
           "balanceCents": {
-            "description": "积分上限（分；即 Magpie total cost 上限，不等于剩余）",
+            "description": "积分余额（分；可花费）",
             "format": "int64",
             "type": "integer"
           },
@@ -6169,14 +6169,6 @@
             "description": "Key 掩码",
             "type": "string"
           },
-          "remainingCents": {
-            "description": "剩余积分（分；上限−已用；null＝未知/无限）",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
           "usageSyncedAt": {
             "description": "用量缓存最近同步时间（尚未同步为 null）",
             "format": "date-time",
@@ -6186,7 +6178,7 @@
             ]
           },
           "usedCents": {
-            "description": "已用积分（分；同步自 Magpie used.cost）",
+            "description": "已使用积分（分；同步自 Magpie used.cost）",
             "format": "int64",
             "type": "integer"
           }
@@ -6195,7 +6187,6 @@
           "bound",
           "balanceCents",
           "usedCents",
-          "remainingCents",
           "usageSyncedAt",
           "concurrency",
           "created"
@@ -6206,7 +6197,7 @@
         "additionalProperties": false,
         "properties": {
           "balanceCents": {
-            "description": "积分上限（分；即 Magpie total cost 上限，不等于剩余）",
+            "description": "积分余额（分；可花费）",
             "format": "int64",
             "type": "integer"
           },
@@ -6235,14 +6226,6 @@
             "description": "Key 掩码",
             "type": "string"
           },
-          "remainingCents": {
-            "description": "剩余积分（分；上限−已用；null＝未知/无限）",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
           "usageSyncedAt": {
             "description": "用量缓存最近同步时间（尚未同步为 null）",
             "format": "date-time",
@@ -6252,7 +6235,7 @@
             ]
           },
           "usedCents": {
-            "description": "已用积分（分；同步自 Magpie used.cost）",
+            "description": "已使用积分（分；同步自 Magpie used.cost）",
             "format": "int64",
             "type": "integer"
           }
@@ -6262,7 +6245,6 @@
           "groupKey",
           "balanceCents",
           "usedCents",
-          "remainingCents",
           "usageSyncedAt",
           "concurrency"
         ],
@@ -10042,7 +10024,7 @@
         "additionalProperties": false,
         "properties": {
           "balanceCents": {
-            "description": "已绑定上限（分；即 Magpie total cost 上限，不等于余额）",
+            "description": "积分余额（分；可花费）",
             "format": "int64",
             "type": "integer"
           },
@@ -10066,14 +10048,6 @@
             "description": "Magpie Key 是否已开启可看额度（quotas-key）",
             "type": "boolean"
           },
-          "remainingCents": {
-            "description": "剩余额度（分；同步自 Magpie costLeft；null＝未知/无限）",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
           "role": {
             "description": "角色",
             "type": "string"
@@ -10088,7 +10062,7 @@
             "type": "string"
           },
           "usedCents": {
-            "description": "已用（分；同步自 Magpie cost）",
+            "description": "已使用（分；同步自 Magpie cost）",
             "format": "int64",
             "type": "integer"
           },
@@ -10105,8 +10079,7 @@
           "status",
           "bound",
           "quotasEnabled",
-          "usedCents",
-          "remainingCents"
+          "usedCents"
         ],
         "type": "object"
       },
@@ -10137,7 +10110,7 @@
             "type": "string"
           },
           "balanceCents": {
-            "description": "下发的上限（分；即 Magpie total cost 上限，不等于余额）",
+            "description": "积分余额（分；可花费）",
             "format": "int64",
             "type": "integer"
           },
@@ -10183,14 +10156,6 @@
             "description": "Magpie Key 是否已开启可看额度（quotas-key）",
             "type": "boolean"
           },
-          "remainingCents": {
-            "description": "剩余额度（分；同步自 Magpie used.costLeft；null＝未知/无限）",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
           "serviceId": {
             "description": "Magpie 服务 id",
             "type": "string"
@@ -10214,7 +10179,7 @@
             "type": "string"
           },
           "usedCents": {
-            "description": "已用（分；同步自 Magpie used.cost，缺失用 spend.total.cost）",
+            "description": "已使用（分；同步自 Magpie used.cost，缺失用 spend.total.cost）",
             "format": "int64",
             "type": "integer"
           },
@@ -10240,7 +10205,6 @@
           "balanceCents",
           "quotasEnabled",
           "usedCents",
-          "remainingCents",
           "createdAt",
           "updatedAt"
         ],
@@ -10263,12 +10227,12 @@
         "additionalProperties": false,
         "properties": {
           "balanceCents": {
-            "description": "新余额上限（分）",
+            "description": "新积分余额（分）",
             "format": "int64",
             "type": "integer"
           },
           "groupKey": {
-            "description": "新分组；未提供 balanceCents 时使用新分组默认余额额度",
+            "description": "新分组；未提供 balanceCents 时使用新分组初始余额",
             "type": "string"
           }
         },
@@ -10339,7 +10303,7 @@
             "type": "string"
           },
           "mode": {
-            "description": "add＝在现有余额上限上累加（默认）；set＝设为指定额度",
+            "description": "add＝在现有余额上累加（默认）；set＝设为指定余额",
             "type": "string"
           }
         },
@@ -10453,7 +10417,7 @@
             "type": "integer"
           },
           "defaultBalanceCents": {
-            "description": "默认余额额度（分；新绑定用户使用）",
+            "description": "新绑定用户的初始余额（分）",
             "format": "int64",
             "type": "integer"
           },
@@ -10520,7 +10484,7 @@
             "type": "integer"
           },
           "defaultBalanceCents": {
-            "description": "新默认余额额度（分）",
+            "description": "新绑定用户的初始余额（分）",
             "format": "int64",
             "type": "integer"
           },
@@ -14737,7 +14701,7 @@
         "additionalProperties": false,
         "properties": {
           "balanceCents": {
-            "description": "积分上限（分；即 Magpie total cost 上限，不等于剩余）",
+            "description": "积分余额（分；可花费余额）",
             "format": "int64",
             "type": "integer"
           },
@@ -14751,14 +14715,6 @@
           "groupName": {
             "type": "string"
           },
-          "remainingCents": {
-            "description": "剩余积分（分；上限−已用，同步自 Magpie used.costLeft；null＝未知/无限）",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
           "usageSyncedAt": {
             "description": "用量缓存最近同步时间（尚未同步为 null）",
             "format": "date-time",
@@ -14768,7 +14724,7 @@
             ]
           },
           "usedCents": {
-            "description": "已用积分（分；同步自 Magpie used.cost）",
+            "description": "已使用积分（分；同步自 Magpie used.cost）",
             "format": "int64",
             "type": "integer"
           }
@@ -14776,7 +14732,6 @@
         "required": [
           "balanceCents",
           "usedCents",
-          "remainingCents",
           "usageSyncedAt",
           "groupKey",
           "groupName",
@@ -14959,28 +14914,19 @@
         "additionalProperties": false,
         "properties": {
           "balanceCents": {
-            "description": "确认后的积分上限（分；Magpie total cost 上限）",
+            "description": "确认后的积分余额（分；可花费）",
             "format": "int64",
             "type": "integer"
           },
-          "remainingCents": {
-            "description": "剩余积分（分；新上限−已用）",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
           "usedCents": {
-            "description": "已用积分（分）",
+            "description": "已使用积分（分）",
             "format": "int64",
             "type": "integer"
           }
         },
         "required": [
           "balanceCents",
-          "usedCents",
-          "remainingCents"
+          "usedCents"
         ],
         "type": "object"
       },
@@ -34033,7 +33979,7 @@
     },
     "/api/apps/magpie/balances/grant": {
       "post": {
-        "description": "对指定分组或一批账号调整 Magpie total cost 上限（充值＝修改 cost 上限）；mode=add 累加、mode=set 设为指定额度；逐用户报告成功与失败。",
+        "description": "对指定分组或一批账号调整积分余额（mode=add 累加、mode=set 设为指定余额）；内部派生下发 Magpie limit 与 on/off；逐用户报告成功与失败。",
         "operationId": "apps-magpie-balances-grant",
         "requestBody": {
           "content": {
@@ -34156,7 +34102,7 @@
     },
     "/api/apps/magpie/bindings": {
       "get": {
-        "description": "返回已绑定用户专属 Key 的分组、掩码、余额上限与更新时间（绝不含 Key 明文）。",
+        "description": "返回已绑定用户专属 Key 的分组、掩码、积分余额、已使用与更新时间（绝不含 Key 明文）。",
         "operationId": "apps-magpie-bindings-list",
         "parameters": [
           {
@@ -34261,7 +34207,7 @@
     },
     "/api/apps/magpie/bindings/{accountId}": {
       "put": {
-        "description": "修改绑定用户的分组和/或余额额度；分组变更时会调用 Magpie 更新该 Key 的并发，余额变更调用 limit-key 修改 total cost 上限。",
+        "description": "修改绑定用户的分组和/或积分余额；分组变更时调用 Magpie 更新该 Key 的并发，余额变更后内部派生下发 Magpie limit（余额+已用）与 on/off。",
         "operationId": "apps-magpie-bindings-update",
         "parameters": [
           {
@@ -39594,7 +39540,7 @@
     },
     "/api/chat/key/ensure": {
       "post": {
-        "description": "若当前登录者尚未绑定 Magpie Key，则以 chat 配置绑定的已启用 Magpie 服务（未配置时回退默认启用服务）创建专属 Key 并保存加密凭据，同步并发、total cost 上限与 on/off 状态；幂等。响应返回该登录者本人的唯一 Key 明文（仅此接口）。",
+        "description": "若当前登录者尚未绑定 Magpie Key，则以 chat 配置绑定的已启用 Magpie 服务（未配置时回退默认启用服务）创建专属 Key 并保存加密凭据，同步并发、初始余额与 on/off 状态（Magpie limit 仅内部派生）；幂等。响应返回该登录者本人的唯一 Key 明文（仅此接口）。",
         "operationId": "chat-key-ensure",
         "responses": {
           "200": {
@@ -39875,7 +39821,7 @@
     },
     "/api/chat/points/me": {
       "get": {
-        "description": "返回当前 chat 登录账号基础信息与积分（balanceCents=Magpie total cost 上限，usedCents=已用，remainingCents=剩余；未绑定默认 0 与 normal 组），不含任何 trade key 字段。",
+        "description": "返回当前 chat 登录账号基础信息与积分（balanceCents=积分余额（可花费），usedCents=已使用，usageSyncedAt=用量同步时间；未绑定默认 0 与 normal 组），不含任何 trade key 字段。",
         "operationId": "chat-points-me",
         "responses": {
           "200": {
@@ -39948,7 +39894,7 @@
     },
     "/api/chat/points/refresh": {
       "post": {
-        "description": "用登录者本人专属 Magpie Key 调 Magpie /v1/magpie/me，取 limits[] 中 period=total（无则首个）的 cost/costLeft 换算为分写入缓存并返回与 /api/chat/points/me 相同的 points DTO；每账号 2 秒内重复请求返回缓存不调上游；Magpie 未配置/无绑定 503、上游失败 502 且不改缓存。",
+        "description": "用登录者本人专属 Magpie Key 调 Magpie /v1/magpie/me，取 limits[] 中 period=total（无则首个）的 cost 换算为分写入 used_cents/usage_synced_at（不改余额）并返回与 /api/chat/points/me 相同的 points DTO；每账号 2 秒内重复请求返回缓存不调上游；Magpie 未配置/无绑定 503、上游失败 502 且不改缓存。",
         "operationId": "chat-points-refresh",
         "requestBody": {
           "content": {
@@ -40299,7 +40245,7 @@
     },
     "/api/chat/points/transfers/{id}/confirm": {
       "post": {
-        "description": "仅发起方可确认 pending 未过期意图（无签名校验，交易密码由客户端本地校验）；过期 409 E_TRADE_INTENT_EXPIRED；非 pending 409 E_TRADE_INVALID_STATE；余额不足 400 E_INSUFFICIENT_POINTS；成功后原子更新双方 balance_cents、写两条 points_ledger（含 memo/refId）并同步 Magpie limit/off-key（失败回滚）。重复确认 409 不重复扣款。",
+        "description": "仅发起方可确认 pending 未过期意图（无签名校验，交易密码由客户端本地校验）；过期 409 E_TRADE_INTENT_EXPIRED；非 pending 409 E_TRADE_INVALID_STATE；余额不足 400 E_INSUFFICIENT_POINTS；成功后按余额原子扣减发起方并增加收款方 balance_cents、写两条 points_ledger（balanceAfterCents=操作后余额，含 memo/refId）并同步 Magpie（内部派生 limit=余额+已用 与 on/off，失败回滚）。重复确认 409 不重复扣款。",
         "operationId": "chat-points-transfer-confirm",
         "parameters": [
           {

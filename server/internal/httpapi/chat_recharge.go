@@ -827,18 +827,33 @@ func (a *api) chatRechargePayWebhook(w http.ResponseWriter, r *http.Request) {
 		writeRechargeWebhookError(w, http.StatusInternalServerError, "internal_error", "服务暂时不可用")
 		return
 	}
-	newBalance := int64(detail.BalanceCents) + int64(row.CreditsCents)
-	if newBalance > magpieMaxBalanceCents {
-		a.chatRechargeWebhookAuditFailed(ctx, row.AccountID, "pay-webhook", "balance_limit_exceeded", derefText(row.PayOrderID))
-		writeRechargeWebhookError(w, http.StatusUnprocessableEntity, "balance_limit_exceeded", "积分余额将超过单账号最大额度")
-		return
-	}
 	gateway := &settlementGateway{clients: map[string]*magpie.Client{}}
 	rollback := func() {
 		_ = tx.Rollback(ctx)
 		a.settlementGatewayRollback(ctx, gateway)
 	}
-	if syncErr := a.settlementGatewaySync(ctx, qtx, detail, int(newBalance), gateway); syncErr != nil {
+	// Pre-operation balance comes from the fresh gateway costLeft when the
+	// probe is available (reflecting spend since the last sync), else the
+	// cached row; recharge adds credits to that wallet balance.
+	state, _, probeErr := a.settlementGatewayProbe(ctx, qtx, detail, gateway)
+	if probeErr != nil {
+		rollback()
+		a.chatRechargeWebhookAuditFailed(ctx, row.AccountID, "pay-webhook", "gateway_sync_failed", derefText(row.PayOrderID))
+		status := probeErr.Status()
+		if status < 500 {
+			status = http.StatusBadGateway
+		}
+		writeRechargeWebhookError(w, status, "gateway_sync_failed", "积分网关同步失败")
+		return
+	}
+	newBalance := int64(state.balance) + int64(row.CreditsCents)
+	if newBalance > magpieMaxBalanceCents {
+		rollback()
+		a.chatRechargeWebhookAuditFailed(ctx, row.AccountID, "pay-webhook", "balance_limit_exceeded", derefText(row.PayOrderID))
+		writeRechargeWebhookError(w, http.StatusUnprocessableEntity, "balance_limit_exceeded", "积分余额将超过单账号最大额度")
+		return
+	}
+	if syncErr := a.settlementGatewaySync(ctx, qtx, detail, state, int(newBalance), gateway); syncErr != nil {
 		rollback()
 		a.chatRechargeWebhookAuditFailed(ctx, row.AccountID, "pay-webhook", "gateway_sync_failed", derefText(row.PayOrderID))
 		status := syncErr.Status()

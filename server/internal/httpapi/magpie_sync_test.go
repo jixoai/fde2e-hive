@@ -22,25 +22,27 @@ func syncTestServer(t *testing.T, pool *pgxpool.Pool, cfg httpapi.Config) *httpa
 	return httpapi.New(cfg, pool, logger)
 }
 
-// seedSyncBinding inserts one binding row for accountID on serviceID.
-func seedSyncBinding(t *testing.T, pool *pgxpool.Pool, accountID, serviceID, keyID string, used int, remaining *int) {
+// seedSyncBinding inserts one binding row for accountID on serviceID with a
+// cached wallet balance of 500 cents and used cents used. remaining_cents no
+// longer exists (migration 0061).
+func seedSyncBinding(t *testing.T, pool *pgxpool.Pool, accountID, serviceID, keyID string, used int) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), `
-INSERT INTO magpie_user_keys (account_id, service_id, magpie_key_id, magpie_key_name, magpie_key_masked, magpie_key_secret_sealed, group_key, balance_cents, used_cents, remaining_cents)
-VALUES ($1::uuid, $2::uuid, $3, $3, 'sk-magpie-key-…' || right($3, 4), '\x01', 'normal', 500, $4, $5)`,
-		accountID, serviceID, keyID, used, remaining); err != nil {
+INSERT INTO magpie_user_keys (account_id, service_id, magpie_key_id, magpie_key_name, magpie_key_masked, magpie_key_secret_sealed, group_key, balance_cents, used_cents)
+VALUES ($1::uuid, $2::uuid, $3, $3, 'sk-magpie-key-…' || right($3, 4), '\x01', 'normal', 500, $4)`,
+		accountID, serviceID, keyID, used); err != nil {
 		t.Fatalf("seed sync binding %s: %v", keyID, err)
 	}
 }
 
-func readSyncCache(t *testing.T, pool *pgxpool.Pool, accountID string) (used int, remaining *int, quotas bool, syncedAt *time.Time) {
+func readSyncCache(t *testing.T, pool *pgxpool.Pool, accountID string) (balance, used int, quotas bool, syncedAt *time.Time) {
 	t.Helper()
 	if err := pool.QueryRow(context.Background(), `
-SELECT used_cents, remaining_cents, quotas_enabled, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`,
-		accountID).Scan(&used, &remaining, &quotas, &syncedAt); err != nil {
+SELECT balance_cents, used_cents, quotas_enabled, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`,
+		accountID).Scan(&balance, &used, &quotas, &syncedAt); err != nil {
 		t.Fatalf("read sync cache %s: %v", accountID, err)
 	}
-	return used, remaining, quotas, syncedAt
+	return balance, used, quotas, syncedAt
 }
 
 // TestSyncMagpieUsage refreshes cached usage from Magpie, heals quotas=false
@@ -80,11 +82,10 @@ func TestSyncMagpieUsage(t *testing.T) {
 	userMissing := seedAccount(t, pool, accountSeed{Username: "syncmiss" + suffix, Password: "sync user password 123"})
 	userBroken := seedAccount(t, pool, accountSeed{Username: "syncbrok" + suffix, Password: "sync user password 123"})
 
-	rem888, rem111 := 888, 111
-	seedSyncBinding(t, pool, userUsed, okServiceID, "mk-sync-used", 0, nil)
-	seedSyncBinding(t, pool, userSpend, okServiceID, "mk-sync-spend", 0, nil)
-	seedSyncBinding(t, pool, userMissing, okServiceID, "mk-sync-missing", 999, &rem888)
-	seedSyncBinding(t, pool, userBroken, brokenServiceID, "mk-sync-broken", 777, &rem111)
+	seedSyncBinding(t, pool, userUsed, okServiceID, "mk-sync-used", 0)
+	seedSyncBinding(t, pool, userSpend, okServiceID, "mk-sync-spend", 0)
+	seedSyncBinding(t, pool, userMissing, okServiceID, "mk-sync-missing", 999)
+	seedSyncBinding(t, pool, userBroken, brokenServiceID, "mk-sync-broken", 777)
 
 	srv := syncTestServer(t, pool, httpapi.Config{AuthSecret: testAuthSecret})
 	synced, healed := srv.SyncMagpieUsage(context.Background())
@@ -95,25 +96,26 @@ func TestSyncMagpieUsage(t *testing.T) {
 		t.Errorf("healed = %d, want 2 (both quotas=false keys)", healed)
 	}
 
-	// used.cost/costLeft path.
-	used, remaining, quotas, syncedAt := readSyncCache(t, pool, userUsed)
-	if used != 123 || remaining == nil || *remaining != 377 || !quotas || syncedAt == nil {
-		t.Errorf("used cache = used:%d remaining:%v quotas:%v synced:%v, want 123/377/true/non-null", used, remaining, quotas, syncedAt)
+	// used.cost + costLeft path: cached wallet balance becomes costLeft (377)
+	// and used becomes 123.
+	balance, used, quotas, syncedAt := readSyncCache(t, pool, userUsed)
+	if balance != 377 || used != 123 || !quotas || syncedAt == nil {
+		t.Errorf("used cache = balance:%d used:%d quotas:%v synced:%v, want 377/123/true/non-null", balance, used, quotas, syncedAt)
 	}
-	// spend fallback path.
-	used, remaining, quotas, syncedAt = readSyncCache(t, pool, userSpend)
-	if used != 50 || remaining != nil || !quotas || syncedAt == nil {
-		t.Errorf("spend cache = used:%d remaining:%v quotas:%v synced:%v, want 50/nil/true/non-null", used, remaining, quotas, syncedAt)
+	// spend fallback path: no total limit, balance stays 500 and used becomes 50.
+	balance, used, quotas, syncedAt = readSyncCache(t, pool, userSpend)
+	if balance != 500 || used != 50 || !quotas || syncedAt == nil {
+		t.Errorf("spend cache = balance:%d used:%d quotas:%v synced:%v, want 500/50/true/non-null", balance, used, quotas, syncedAt)
 	}
 	// Missing remote key: cached values untouched.
-	used, remaining, quotas, syncedAt = readSyncCache(t, pool, userMissing)
-	if used != 999 || remaining == nil || *remaining != 888 || quotas || syncedAt != nil {
-		t.Errorf("missing key cache = used:%d remaining:%v quotas:%v synced:%v, want 999/888/false/nil", used, remaining, quotas, syncedAt)
+	balance, used, quotas, syncedAt = readSyncCache(t, pool, userMissing)
+	if balance != 500 || used != 999 || quotas || syncedAt != nil {
+		t.Errorf("missing key cache = balance:%d used:%d quotas:%v synced:%v, want 500/999/false/nil", balance, used, quotas, syncedAt)
 	}
 	// Unreachable service: cached values untouched.
-	used, remaining, quotas, syncedAt = readSyncCache(t, pool, userBroken)
-	if used != 777 || remaining == nil || *remaining != 111 || quotas || syncedAt != nil {
-		t.Errorf("broken service cache = used:%d remaining:%v quotas:%v synced:%v, want 777/111/false/nil", used, remaining, quotas, syncedAt)
+	balance, used, quotas, syncedAt = readSyncCache(t, pool, userBroken)
+	if balance != 500 || used != 777 || quotas || syncedAt != nil {
+		t.Errorf("broken service cache = balance:%d used:%d quotas:%v synced:%v, want 500/777/false/nil", balance, used, quotas, syncedAt)
 	}
 
 	// Fake Magpie recorded quotas-key=true for both healed keys and their
@@ -156,8 +158,8 @@ func TestSyncMagpieUsageSingleKeyHealFailureIsolated(t *testing.T) {
 
 	userFail := seedAccount(t, pool, accountSeed{Username: "healfail" + suffix, Password: "sync user password 123"})
 	userOK := seedAccount(t, pool, accountSeed{Username: "healok" + suffix, Password: "sync user password 123"})
-	seedSyncBinding(t, pool, userFail, serviceID, "mk-heal-fail", 0, nil)
-	seedSyncBinding(t, pool, userOK, serviceID, "mk-heal-ok", 0, nil)
+	seedSyncBinding(t, pool, userFail, serviceID, "mk-heal-fail", 0)
+	seedSyncBinding(t, pool, userOK, serviceID, "mk-heal-ok", 0)
 
 	fake.mu.Lock()
 	fake.keys = append(fake.keys,
@@ -179,15 +181,15 @@ func TestSyncMagpieUsageSingleKeyHealFailureIsolated(t *testing.T) {
 		t.Errorf("healed = %d, want 1 (only mk-heal-ok)", healed)
 	}
 
-	// Failed heal: quotas stays false, usage still refreshed.
-	used, remaining, quotas, syncedAt := readSyncCache(t, pool, userFail)
-	if used != 20 || remaining == nil || *remaining != 480 || quotas || syncedAt == nil {
-		t.Errorf("failed-heal cache = used:%d remaining:%v quotas:%v synced:%v, want 20/480/false/non-null", used, remaining, quotas, syncedAt)
+	// Failed heal: quotas stays false, usage + costLeft-derived balance still refreshed.
+	balance, used, quotas, syncedAt := readSyncCache(t, pool, userFail)
+	if balance != 480 || used != 20 || quotas || syncedAt == nil {
+		t.Errorf("failed-heal cache = balance:%d used:%d quotas:%v synced:%v, want 480/20/false/non-null", balance, used, quotas, syncedAt)
 	}
 	// Healed key: quotas persisted true and usage refreshed.
-	used, remaining, quotas, syncedAt = readSyncCache(t, pool, userOK)
-	if used != 30 || remaining == nil || *remaining != 470 || !quotas || syncedAt == nil {
-		t.Errorf("healed cache = used:%d remaining:%v quotas:%v synced:%v, want 30/470/true/non-null", used, remaining, quotas, syncedAt)
+	balance, used, quotas, syncedAt = readSyncCache(t, pool, userOK)
+	if balance != 470 || used != 30 || !quotas || syncedAt == nil {
+		t.Errorf("healed cache = balance:%d used:%d quotas:%v synced:%v, want 470/30/true/non-null", balance, used, quotas, syncedAt)
 	}
 
 	fake.mu.Lock()
@@ -223,7 +225,7 @@ func TestSyncMagpieUsageSkipsStaleSnapshotAtDBLevel(t *testing.T) {
 	baseURL := "http://127.0.0.1:" + strings.Split(fake.server.URL, ":")[2]
 	serviceID := magpieSeedService(t, adminEnv, adminEnv, "guard", "时间守卫实例", baseURL, fake.webKey)
 	userID := seedAccount(t, pool, accountSeed{Username: "guarduser" + suffix, Password: "sync user password 123"})
-	seedSyncBinding(t, pool, userID, serviceID, "mk-guard", 0, nil)
+	seedSyncBinding(t, pool, userID, serviceID, "mk-guard", 0)
 
 	fake.mu.Lock()
 	fake.keys = append(fake.keys, fakeMagpieKey{
@@ -248,9 +250,9 @@ func TestSyncMagpieUsageSkipsStaleSnapshotAtDBLevel(t *testing.T) {
 	if healed != 0 {
 		t.Errorf("healed = %d, want 0", healed)
 	}
-	used, remaining, _, syncedAt := readSyncCache(t, pool, userID)
-	if used != 0 || remaining != nil || syncedAt != nil {
-		t.Errorf("guarded cache = used:%d remaining:%v synced:%v, want 0/nil/nil (untouched)", used, remaining, syncedAt)
+	balance, used, _, syncedAt := readSyncCache(t, pool, userID)
+	if balance != 500 || used != 0 || syncedAt != nil {
+		t.Errorf("guarded cache = balance:%d used:%d synced:%v, want 500/0/nil (untouched)", balance, used, syncedAt)
 	}
 }
 
@@ -273,7 +275,7 @@ func TestSyncMagpieUsageDoesNotClobberConcurrentWriteRefresh(t *testing.T) {
 	baseURL := "http://127.0.0.1:" + strings.Split(fake.server.URL, ":")[2]
 	serviceID := magpieSeedService(t, adminEnv, adminEnv, "race", "并发实例", baseURL, fake.webKey)
 	userID := seedAccount(t, pool, accountSeed{Username: "raceuser" + suffix, Password: "sync user password 123"})
-	seedSyncBinding(t, pool, userID, serviceID, "mk-race", 0, nil)
+	seedSyncBinding(t, pool, userID, serviceID, "mk-race", 0)
 
 	fake.mu.Lock()
 	fake.keys = append(fake.keys, fakeMagpieKey{
@@ -302,24 +304,29 @@ func TestSyncMagpieUsageDoesNotClobberConcurrentWriteRefresh(t *testing.T) {
 		t.Fatal("sync never issued CallerKeys")
 	}
 
-	// Concurrent write path: grant +$1 (cap 5.00 -> 6.00); the grant response
-	// refreshes the cache (used 123, remaining 6.00-1.23=477) and stamps
-	// updated_at with clock_timestamp after the sync's snapshot.
+	// Concurrent write path: grant +$1. The fresh probe reads the gateway
+	// costLeft = 5.00 - 1.23 = 3.77 (377 cents), so the new wallet balance is
+	// 377 + 100 = 477 and the derived limit is 477 + 123 = 6.00. The grant
+	// response refreshes used (123) and stamps updated_at with clock_timestamp
+	// after the sync's snapshot.
 	grant := adminEnv.do(t, http.MethodPost, "/api/apps/magpie/balances/grant", mustJSON(t, map[string]any{
 		"accountIds": []string{userID}, "amountCents": 100, "mode": "add",
 	}), nil)
 	if grant.status != http.StatusOK {
 		t.Fatalf("grant status = %d (body %s)", grant.status, grant.body)
 	}
-	var beforeUsed, beforeRemaining int
+	var beforeBalance, beforeUsed int
 	var beforeSynced time.Time
 	if err := pool.QueryRow(context.Background(),
-		`SELECT used_cents, remaining_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, userID,
-	).Scan(&beforeUsed, &beforeRemaining, &beforeSynced); err != nil {
+		`SELECT balance_cents, used_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, userID,
+	).Scan(&beforeBalance, &beforeUsed, &beforeSynced); err != nil {
 		t.Fatalf("read cache after grant: %v", err)
 	}
-	if beforeUsed != 123 || beforeRemaining != 477 {
-		t.Fatalf("cache after grant = used:%d remaining:%d, want 123/477", beforeUsed, beforeRemaining)
+	if beforeBalance != 477 || beforeUsed != 123 {
+		t.Fatalf("cache after grant = balance:%d used:%d, want 477/123", beforeBalance, beforeUsed)
+	}
+	if key, ok := tradeFakeKey(t, fake, "mk-race"); !ok || key.Limit == nil || key.Limit.Cost != 6.0 {
+		t.Errorf("gateway limit after grant = %+v, want 6.00 (balance 4.77 + used 1.23)", key)
 	}
 
 	// Release the stale response; the sync must skip the row (guard) and not
@@ -334,15 +341,15 @@ func TestSyncMagpieUsageDoesNotClobberConcurrentWriteRefresh(t *testing.T) {
 		t.Fatal("SyncMagpieUsage did not finish after gate release")
 	}
 
-	var afterUsed, afterRemaining int
+	var afterBalance, afterUsed int
 	var afterSynced time.Time
 	if err := pool.QueryRow(context.Background(),
-		`SELECT used_cents, remaining_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, userID,
-	).Scan(&afterUsed, &afterRemaining, &afterSynced); err != nil {
+		`SELECT balance_cents, used_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, userID,
+	).Scan(&afterBalance, &afterUsed, &afterSynced); err != nil {
 		t.Fatalf("read cache after stale sync: %v", err)
 	}
-	if afterUsed != 123 || afterRemaining != 477 {
-		t.Errorf("stale sync clobbered cache = used:%d remaining:%d, want 123/477", afterUsed, afterRemaining)
+	if afterBalance != 477 || afterUsed != 123 {
+		t.Errorf("stale sync clobbered cache = balance:%d used:%d, want 477/123", afterBalance, afterUsed)
 	}
 	if !afterSynced.Equal(beforeSynced) {
 		t.Errorf("stale sync changed usage_synced_at %v -> %v (must keep write-path timestamp)", beforeSynced, afterSynced)

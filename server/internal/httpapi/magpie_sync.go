@@ -1,12 +1,14 @@
 // Magpie 用户 Key 用量/余额缓存：触发式写路径刷新（H1b）与兜底定时同步（H2/H3）。
 //
-// 触发式：既有绑定的写路径（管理员调整绑定/分发、积分转账结算）在 per-account
-// binding advisory lock 内，拿 Magpie 写动作响应里的更新后 AdminKey 顺手刷新
-// used_cents / usage_synced_at（余额 balance_cents 是 Hive 钱包余额，只由写路径改）。首绑/改绑是新 Key 无历史用量，
-// 只写初始列（used=0、remaining=balanceCents、usage_synced_at=NULL）。
-//
-// 兜底：SyncMagpieUsage 按服务枚举 CallerKeys → 按 magpie_key_id 匹配本地绑定 →
-// 更新缓存，并对 quotas=false 的存量 Key 补调 quotas-key=true 自愈。
+// 语义：积分＝Hive 钱包余额（magpie_user_keys.balance_cents）。Magpie total cost
+// 上限仅内部派生为 balance + used 下发（balance = costLeft，used = cost）。
+//   - 同步/按需刷新：从 Magpie 记录写 used_cents 与 balance_cents（costLeft）
+//     及 usage_synced_at；无 total limit 时只更新 used（balance 不变）。
+//   - 写路径（管理员调整绑定/分发、积分转账结算、充值）：先探针读网关最新
+//     costLeft 作为操作前余额（缺则用本地余额），再按 余额 ± 金额 计算新余额并
+//     下发 limit = 新余额 + used；写路径的用量缓存刷新只写 used（余额由
+//     UpdateMagpieUserBalance 单独写）。
+//   - 首绑/改绑是新 Key 无历史用量：used=0、balance=初始余额、usage_synced_at=NULL。
 package httpapi
 
 import (
@@ -75,6 +77,61 @@ func magpieUsedFromRemote(key magpie.AdminKey) (int, bool) {
 	return 0, false
 }
 
+// magpieBalanceFromRemote extracts the spendable wallet balance (cents) from a
+// Magpie caller-key record: the total-period limit's costLeft when the key has
+// a positive total cost limit. nil when the record carries no usable limit
+// (balance stays unchanged). Negative costLeft clamps to 0.
+func magpieBalanceFromRemote(key magpie.AdminKey) *int {
+	if key.Used == nil || key.Used.CostLimit <= 0 {
+		return nil
+	}
+	cents := magpieRoundCents(key.Used.CostLeft)
+	return &cents
+}
+
+// magpieRemoteSnapshot is the fresh gateway state read from /api/caller-keys
+// before a write path computes a balance change: the real off flag (if
+// readable) plus the latest costLeft-derived balance and used amounts. Any
+// field with ok=false falls back to the local DB row.
+type magpieRemoteSnapshot struct {
+	off       bool
+	offOK     bool
+	balance   int
+	balanceOK bool
+	used      int
+	usedOK    bool
+}
+
+// magpieRemoteSnapshotFromKey derives the fresh gateway state from one
+// AdminKey record (pure helper shared with tests).
+func magpieRemoteSnapshotFromKey(key magpie.AdminKey) magpieRemoteSnapshot {
+	snap := magpieRemoteSnapshot{off: key.Off, offOK: true}
+	if balance := magpieBalanceFromRemote(key); balance != nil {
+		snap.balance = *balance
+		snap.balanceOK = true
+	}
+	if used, ok := magpieUsedFromRemote(key); ok {
+		snap.used = used
+		snap.usedOK = true
+	}
+	return snap
+}
+
+// magpieProbeRemoteKey reads keyID's live gateway record and extracts its off
+// state, costLeft-derived balance and used amount in one CallerKeys probe.
+func magpieProbeRemoteKey(ctx context.Context, client *magpie.Client, keyID string) magpieRemoteSnapshot {
+	keys, err := client.CallerKeys(ctx)
+	if err != nil {
+		return magpieRemoteSnapshot{}
+	}
+	for _, key := range keys {
+		if key.ID == keyID {
+			return magpieRemoteSnapshotFromKey(key)
+		}
+	}
+	return magpieRemoteSnapshot{}
+}
+
 // magpieUsedCacheFromKey derives used_cents/fresh from a write-action response
 // record. hasKey is false when Magpie's key list omitted the key, in which case
 // the cache must not be overwritten. When Magpie omitted `used` (fresh=false),
@@ -98,27 +155,37 @@ func magpieUsedCacheFromKey(key magpie.AdminKey, hasKey bool, prevUsedCents int)
 // persistMagpieUsageCache writes the cached usage columns for one binding
 // inside the caller's lock and transaction. The update is guarded by
 // account_id + magpie_key_id so a stale response cannot overwrite a rebound
-// key, and by updated_at < snapshotAt: write-path updates of the cap
+// key, and by updated_at < snapshotAt: write-path updates of the balance
 // (UpdateMagpieUserBalance / UpdateMagpieUserGroupAndBalance) stamp updated_at
 // with clock_timestamp(), so a background sync snapshot taken before such a
 // write cannot clobber the fresher cache (its update matches 0 rows and is
 // silently skipped). All snapshotAt values come from the database clock
 // (GetMagpieClockTime), never the app host clock, so skips are deterministic.
-// A write path captures snapshotAt AFTER its own cap update, so its own bump
-// never guards out its cache refresh. fresh=true bumps usage_synced_at;
-// otherwise only used/remaining change.
-func (a *api) persistMagpieUsageCache(ctx context.Context, q *sqlcgen.Queries, accountID, magpieKeyID string, usedCents int, fresh bool, snapshotAt time.Time) error {
+// A write path captures snapshotAt AFTER its own balance update, so its own bump
+// never guards out its cache refresh.
+//
+// balanceCents: nil = used-only update (write paths persist balance separately
+// via UpdateMagpieUserBalance, and fresh=false responses never touch balance);
+// non-nil = also write balance_cents (sync / refresh deriving costLeft).
+// fresh=true bumps usage_synced_at; otherwise only used (and balance when
+// provided) change.
+func (a *api) persistMagpieUsageCache(ctx context.Context, q *sqlcgen.Queries, accountID, magpieKeyID string, usedCents int, balanceCents *int, fresh bool, snapshotAt time.Time) error {
 	if a.persistMagpieUsageCacheFn != nil {
 		return a.persistMagpieUsageCacheFn(ctx, q, accountID, magpieKeyID, usedCents, fresh)
 	}
 	snapshot := pgtype.Timestamptz{Time: snapshotAt, Valid: true}
 	if fresh {
-		_, err := q.UpdateMagpieUserUsage(ctx, sqlcgen.UpdateMagpieUserUsageParams{
+		params := sqlcgen.UpdateMagpieUserUsageParams{
 			UsedCents:   int32(usedCents),
 			AccountID:   accountID,
 			MagpieKeyID: magpieKeyID,
 			SnapshotAt:  snapshot,
-		})
+		}
+		if balanceCents != nil {
+			b := int32(*balanceCents)
+			params.BalanceCents = &b
+		}
+		_, err := q.UpdateMagpieUserUsage(ctx, params)
 		return err
 	}
 	_, err := q.UpdateMagpieUserUsageCached(ctx, sqlcgen.UpdateMagpieUserUsageCachedParams{
@@ -268,12 +335,17 @@ func (a *api) syncMagpieServiceUsage(ctx context.Context, serviceID string) (syn
 			cancelKey()
 			continue
 		}
-		rows, updateErr := a.queries.UpdateMagpieUserUsage(keyCtx, sqlcgen.UpdateMagpieUserUsageParams{
+		params := sqlcgen.UpdateMagpieUserUsageParams{
 			UsedCents:   int32(usedCents),
 			AccountID:   binding.AccountID,
 			MagpieKeyID: binding.MagpieKeyID,
 			SnapshotAt:  snapshotTS,
-		})
+		}
+		if balanceCents := magpieBalanceFromRemote(remote); balanceCents != nil {
+			b := int32(*balanceCents)
+			params.BalanceCents = &b
+		}
+		rows, updateErr := a.queries.UpdateMagpieUserUsage(keyCtx, params)
 		cancelKey()
 		if updateErr != nil {
 			a.logger.Warn("magpie sync update usage failed", "accountId", binding.AccountID, "error", updateErr)

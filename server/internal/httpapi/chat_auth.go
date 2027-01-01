@@ -851,21 +851,32 @@ func (a *api) chatRebindUserKey(ctx context.Context, tx pgx.Tx, qtx *sqlcgen.Que
 	if len(keyName) > 120 {
 		keyName = keyName[:120]
 	}
-	// Prefer the old gateway key's real off state so an operator who manually
-	// disabled the key does not get it silently re-enabled by a rebind. Fall
-	// back to the stored balance derivation when the old service is unreachable.
-	wantOff := row.BalanceCents <= 0
+	// Prefer the old gateway key's real off state and latest costLeft-derived
+	// balance so an operator who manually disabled the key does not get it
+	// silently re-enabled by a rebind and spend since the last sync is carried
+	// over. Fall back to the stored balance derivation when the old service is
+	// unreachable.
+	currentBalance := int(row.BalanceCents)
+	if currentBalance < 0 {
+		currentBalance = 0
+	}
+	wantOff := currentBalance <= 0
 	if oldSvc, err := qtx.GetMagpieServiceByID(ctx, row.ServiceID); err == nil {
 		if oldWebKey, openErr := a.magpieOpen(oldSvc.WebKeySealed, magpieServiceWebKeyAAD(oldSvc.ID)); openErr == nil {
-			// Bound the legacy off-state probe: this runs while the per-account
+			// Bound the legacy state probe: this runs while the per-account
 			// binding lock and the transaction connection are held, so a slow or
 			// unreachable old gateway must not stall the rebind for 25s.
 			probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			oldClient := a.magpieClientFor(oldSvc.BaseUrl, oldWebKey)
-			actualOff, ok := magpieKeyOffState(probeCtx, oldClient, row.MagpieKeyID)
+			remote := magpieProbeRemoteKey(probeCtx, oldClient, row.MagpieKeyID)
 			cancel()
-			if ok {
-				wantOff = actualOff
+			if remote.balanceOK {
+				currentBalance = remote.balance
+			}
+			if remote.offOK {
+				wantOff = remote.off
+			} else {
+				wantOff = currentBalance <= 0
 			}
 		}
 	}
@@ -886,7 +897,7 @@ func (a *api) chatRebindUserKey(ctx context.Context, tx pgx.Tx, qtx *sqlcgen.Que
 		removeOrphan()
 		return "", false, magpieAdminError(callErr)
 	}
-	if _, callErr := client.SetTotalCostLimit(ctx, created.ID, magpieCostDollarsFromCents(int32(magpieLimitCents(int(row.BalanceCents), 0)))); callErr != nil {
+	if _, callErr := client.SetTotalCostLimit(ctx, created.ID, magpieCostDollarsFromCents(int32(magpieLimitCents(currentBalance, 0)))); callErr != nil {
 		a.logger.Warn("chat key rebind apply cost limit failed; removing orphaned key", "error", callErr)
 		removeOrphan()
 		return "", false, magpieAdminError(callErr)
@@ -917,6 +928,13 @@ func (a *api) chatRebindUserKey(ctx context.Context, tx pgx.Tx, qtx *sqlcgen.Que
 		removeOrphan()
 		return "", false, internalError(a.logger, "chat key persist rebind", err)
 	}
+	if _, err := qtx.UpdateMagpieUserBalance(ctx, sqlcgen.UpdateMagpieUserBalanceParams{
+		BalanceCents: int32(currentBalance),
+		AccountID:    snap.AccountID,
+	}); err != nil {
+		removeOrphan()
+		return "", false, internalError(a.logger, "chat key persist rebind balance", err)
+	}
 	meta := requestMetaFrom(ctx)
 	if err := audit.Insert(ctx, qtx, audit.Event{
 		AccountID:  &snap.AccountID,
@@ -938,7 +956,7 @@ func (a *api) chatRebindUserKey(ctx context.Context, tx pgx.Tx, qtx *sqlcgen.Que
 			"magpieKeyId":     created.ID,
 			"magpieKeyMasked": created.Masked,
 			"groupKey":        groupKey,
-			"balanceCents":    row.BalanceCents,
+			"balanceCents":    currentBalance,
 			"keyOff":          wantOff,
 		},
 	}); err != nil {

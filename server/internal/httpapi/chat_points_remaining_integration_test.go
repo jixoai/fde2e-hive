@@ -11,9 +11,11 @@ import (
 
 // seedChatUsageBinding creates a chat-authorized account bound to the
 // fixture's Magpie service with a properly sealed per-user gateway key and
-// the given cached usage columns. It also registers the plaintext key with
-// the fake Magpie gateway /v1/magpie/me handler.
-func seedChatUsageBinding(t *testing.T, f *commFixture, username string, cap, used int, remaining *int, syncedAt *time.Time) (commUser, string) {
+// the given wallet balance/used cache. It also registers the plaintext key
+// with the fake Magpie gateway /v1/magpie/me handler. The fake gateway key
+// mirrors the internal derived limit = balance + used (costLimit) with
+// costLeft = balance (fractional USD rounded to cents).
+func seedChatUsageBinding(t *testing.T, f *commFixture, username string, balance, used int, syncedAt *time.Time) (commUser, string) {
 	t.Helper()
 	id := seedExternalChatAccount(t, f.pool, accountSeed{Username: username, Password: "comm user password 123"})
 	sealKey, err := endpointcrypto.DeriveKey(testAuthSecret)
@@ -30,26 +32,30 @@ func seedChatUsageBinding(t *testing.T, f *commFixture, username string, cap, us
 		t.Fatalf("seal user key: %v", err)
 	}
 	keyID := "mk-" + username
-	var remainingArg any
-	if remaining != nil {
-		remainingArg = *remaining
-	}
 	var syncedArg any
 	if syncedAt != nil {
 		syncedArg = *syncedAt
 	}
 	if _, err := f.pool.Exec(context.Background(), `
 INSERT INTO magpie_user_keys (account_id, service_id, magpie_key_id, magpie_key_name, magpie_key_masked,
-  magpie_key_secret_sealed, group_key, balance_cents, quotas_enabled, used_cents, remaining_cents, usage_synced_at)
-VALUES ($1::uuid, $2::uuid, $3, $3, 'sk-magpie-key-…usage', $4, 'normal', $5, true, $6, $7, $8)`,
-		id, serviceID, keyID, sealed, cap, used, remainingArg, syncedArg); err != nil {
+  magpie_key_secret_sealed, group_key, balance_cents, quotas_enabled, used_cents, usage_synced_at)
+VALUES ($1::uuid, $2::uuid, $3, $3, 'sk-magpie-key-…usage', $4, 'normal', $5, true, $6, $7)`,
+		id, serviceID, keyID, sealed, balance, used, syncedArg); err != nil {
 		t.Fatalf("seed usage binding %s: %v", username, err)
+	}
+	limitCents := balance + used
+	if limitCents <= 0 {
+		limitCents = 1
 	}
 	f.fake.mu.Lock()
 	f.fake.meSecrets[secret] = keyID
 	f.fake.keys = append(f.fake.keys, fakeMagpieKey{
-		ID: keyID, Name: keyID, Masked: "sk-magpie-key-…usage", Off: cap <= 0, Quotas: true,
-		Limit: &fakeLimit{Period: "total", Cost: float64(cap) / 100},
+		ID: keyID, Name: keyID, Masked: "sk-magpie-key-…usage", Off: balance <= 0, Quotas: true,
+		Limit: &fakeLimit{Period: "total", Cost: float64(limitCents) / 100},
+		Used: &fakeMagpieUsed{
+			Period: "total", Cost: float64(used) / 100,
+			CostLimit: float64(limitCents) / 100, CostLeft: float64(balance) / 100,
+		},
 	})
 	f.fake.mu.Unlock()
 	token := chatLoginForAccount(t, f.env, id)
@@ -61,50 +67,61 @@ func magpieUserKeyAADForTest(accountID, serviceID string) []byte {
 	return []byte("magpie-user-key/" + accountID + "/" + serviceID)
 }
 
-func TestChatPointsMeAndConfigExposeUsage(t *testing.T) {
+// assertNoRemainingCents fails when a points/key DTO still carries the
+// dropped remainingCents field (or any cap wording).
+func assertNoRemainingCents(t *testing.T, label string, obj map[string]any) {
+	t.Helper()
+	if _, has := obj["remainingCents"]; has {
+		t.Errorf("%s must not contain remainingCents: %v", label, obj)
+	}
+}
+
+func TestChatPointsMeAndConfigExposeBalance(t *testing.T) {
 	f := newCommFixture(t, randomSuffix(t))
 	suffix := randomSuffix(t)
 	syncedAt := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
-	rem := 967
-	alice, _ := seedChatUsageBinding(t, f, "usagea"+suffix, 1000, 33, &rem, &syncedAt)
+	alice, _ := seedChatUsageBinding(t, f, "usagea"+suffix, 967, 33, &syncedAt)
 
-	// points/me exposes cap + used + remaining + syncedAt.
+	// points/me exposes spendable balance + used + syncedAt, never remainingCents.
 	res := f.env.doAnon(t, http.MethodGet, "/api/chat/points/me", "", tradeAuthHeaders(alice.token))
 	if res.status != http.StatusOK {
 		t.Fatalf("points/me status = %d (body %s)", res.status, res.body)
 	}
 	points, _ := decode(t, res.body)["points"].(map[string]any)
-	if points["balanceCents"] != float64(1000) || points["usedCents"] != float64(33) ||
-		points["remainingCents"] != float64(967) || points["usageSyncedAt"] == nil {
-		t.Errorf("points/me = %v, want balance 1000 used 33 remaining 967 syncedAt non-null", points)
+	if points["balanceCents"] != float64(967) || points["usedCents"] != float64(33) ||
+		points["usageSyncedAt"] == nil {
+		t.Errorf("points/me = %v, want balance 967 used 33 syncedAt non-null", points)
 	}
+	assertNoRemainingCents(t, "points/me", points)
 
-	// chat/config key exposes the same usage fields (without key plaintext).
+	// chat/config key exposes the same wallet fields (without key plaintext).
 	cfg := f.env.doAnon(t, http.MethodGet, "/api/chat/config", "", tradeAuthHeaders(alice.token))
 	if cfg.status != http.StatusOK {
 		t.Fatalf("chat/config status = %d (body %s)", cfg.status, cfg.body)
 	}
 	keyObj, _ := decode(t, cfg.body)["key"].(map[string]any)
-	if keyObj["balanceCents"] != float64(1000) || keyObj["usedCents"] != float64(33) ||
-		keyObj["remainingCents"] != float64(967) || keyObj["usageSyncedAt"] == nil {
-		t.Errorf("chat/config key = %v, want usage fields", keyObj)
+	if keyObj["balanceCents"] != float64(967) || keyObj["usedCents"] != float64(33) ||
+		keyObj["usageSyncedAt"] == nil {
+		t.Errorf("chat/config key = %v, want balance 967 used 33", keyObj)
 	}
+	assertNoRemainingCents(t, "chat/config key", keyObj)
 	if _, has := keyObj["apiKey"]; has {
 		t.Error("chat/config must not expose apiKey")
 	}
 
-	// key/ensure returns the same usage fields alongside the plaintext key.
+	// key/ensure returns the same wallet fields alongside the plaintext key.
 	ensure := f.env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, tradeAuthHeaders(alice.token))
 	if ensure.status != http.StatusOK {
 		t.Fatalf("key/ensure status = %d (body %s)", ensure.status, ensure.body)
 	}
 	ensureBody := decode(t, ensure.body)
-	if ensureBody["balanceCents"] != float64(1000) || ensureBody["usedCents"] != float64(33) ||
-		ensureBody["remainingCents"] != float64(967) || ensureBody["usageSyncedAt"] == nil {
-		t.Errorf("key/ensure = %v, want usage fields", ensureBody)
+	if ensureBody["balanceCents"] != float64(967) || ensureBody["usedCents"] != float64(33) ||
+		ensureBody["usageSyncedAt"] == nil {
+		t.Errorf("key/ensure = %v, want balance 967 used 33", ensureBody)
 	}
+	assertNoRemainingCents(t, "key/ensure", ensureBody)
 
-	// Unbound user: balance 0, used 0, remaining 0 (not null) and null syncedAt.
+	// Unbound user: balance 0, used 0 and null syncedAt.
 	unboundID := seedExternalChatAccount(t, f.pool, accountSeed{Username: "usageub" + suffix, Password: "comm user password 123"})
 	unboundToken := chatLoginForAccount(t, f.env, unboundID)
 	meUnbound := f.env.doAnon(t, http.MethodGet, "/api/chat/points/me", "", tradeAuthHeaders(unboundToken))
@@ -112,25 +129,26 @@ func TestChatPointsMeAndConfigExposeUsage(t *testing.T) {
 		t.Fatalf("unbound points/me status = %d (body %s)", meUnbound.status, meUnbound.body)
 	}
 	ub, _ := decode(t, meUnbound.body)["points"].(map[string]any)
-	if ub["balanceCents"] != float64(0) || ub["usedCents"] != float64(0) || ub["remainingCents"] != float64(0) {
-		t.Errorf("unbound points/me = %v, want 0/0/0", ub)
+	if ub["balanceCents"] != float64(0) || ub["usedCents"] != float64(0) {
+		t.Errorf("unbound points/me = %v, want 0/0", ub)
 	}
+	assertNoRemainingCents(t, "unbound points/me", ub)
 	if synced, has := ub["usageSyncedAt"]; !has || synced != nil {
 		t.Errorf("unbound points/me usageSyncedAt = %v (present %v), want null", synced, has)
 	}
 	cfgUnbound := decode(t, f.env.doAnon(t, http.MethodGet, "/api/chat/config", "", tradeAuthHeaders(unboundToken)).body)
 	unboundKey, _ := cfgUnbound["key"].(map[string]any)
-	if unboundKey["balanceCents"] != float64(0) || unboundKey["usedCents"] != float64(0) || unboundKey["remainingCents"] != float64(0) {
-		t.Errorf("unbound chat/config key = %v, want 0/0/0", unboundKey)
+	if unboundKey["balanceCents"] != float64(0) || unboundKey["usedCents"] != float64(0) {
+		t.Errorf("unbound chat/config key = %v, want 0/0", unboundKey)
 	}
+	assertNoRemainingCents(t, "unbound chat/config key", unboundKey)
 }
 
 func TestChatPointsRefresh(t *testing.T) {
 	f := newCommFixture(t, randomSuffix(t))
 	suffix := randomSuffix(t)
 	syncedAt := time.Now().UTC().Add(-5 * time.Minute).Truncate(time.Microsecond)
-	rem := 967
-	alice, _ := seedChatUsageBinding(t, f, "refr"+suffix, 1000, 33, &rem, &syncedAt)
+	alice, _ := seedChatUsageBinding(t, f, "refr"+suffix, 967, 33, &syncedAt)
 
 	// Anonymous refresh is rejected.
 	if res := f.env.doAnon(t, http.MethodPost, "/api/chat/points/refresh", `{}`, nil); res.status != http.StatusUnauthorized {
@@ -145,24 +163,26 @@ func TestChatPointsRefresh(t *testing.T) {
 	if failRes.status != http.StatusBadGateway {
 		t.Fatalf("failed refresh status = %d, want 502 (body %s)", failRes.status, failRes.body)
 	}
-	readCache := func() (used int, remaining *int, synced *time.Time) {
+	readCache := func() (balance, used int, synced *time.Time) {
 		t.Helper()
 		if err := f.pool.QueryRow(context.Background(),
-			`SELECT used_cents, remaining_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`,
-			alice.id).Scan(&used, &remaining, &synced); err != nil {
+			`SELECT balance_cents, used_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`,
+			alice.id).Scan(&balance, &used, &synced); err != nil {
 			t.Fatalf("read cache: %v", err)
 		}
-		return used, remaining, synced
+		return balance, used, synced
 	}
-	used, gotRem, gotSynced := readCache()
-	if used != 33 || gotRem == nil || *gotRem != 967 {
-		t.Errorf("cache after failed refresh = used %d remaining %v, want 33/967", used, gotRem)
+	gotBal, used, gotSynced := readCache()
+	if used != 33 || gotBal != 967 {
+		t.Errorf("cache after failed refresh = balance %d used %d, want 967/33", gotBal, used)
 	}
 	if gotSynced == nil || !gotSynced.Equal(syncedAt) {
 		t.Errorf("usage_synced_at after failed refresh = %v, want unchanged %v", gotSynced, syncedAt)
 	}
 
 	// Successful refresh: Magpie reports cost 0.40 / costLeft 9.60 / costLimit 10.
+	// used becomes 40 and balance becomes costLeft = 960 (chat spend reduces
+	// both), with the dto carrying no remainingCents.
 	f.fake.mu.Lock()
 	f.fake.meStatus = 0
 	f.fake.meLimits = []map[string]any{
@@ -179,13 +199,14 @@ func TestChatPointsRefresh(t *testing.T) {
 		t.Errorf("refresh response missing account: %v", body)
 	}
 	points, _ := body["points"].(map[string]any)
-	if points["balanceCents"] != float64(1000) || points["usedCents"] != float64(40) ||
-		points["remainingCents"] != float64(960) || points["usageSyncedAt"] == nil {
-		t.Errorf("refresh points = %v, want balance 1000 used 40 remaining 960 synced", points)
+	if points["balanceCents"] != float64(960) || points["usedCents"] != float64(40) ||
+		points["usageSyncedAt"] == nil {
+		t.Errorf("refresh points = %v, want balance 960 used 40 synced", points)
 	}
-	used, gotRem, gotSynced = readCache()
-	if used != 40 || gotRem == nil || *gotRem != 960 || gotSynced == nil {
-		t.Errorf("cache after refresh = used %d remaining %v synced %v, want 40/960/non-null", used, gotRem, gotSynced)
+	assertNoRemainingCents(t, "refresh points", points)
+	gotBal, used, gotSynced = readCache()
+	if used != 40 || gotBal != 960 || gotSynced == nil {
+		t.Errorf("cache after refresh = balance %d used %d synced %v, want 960/40/non-null", gotBal, used, gotSynced)
 	}
 	f.fake.mu.Lock()
 	calls := f.fake.meCalls
@@ -206,8 +227,8 @@ func TestChatPointsRefresh(t *testing.T) {
 		t.Fatalf("throttled refresh status = %d (body %s)", againRes.status, againRes.body)
 	}
 	againPoints, _ := decode(t, againRes.body)["points"].(map[string]any)
-	if againPoints["usedCents"] != float64(40) || againPoints["remainingCents"] != float64(960) {
-		t.Errorf("throttled refresh points = %v, want cached 40/960", againPoints)
+	if againPoints["usedCents"] != float64(40) || againPoints["balanceCents"] != float64(960) {
+		t.Errorf("throttled refresh points = %v, want cached 960/40", againPoints)
 	}
 	f.fake.mu.Lock()
 	callsAfterThrottle := f.fake.meCalls
@@ -223,8 +244,8 @@ func TestChatPointsRefresh(t *testing.T) {
 		t.Fatalf("post-window refresh status = %d (body %s)", nextRes.status, nextRes.body)
 	}
 	nextPoints, _ := decode(t, nextRes.body)["points"].(map[string]any)
-	if nextPoints["usedCents"] != float64(90) || nextPoints["remainingCents"] != float64(910) {
-		t.Errorf("post-window refresh points = %v, want 90/910", nextPoints)
+	if nextPoints["usedCents"] != float64(90) || nextPoints["balanceCents"] != float64(910) {
+		t.Errorf("post-window refresh points = %v, want 910/90", nextPoints)
 	}
 	f.fake.mu.Lock()
 	callsAfterWindow := f.fake.meCalls
@@ -233,8 +254,8 @@ func TestChatPointsRefresh(t *testing.T) {
 		t.Errorf("magpie /me calls after window = %d, want 2", callsAfterWindow)
 	}
 
-	// A limit without a cost cap (no total limit): cache is preserved
-	// untouched (still 90/910 from the previous refresh).
+	// A limit without a costLimit (no total limit): cache is preserved
+	// untouched (still 910/90 from the previous refresh).
 	f.fake.mu.Lock()
 	f.fake.meLimits = []map[string]any{{"period": "day", "cost": 0.25}}
 	f.fake.mu.Unlock()
@@ -244,12 +265,12 @@ func TestChatPointsRefresh(t *testing.T) {
 		t.Fatalf("day-limit refresh status = %d (body %s)", dayRes.status, dayRes.body)
 	}
 	dayPoints, _ := decode(t, dayRes.body)["points"].(map[string]any)
-	if dayPoints["usedCents"] != float64(90) || dayPoints["remainingCents"] != float64(910) {
-		t.Errorf("day-limit refresh points = %v, want cache preserved 90/910", dayPoints)
+	if dayPoints["usedCents"] != float64(90) || dayPoints["balanceCents"] != float64(910) {
+		t.Errorf("day-limit refresh points = %v, want cache preserved 910/90", dayPoints)
 	}
-	used, gotRem, _ = readCache()
-	if used != 90 || gotRem == nil || *gotRem != 910 {
-		t.Errorf("cache after day-limit refresh = used %d remaining %v, want 90/910", used, gotRem)
+	gotBal, used, _ = readCache()
+	if used != 90 || gotBal != 910 {
+		t.Errorf("cache after day-limit refresh = balance %d used %d, want 910/90", gotBal, used)
 	}
 
 	// Unbound user: 503 (no binding to refresh).
@@ -261,39 +282,20 @@ func TestChatPointsRefresh(t *testing.T) {
 	}
 }
 
-// TestPointsConfirmSettlesByRemaining proves settlement validates against the
-// sender's remaining budget (cap − used), rejects transfers that would push
-// the cap below used, and records the remaining amount in points_ledger for
-// both sides.
-func TestPointsConfirmSettlesByRemaining(t *testing.T) {
+// TestPointsConfirmSettlesByWalletBalance proves settlement validates against
+// the sender's spendable wallet balance, deducts the sender and credits the
+// recipient directly, records post-transfer balances in points_ledger for both
+// sides, and derives the internal Magpie limit as balance + used.
+func TestPointsConfirmSettlesByWalletBalance(t *testing.T) {
 	f := newCommFixture(t, randomSuffix(t))
 	suffix := randomSuffix(t)
 	syncedAt := time.Now().UTC().Truncate(time.Microsecond)
-	aliceRem, bobRem := 967, 0
-	alice, _ := seedChatUsageBinding(t, f, "sra"+suffix, 1000, 33, &aliceRem, &syncedAt)
-	bob, _ := seedChatUsageBinding(t, f, "srb"+suffix, 0, 0, &bobRem, &syncedAt)
-	// Give bob some usage too so the recipient's ledger remainder is distinct
-	// from the new cap: cap 0 -> after +100 cap 100, used 10 -> ledger 90.
-	if _, err := f.pool.Exec(context.Background(),
-		`UPDATE magpie_user_keys SET used_cents = 10 WHERE account_id = $1::uuid`, bob.id); err != nil {
-		t.Fatalf("set bob used: %v", err)
-	}
-	f.fake.mu.Lock()
-	for i := range f.fake.keys {
-		if f.fake.keys[i].ID == alice.fakeKeyID {
-			f.fake.keys[i].Limit = &fakeLimit{Period: "total", Cost: 10}
-			f.fake.keys[i].Used = &fakeMagpieUsed{Period: "total", Cost: 0.33, CostLimit: 10, CostLeft: 9.67}
-		}
-		if f.fake.keys[i].ID == bob.fakeKeyID {
-			f.fake.keys[i].Off = true
-			f.fake.keys[i].Used = &fakeMagpieUsed{Period: "total", Cost: 0.10, CostLimit: 0.0001, CostLeft: 0}
-		}
-	}
-	f.fake.mu.Unlock()
+	alice, _ := seedChatUsageBinding(t, f, "sra"+suffix, 967, 33, &syncedAt)
+	bob, _ := seedChatUsageBinding(t, f, "srb"+suffix, 0, 10, &syncedAt)
 
-	// Transfer 968 (> remaining 967) -> 400 E_INSUFFICIENT_POINTS; everything unchanged.
+	// Transfer 968 (> balance 967) -> 400 E_INSUFFICIENT_POINTS; everything unchanged.
 	create := f.env.doAnon(t, http.MethodPost, "/api/chat/points/transfers", mustJSON(t, map[string]any{
-		"toAccountId": bob.id, "amountCents": 968, "idempotencyKey": "rem-over-" + suffix,
+		"toAccountId": bob.id, "amountCents": 968, "idempotencyKey": "wal-over-" + suffix,
 	}), tradeAuthHeaders(alice.token))
 	if create.status != http.StatusCreated {
 		t.Fatalf("create 968 status = %d (body %s)", create.status, create.body)
@@ -301,19 +303,19 @@ func TestPointsConfirmSettlesByRemaining(t *testing.T) {
 	intentID := stringField(t, objectField(t, decode(t, create.body), "intent"), "id")
 	rejected := f.env.doAnon(t, http.MethodPost, "/api/chat/points/transfers/"+intentID+"/confirm", "{}", tradeAuthHeaders(alice.token))
 	if rejected.status != http.StatusBadRequest || stringField(t, decode(t, rejected.body), "code") != "E_INSUFFICIENT_POINTS" {
-		t.Fatalf("over-remaining confirm = %d (body %s), want 400 E_INSUFFICIENT_POINTS", rejected.status, rejected.body)
+		t.Fatalf("over-balance confirm = %d (body %s), want 400 E_INSUFFICIENT_POINTS", rejected.status, rejected.body)
 	}
-	if bal := tradeBalance(t, f.pool, alice.id); bal != 1000 {
-		t.Errorf("alice cap after rejected confirm = %d, want 1000", bal)
+	if bal := tradeBalance(t, f.pool, alice.id); bal != 967 {
+		t.Errorf("alice balance after rejected confirm = %d, want 967", bal)
 	}
 	if bal := tradeBalance(t, f.pool, bob.id); bal != 0 {
-		t.Errorf("bob cap after rejected confirm = %d, want 0", bal)
+		t.Errorf("bob balance after rejected confirm = %d, want 0", bal)
 	}
 	if n := countRows(t, f.pool, `SELECT count(*) FROM points_ledger`); n != 0 {
 		t.Errorf("ledger rows after rejected confirm = %d, want 0", n)
 	}
 	if key, ok := tradeFakeKey(t, f.fake, alice.fakeKeyID); !ok || key.Limit == nil || key.Limit.Cost != 10 {
-		t.Errorf("alice gateway cap changed after rejected confirm: %+v", key)
+		t.Errorf("alice gateway limit changed after rejected confirm: %+v", key)
 	}
 
 	// Cancel the rejected intent and issue a valid 100 transfer.
@@ -322,7 +324,7 @@ func TestPointsConfirmSettlesByRemaining(t *testing.T) {
 		t.Fatalf("cancel status = %d (body %s)", cancel.status, cancel.body)
 	}
 	create2 := f.env.doAnon(t, http.MethodPost, "/api/chat/points/transfers", mustJSON(t, map[string]any{
-		"toAccountId": bob.id, "amountCents": 100, "idempotencyKey": "rem-ok-" + suffix,
+		"toAccountId": bob.id, "amountCents": 100, "idempotencyKey": "wal-ok-" + suffix,
 	}), tradeAuthHeaders(alice.token))
 	if create2.status != http.StatusCreated {
 		t.Fatalf("create 100 status = %d (body %s)", create2.status, create2.body)
@@ -334,39 +336,40 @@ func TestPointsConfirmSettlesByRemaining(t *testing.T) {
 	}
 	confirmBody := decode(t, confirm.body)
 	pointsObj, _ := confirmBody["points"].(map[string]any)
-	if pointsObj["balanceCents"] != float64(900) || pointsObj["usedCents"] != float64(33) || pointsObj["remainingCents"] != float64(867) {
-		t.Errorf("confirm points = %v, want balance 900 used 33 remaining 867", pointsObj)
+	if pointsObj["balanceCents"] != float64(867) || pointsObj["usedCents"] != float64(33) {
+		t.Errorf("confirm points = %v, want balance 867 used 33", pointsObj)
 	}
+	assertNoRemainingCents(t, "confirm points", pointsObj)
 	confirmLedger, _ := confirmBody["ledger"].([]any)
 	if len(confirmLedger) != 1 {
 		t.Fatalf("confirm ledger = %v", confirmBody["ledger"])
 	}
 	if after := confirmLedger[0].(map[string]any)["balanceAfterCents"]; after != float64(867) {
-		t.Errorf("confirm ledger balanceAfterCents = %v, want 867 (new cap 900 - used 33)", after)
+		t.Errorf("confirm ledger balanceAfterCents = %v, want 867", after)
 	}
 
-	// DB caps updated to the new caps (NOT remaining).
-	if bal := tradeBalance(t, f.pool, alice.id); bal != 900 {
-		t.Errorf("alice cap = %d, want 900", bal)
+	// DB balances are updated directly (wallet balance).
+	if bal := tradeBalance(t, f.pool, alice.id); bal != 867 {
+		t.Errorf("alice balance = %d, want 867", bal)
 	}
 	if bal := tradeBalance(t, f.pool, bob.id); bal != 100 {
-		t.Errorf("bob cap = %d, want 100", bal)
+		t.Errorf("bob balance = %d, want 100", bal)
 	}
-	// Ledger rows: sender 900-33=867, recipient 100-10=90.
+	// Ledger rows record the post-transfer balance for both sides.
 	senderAfter := readLedgerBalanceAfter(t, f, alice.id)
 	recipientAfter := readLedgerBalanceAfter(t, f, bob.id)
 	if senderAfter != 867 {
 		t.Errorf("sender ledger balance_after_cents = %d, want 867", senderAfter)
 	}
-	if recipientAfter != 90 {
-		t.Errorf("recipient ledger balance_after_cents = %d, want 90", recipientAfter)
+	if recipientAfter != 100 {
+		t.Errorf("recipient ledger balance_after_cents = %d, want 100", recipientAfter)
 	}
-	// Gateway caps are still the new caps.
-	if key, ok := tradeFakeKey(t, f.fake, alice.fakeKeyID); !ok || key.Limit == nil || key.Limit.Cost != 9.0 {
-		t.Errorf("alice gateway cap after confirm = %+v, want 9.00", key)
+	// Internal derived Magpie limits: sender (867+33)/100 = 9.00, recipient (100+10)/100 = 1.10.
+	if key, ok := tradeFakeKey(t, f.fake, alice.fakeKeyID); !ok || key.Limit == nil || key.Limit.Cost != 9.0 || key.Off {
+		t.Errorf("alice gateway limit after confirm = %+v, want 9.00 on", key)
 	}
-	if key, ok := tradeFakeKey(t, f.fake, bob.fakeKeyID); !ok || key.Limit == nil || key.Limit.Cost != 1.0 {
-		t.Errorf("bob gateway cap after confirm = %+v, want 1.00", key)
+	if key, ok := tradeFakeKey(t, f.fake, bob.fakeKeyID); !ok || key.Limit == nil || key.Limit.Cost != 1.10 || key.Off {
+		t.Errorf("bob gateway limit after confirm = %+v, want 1.10 on", key)
 	}
 }
 

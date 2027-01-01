@@ -253,22 +253,30 @@ event_subscriptions / event_log）与旧路由（`/api/chat/trade/*`、`/api/cha
 
 ### 积分账本 API（唯一写库）
 
-- `GET /api/chat/points/me` → `{account:{id,username,displayName}, points:{balanceCents,usedCents,remainingCents,usageSyncedAt,groupKey,groupName,concurrency}}`；
-  `balanceCents` 是 Magpie total cost 上限，`usedCents`/`remainingCents`/`usageSyncedAt` 是同步缓存（未绑定 0/0/0 与 null）。
+- `GET /api/chat/points/me` → `{account:{id,username,displayName}, points:{balanceCents,usedCents,usageSyncedAt,groupKey,groupName,concurrency}}`；
+  `balanceCents` 是**可花费积分余额**（钱包余额），`usedCents`/`usageSyncedAt` 是 Magpie 用量缓存（未绑定
+  `balanceCents=0`/`usedCents=0`/`usageSyncedAt=null`）。响应不含 `remainingCents`，也不含任何「上限/cap」字段。
 - `POST /api/chat/points/refresh` `{}` → 200 与 `points/me` 相同结构；用登录者本人专属 Magpie key 调 `/v1/magpie/me`，
-  取 `limits[]` 中 `period=total`（无则首个）的 `cost`/`costLeft` 换算分写缓存；每账号 2 秒内重复请求返回缓存不调上游；
+  取 `limits[]` 中 `period=total`（无则首个）的 `cost`/`costLeft` 换算分：`used_cents = cost`、
+  `balance_cents = costLeft`（聊天消耗会同时降低余额）。快照时间在调 Magpie 前取 DB clock，并受
+  `updated_at < snapshot_at` 守卫（并发写路径的新值胜出）；每账号 2 秒内重复请求返回缓存不调上游；
   Magpie 未配置/无绑定 503、上游失败 502 且不改缓存。
 - `GET /api/chat/users?q=`（只读 accounts，最多 20 条，q 1..64）→ `{items:[{accountId,username,displayName}],total}`。
 - `POST /api/chat/points/transfers` `{toAccountId, amountCents, memo?, kind?:"transfer"|"payment", refId?, idempotencyKey}`
   → 201 `{intent:{...status:"pending",expiresAt}}`；每账号唯一 pending（进程内存，TTL 10 分钟）；同 idempotencyKey 200 返回同一 intent；
   已有 pending 409 `E_TRADE_ACTIVE_PENDING`（details.existingIntentId）。
-- `POST /api/chat/points/transfers/{id}/confirm` `{}`（无签名校验）→ 200 `{intent(status:"completed"), points:{balanceCents,usedCents,remainingCents}, ledger:[...]}`；
-  仅 from 本人；过期 409 `E_TRADE_INTENT_EXPIRED`；非 pending 409 `E_TRADE_INVALID_STATE`；余额不足（按剩余 `balanceCents - usedCents` 校验）400 `E_INSUFFICIENT_POINTS`；
-  新上限不得低于已用；原子更新双方 `magpie_user_keys.balance_cents` + 写两条 `points_ledger`（`balance_after_cents` 记录剩余＝新上限−各自已用，含 memo/refId）+ Magpie limit/off-key 同步（失败回滚）；重复确认 409 不重复扣款。
+- `POST /api/chat/points/transfers/{id}/confirm` `{}`（无签名校验）→ 200 `{intent(status:"completed"), points:{balanceCents,usedCents}, ledger:[...]}`；
+  仅 from 本人；过期 409 `E_TRADE_INTENT_EXPIRED`；非 pending 409 `E_TRADE_INVALID_STATE`；余额不足（按可花费余额
+  `balanceCents` 校验）400 `E_INSUFFICIENT_POINTS`；收款方余额超出单账号上限 409 `E_POINTS_CAP_EXCEEDED`；
+  原子 `from.balance_cents -= amount`、`to.balance_cents += amount` + 写两条 `points_ledger`
+  （`balance_after_cents` 记录操作后余额，含 memo/refId）+ Magpie limit/off-key 同步（失败回滚）；重复确认 409 不重复扣款。
 - `POST /api/chat/points/transfers/{id}/cancel` → 200 `{intent(status:"cancelled")}`。
 - `GET /api/chat/points/intents` → `{items:[pending intent...]}`（内存，仅本人，createdAt desc）。
 - `GET /api/chat/points/ledger?limit=&cursor=` → `{items:[{id,deltaCents,balanceAfterCents,counterpartyAccountId,counterpartyUsername,reason,refId,memo,createdAt}],total,nextCursor?}`。
-- 充值入账账本的 `balance_after_cents` 同样记录剩余（新上限−已用），充值订单的 `credited_balance_after_cents` 与审计 `balanceAfterCents` 仍记录新上限。
+- 充值入账执行 `balance_cents += credits`；账本 `balance_after_cents`、充值订单 `credited_balance_after_cents`
+  与审计 `balanceAfterCents` 均记录操作后的余额。
+- 写路径（转账确认/充值/管理分发/调整绑定）先读 Magpie 网关最新 `costLeft` 作为操作前余额（读不到回退本地行），
+  按 余额 ± 金额 计算新余额，并内部派生下发 Magpie limit = 余额 + used；余额 ≤ 0 时 off-key。
 
 ### 管理员积分 API
 

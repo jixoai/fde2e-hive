@@ -1,7 +1,7 @@
 // FDE2E Hive web —— Hive Magpie 服务管理 /apps/magpie（管理员）
 //
 // 四个分区：Magpie 实例（baseUrl + Web Key）、用户分组（默认额度与并发批量下发）、
-// 用户专属 Key 绑定（分组/余额调整）、批量分发余额（充值＝修改 cost 上限）。
+// 用户专属 Key 绑定（分组/余额调整）、批量分发积分余额（直接改余额，Magpie limit 仅内部派生）。
 // Web Key 只写不读：始终只展示掩码；审计由服务端记录。
 import { useMemo, useState } from "react";
 import {
@@ -637,7 +637,7 @@ function GroupsPanel() {
       <CardHeader>
         <CardTitle>用户分组</CardTitle>
         <CardDescription>
-          默认余额额度（USD）是新绑定用户的初始 cost 上限；修改并发会经 Magpie API 批量更新该分组所有用户 key 的 maxConcurrency。
+          默认余额额度（USD）是新绑定用户的初始积分余额；修改并发会经 Magpie API 批量更新该分组所有用户 key 的 maxConcurrency。
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
@@ -733,7 +733,7 @@ function GroupsPanel() {
                 <FieldError>{balanceError}</FieldError>
               ) : (
                 <FieldDescription>
-                  新绑定用户的初始 cost 上限；$0 映射为最小正数上限（0.0001），保持禁用消费。
+                  新绑定用户的初始积分余额；0 表示新用户初始余额为 0（不可消费），充值/分发后可用。
                 </FieldDescription>
               )}
             </Field>
@@ -818,7 +818,7 @@ function BindingEditDialog({
         <DialogHeader>
           <DialogTitle>调整 {binding?.username} 的 Magpie Key</DialogTitle>
           <DialogDescription>
-            修改分组会同步下发并发；余额修改调用 Magpie limit-key 更新该 key 的 total cost 上限。
+            修改分组会同步下发并发；余额修改直接改积分余额，内部会同步 Magpie 限额。
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">
@@ -844,7 +844,7 @@ function BindingEditDialog({
             </Select>
           </Field>
           <Field data-invalid={balanceError ? true : undefined}>
-            <FieldLabel htmlFor="magpie-binding-balance">余额上限（USD）</FieldLabel>
+            <FieldLabel htmlFor="magpie-binding-balance">积分余额（USD）</FieldLabel>
             <Input
               id="magpie-binding-balance"
               value={balance}
@@ -855,7 +855,7 @@ function BindingEditDialog({
             {balanceError ? (
               <FieldError>{balanceError}</FieldError>
             ) : (
-              <FieldDescription>即 Magpie total cost 上限（上限≠当前余额）；充值就是修改这个上限。</FieldDescription>
+              <FieldDescription>即该用户的可花费积分余额；充值/调整都直接改余额。</FieldDescription>
             )}
           </Field>
         </div>
@@ -935,7 +935,7 @@ function BindingsPanel() {
         <CardHeader>
           <CardTitle>用户专属 Key 绑定</CardTitle>
           <CardDescription>
-            每个用户仅在自己的登录会话中拿到本人专属 key；此列表只展示掩码与状态。「余额上限」是下发的 total cost 上限，「已用」「余额」来自 Magpie 用量缓存（定时同步，未同步显示 —）。
+            每个用户仅在自己的登录会话中拿到本人专属 key；此列表只展示掩码与状态。「余额」是用户的可花费积分余额，「已用」来自 Magpie 用量缓存（定时同步，未同步显示 —）。
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -945,10 +945,9 @@ function BindingsPanel() {
                 <TableHead>用户</TableHead>
                 <TableHead>分组</TableHead>
                 <TableHead>Key 掩码</TableHead>
-                <TableHead className="text-right">余额上限</TableHead>
-                <TableHead className="text-right">已用</TableHead>
                 <TableHead className="text-right">余额</TableHead>
-                <TableHead>并发</TableHead>
+                <TableHead className="text-right">已用</TableHead>
+                <TableHead className="text-right">并发</TableHead>
                 <TableHead>配额可见</TableHead>
                 <TableHead>更新时间</TableHead>
                 <TableHead className="w-24 text-right">操作</TableHead>
@@ -956,9 +955,9 @@ function BindingsPanel() {
             </TableHeader>
             <TableBody>
               {bindings.isPending ? (
-                <TableSkeletonRows rows={4} columns={10} />
+                <TableSkeletonRows rows={4} columns={9} />
               ) : items.length === 0 ? (
-                <TableStateRow columns={10}>
+                <TableStateRow columns={9}>
                   <EmptyState
                     icon={<KeyRoundIcon />}
                     title="还没有用户绑定 Magpie Key"
@@ -984,11 +983,6 @@ function BindingsPanel() {
                     <TableCell className="text-right tabular-nums">
                       {item.usageSyncedAt && typeof item.usedCents === "number"
                         ? `$${centsToDollars(item.usedCents)}`
-                        : "—"}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {item.usageSyncedAt && typeof item.remainingCents === "number"
-                        ? `$${centsToDollars(item.remainingCents)}`
                         : "—"}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{item.concurrency}</TableCell>
@@ -1118,9 +1112,9 @@ function GrantPanel() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>批量分发余额</CardTitle>
+        <CardTitle>批量调整积分余额</CardTitle>
         <CardDescription>
-          选择分组或一批账号后为每个用户调整 Magpie total cost 上限（充值＝改 cost 上限）；逐用户成功/失败明确回报。
+          选择分组或一批账号后为每个用户调整积分余额；逐用户成功/失败明确回报。
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -1147,7 +1141,7 @@ function GrantPanel() {
             value={mode}
             onValueChange={(value) => setMode(value === "set" ? "set" : "add")}
             items={[
-              { label: "累加余额上限（add）", value: "add" },
+              { label: "累加余额（add）", value: "add" },
               { label: "设为指定额度（set）", value: "set" },
             ]}
           >
@@ -1156,7 +1150,7 @@ function GrantPanel() {
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                <SelectItem value="add">累加余额上限（add）</SelectItem>
+                <SelectItem value="add">累加余额（add）</SelectItem>
                 <SelectItem value="set">设为指定额度（set）</SelectItem>
               </SelectGroup>
             </SelectContent>
@@ -1204,7 +1198,7 @@ function GrantPanel() {
                     <TableHead className="w-10" />
                     <TableHead>账号</TableHead>
                     <TableHead>状态</TableHead>
-                    <TableHead className="text-right">当前余额上限</TableHead>
+                    <TableHead className="text-right">当前余额</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -1286,8 +1280,8 @@ function GrantPanel() {
           ) : (
             <FieldDescription>
               {mode === "add"
-                ? "在现有余额上限基础上累加；每位用户逐条调用 Magpie limit-key。"
-                : "把余额上限设为该额度；$0 会映射为最小正数上限保持禁用消费。"}
+                ? "在现有余额上累加，内部会同步 Magpie 限额。"
+                : "把积分余额设为该额度。"}
             </FieldDescription>
           )}
         </Field>
@@ -1328,7 +1322,7 @@ function GrantPanel() {
           description={
             amountCents === null
               ? ""
-              : `将向${targetLabel}${mode === "add" ? "累加" : "设置"} $${centsToDollars(amountCents)} 的余额上限（Magpie total cost）。`
+              : `将向${targetLabel}${mode === "add" ? "累加" : "设置"} $${centsToDollars(amountCents)} 的积分余额。`
           }
           confirmLabel="确认分发"
           pending={grant.isPending}

@@ -32,40 +32,75 @@ type settlementGatewayApplied struct {
 	newBalance  int
 }
 
-// settlementGatewaySync applies the derived Magpie limit (balance + used) and
-// on/off gate (balance <= 0 -> off) for an account's binding through the
-// matching Magpie service client, records the previous state so a failure can
-// restore it, and refreshes the used-cents cache inside the same transaction.
-// The returned error is already a classified *apierr.Error: Magpie upstream
-// failures map to 502 via magpieAdminError, while DB/cache failures map to an
-// internal error so callers roll back the transaction and gateway for this
-// account. Caller must hold the per-account binding advisory lock.
-func (a *api) settlementGatewaySync(ctx context.Context, q *sqlcgen.Queries, detail sqlcgen.GetMagpieUserKeyDetailByAccountRow, newBalanceCents int, gateway *settlementGateway) *apierr.Error {
+// settlementBindingState is the pre-operation balance state for one binding:
+// the fresh gateway costLeft-derived balance/used when the probe succeeded,
+// else the local cached row, plus the key's real off flag when readable.
+type settlementBindingState struct {
+	balance int
+	used    int
+	off     bool
+	offOK   bool
+}
+
+// settlementGatewayProbe resolves the gateway client for detail's service and
+// reads keyID's live caller-key record once, returning the pre-operation
+// balance state. The client is cached in gateway for the follow-up limit/off
+// writes. Caller must hold the per-account binding advisory lock.
+func (a *api) settlementGatewayProbe(ctx context.Context, q *sqlcgen.Queries, detail sqlcgen.GetMagpieUserKeyDetailByAccountRow, gateway *settlementGateway) (settlementBindingState, *magpie.Client, *apierr.Error) {
 	client, ok := gateway.clients[detail.ServiceID]
 	if !ok {
 		svc, err := q.GetMagpieServiceByID(ctx, detail.ServiceID)
 		if err != nil {
-			return internalError(a.logger, "settlement load service", err)
+			return settlementBindingState{}, nil, internalError(a.logger, "settlement load service", err)
 		}
 		webKey, err := a.magpieOpen(svc.WebKeySealed, magpieServiceWebKeyAAD(svc.ID))
 		if err != nil {
-			return internalError(a.logger, "settlement open magpie web key", err)
+			return settlementBindingState{}, nil, internalError(a.logger, "settlement open magpie web key", err)
 		}
 		client = a.magpieClientFor(svc.BaseUrl, webKey)
 		gateway.clients[detail.ServiceID] = client
 	}
-	prevBalance := int(detail.BalanceCents)
-	usedCents := int(detail.UsedCents)
-	if usedCents < 0 {
-		usedCents = 0
+	state := settlementBindingState{balance: int(detail.BalanceCents), used: int(detail.UsedCents)}
+	if state.balance < 0 {
+		state.balance = 0
 	}
+	if state.used < 0 {
+		state.used = 0
+	}
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 3*time.Second)
+	remote := magpieProbeRemoteKey(probeCtx, client, detail.MagpieKeyID)
+	cancelProbe()
+	if remote.balanceOK {
+		state.balance = remote.balance
+	}
+	if remote.usedOK {
+		state.used = remote.used
+	}
+	if remote.offOK {
+		state.off = remote.off
+		state.offOK = true
+	}
+	return state, client, nil
+}
+
+// settlementGatewaySync applies the derived Magpie limit (balance + used) and
+// on/off gate (balance <= 0 -> off) for an account's binding through the
+// matching Magpie service client, records the previous state so a failure can
+// restore it, and refreshes the used-cents cache inside the same transaction.
+// state is the pre-operation gateway state from settlementGatewayProbe; the
+// new wallet balance is persisted by the caller via UpdateMagpieUserBalance.
+// The returned error is already a classified *apierr.Error: Magpie upstream
+// failures map to 502 via magpieAdminError, while DB/cache failures map to an
+// internal error so callers roll back the transaction and gateway for this
+// account. Caller must hold the per-account binding advisory lock.
+func (a *api) settlementGatewaySync(ctx context.Context, q *sqlcgen.Queries, detail sqlcgen.GetMagpieUserKeyDetailByAccountRow, state settlementBindingState, newBalanceCents int, gateway *settlementGateway) *apierr.Error {
+	client := gateway.clients[detail.ServiceID]
+	prevBalance := state.balance
+	usedCents := state.used
 	prevLimit := magpieLimitCents(prevBalance, usedCents)
 	prevOff := prevBalance <= 0
-	probeCtx, cancelProbe := context.WithTimeout(ctx, 3*time.Second)
-	actualOff, probeOK := magpieKeyOffState(probeCtx, client, detail.MagpieKeyID)
-	cancelProbe()
-	if probeOK {
-		prevOff = actualOff
+	if state.offOK {
+		prevOff = state.off
 	}
 	limitCents := magpieLimitCents(newBalanceCents, usedCents)
 	updatedKey, hasUpdatedKey, err := a.applyMagpieLimitChange(ctx, client, detail.MagpieKeyID, limitCents, newBalanceCents)
@@ -96,7 +131,7 @@ func (a *api) settlementGatewaySync(ctx context.Context, q *sqlcgen.Queries, det
 	if clockErr != nil {
 		return internalError(a.logger, "settlement read db clock", clockErr)
 	}
-	if cacheErr := a.persistMagpieUsageCache(ctx, q, detail.AccountID, detail.MagpieKeyID, used, fresh, snapshotAt.Time); cacheErr != nil {
+	if cacheErr := a.persistMagpieUsageCache(ctx, q, detail.AccountID, detail.MagpieKeyID, used, nil, fresh, snapshotAt.Time); cacheErr != nil {
 		return internalError(a.logger, "settlement refresh usage cache", cacheErr)
 	}
 	return nil

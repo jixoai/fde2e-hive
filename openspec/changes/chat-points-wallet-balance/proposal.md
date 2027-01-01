@@ -18,8 +18,12 @@ Owner 2027-01-02 指出：上一版（chat-points-remaining-usage）仍把积分
    账本 `balance_after_cents`、充值订单 `credited_balance_after_cents`、审计 `balanceAfterCents` 全部记录余额。
 4. **Magpie limit 仅为内部派生**：每次余额变化后下发 `limit-key` = 余额 + 已用（`balance <= 0` 映射最小正数
    并 `off-key`，`> 0` 置 on）；`applyMagpieCapChange` 等内部命名保留但文档注明「仅内部派生，不是用户概念」。
-5. **刷新只用 used**：`POST /api/chat/points/refresh` 与定时同步只写 `used_cents`/`usage_synced_at`；
-   `remaining_cents` 列不存在后不再写。管理端分组默认额度改名「新绑定初始余额」并按余额语义使用。
+5. **同步/刷新写 used + balance（costLeft）**：`POST /api/chat/points/refresh` 与定时同步从 Magpie 记录同时写
+   `used_cents = cost` 与 `balance_cents = costLeft`（无 total limit 时只写 used，balance 不变）；刷新在调
+   Magpie 前取 DB clock 快照并受 `updated_at < snapshot_at` 守卫。聊天消耗因此会按 costLeft 下降，余额随时可见。
+   写路径（转账/充值/分发/调整绑定）先读网关最新 costLeft 作为操作前余额（读不到回退本地行），再按余额 ± 金额
+   计算并下发 limit = 余额 + used。`remaining_cents` 列不存在后不再写。管理端分组默认额度改名「新绑定初始余额」
+   并按余额语义使用。
 6. **管理端界面/CLI/契约/规格**：`/apps/magpie` 去掉「余额上限 / Magpie total cost 上限 / cost 上限」文案，
    只显示余额/已用/并发（并发仍叫并发上限，是用户可感知限制）；CLI help、OpenAPI description、
    `docs/contract.md`、`openspec/specs` 同步，错误码 `E_POINTS_CAP_EXCEEDED` 保留（仅用于单账号余额硬顶

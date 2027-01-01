@@ -816,17 +816,18 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 	if len(quotaCalls) == 0 || quotaCalls[0] != fakeKeys[0].ID {
 		t.Errorf("quotas-key calls = %v, want one with key %s", quotaCalls, fakeKeys[0].ID)
 	}
-	// The binding persists the quotas flag and initial cache (used 0, remaining = cap).
+	// The binding persists the quotas flag and initial cache (used 0, balance
+	// = group default 0); remaining_cents no longer exists.
 	var dbQuotas bool
-	var dbUsed, dbRemaining int
+	var dbUsed, dbBalance int
 	var dbSynced *time.Time
 	if err := pool.QueryRow(context.Background(),
-		`SELECT quotas_enabled, used_cents, remaining_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`,
-		userID).Scan(&dbQuotas, &dbUsed, &dbRemaining, &dbSynced); err != nil {
+		`SELECT quotas_enabled, used_cents, balance_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`,
+		userID).Scan(&dbQuotas, &dbUsed, &dbBalance, &dbSynced); err != nil {
 		t.Fatalf("read binding cache: %v", err)
 	}
-	if !dbQuotas || dbUsed != 0 || dbRemaining != 0 || dbSynced != nil {
-		t.Errorf("binding cache after create = quotas:%v used:%d remaining:%d synced:%v, want true/0/0/nil", dbQuotas, dbUsed, dbRemaining, dbSynced)
+	if !dbQuotas || dbUsed != 0 || dbBalance != 0 || dbSynced != nil {
+		t.Errorf("binding cache after create = quotas:%v used:%d balance:%d synced:%v, want true/0/0/nil", dbQuotas, dbUsed, dbBalance, dbSynced)
 	}
 
 	// /api/chat/config now returns the config + the caller's own key without
@@ -1288,15 +1289,15 @@ func TestChatEnsureRebindsKeyAfterServiceChange(t *testing.T) {
 		t.Errorf("rebind quotas-key calls = %v, want one with key %s", rebindQuotaCalls, newKeys[0].ID)
 	}
 	var rebindQuotas bool
-	var rebindUsed, rebindRemaining int
+	var rebindUsed, rebindBalance int
 	var rebindSynced *time.Time
 	if err := pool.QueryRow(context.Background(),
-		`SELECT quotas_enabled, used_cents, remaining_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`,
-		userID).Scan(&rebindQuotas, &rebindUsed, &rebindRemaining, &rebindSynced); err != nil {
+		`SELECT quotas_enabled, used_cents, balance_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`,
+		userID).Scan(&rebindQuotas, &rebindUsed, &rebindBalance, &rebindSynced); err != nil {
 		t.Fatalf("read rebound binding cache: %v", err)
 	}
-	if !rebindQuotas || rebindUsed != 0 || rebindRemaining != 500 || rebindSynced != nil {
-		t.Errorf("rebound binding cache = quotas:%v used:%d remaining:%d synced:%v, want true/0/500/nil", rebindQuotas, rebindUsed, rebindRemaining, rebindSynced)
+	if !rebindQuotas || rebindUsed != 0 || rebindBalance != 500 || rebindSynced != nil {
+		t.Errorf("rebound binding cache = quotas:%v used:%d balance:%d synced:%v, want true/0/500/nil", rebindQuotas, rebindUsed, rebindBalance, rebindSynced)
 	}
 
 	// Second call is idempotent and stays on the new service.
@@ -2045,43 +2046,59 @@ SELECT $1::uuid, s.id, $2, $2, 'sk-magpie-key-…cache', '\x01', 'normal', 500 F
 	})
 	fake.mu.Unlock()
 
-	// Add-grant $2: new cap 700 cents, Magpie keeps used 1.23 -> remaining 5.77.
+	// Add-grant $2: the fresh probe reads the gateway costLeft = 5.00-1.23 =
+	// 3.77 (377 cents), so the new wallet balance is 377+200 = 577 and the
+	// derived limit becomes 577+123 = 7.00.
 	grant := adminEnv.do(t, http.MethodPost, "/api/apps/magpie/balances/grant", mustJSON(t, map[string]any{
 		"accountIds": []string{userID}, "amountCents": 200, "mode": "add",
 	}), nil)
 	if grant.status != http.StatusOK {
 		t.Fatalf("grant status = %d (body %s)", grant.status, grant.body)
 	}
-	var used, remaining int
+	if key, ok := tradeFakeKey(t, fake, keyID); !ok || key.Limit == nil || key.Limit.Cost != 7.0 || key.Off {
+		t.Fatalf("gateway key after add-grant = %+v, want total 7.00 on (balance 5.77 + used 1.23)", key)
+	}
+	var balance, used int
 	var syncedAt *time.Time
 	if err := pool.QueryRow(context.Background(),
-		`SELECT used_cents, remaining_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, userID,
-	).Scan(&used, &remaining, &syncedAt); err != nil {
+		`SELECT balance_cents, used_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, userID,
+	).Scan(&balance, &used, &syncedAt); err != nil {
 		t.Fatalf("read cache after grant: %v", err)
 	}
-	if used != 123 || remaining != 577 || syncedAt == nil {
-		t.Fatalf("cache after add-grant = used:%d remaining:%d synced:%v, want 123/577/non-null", used, remaining, syncedAt)
+	if balance != 577 || used != 123 || syncedAt == nil {
+		t.Fatalf("cache after add-grant = balance:%d used:%d synced:%v, want 577/123/non-null", balance, used, syncedAt)
 	}
 
-	// Binding update set-cap $10: same remote used 1.23 -> remaining 8.77, and
-	// the update response exposes the fresh cache fields.
+	// Binding update set-balance $10: the probe reads fresh costLeft 7.00-1.23
+	// = 5.77 (577c) and used 123 -> new limit 1000+123 = 11.23, and the update
+	// response exposes the fresh cache fields.
 	upd := adminEnv.do(t, http.MethodPut, "/api/apps/magpie/bindings/"+userID, `{"balanceCents":1000}`, nil)
 	if upd.status != http.StatusOK {
 		t.Fatalf("update binding status = %d (body %s)", upd.status, upd.body)
 	}
-	binding := decode(t, upd.body)["binding"].(map[string]any)
-	if binding["balanceCents"] != float64(1000) || binding["usedCents"] != float64(123) || binding["remainingCents"] != float64(877) || binding["usageSyncedAt"] == nil {
-		t.Errorf("updated binding DTO = %v, want balance 1000 used 123 remaining 877 with usageSyncedAt", binding)
+	if key, ok := tradeFakeKey(t, fake, keyID); !ok || key.Limit == nil || key.Limit.Cost != 11.23 || key.Off {
+		t.Errorf("gateway key after update = %+v, want total 11.23 on (balance 10.00 + used 1.23)", key)
 	}
-	// The bindings list and accounts list expose the same cache fields.
+	binding := decode(t, upd.body)["binding"].(map[string]any)
+	if binding["balanceCents"] != float64(1000) || binding["usedCents"] != float64(123) || binding["usageSyncedAt"] == nil {
+		t.Errorf("updated binding DTO = %v, want balance 1000 used 123 with usageSyncedAt", binding)
+	}
+	if _, has := binding["remainingCents"]; has {
+		t.Errorf("updated binding DTO must not contain remainingCents: %v", binding)
+	}
+	// The bindings list and accounts list expose the same wallet cache fields
+	// and never remainingCents.
 	list := adminEnv.do(t, http.MethodGet, "/api/apps/magpie/bindings", "", nil)
 	for _, raw := range decode(t, list.body)["items"].([]any) {
 		item := raw.(map[string]any)
 		if item["accountId"] != userID {
 			continue
 		}
-		if item["usedCents"] != float64(123) || item["remainingCents"] != float64(877) || item["quotasEnabled"] != false || item["usageSyncedAt"] == nil {
+		if item["balanceCents"] != float64(1000) || item["usedCents"] != float64(123) || item["quotasEnabled"] != false || item["usageSyncedAt"] == nil {
 			t.Errorf("binding list item = %v", item)
+		}
+		if _, has := item["remainingCents"]; has {
+			t.Errorf("binding list item must not contain remainingCents: %v", item)
 		}
 	}
 	accounts := adminEnv.do(t, http.MethodGet, "/api/apps/magpie/accounts", "", nil)
@@ -2092,8 +2109,11 @@ SELECT $1::uuid, s.id, $2, $2, 'sk-magpie-key-…cache', '\x01', 'normal', 500 F
 			continue
 		}
 		foundAccount = true
-		if item["usedCents"] != float64(123) || item["remainingCents"] != float64(877) || item["usageSyncedAt"] == nil {
+		if item["balanceCents"] != float64(1000) || item["usedCents"] != float64(123) || item["usageSyncedAt"] == nil {
 			t.Errorf("account option = %v", item)
+		}
+		if _, has := item["remainingCents"]; has {
+			t.Errorf("account option must not contain remainingCents: %v", item)
 		}
 	}
 	if !foundAccount {
@@ -2103,8 +2123,9 @@ SELECT $1::uuid, s.id, $2, $2, 'sk-magpie-key-…cache', '\x01', 'normal', 500 F
 	// Now simulate a Magpie response that omits `used` (unlimited-looking key):
 	// clear the remote used, report spend.total.cost=0.50 (different from the
 	// cached used 123 so the fallback assertion is non-vacuous), and grant $1
-	// more; used_cents becomes 50, remaining is derived from new cap - used
-	// (1100 - 50 = 1050) and usage_synced_at stays stale.
+	// more; the probe has no costLeft/limit, so balance stays 1100 while
+	// used_cents becomes 50 (spend.total.cost fallback) and usage_synced_at
+	// stays stale.
 	if err := pool.QueryRow(context.Background(),
 		`SELECT usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, userID,
 	).Scan(&syncedAt); err != nil || syncedAt == nil {
@@ -2121,15 +2142,15 @@ SELECT $1::uuid, s.id, $2, $2, 'sk-magpie-key-…cache', '\x01', 'normal', 500 F
 	if grant2.status != http.StatusOK {
 		t.Fatalf("grant2 status = %d (body %s)", grant2.status, grant2.body)
 	}
-	var used2, remaining2 int
+	var balance2, used2 int
 	var syncedAt2 time.Time
 	if err := pool.QueryRow(context.Background(),
-		`SELECT used_cents, remaining_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, userID,
-	).Scan(&used2, &remaining2, &syncedAt2); err != nil {
+		`SELECT balance_cents, used_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, userID,
+	).Scan(&balance2, &used2, &syncedAt2); err != nil {
 		t.Fatalf("read cache after grant2: %v", err)
 	}
-	if used2 != 50 || remaining2 != 1050 {
-		t.Errorf("cache after no-used grant = used:%d remaining:%d, want 50/1050 (spend.total.cost fallback + derived remaining)", used2, remaining2)
+	if balance2 != 1100 || used2 != 50 {
+		t.Errorf("cache after no-used grant = balance:%d used:%d, want 1100/50 (fallback balance + spend.total.cost)", balance2, used2)
 	}
 	if !syncedAt2.Equal(prevSynced) {
 		t.Errorf("usage_synced_at moved on no-used response: %v -> %v (must stay stale)", prevSynced, syncedAt2)
