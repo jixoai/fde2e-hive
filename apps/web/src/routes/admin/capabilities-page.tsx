@@ -166,7 +166,7 @@ export function AdminCapabilitiesPage() {
    * （不把 A 的勾选带到 B），来回切换账户也不丢各自未保存改动。 */
   const [drafts, setDrafts] = useState<Record<string, string[]>>({});
   const selectedValue =
-    accountId !== null && drafts[accountId] !== undefined
+    accountId !== null && Object.hasOwn(drafts, accountId)
       ? drafts[accountId]
       : model
         ? [...model.value]
@@ -538,15 +538,17 @@ export function AdminCapabilitiesPage() {
                         }
                       : previous,
                 );
+                /* 草稿按账户键控：回收成功必须剔除目标账户草稿里的该 slug，
+                   否则切回该账户会把它当「新增」重新授予。与当前账户无关。 */
+                setDrafts((previous) =>
+                  Object.hasOwn(previous, targetAccountId)
+                    ? {
+                        ...previous,
+                        [targetAccountId]: previous[targetAccountId].filter((item) => item !== slug),
+                      }
+                    : previous,
+                );
                 if (currentAccountIdRef.current === targetAccountId) {
-                  setDrafts((previous) =>
-                    previous[targetAccountId] !== undefined
-                      ? {
-                          ...previous,
-                          [targetAccountId]: previous[targetAccountId].filter((item) => item !== slug),
-                        }
-                      : previous,
-                  );
                   setSavedNotice(null);
                   setRevokeTarget(null);
                 }

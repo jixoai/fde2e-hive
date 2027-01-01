@@ -7,8 +7,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router";
 
+import { toast } from "sonner";
+
 import { AdminCapabilitiesPage } from "@/routes/admin/capabilities-page";
 import type { AccountsPage, Capability, CapabilityAdminResponse } from "@/lib/api";
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+const successToast = vi.mocked(toast.success);
 
 type GrantInput = { capability: string; expiresAt?: string };
 
@@ -79,14 +84,24 @@ type MockOptions = {
   putFailOnce?: boolean;
   /** 为 true 时 PUT 挂起，返回 { resolvePut } 由测试手动放行（验证在途态）。 */
   deferPut?: boolean;
+  /** 为 true 时 DELETE 挂起，用于验证回收在途跨账户。 */
+  deferDelete?: boolean;
 };
 
 type DeferredPut = { resolve: () => void; accountId?: string };
+type DeferredDelete = { resolve: () => void; accountId?: string };
 
-function mockApi(options: MockOptions = {}): { pendingPuts: DeferredPut[] } {
-  let items: Capability[] = BASE_ITEMS;
+function mockApi(options: MockOptions = {}): {
+  pendingPuts: DeferredPut[];
+  pendingDeletes: DeferredDelete[];
+} {
+  /* 按账户各自存状态：切账户/跨账户在途 PUT 完成后 refetch 不会把别的账户的清单串过来。 */
+  const itemsByAccount = new Map<string, Capability[]>();
+  const itemsFor = (accountId: string | undefined) =>
+    itemsByAccount.get(accountId ?? "") ?? BASE_ITEMS;
   let putAttempts = 0;
   const pendingPuts: DeferredPut[] = [];
+  const pendingDeletes: DeferredDelete[] = [];
   fetchMock.mockImplementation((input, init) => {
     const url = String(input);
     const method = (init as RequestInit | undefined)?.method ?? "GET";
@@ -94,40 +109,60 @@ function mockApi(options: MockOptions = {}): { pendingPuts: DeferredPut[] } {
       if (options.capsError) {
         return Promise.resolve(json({ code: "E_INTERNAL", message: "服务异常" }, 500));
       }
+      const accountId = url.match(/accounts\/([^/]+)\/capabilities/)?.[1];
       if (method === "PUT") {
         putAttempts += 1;
         if (options.putFailOnce && putAttempts === 1) {
           return Promise.resolve(json({ code: "E_INTERNAL", message: "保存服务暂时不可用" }, 500));
         }
         const body = JSON.parse(String((init as RequestInit).body)) as { grants: GrantInput[] };
-        const accountMatch = url.match(/accounts\/([^/]+)\/capabilities/);
         const apply = () => {
-          items = body.grants.map((grant) => ({
-            capability: grant.capability,
-            source: "manual" as const,
-            expiresAt: grant.expiresAt ?? null,
-          }));
+          itemsByAccount.set(
+            accountId ?? "",
+            body.grants.map((grant) => ({
+              capability: grant.capability,
+              source: "manual" as const,
+              expiresAt: grant.expiresAt ?? null,
+            })),
+          );
         };
         if (options.deferPut) {
           return new Promise<Response>((resolve) => {
             pendingPuts.push({
-              accountId: accountMatch?.[1],
+              accountId,
               resolve: () => {
                 apply();
-                resolve(json(capsResponse(items)));
+                resolve(json(capsResponse(itemsFor(accountId))));
               },
             });
           });
         }
         apply();
-        return Promise.resolve(json(capsResponse(items)));
+        return Promise.resolve(json(capsResponse(itemsFor(accountId))));
       }
       if (method === "DELETE") {
         const slug = decodeURIComponent(url.split("/capabilities/")[1] ?? "");
-        items = items.filter((item) => item.capability !== slug);
+        const apply = () => {
+          itemsByAccount.set(
+            accountId ?? "",
+            itemsFor(accountId).filter((item) => item.capability !== slug),
+          );
+        };
+        if (options.deferDelete) {
+          return new Promise<Response>((resolve) => {
+            pendingDeletes.push({
+              accountId,
+              resolve: () => {
+                apply();
+                resolve(json({ ok: true }));
+              },
+            });
+          });
+        }
+        apply();
         return Promise.resolve(json({ ok: true }));
       }
-      return Promise.resolve(json(capsResponse(items)));
+      return Promise.resolve(json(capsResponse(itemsFor(accountId))));
     }
     if (url.startsWith("/api/admin/accounts?") && method === "GET") {
       return Promise.resolve(json(ACCOUNTS));
@@ -135,7 +170,7 @@ function mockApi(options: MockOptions = {}): { pendingPuts: DeferredPut[] } {
     return Promise.resolve(json(ACCOUNTS));
   });
   vi.stubGlobal("fetch", fetchMock);
-  return { pendingPuts };
+  return { pendingPuts, pendingDeletes };
 }
 
 let navigateRef: ((to: string) => void) | null = null;
@@ -187,6 +222,7 @@ function currentRegion(name: RegExp): HTMLElement {
 afterEach(() => {
   fetchMock.mockReset();
   vi.unstubAllGlobals();
+  successToast.mockClear();
 });
 
 describe("AdminCapabilitiesPage · 步骤 1 选择账户", () => {
@@ -784,13 +820,48 @@ describe("AdminCapabilitiesPage · 保存中与账户归属", () => {
       "false",
     );
 
-    /* 放行 Alice 的在途 PUT：其 onSuccess 不得把 Bob 的草稿覆盖回 u1 的集合。 */
+    /* 放行 Alice 的在途 PUT：等可观测落定信号（onSuccess 的 toast 文案），再断言
+       Bob 草稿未被 Alice 的 onSuccess 覆盖（旧单槽 draft 实现会在此时把 Bob 改回已勾选）。 */
+    successToast.mockClear();
     pendingPuts[0].resolve();
-    await waitFor(() => expect(putCalls()).toHaveLength(1));
-    /* 给 microtask/refetch 一点时间。 */
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument());
+    await waitFor(() => expect(successToast).toHaveBeenCalledWith("已保存 3 项能力"));
+    expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "查看域名" })).toHaveAttribute("aria-checked", "false");
     expect(screen.getByRole("button", { name: /下一步：确认并保存/ })).toBeInTheDocument();
+    /* 回执只属于当前账户：Bob 不出现 Alice 的「已保存」回执；切回 Alice 也不补显。 */
+    expect(screen.queryByText(/已保存 \d+ 项能力/)).not.toBeInTheDocument();
+    navigateRef?.("/capabilities?accountId=u1&step=confirm");
+    expect(await screen.findByText("与已保存版本一致")).toBeInTheDocument();
+    expect(stepEl("confirm")).toHaveAttribute("aria-current", "step");
+    expect(screen.queryByText(/已保存 \d+ 项能力/)).not.toBeInTheDocument();
+  });
+
+  it("回收在途跨账户：切到 Bob 后放行 Alice 回收，草稿剔除被回收能力（切回不显示为新增）", async () => {
+    const { pendingDeletes } = mockApi({ deferDelete: true });
+    renderPage("/capabilities?accountId=u1");
+
+    /* Alice 先有未保存草稿（勾选查看隧道），再进确认步回收已授予的查看域名。 */
+    fireEvent.click(await screen.findByRole("checkbox", { name: "查看隧道" }));
+    clickNext();
+    fireEvent.click(await screen.findByRole("button", { name: "回收 查看域名" }));
+    fireEvent.click(await screen.findByRole("button", { name: "回收能力" }));
+    await waitFor(() => expect(pendingDeletes).toHaveLength(1));
+
+    /* 回收在途时切到 Bob（浏览器后退式 URL 变更），再放行 Alice 的回收。 */
+    navigateRef?.("/capabilities?accountId=u2");
+    await screen.findByRole("heading", { name: "Bob" });
+    successToast.mockClear();
+    pendingDeletes[0].resolve();
+    await waitFor(() => expect(successToast).toHaveBeenCalledWith("已回收「查看域名」"));
+
+    /* 切回 Alice：草稿已剔除查看域名 → 步骤 2 未勾选，步骤 3 不把它当「新增」重授。 */
+    navigateRef?.("/capabilities?accountId=u1");
+    await screen.findByRole("heading", { name: "Alice" });
+    expect(screen.getByRole("checkbox", { name: "查看域名" })).toHaveAttribute("aria-checked", "false");
+    clickNext();
+    const confirmRegion = currentRegion(/确认并保存/);
+    await waitFor(() => expect(within(confirmRegion).queryByText("查看域名")).not.toBeInTheDocument());
+    expect(within(confirmRegion).getByText("查看隧道")).toBeInTheDocument();
   });
 });
 
