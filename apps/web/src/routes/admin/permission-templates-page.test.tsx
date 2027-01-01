@@ -540,9 +540,29 @@ describe("AdminPermissionTemplatesPage 套用流程 · 窄屏触控与可访问�
     const dialogContent = dialog.matches('[data-slot="dialog-content"]')
       ? dialog
       : (dialog.closest('[data-slot="dialog-content"]') as HTMLElement);
+    expect(dialogContent).toHaveAttribute("data-layout", "split");
     expect(dialogContent.className).toContain("flex-col");
     expect(dialogContent.className).toContain("p-0");
     expect(dialogContent.className).toContain("max-h-");
+    /* 三段标准：header 带三段内距并固定、steps 位于不滚动的 DialogBody 内、footer 固定无负 margin。 */
+    const header = dialogContent.querySelector('[data-slot="dialog-header"]') as HTMLElement;
+    expect(header.className).toContain("shrink-0");
+    expect(header.className).toContain("px-4");
+    expect(header.className).toContain("pt-4");
+    expect(header.className).toContain("pb-2");
+    const body = dialogContent.querySelector('[data-slot="dialog-body"]') as HTMLElement;
+    expect(body).toHaveAttribute("data-scrollable", "false");
+    expect(body.className).not.toContain("px-4");
+    expect(body.className).not.toContain("py-2");
+    const dialogFooter = dialogContent.querySelector('[data-slot="dialog-footer"]') as HTMLElement;
+    expect(dialogFooter.className).toContain("shrink-0");
+    expect(dialogFooter.className).not.toContain("-mx-4");
+    /* 三段自身不滚动（header/body/footer 均无 overflow-y-auto）；滚动发生在步骤内容区。
+       步骤内容内部的候选列表（max-h-56 overflow-y-auto）是嵌套内滚，不属三段框架。 */
+    for (const el of [header, body, dialogFooter]) {
+      expect(String(el.className)).not.toContain("overflow-y-auto");
+    }
+    expect(content.className).toContain("overflow-y-auto");
     /* 当前步内容区由当前步标题命名。 */
     expect(within(dialog).getByRole("region", { name: "预览差异" })).toBeInTheDocument();
   });

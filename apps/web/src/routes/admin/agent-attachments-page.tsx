@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -507,13 +508,14 @@ function CreateAttachmentDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
+      <DialogContent layout="split" className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>添加 AI 员工挂靠</DialogTitle>
           <DialogDescription>
             受托方将获得该 AI 员工的访问令牌与快速登录链接；撤销挂靠会立即吊销令牌并使其登录链接失效。
           </DialogDescription>
         </DialogHeader>
+        <DialogBody>
         <div className="flex flex-col gap-4">
           <Field data-invalid={agentError ? true : undefined}>
             <FieldLabel htmlFor="agent-attachment-agent">AI 员工</FieldLabel>
@@ -617,6 +619,7 @@ function CreateAttachmentDialog({
             </p>
           ) : null}
         </div>
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" className={TOUCH} onClick={onClose}>
             取消

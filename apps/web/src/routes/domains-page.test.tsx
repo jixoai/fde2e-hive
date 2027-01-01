@@ -10,6 +10,7 @@ import { DomainsPage } from "@/routes/domains-page";
 import { EntryProvider } from "@/lib/entry-context";
 import { hiveOrigin } from "@/lib/entry";
 import { json, makeMe, mountApi, mountMobileViewport, renderPage, resetViewport } from "@/test/list-harness";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -972,4 +973,21 @@ describe("DomainsPage", () => {
       calls.some((url) => url.includes("/example.com/records") && url.includes("channelId=ch-2")),
     ).toBe(false);
   });
+
+describe("DomainsPage · 对话框三段标准布局", () => {
+  it("新建解析记录对话框为 split 三段：header 固定、DialogBody 唯一滚动、footer 固定", async () => {
+    mountDomainsApi();
+    renderPage(<DomainsPage />);
+    expect(await screen.findByText("203.0.113.10")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /新建记录/ }));
+    const dialog = await screen.findByRole("dialog");
+    const info = splitDialogSummary(dialog);
+    expect(info.isSplit).toBe(true);
+    expect(info.headerHasPadding).toBe(true);
+    expect(info.bodyIsScrollContainer).toBe(true);
+    expect(info.footerFixed).toBe(true);
+    expect(info.allOk).toBe(true);
+  });
+});
+
 });

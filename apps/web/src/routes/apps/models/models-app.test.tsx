@@ -5,6 +5,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ModelsDevice, ModelsProfile } from "@/lib/api";
 import { ModelsApp } from "@/routes/apps/models-app";
 import { json, makeMe, mountApi, renderPage } from "@/test/list-harness";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 const NOW = "2026-12-21T10:00:00.000Z";
 
@@ -279,6 +280,7 @@ describe("模型管理 /apps/models", () => {
     expect(await screen.findByText("还没有模型配置档")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: /新建配置档/ })[0]!);
     const dialog = await screen.findByRole("dialog");
+    expect(splitDialogSummary(dialog).allOk).toBe(true);
 
     fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "新组合" } });
     fireEvent.change(within(dialog).getByLabelText("供应商 ID"), { target: { value: "a6api" } });

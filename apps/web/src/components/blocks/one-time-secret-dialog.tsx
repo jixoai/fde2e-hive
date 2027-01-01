@@ -16,6 +16,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -87,89 +88,95 @@ export function OneTimeSecretDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {/* 长 frpc 配置（含 200+ 字符令牌行）会把弹窗撑出视口：限高 + 内部滚动，底部按钮始终可达。 */}
-      <DialogContent className={cn("max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl", contentClassName)}>
+      {/* 长 frpc 配置（含 200+ 字符令牌行）会把弹窗撑出视口：三段布局（header/body/footer），
+          仅 body 滚动，底部按钮始终固定可达（change feat-hive-dialog-layout-standard）。 */}
+      <DialogContent
+        layout="split"
+        className={cn("sm:max-w-xl", contentClassName)}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}
         </DialogHeader>
 
-        <Alert>
-          <TriangleAlertIcon />
-          <AlertTitle>{alertTitle}</AlertTitle>
-          <AlertDescription>{note ?? ONE_TIME_SECRET_DEFAULT_NOTE}</AlertDescription>
-        </Alert>
+        <DialogBody className="flex flex-col gap-4">
+          <Alert>
+            <TriangleAlertIcon />
+            <AlertTitle>{alertTitle}</AlertTitle>
+            <AlertDescription>{note ?? ONE_TIME_SECRET_DEFAULT_NOTE}</AlertDescription>
+          </Alert>
 
-        {fields.length > 0 ? (
-          <div className="flex flex-col gap-4">
-            {fields.map((field, index) => {
-              const id = `${baseId}-${index}`;
-              const mono = field.mono ?? true;
-              const copyLabel = field.copyLabel ?? `复制${field.label}`;
+          {fields.length > 0 ? (
+            <div className="flex flex-col gap-4">
+              {fields.map((field, index) => {
+                const id = `${baseId}-${index}`;
+                const mono = field.mono ?? true;
+                const copyLabel = field.copyLabel ?? `复制${field.label}`;
 
-              if (field.multiline) {
+                if (field.multiline) {
+                  return (
+                    <Field key={id}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+                        <CopyButton
+                          value={field.value}
+                          label={copyLabel}
+                          size="xs"
+                          variant="ghost"
+                          showLabel
+                          className="max-md:min-h-11 pointer-coarse:min-h-11"
+                        />
+                      </div>
+                      <Textarea
+                        id={id}
+                        readOnly
+                        value={field.value}
+                        aria-label={field.label}
+                        className={
+                          mono
+                            ? "max-h-64 overflow-y-auto font-mono"
+                            : "max-h-64 overflow-y-auto"
+                        }
+                      />
+                    </Field>
+                  );
+                }
+
                 return (
                   <Field key={id}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
-                      <CopyButton
+                    <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+                    <InputGroup>
+                      <InputGroupInput
+                        id={id}
+                        readOnly
                         value={field.value}
-                        label={copyLabel}
-                        size="xs"
-                        variant="ghost"
-                        showLabel
-                        className="max-md:min-h-11 pointer-coarse:min-h-11"
+                        aria-label={field.label}
+                        className={mono ? "font-mono" : undefined}
+                        /* 长凭据失焦后重新聚焦时不要滚到尾部（从开头读前缀更安全）。 */
+                        onFocus={(event) => {
+                          event.currentTarget.setSelectionRange(0, 0);
+                          event.currentTarget.scrollLeft = 0;
+                        }}
                       />
-                    </div>
-                    <Textarea
-                      id={id}
-                      readOnly
-                      value={field.value}
-                      aria-label={field.label}
-                      className={
-                        mono
-                          ? "max-h-64 overflow-y-auto font-mono"
-                          : "max-h-64 overflow-y-auto"
-                      }
-                    />
+                      <InputGroupAddon align="inline-end">
+                        <CopyButton
+                          value={field.value}
+                          label={copyLabel}
+                          size="xs"
+                          variant="ghost"
+                          showLabel
+                          className="max-md:min-h-11 pointer-coarse:min-h-11"
+                        />
+                      </InputGroupAddon>
+                    </InputGroup>
                   </Field>
                 );
-              }
+              })}
+            </div>
+          ) : null}
 
-              return (
-                <Field key={id}>
-                  <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
-                  <InputGroup>
-                    <InputGroupInput
-                      id={id}
-                      readOnly
-                      value={field.value}
-                      aria-label={field.label}
-                      className={mono ? "font-mono" : undefined}
-                      /* 长凭据失焦后重新聚焦时不要滚到尾部（从开头读前缀更安全）。 */
-                      onFocus={(event) => {
-                        event.currentTarget.setSelectionRange(0, 0);
-                        event.currentTarget.scrollLeft = 0;
-                      }}
-                    />
-                    <InputGroupAddon align="inline-end">
-                      <CopyButton
-                        value={field.value}
-                        label={copyLabel}
-                        size="xs"
-                        variant="ghost"
-                        showLabel
-                        className="max-md:min-h-11 pointer-coarse:min-h-11"
-                      />
-                    </InputGroupAddon>
-                  </InputGroup>
-                </Field>
-              );
-            })}
-          </div>
-        ) : null}
-
-        {children ? <div className="flex flex-col gap-3">{children}</div> : null}
+          {children ? <div className="flex flex-col gap-3">{children}</div> : null}
+        </DialogBody>
 
         <DialogFooter>
           <Button className="max-md:min-h-11 pointer-coarse:min-h-11" onClick={() => onOpenChange(false)}>

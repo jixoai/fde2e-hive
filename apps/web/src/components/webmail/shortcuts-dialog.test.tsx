@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 
 import { KeyboardShortcutsDialog, WEBMAIL_SHORTCUTS } from "./shortcuts-dialog";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 describe("KeyboardShortcutsDialog", () => {
   it("列出全部快捷键且唯一", () => {
@@ -23,4 +24,18 @@ describe("KeyboardShortcutsDialog", () => {
       }
     }
   });
+
+describe("KeyboardShortcutsDialog · 三段标准布局", () => {
+  it("为 split 布局：header 固定、DialogBody 可滚动（无 footer）", () => {
+    render(<KeyboardShortcutsDialog open onOpenChange={() => {}} />);
+    const dialog = screen.getByRole("dialog");
+    const info = splitDialogSummary(dialog);
+    expect(info.isSplit).toBe(true);
+    expect(info.headerHasPadding).toBe(true);
+    expect(info.bodyIsScrollContainer).toBe(true);
+    expect(info.bodyHasPadding).toBe(true);
+    expect(info.footer).toBeNull();
+  });
+});
+
 });

@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/collapsible";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -343,7 +344,7 @@ function AliyunRamDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="grid-cols-1 w-[calc(100vw-2rem)] sm:max-w-xl overflow-y-auto">
+      <DialogContent layout="split" className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{editing ? "编辑 RAM 账户" : "新增 RAM 账户"}</DialogTitle>
           {editing && account ? (
@@ -352,20 +353,21 @@ function AliyunRamDialog({
             </DialogDescription>
           ) : null}
         </DialogHeader>
-        {formError ? (
-          <Alert variant="destructive">
-            <AlertTitle>{editing ? "保存失败" : "创建失败"}</AlertTitle>
-            <AlertDescription>{formError}</AlertDescription>
-          </Alert>
-        ) : null}
         <form
-          className="flex min-w-0 flex-col gap-3"
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
             submit();
           }}
         >
+        <DialogBody>
+        {formError ? (
+          <Alert variant="destructive">
+            <AlertTitle>{editing ? "保存失败" : "创建失败"}</AlertTitle>
+            <AlertDescription>{formError}</AlertDescription>
+          </Alert>
+        ) : null}
           <FieldGroup className="gap-3">
             <div className="grid gap-3 sm:grid-cols-2">
               <Field data-invalid={nameError ? true : undefined}>
@@ -444,11 +446,12 @@ function AliyunRamDialog({
               keyFields
             )}
           </FieldGroup>
+        </DialogBody>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" className="max-md:h-11 pointer-coarse:h-11" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={invalid || pending}>
+            <Button type="submit" className="max-md:h-11 pointer-coarse:h-11" disabled={invalid || pending}>
               {pending ? <Spinner /> : null}
               {editing ? "保存修改" : "创建账户"}
             </Button>

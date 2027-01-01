@@ -15,6 +15,7 @@ import {
 } from "@/routes/pay/channels-page";
 import { json, renderPage } from "@/test/list-harness";
 import { PAY_CHANNEL, mountPayApi } from "@/routes/pay/pay-test-fixtures";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -373,5 +374,18 @@ describe("按金额收款码（amountQrCodes）", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     expect(await screen.findByText("请至少填写一项要修改的配置；留空的项保持不变")).toBeInTheDocument();
     expect(api.requests.filter((r) => r.method === "PUT").length).toBe(1);
+  });
+});
+
+
+describe("交易渠道页 · 新建交易渠道对话框三段标准布局", () => {
+  it("新建交易渠道对话框为 split 三段：header 固定、DialogBody 唯一滚动、footer 固定", async () => {
+    mountPayApi({ capabilities: ["pay:read", "pay:operate"] });
+    renderPay("/pay/channels");
+    expect(await screen.findByText(PAY_CHANNEL.label)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /新建渠道/ }));
+    const dialog = await screen.findByRole("dialog", { name: "新建交易渠道" });
+    const info = splitDialogSummary(dialog);
+    expect(info.allOk).toBe(true);
   });
 });

@@ -34,6 +34,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -691,13 +692,14 @@ function CenterAppCreateDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-lg">
+      <DialogContent layout="split" className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>登记新应用</DialogTitle>
           <DialogDescription>
             输入应用标识（slug，如 account / hive），随后在编辑里补全公开信息并发布到 center.fde2e.com。
           </DialogDescription>
         </DialogHeader>
+        <DialogBody>
         <FieldGroup>
           <Field>
             <FieldLabel htmlFor="center-new-key">应用标识（key）</FieldLabel>
@@ -715,6 +717,7 @@ function CenterAppCreateDialog({
           </Field>
           {error ? <FieldError>{error}</FieldError> : null}
         </FieldGroup>
+        </DialogBody>
         <DialogFooter>
           <Button
             variant="outline"
@@ -796,13 +799,15 @@ function CenterAppEditDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-2xl">
+      {/* oxlint-disable-next-line agent-ui/no-raw-arbitrary-value -- 保留迁移前 max-h-[90vh] 高度上限（原与 w-[calc(100vw-2rem)] 同串被 computed-arbitrary 豁免；split 已内置宽度上限，不再带该串） */}
+      <DialogContent layout="split" className="sm:max-w-2xl max-h-[90vh]">
         <DialogHeader>
           <DialogTitle>编辑「{app.name || app.key}」公开信息</DialogTitle>
           <DialogDescription>
             保存写入 Hive 登记；随后「发布信息」才会同步到 center.fde2e.com。
           </DialogDescription>
         </DialogHeader>
+        <DialogBody>
         <FieldGroup>
           <Field>
             <FieldLabel htmlFor={`center-name-${app.key}`}>应用名称</FieldLabel>
@@ -904,6 +909,7 @@ function CenterAppEditDialog({
           </Field>
           {error ? <FieldError>{error}</FieldError> : null}
         </FieldGroup>
+        </DialogBody>
         <DialogFooter>
           <Button
             variant="outline"

@@ -15,6 +15,7 @@ import {
 } from "@/routes/pay/products-page";
 import { renderPage } from "@/test/list-harness";
 import { PAY_APP, PAY_PRODUCT, mountPayApi } from "@/routes/pay/pay-test-fixtures";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -303,5 +304,18 @@ describe("商品货架 /pay/products", () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(screen.getByRole("alertdialog", { name: "删除商品？" })).toBeInTheDocument();
+  });
+});
+
+
+describe("商品页 · 新建商品对话框三段标准布局", () => {
+  it("新建商品对话框为 split 三段：header 固定、DialogBody 唯一滚动、footer 固定", async () => {
+    mountPayApi({ capabilities: ["pay:read", "pay:operate"] });
+    renderPay("/pay/products");
+    expect(await screen.findByText(PAY_PRODUCT.name)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /新建商品/ }));
+    const dialog = await screen.findByRole("dialog", { name: "新建商品" });
+    const info = splitDialogSummary(dialog);
+    expect(info.allOk).toBe(true);
   });
 });

@@ -28,6 +28,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -540,7 +541,7 @@ export function MessageReader({
       </ScrollArea>
 
       <Dialog open={labelsOpen} onOpenChange={setLabelsOpen}>
-        <DialogContent className="max-w-sm">
+        <DialogContent layout="split" className="max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <TagIcon className="size-4 text-muted-foreground" />
@@ -550,32 +551,34 @@ export function MessageReader({
               添加标签不会把邮件移出收件箱；在「邮箱设置」里可以创建、重命名或删除标签。
             </DialogDescription>
           </DialogHeader>
-          {labels.length === 0 ? (
-            <p className="text-sm text-muted-foreground">还没有自定义标签。</p>
-          ) : (
-            <div className="flex max-h-80 flex-col gap-1 overflow-y-auto">
-              {labels.map((label) => {
-                const checked = currentMailboxIds.has(label.id);
-                return (
-                  <div
-                    key={label.id}
-                    className="flex items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-muted/60"
-                  >
-                    <Checkbox
-                      checked={checked}
-                      disabled={labelUpdate.isPending}
-                      aria-label={`标签 ${label.name}`}
-                      onCheckedChange={(value) => toggleLabel(label, value === true)}
-                    />
-                    <span className="min-w-0 flex-1 truncate">{label.name}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {label.totalEmails ?? 0}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <DialogBody>
+            {labels.length === 0 ? (
+              <p className="text-sm text-muted-foreground">还没有自定义标签。</p>
+            ) : (
+              <div className="flex flex-col gap-1">
+                {labels.map((label) => {
+                  const checked = currentMailboxIds.has(label.id);
+                  return (
+                    <div
+                      key={label.id}
+                      className="flex items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-muted/60"
+                    >
+                      <Checkbox
+                        checked={checked}
+                        disabled={labelUpdate.isPending}
+                        aria-label={`标签 ${label.name}`}
+                        onCheckedChange={(value) => toggleLabel(label, value === true)}
+                      />
+                      <span className="min-w-0 flex-1 truncate">{label.name}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {label.totalEmails ?? 0}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </DialogBody>
           <DialogFooter>
             <Button
               size="sm"

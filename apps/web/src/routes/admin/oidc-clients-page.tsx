@@ -37,6 +37,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -49,14 +50,16 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/components/ui/input-group";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import {
   Select,
@@ -160,7 +163,8 @@ export function OIDCClientsPage() {
     const all = clients.data?.items ?? [];
     const needle = search.trim().toLowerCase();
     return all.filter((client) => {
-      if (needle && !`${client.name} ${client.clientId}`.toLowerCase().includes(needle)) return false;
+      if (needle && !`${client.name} ${client.clientId}`.toLowerCase().includes(needle))
+        return false;
       if (kindFilter !== "all" && client.kind !== kindFilter) return false;
       if (statusFilter === "active" && client.disabled) return false;
       if (statusFilter === "disabled" && !client.disabled) return false;
@@ -259,7 +263,9 @@ export function OIDCClientsPage() {
         clientId: client.clientId,
         body: { disabled: false },
       });
-      setSelected((current) => (current?.clientId === result.client.clientId ? result.client : current));
+      setSelected((current) =>
+        current?.clientId === result.client.clientId ? result.client : current,
+      );
       toast.success(`已启用 ${result.client.name}`);
     } catch (error) {
       toast.error(errorMessage(error));
@@ -504,185 +510,189 @@ export function OIDCClientsPage() {
         </div>
       )}
 
-      {/* 注册向导（Steps Dialog 内嵌形态；步骤状态机仍由本页持有） */}
+      {/* 注册向导（Steps Dialog 内嵌形态；三段标准布局：固定 header / 步骤区 / 固定 footer） */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
-          <DialogHeader className="shrink-0 gap-1 px-4 pt-4 pr-12 max-md:pr-16">
+        <DialogContent layout="split" className="sm:max-w-lg">
+          <DialogHeader>
             <DialogTitle>注册 OIDC 应用</DialogTitle>
             <DialogDescription className="sr-only">
               两步：填写应用标识、配置回调与权限。
             </DialogDescription>
           </DialogHeader>
-          <Steps
-            steps={CREATE_STEPS}
-            current={step === 1 ? STEP_IDENTITY : STEP_CALLBACK}
-            /* 提交在途时步骤条不可回跳（已完成步触发器降级为非按钮标签）。 */
-            onStepChange={create.isPending ? undefined : jumpToStep}
-            ariaLabel="注册 OIDC 应用步骤"
-            variant="dialog"
-            footer={
-              <DialogFooter className="mx-0 mb-0 shrink-0 flex-row items-center justify-between rounded-b-none p-0 px-4 py-3 sm:justify-between">
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    if (step === 1) setCreateOpen(false);
-                    else backToIdentity();
-                  }}
-                  disabled={create.isPending}
-                  className={TOUCH}
-                >
-                  {step === 1 ? (
-                    "取消"
-                  ) : (
-                    <>
-                      <ArrowLeftIcon data-icon="inline-start" />
-                      上一步
-                    </>
-                  )}
-                </Button>
-                {step === 1 ? (
-                  <Button onClick={nextStep} className={TOUCH}>
-                    下一步
-                    <ArrowRightIcon data-icon="inline-end" />
-                  </Button>
-                ) : (
+          <DialogBody scrollable={false} padded={false} className="pt-2">
+            <Steps
+              steps={CREATE_STEPS}
+              current={step === 1 ? STEP_IDENTITY : STEP_CALLBACK}
+              /* 提交在途时步骤条不可回跳（已完成步触发器降级为非按钮标签）。 */
+              onStepChange={create.isPending ? undefined : jumpToStep}
+              ariaLabel="注册 OIDC 应用步骤"
+              variant="dialog"
+              footer={
+                <DialogFooter className="flex-row items-center justify-between sm:justify-between">
                   <Button
-                    onClick={() => void submitCreate()}
+                    variant="ghost"
+                    onClick={() => {
+                      if (step === 1) setCreateOpen(false);
+                      else backToIdentity();
+                    }}
                     disabled={create.isPending}
                     className={TOUCH}
                   >
-                    {create.isPending ? (
-                      <Spinner data-icon="inline-start" />
+                    {step === 1 ? (
+                      "取消"
                     ) : (
-                      <CheckIcon data-icon="inline-start" />
+                      <>
+                        <ArrowLeftIcon data-icon="inline-start" />
+                        上一步
+                      </>
                     )}
-                    注册应用
                   </Button>
-                )}
-              </DialogFooter>
-            }
-          >
-            {step === 1 ? (
-              <>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="oidc-client-id">client_id</FieldLabel>
-                    <Input
-                      id="oidc-client-id"
-                      value={form.clientId}
-                      placeholder="echo-web"
-                      onChange={(event) => setForm({ ...form, clientId: event.target.value })}
-                    />
-                    <FieldDescription>小写字母、数字、点、下划线或短横线。</FieldDescription>
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="oidc-client-name">展示名</FieldLabel>
-                    <Input
-                      id="oidc-client-name"
-                      value={form.name}
-                      placeholder="Echo Web"
-                      onChange={(event) => setForm({ ...form, name: event.target.value })}
-                    />
-                  </Field>
-                </div>
-                <Field>
-                  <FieldLabel>类型</FieldLabel>
-                  <Select
-                    value={form.kind}
-                    onValueChange={(value) => setForm({ ...form, kind: value as OIDCClientKind })}
-                  >
-                    <SelectTrigger aria-label="应用类型">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="public">public（PKCE，无 secret）</SelectItem>
-                      <SelectItem value="confidential">confidential（需要 secret）</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </Field>
-              </>
-            ) : (
-              <>
-                <Field>
-                  <FieldLabel htmlFor="oidc-redirects">回调地址</FieldLabel>
-                  <Textarea
-                    id="oidc-redirects"
-                    rows={3}
-                    value={form.redirects}
-                    placeholder="https://echo.example.com/v1/auth/oidc/hive/callback"
-                    onChange={(event) => setForm({ ...form, redirects: event.target.value })}
-                  />
-                  <FieldDescription>每行一条，精确匹配；生产必须 HTTPS。</FieldDescription>
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="oidc-post-logout">登出回调（可选）</FieldLabel>
-                  <Textarea
-                    id="oidc-post-logout"
-                    rows={2}
-                    value={form.postLogout}
-                    onChange={(event) => setForm({ ...form, postLogout: event.target.value })}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="oidc-backchannel">后台登出通知（可选）</FieldLabel>
-                  <Input
-                    id="oidc-backchannel"
-                    value={form.backchannel}
-                    placeholder="https://echo.example.com/v1/auth/oidc/hive/backchannel-logout"
-                    onChange={(event) => setForm({ ...form, backchannel: event.target.value })}
-                  />
-                  <FieldDescription>
-                    仅 HTTPS。账号登出、停用或改密时，Hive 向该地址 POST 签名 logout_token。
-                  </FieldDescription>
-                </Field>
-                <Field>
-                  <FieldLabel>scopes</FieldLabel>
-                  <div className="flex flex-wrap gap-4">
-                    {SCOPES.map((scope) => (
-                      <label key={scope} className="flex items-center gap-2 text-sm">
-                        <Checkbox
-                          checked={form.scopes.includes(scope)}
-                          disabled={scope === "openid"}
-                          onCheckedChange={(checked) =>
-                            setForm({
-                              ...form,
-                              scopes: checked
-                                ? [...form.scopes, scope]
-                                : form.scopes.filter((value) => value !== scope),
-                            })
-                          }
-                        />
-                        {scope}
-                      </label>
-                    ))}
+                  {step === 1 ? (
+                    <Button onClick={nextStep} className={TOUCH}>
+                      下一步
+                      <ArrowRightIcon data-icon="inline-end" />
+                    </Button>
+                  ) : (
+                    <Button
+                      onClick={() => void submitCreate()}
+                      disabled={create.isPending}
+                      className={TOUCH}
+                    >
+                      {create.isPending ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : (
+                        <CheckIcon data-icon="inline-start" />
+                      )}
+                      注册应用
+                    </Button>
+                  )}
+                </DialogFooter>
+              }
+            >
+              {step === 1 ? (
+                <>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field>
+                      <FieldLabel htmlFor="oidc-client-id">client_id</FieldLabel>
+                      <Input
+                        id="oidc-client-id"
+                        value={form.clientId}
+                        placeholder="echo-web"
+                        onChange={(event) => setForm({ ...form, clientId: event.target.value })}
+                      />
+                      <FieldDescription>小写字母、数字、点、下划线或短横线。</FieldDescription>
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="oidc-client-name">展示名</FieldLabel>
+                      <Input
+                        id="oidc-client-name"
+                        value={form.name}
+                        placeholder="Echo Web"
+                        onChange={(event) => setForm({ ...form, name: event.target.value })}
+                      />
+                    </Field>
                   </div>
-                </Field>
-                <label className="flex items-center justify-between gap-4 rounded-lg border p-3 text-sm">
-                  <span>
-                    强制 PKCE
-                    <span className="block text-xs text-muted-foreground">public 应用始终开启。</span>
-                  </span>
-                  <Switch
-                    checked={form.kind === "public" ? true : form.requirePkce}
-                    disabled={form.kind === "public"}
-                    onCheckedChange={(checked) => setForm({ ...form, requirePkce: checked })}
-                  />
-                </label>
-              </>
-            )}
-            {formError ? (
-              <Alert variant="destructive">
-                <AlertTitle>无法注册</AlertTitle>
-                <AlertDescription>{formError}</AlertDescription>
-              </Alert>
-            ) : null}
-          </Steps>
+                  <Field>
+                    <FieldLabel>类型</FieldLabel>
+                    <Select
+                      value={form.kind}
+                      onValueChange={(value) => setForm({ ...form, kind: value as OIDCClientKind })}
+                    >
+                      <SelectTrigger aria-label="应用类型">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="public">public（PKCE，无 secret）</SelectItem>
+                        <SelectItem value="confidential">confidential（需要 secret）</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                </>
+              ) : (
+                <>
+                  <Field>
+                    <FieldLabel htmlFor="oidc-redirects">回调地址</FieldLabel>
+                    <Textarea
+                      id="oidc-redirects"
+                      rows={3}
+                      value={form.redirects}
+                      placeholder="https://echo.example.com/v1/auth/oidc/hive/callback"
+                      onChange={(event) => setForm({ ...form, redirects: event.target.value })}
+                    />
+                    <FieldDescription>每行一条，精确匹配；生产必须 HTTPS。</FieldDescription>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="oidc-post-logout">登出回调（可选）</FieldLabel>
+                    <Textarea
+                      id="oidc-post-logout"
+                      rows={2}
+                      value={form.postLogout}
+                      onChange={(event) => setForm({ ...form, postLogout: event.target.value })}
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="oidc-backchannel">后台登出通知（可选）</FieldLabel>
+                    <Input
+                      id="oidc-backchannel"
+                      value={form.backchannel}
+                      placeholder="https://echo.example.com/v1/auth/oidc/hive/backchannel-logout"
+                      onChange={(event) => setForm({ ...form, backchannel: event.target.value })}
+                    />
+                    <FieldDescription>
+                      仅 HTTPS。账号登出、停用或改密时，Hive 向该地址 POST 签名 logout_token。
+                    </FieldDescription>
+                  </Field>
+                  <Field>
+                    <FieldLabel>scopes</FieldLabel>
+                    <div className="flex flex-wrap gap-4">
+                      {SCOPES.map((scope) => (
+                        <label key={scope} className="flex items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={form.scopes.includes(scope)}
+                            disabled={scope === "openid"}
+                            onCheckedChange={(checked) =>
+                              setForm({
+                                ...form,
+                                scopes: checked
+                                  ? [...form.scopes, scope]
+                                  : form.scopes.filter((value) => value !== scope),
+                              })
+                            }
+                          />
+                          {scope}
+                        </label>
+                      ))}
+                    </div>
+                  </Field>
+                  <label className="flex items-center justify-between gap-4 rounded-lg border p-3 text-sm">
+                    <span>
+                      强制 PKCE
+                      <span className="block text-xs text-muted-foreground">
+                        public 应用始终开启。
+                      </span>
+                    </span>
+                    <Switch
+                      checked={form.kind === "public" ? true : form.requirePkce}
+                      disabled={form.kind === "public"}
+                      onCheckedChange={(checked) => setForm({ ...form, requirePkce: checked })}
+                    />
+                  </label>
+                </>
+              )}
+              {formError ? (
+                <Alert variant="destructive">
+                  <AlertTitle>无法注册</AlertTitle>
+                  <AlertDescription>{formError}</AlertDescription>
+                </Alert>
+              ) : null}
+            </Steps>
+          </DialogBody>
         </DialogContent>
       </Dialog>
 
-      {/* 详情 */}
+      {/* 详情（三段标准布局：header 固定 / 内容滚动 / 操作固定底部） */}
       <Dialog open={selected !== null} onOpenChange={(open) => !open && setSelected(null)}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent layout="split" className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <FingerprintIcon className="size-5" />
@@ -691,7 +701,7 @@ export function OIDCClientsPage() {
             <DialogDescription className="font-mono">{selected?.clientId}</DialogDescription>
           </DialogHeader>
           {selected ? (
-            <div className="flex flex-col gap-3 text-sm">
+            <DialogBody className="flex flex-col gap-3 text-sm">
               <div className="grid grid-cols-[7rem_1fr] gap-2">
                 <span className="text-muted-foreground">类型</span>
                 <span>{selected.kind}</span>
@@ -731,11 +741,7 @@ export function OIDCClientsPage() {
                     启用应用
                   </Button>
                 ) : (
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    onClick={() => setConfirm("disable")}
-                  >
+                  <Button variant="destructive" size="sm" onClick={() => setConfirm("disable")}>
                     停用应用
                   </Button>
                 )}
@@ -748,8 +754,13 @@ export function OIDCClientsPage() {
                   轮换 secret
                 </Button>
               </div>
-            </div>
+            </DialogBody>
           ) : null}
+          <DialogFooter>
+            <Button variant="outline" className={TOUCH} onClick={() => setSelected(null)}>
+              关闭
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -772,7 +783,9 @@ export function OIDCClientsPage() {
         onOpenChange={(open) => !open && setSecret(null)}
         title="应用 secret 已生成"
         description={secret ? `${secret.client.name} · ${secret.client.clientId}` : undefined}
-        fields={secret ? [{ label: "client secret", value: secret.value, copyLabel: "复制 secret" }] : []}
+        fields={
+          secret ? [{ label: "client secret", value: secret.value, copyLabel: "复制 secret" }] : []
+        }
         note="关闭后无法再次查看；只能通过轮换 secret 重新生成。请通过安全渠道交给应用。"
       />
     </ListPageLayout>

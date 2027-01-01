@@ -23,6 +23,7 @@ import { Toolbar } from "@/components/blocks/toolbar";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -319,13 +320,14 @@ function ProductFormDialog({ open, onOpenChange, product, onSaved }: ProductForm
         onOpenChange(next);
       }}
     >
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
+      <DialogContent layout="split" className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{editing ? "编辑商品" : "新建商品"}</DialogTitle>
           <DialogDescription className="sr-only">
             商品归属交易应用；二维码池按原价 ±0.10 元从渠道按金额收款码动态过滤，只展示计数。
           </DialogDescription>
         </DialogHeader>
+        <DialogBody>
         <div className="flex flex-col gap-3">
           <Field data-invalid={errors.appId ? true : undefined}>
             <FieldLabel htmlFor="pay-prod-app">交易应用</FieldLabel>
@@ -484,6 +486,7 @@ function ProductFormDialog({ open, onOpenChange, product, onSaved }: ProductForm
             <p role="alert" className="text-sm text-danger">{serverError}</p>
           ) : null}
         </div>
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => onOpenChange(false)} disabled={pending}>
             取消

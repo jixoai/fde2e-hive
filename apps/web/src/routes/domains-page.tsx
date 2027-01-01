@@ -39,6 +39,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -284,7 +285,7 @@ function DomainChannelDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="grid-cols-1 overflow-y-auto">
+      <DialogContent layout="split">
         <DialogHeader>
           <DialogTitle>{editing ? "编辑域名通道" : "新建域名通道"}</DialogTitle>
           {editing && channel ? (
@@ -294,7 +295,8 @@ function DomainChannelDialog({
             </DialogDescription>
           ) : null}
         </DialogHeader>
-        <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col" noValidate>
+        <DialogBody>
           <Field data-invalid={nameError ? true : undefined}>
             <FieldLabel htmlFor="domain-channel-name">名称</FieldLabel>
             <Input
@@ -420,6 +422,7 @@ function DomainChannelDialog({
             </Field>
           </div>
           {formError ? <FieldError>{formError}</FieldError> : null}
+          </DialogBody>
           <DialogFooter>
             <Button type="button" variant="outline" className={TOUCH_BUTTON} onClick={() => onOpenChange(false)}>
               取消
@@ -546,12 +549,13 @@ function RecordDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="grid-cols-1 w-[calc(100vw-2rem)] sm:max-w-lg overflow-y-auto">
+      <DialogContent layout="split" className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{editing ? "编辑解析记录" : "新建解析记录"}</DialogTitle>
           <DialogDescription className="font-mono">{domainName}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col" noValidate>
+        <DialogBody>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field data-invalid={rrError ? true : undefined}>
               <FieldLabel htmlFor="dns-record-rr">主机记录</FieldLabel>
@@ -636,6 +640,7 @@ function RecordDialog({
             </Field>
           </div>
           {formError ? <FieldError>{formError}</FieldError> : null}
+          </DialogBody>
           <DialogFooter>
             <Button type="button" variant="outline" className={TOUCH_BUTTON} onClick={() => onOpenChange(false)}>
               取消

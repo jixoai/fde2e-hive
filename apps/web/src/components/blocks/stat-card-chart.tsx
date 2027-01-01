@@ -25,7 +25,9 @@ import {
 } from "@/components/ui/chart";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -418,29 +420,36 @@ export function ChartStatCard<P extends StatPointLike = StatPointLike>({
         </button>
       </Card>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent showCloseButton={false} className="grid-cols-1 w-[calc(100vw-2rem)] sm:max-w-2xl overflow-y-auto">
+        <DialogContent layout="split" showCloseButton={false} className="sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <ChartColumnIcon className="size-4" aria-hidden="true" />
               {label}
             </DialogTitle>
           </DialogHeader>
-          {detailSummary ? (
-            <div className="text-sm text-muted-foreground">{detailSummary}</div>
-          ) : null}
-          {hasData ? (
-            <>
-              <StatSeriesChart points={points} spec={spec} ariaLabel={`${label}详细图表`} />
-              <StatSeriesTable points={points} spec={spec} />
-            </>
-          ) : (
-            <div className="py-8 text-center text-sm text-muted-foreground">{emptyHint}</div>
-          )}
-          <div className="flex justify-end">
-            <Button variant="outline" size="sm" onClick={() => setOpen(false)}>
+          <DialogBody>
+            {detailSummary ? (
+              <div className="text-sm text-muted-foreground">{detailSummary}</div>
+            ) : null}
+            {hasData ? (
+              <>
+                <StatSeriesChart points={points} spec={spec} ariaLabel={`${label}详细图表`} />
+                <StatSeriesTable points={points} spec={spec} />
+              </>
+            ) : (
+              <div className="py-8 text-center text-sm text-muted-foreground">{emptyHint}</div>
+            )}
+          </DialogBody>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              size="sm"
+              className="max-md:h-11 pointer-coarse:h-11"
+              onClick={() => setOpen(false)}
+            >
               关闭
             </Button>
-          </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </>

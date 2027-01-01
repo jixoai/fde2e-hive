@@ -10,6 +10,7 @@ import { PayApp } from "@/routes/pay/pay-app";
 import { BIND_CHANNEL_PROMPT, INTEGRATE_APP_PROMPT } from "@/routes/pay/pay-help-dialog";
 import { renderPage } from "@/test/list-harness";
 import { mountPayApi } from "@/routes/pay/pay-test-fixtures";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -89,4 +90,21 @@ describe("PAY 帮助 Modal", () => {
       expect(INTEGRATE_APP_PROMPT).toContain(keyword);
     }
   });
+
+describe("PAY 帮助 Modal · 三段标准布局", () => {
+  it("帮助对话框为 split 三段：header 固定、DialogBody 唯一滚动、footer 固定", async () => {
+    mountPayApi({ capabilities: ["pay:read"] });
+    renderPay("/pay");
+    fireEvent.click(await screen.findByTestId("pay-help-open"));
+    const dialog = await screen.findByTestId("pay-help-dialog");
+    const info = splitDialogSummary(dialog);
+    expect(info.isSplit).toBe(true);
+    expect(info.headerHasPadding).toBe(true);
+    expect(info.bodyIsScrollContainer).toBe(true);
+    expect(info.footerFixed).toBe(true);
+    expect(info.footerNoNegativeMargin).toBe(true);
+    expect(within(info.footer as HTMLElement).getByRole("button", { name: "关闭" })).toBeInTheDocument();
+  });
+});
+
 });

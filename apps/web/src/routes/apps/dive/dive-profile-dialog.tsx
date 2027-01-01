@@ -6,6 +6,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -107,7 +108,8 @@ export function DiveProfileDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] grid-cols-1 overflow-y-auto sm:max-w-2xl">
+      {/* oxlint-disable-next-line agent-ui/no-raw-arbitrary-value -- 保留迁移前 max-h-[90vh] 高度上限（原与 w-[calc(100vw-2rem)] 同串被 computed-arbitrary 豁免；split 已内置宽度上限，不再带该串） */}
+      <DialogContent layout="split" className="sm:max-w-2xl max-h-[90vh]">
         <DialogHeader>
           <DialogTitle>{editing ? "编辑配置档" : "新建配置档"}</DialogTitle>
           <DialogDescription>
@@ -117,21 +119,21 @@ export function DiveProfileDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {serverError ? (
-          <Alert variant="destructive">
-            <AlertTitle>{editing ? "保存失败" : "创建失败"}</AlertTitle>
-            <AlertDescription>{serverError}</AlertDescription>
-          </Alert>
-        ) : null}
-
         <form
-          className="flex min-w-0 flex-col gap-3"
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
             submit();
           }}
         >
+        <DialogBody>
+        {serverError ? (
+          <Alert variant="destructive">
+            <AlertTitle>{editing ? "保存失败" : "创建失败"}</AlertTitle>
+            <AlertDescription>{serverError}</AlertDescription>
+          </Alert>
+        ) : null}
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             <Field data-invalid={errors.name ? true : undefined}>
               <FieldLabel htmlFor="dive-profile-name">名称</FieldLabel>
@@ -247,16 +249,18 @@ export function DiveProfileDialog({
             {errors.settings ? <FieldError>{errors.settings}</FieldError> : null}
           </Field>
 
-          <DialogFooter className="mt-1">
+          </DialogBody>
+          <DialogFooter>
             <Button
               type="button"
               variant="outline"
+              className="max-md:h-11 pointer-coarse:h-11"
               onClick={() => onOpenChange(false)}
               disabled={pending}
             >
               取消
             </Button>
-            <Button type="submit" disabled={pending}>
+            <Button type="submit" className="max-md:h-11 pointer-coarse:h-11" disabled={pending}>
               {pending ? <Spinner data-icon="inline-start" /> : null}
               {editing ? "保存配置档" : "创建配置档"}
             </Button>

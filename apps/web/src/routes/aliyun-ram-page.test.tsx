@@ -9,6 +9,7 @@ import { RequireAdmin } from "@/routes/guards";
 import { AliyunRamPage } from "@/routes/aliyun-ram-page";
 import type { AliyunRamAccount } from "@/lib/aliyun-ram-api";
 import { json, makeMe, mountApi, mountMobileViewport, renderPage, resetViewport } from "@/test/list-harness";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -330,5 +331,26 @@ describe("AliyunRamPage", () => {
     await screen.findByText("凭据池");
     const status = screen.getByText("凭据池").closest('[role="status"]') as HTMLElement;
     expect(status).toHaveAttribute("aria-busy", "true");
+  });
+});
+
+describe("AliyunRamPage · 新增 RAM 账户对话框三段标准布局", () => {
+  it("新增账户对话框为 split 三段：header 固定、DialogBody 唯一滚动、footer 固定无负 margin", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      if (url === "/api/aliyun-ram/accounts") return json({ items: [ACCOUNT] });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<AliyunRamPage />);
+    expect(await screen.findByText("运营与通知短信共用")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /新增账户/ })[0]!);
+    const dialog = await screen.findByRole("dialog", { name: /新增 RAM 账户/ });
+    const info = splitDialogSummary(dialog);
+    expect(info.allOk).toBe(true);
+    /* 390 触控：页脚按钮与关闭钮 44px 类。 */
+    const cancel = within(dialog).getByRole("button", { name: "取消" });
+    expect(cancel.className).toContain("max-md:h-11");
+    const create = within(dialog).getByRole("button", { name: "创建账户" });
+    expect(create.className).toContain("pointer-coarse:h-11");
   });
 });

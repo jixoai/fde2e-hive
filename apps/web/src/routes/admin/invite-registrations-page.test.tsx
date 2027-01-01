@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router";
 
 import { AdminInviteRegistrationsPage } from "@/routes/admin/invite-registrations-page";
 import type { InviteRegistration, InviteRegistrationsPage } from "@/lib/api";
+import { splitDialogSummary } from "@/test/dialog-layout";
 
 function inviteRegistration(over: Partial<InviteRegistration>): InviteRegistration {
   return {
@@ -248,4 +249,34 @@ describe("AdminInviteRegistrationsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
   });
+
+describe("AdminInviteRegistrationsPage · 创建对话框三段标准布局", () => {
+  it("创建邀请对话框为 split 三段：header 固定、DialogBody 唯一滚动、footer 固定无负 margin", async () => {
+    fetchMock.mockResolvedValue(json(PAGE));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    await screen.findByText("HIVE-••••-0001");
+    fireEvent.click(screen.getByRole("button", { name: /创建邀请注册/ }));
+    const dialog = await screen.findByRole("dialog");
+    const info = splitDialogSummary(dialog);
+    expect(info.isSplit).toBe(true);
+    expect(info.header).not.toBeNull();
+    expect(info.body).not.toBeNull();
+    expect(info.headerHasPadding).toBe(true);
+    expect(info.headerShrink0).toBe(true);
+    expect(info.bodyIsScrollContainer).toBe(true);
+    expect(info.bodyHasPadding).toBe(true);
+    /* 该对话框无 DialogFooter（动作在 PermissionPicker 摘要条内），三段中 footer 由选择器自带。 */
+    expect(info.footer).toBeNull();
+    expect(info.isSplit && Boolean(info.header) && Boolean(info.body) && info.bodyIsScrollContainer).toBe(true);
+    /* 390 触控：选择器摘要条动作与「不预置能力，直接创建」带 44px 触控类。 */
+    const directCreate = within(dialog).getByRole("button", { name: "不预置能力，直接创建" });
+    expect(directCreate.className).toContain("max-md:h-11");
+    expect(directCreate.className).toContain("pointer-coarse:h-11");
+    const save = within(dialog).getByRole("button", { name: "创建邀请注册" });
+    expect(save.className).toContain("max-md:h-11");
+    expect(save.className).toContain("pointer-coarse:h-11");
+  });
+});
+
 });
