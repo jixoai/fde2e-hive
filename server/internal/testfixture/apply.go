@@ -286,10 +286,19 @@ func Apply(ctx context.Context, pool *pgxpool.Pool, mailSvc *mail.Service, actor
 		if apiErr := st.runReconcileAfterCommit(ctx, pool, mailSvc); apiErr != nil {
 			// The run row/accounts already exist; mark the run failed so the
 			// error is observable and Cleanup can retry. Never silently succeed.
-			msg := apiErr.Message
-			if _, markErr := pool.Exec(ctx, `UPDATE test_fixture_runs SET state='failed', error=$2 WHERE id=$1::uuid`, runID, truncateRunes(msg, 500)); markErr == nil {
+			// A reconcile failure (engine create failed / timeout) is a
+			// RETRYABLE failure: meta.retryable=true so the TTL janitor picks
+			// the run up after expiry (CleanupExpired selects failed+retryable),
+			// and meta.terminal is never set here.
+			msg := truncateRunes(apiErr.Message, 500)
+			if _, markErr := pool.Exec(ctx, `
+				UPDATE test_fixture_runs
+				SET state='failed',
+				    error=$2,
+				    meta=jsonb_set(COALESCE(meta, '{}'::jsonb), '{retryable}', 'true'::jsonb, true)
+				WHERE id=$1::uuid`, runID, msg); markErr == nil {
 				run.State = StateFailed
-				run.Error = truncateRunes(msg, 500)
+				run.Error = msg
 			}
 			return run, &handles, apiErr
 		}

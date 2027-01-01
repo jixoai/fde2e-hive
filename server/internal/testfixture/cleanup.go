@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -657,11 +658,13 @@ func markCleanupFailed(ctx context.Context, pool *pgxpool.Pool, actor Actor, run
 
 	tx, beginErr := pool.Begin(ctx)
 	if beginErr != nil {
+		slog.Default().Warn("testfixture: mark cleanup failed: begin tx failed", "run_id", runID, "error", beginErr)
 		return
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	var metaRaw json.RawMessage
 	if err := tx.QueryRow(ctx, `SELECT meta FROM test_fixture_runs WHERE id = $1::uuid FOR UPDATE`, runID).Scan(&metaRaw); err != nil {
+		slog.Default().Warn("testfixture: mark cleanup failed: load run meta failed", "run_id", runID, "error", err)
 		return
 	}
 	meta := parseRunMeta(metaRaw)
@@ -670,11 +673,13 @@ func markCleanupFailed(ctx context.Context, pool *pgxpool.Pool, actor Actor, run
 	meta.LastAttemptAt = &now
 	updatedMeta, marshalErr := json.Marshal(meta)
 	if marshalErr != nil {
+		slog.Default().Warn("testfixture: mark cleanup failed: marshal meta failed", "run_id", runID, "error", marshalErr)
 		return
 	}
 	if _, execErr := tx.Exec(ctx, `
 		UPDATE test_fixture_runs SET state='failed', error=$2, meta=$3::jsonb WHERE id=$1::uuid`,
 		runID, msg, string(updatedMeta)); execErr != nil {
+		slog.Default().Warn("testfixture: mark cleanup failed: update run failed", "run_id", runID, "error", execErr)
 		return
 	}
 	// One cleanup.fail audit per run (never per tick). Check inside the tx so
@@ -683,6 +688,7 @@ func markCleanupFailed(ctx context.Context, pool *pgxpool.Pool, actor Actor, run
 	if err := tx.QueryRow(ctx, `
 		SELECT count(*) FROM audit_events
 		WHERE event_type = $1 AND target_id = $2`, AuditRunCleanupFail, runID).Scan(&audited); err != nil {
+		slog.Default().Warn("testfixture: mark cleanup failed: count fail audits failed", "run_id", runID, "error", err)
 		return
 	}
 	if audited == 0 {
@@ -702,11 +708,14 @@ func markCleanupFailed(ctx context.Context, pool *pgxpool.Pool, actor Actor, run
 				"reason": "cleanup_failed",
 			},
 		}); auditErr != nil {
+			slog.Default().Warn("testfixture: mark cleanup failed: insert fail audit failed", "run_id", runID, "error", auditErr)
 			_ = tx.Rollback(ctx)
 			return
 		}
 	}
-	_ = tx.Commit(ctx)
+	if commitErr := tx.Commit(ctx); commitErr != nil {
+		slog.Default().Warn("testfixture: mark cleanup failed: commit failed", "run_id", runID, "error", commitErr)
+	}
 }
 
 // CleanupExpired sweeps auto-cleanup runs that are due for cleanup:

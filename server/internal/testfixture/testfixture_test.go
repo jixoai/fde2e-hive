@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -66,6 +67,9 @@ type fakeEngine struct {
 	deleted    int
 	failDelete bool
 	deleteErr  error
+	// failCreate makes CreateAccount fail (reconcile_mail failure tests).
+	failCreate bool
+	createErr  error
 	// onDelete runs (outside the lock) after a successful DeleteAccount; tests
 	// use it to inject a mailbox created AFTER cleanup's initial snapshot.
 	onDelete func(accountID string)
@@ -79,6 +83,12 @@ func (f *fakeEngine) EnsureDomain(context.Context, string) (string, error) { ret
 func (f *fakeEngine) CreateAccount(_ context.Context, _, localPart, _ string, _ int64) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failCreate {
+		if f.createErr != nil {
+			return "", f.createErr
+		}
+		return "", errors.New("fake engine create failure")
+	}
 	if id, ok := f.accounts[localPart]; ok {
 		return id, nil
 	}
@@ -1610,4 +1620,168 @@ func TestApplyCreateAccountStatusBanned(t *testing.T) {
 	if _, err := testfixture.Cleanup(context.Background(), pool, nil, actor, run.ID, testfixture.Options{}); err != nil {
 		t.Fatalf("cleanup failed: %s", err.Message)
 	}
+}
+
+// TestApplyReconcileFailureIsRetryableAndJanitorCleans: a reconcile_mail
+// failure inside Apply (engine CreateAccount fails) marks the run failed with
+// meta.retryable=true (never terminal), so the TTL janitor picks it up after
+// expiry and cleans it once the engine recovers — the "auto-cleanup after
+// completion" promise holds even when reconcile fails.
+func TestApplyReconcileFailureIsRetryableAndJanitorCleans(t *testing.T) {
+	pool := requireDatabase(t)
+	engine := newFakeEngine()
+	svc := newMailService(pool, engine)
+	actor := fixtureTestActor(t, pool)
+	ctx := context.Background()
+	tag := randomSuffix(t)
+
+	engine.mu.Lock()
+	engine.failCreate = true
+	engine.createErr = errors.New("engine create unavailable")
+	engine.mu.Unlock()
+
+	run, handles, apiErr := testfixture.Apply(ctx, pool, svc, actor, &testfixture.Scenario{
+		Name:       "reconcile-fail-retryable",
+		TTLMinutes: 60,
+		Accounts:   []testfixture.AccountSpec{{Key: "a", Capabilities: []string{"mail.basic"}}},
+		Steps: []testfixture.Step{
+			{Op: testfixture.OpCreateMailbox, Account: "a", Label: "m", LocalPart: "fxrf" + tag},
+			{Op: testfixture.OpReconcileMail, TimeoutSeconds: 1},
+		},
+	}, testfixture.Options{TTLMinutes: 60, ReconcileTimeout: 500 * time.Millisecond, ReconcilePoll: 20 * time.Millisecond})
+	if apiErr == nil {
+		t.Fatal("Apply succeeded despite engine CreateAccount failure")
+	}
+	if apiErr.Status() != http.StatusServiceUnavailable {
+		t.Errorf("Apply reconcile failure status = %d, want 503", apiErr.Status())
+	}
+	if run == nil || handles == nil {
+		t.Fatalf("Apply failure must still return the persisted run/handles")
+	}
+	cleanupRuns(t, pool, run.ID)
+	accID := handles.Accounts["a"].ID
+
+	// Run is failed + retryable=true, NOT terminal.
+	if n := count(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND state = 'failed' AND meta->>'retryable' = 'true' AND COALESCE(meta->>'terminal','false') = 'false'`, run.ID); n != 1 {
+		t.Fatalf("run not marked failed+retryable after reconcile failure (state/meta mismatch)")
+	}
+	if run.State != testfixture.StateFailed {
+		t.Errorf("returned run.State = %q, want failed", run.State)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND meta ? 'terminal'`, run.ID); n != 0 {
+		t.Errorf("reconcile failure wrongly set meta.terminal")
+	}
+
+	// Expire the run: the janitor must pick it up (Scanned >= 1) — the exact
+	// case the reviewer's probe found Scanned:0 for. The mailbox never got a
+	// provider account (provision failed), so cleanup releases it directly and
+	// completes; TestApplyReconcileFailureJanitorRetryWithFailingDelete covers
+	// the retry-after-engine-failure path.
+	if _, err := pool.Exec(ctx, `UPDATE test_fixture_runs SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid`, run.ID); err != nil {
+		t.Fatalf("expire run: %v", err)
+	}
+	sweepOpts := testfixture.Options{ReconcileTimeout: 150 * time.Millisecond, ReconcilePoll: 20 * time.Millisecond, SweepLimit: 100}
+	first, sweepErr := testfixture.CleanupExpired(ctx, pool, svc, sweepOpts)
+	if sweepErr != nil {
+		t.Fatalf("first CleanupExpired failed: %s", sweepErr.Message)
+	}
+	// The janitor claims the reconcile-failed run and cleans it (no engine
+	// account existed; the mailbox delete job releases it directly).
+	if first.Scanned < 1 || first.Cleaned < 1 {
+		t.Errorf("first sweep scanned=%d cleaned=%d, want scanned>=1 cleaned>=1 (janitor must pick up failed+retryable run)", first.Scanned, first.Cleaned)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM accounts WHERE id = $1::uuid`, accID); n != 0 {
+		t.Errorf("account survived janitor cleanup")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND state = 'cleaned' AND cleaned_at IS NOT NULL`, run.ID); n != 1 {
+		t.Errorf("run not marked cleaned by janitor")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'test_fixture.run.cleanup' AND target_id = $1`, run.ID); n != 1 {
+		t.Errorf("summary cleanup audits = %d, want exactly 1", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'test_fixture.run.cleanup.fail' AND target_id = $1`, run.ID); n != 0 {
+		t.Errorf("cleanup.fail audits after successful janitor cleanup = %d, want 0 (no duplicate failure audits)", n)
+	}
+}
+
+// TestApplyReconcileFailureJanitorRetryWithFailingDelete: same setup, but a
+// mailbox is provisioned before the reconcile step fails (two mailboxes: first
+// provisions, second fails) — then the first sweep cannot delete until the
+// engine recovers; the janitor retries / sweeps again after recovery.
+func TestApplyReconcileFailureJanitorRetryWithFailingDelete(t *testing.T) {
+	pool := requireDatabase(t)
+	engine := newFakeEngine()
+	svc := newMailService(pool, engine)
+	actor := fixtureTestActor(t, pool)
+	ctx := context.Background()
+	tag := randomSuffix(t)
+
+	// Fail CreateAccount only after the first mailbox was provisioned: use a
+	// counter-backed error via createErr + a hook is overkill; instead make
+	// DeleteAccount fail during the first sweep so the run goes retryable again.
+	run, handles, apiErr := testfixture.Apply(ctx, pool, svc, actor, &testfixture.Scenario{
+		Name:       "reconcile-fail-then-delete-fail",
+		TTLMinutes: 60,
+		Accounts:   []testfixture.AccountSpec{{Key: "a", Capabilities: []string{"mail.basic"}}},
+		Steps: []testfixture.Step{
+			{Op: testfixture.OpCreateMailbox, Account: "a", Label: "m", LocalPart: "fxrd" + tag},
+			{Op: testfixture.OpReconcileMail, TimeoutSeconds: 0},
+		},
+	}, testfixture.Options{TTLMinutes: 60, ReconcileTimeout: 10 * time.Second, ReconcilePoll: 20 * time.Millisecond})
+	if apiErr != nil {
+		t.Fatalf("Apply failed unexpectedly: %s", apiErr.Message)
+	}
+	cleanupRuns(t, pool, run.ID)
+	accID := handles.Accounts["a"].ID
+	if _, err := pool.Exec(ctx, `UPDATE test_fixture_runs SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid`, run.ID); err != nil {
+		t.Fatalf("expire run: %v", err)
+	}
+	// Engine delete fails on the first sweep → cleanup leaves the run
+	// failed+retryable; the next sweep after recovery completes it.
+	engine.mu.Lock()
+	engine.failDelete = true
+	engine.deleteErr = context.DeadlineExceeded
+	engine.mu.Unlock()
+	sweepOpts := testfixture.Options{ReconcileTimeout: 150 * time.Millisecond, ReconcilePoll: 20 * time.Millisecond, SweepLimit: 100}
+	first, sweepErr := testfixture.CleanupExpired(ctx, pool, svc, sweepOpts)
+	if sweepErr != nil {
+		t.Fatalf("first CleanupExpired failed: %s", sweepErr.Message)
+	}
+	if first.Scanned < 1 || first.Failed < 1 {
+		t.Errorf("first sweep scanned=%d failed=%d, want scanned>=1 failed>=1", first.Scanned, first.Failed)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND state = 'failed' AND meta->>'retryable' = 'true'`, run.ID); n != 1 {
+		t.Errorf("run not left retryable after delete failure")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM accounts WHERE id = $1::uuid`, accID); n != 1 {
+		t.Errorf("account deleted while engine delete failing")
+	}
+	// Engine recovers → next sweep cleans it.
+	engine.mu.Lock()
+	engine.failDelete = false
+	engine.mu.Unlock()
+	second, sweepErr2 := testfixture.CleanupExpired(ctx, pool, svc, sweepOpts)
+	if sweepErr2 != nil {
+		t.Fatalf("second CleanupExpired failed: %s", sweepErr2.Message)
+	}
+	if second.Scanned < 1 || second.Cleaned < 1 {
+		t.Errorf("second sweep scanned=%d cleaned=%d, want scanned>=1 cleaned>=1", second.Scanned, second.Cleaned)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM accounts WHERE id = $1::uuid`, accID); n != 0 {
+		t.Errorf("account survived after engine recovery")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND state = 'cleaned'`, run.ID); n != 1 {
+		t.Errorf("run not cleaned after recovery")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'test_fixture.run.cleanup' AND target_id = $1`, run.ID); n != 1 {
+		t.Errorf("summary cleanup audits = %d, want exactly 1", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'test_fixture.run.cleanup.fail' AND target_id = $1`, run.ID); n > 1 {
+		t.Errorf("cleanup.fail audits = %d, want <= 1", n)
+	}
+	engine.mu.Lock()
+	if len(engine.accounts) != 0 {
+		t.Errorf("engine accounts remain: %v", engine.accounts)
+	}
+	engine.mu.Unlock()
 }

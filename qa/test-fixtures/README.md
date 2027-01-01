@@ -133,7 +133,16 @@ TEST_FIXTURES_TTL_MINUTES=30
 ## 5. 两阶段清理（邮件引擎安全——关键不变量）
 
 清理由 `DELETE /api/admin/test-fixtures/runs/{id}`、janitor 或 JS 助手触发，幂等且并发安全
-（每 run 的 advisory lock + 状态机 `active|failed → cleaning → cleaned | failed`）：
+状态机（每 run 的 advisory lock 串行化清理）：
+
+```
+active ──清理──▶ cleaning ──成功──▶ cleaned（终态）
+                    │
+                    ├─可重试失败（引擎未排空/邮件服务未启用/删除前复检未过）──▶ failed + meta.retryable=true
+                    │        （下一次显式 DELETE 或 janitor 的 CleanupExpired 会重新领取并重试；崩溃遗留的 cleaning 超过 5 分钟也按 stale 重新领取）
+                    └─终态失败（FK RESTRICT 等）──▶ failed + meta.terminal=true（janitor 不自动重试；解除引用后显式 DELETE）
+```
+（可重试失败置 `failed` 而非 `cleaning`，所以 janitor 的 `CleanupExpired` 能按 `failed`+`meta.retryable=true` 领取过期 run；`active|failed|cleaning` 都可由显式 DELETE 重新进入 `cleaning`。每条 run 至多写一条 `test_fixture.run.cleanup.fail` 审计。）
 
 1. **阶段 A（邮箱）**：本 run 账号的**所有**邮箱（含已 deleted 历史里 delete 作业未 `done` 的、以及可能在
    快照后由后台自动开通新建的）：未删的软删 `mailboxes.status='deleted'`、删 `mail_aliases`、入队

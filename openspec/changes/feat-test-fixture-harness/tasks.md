@@ -2,7 +2,7 @@
 
 ## S. 规格
 
-- [x] S1 `openspec/changes/feat-test-fixture-harness/`：proposal + tasks + `specs/test-fixtures/spec.md`（ADDED 6 项需求）；`openspec validate feat-test-fixture-harness --strict` valid 0 issues
+- [x] S1 `openspec/changes/feat-test-fixture-harness/`：proposal + tasks + `specs/test-fixtures/spec.md`（ADDED 9 项需求）；`openspec validate feat-test-fixture-harness --strict` valid 0 issues
 
 ## C. 配置与部署
 
