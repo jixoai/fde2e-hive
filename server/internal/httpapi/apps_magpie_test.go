@@ -588,7 +588,9 @@ SELECT $1::uuid, s.id, $2, $2, 'sk-magpie-key-…' || right($2, 4), '\x01', $3, 
 		t.Errorf("balance A = %d, want 750", balanceA)
 	}
 
-	// Update one binding: move to vip (concurrency 6 + default 1000), then set custom balance.
+	// Update one binding: move to vip (concurrency 6) keeps the existing
+	// wallet balance (group default applies only to the first binding), then
+	// set a custom balance explicitly.
 	bind := adminEnv.do(t, http.MethodPut, "/api/apps/magpie/bindings/"+userA, mustJSON(t, map[string]any{
 		"groupKey": "vip",
 	}), nil)
@@ -596,12 +598,12 @@ SELECT $1::uuid, s.id, $2, $2, 'sk-magpie-key-…' || right($2, 4), '\x01', $3, 
 		t.Fatalf("update binding status = %d (body %s)", bind.status, bind.body)
 	}
 	binding := decode(t, bind.body)["binding"].(map[string]any)
-	if binding["groupKey"] != "vip" || binding["balanceCents"] != float64(1000) || binding["concurrency"] != float64(6) {
-		t.Errorf("binding = %v", binding)
+	if binding["groupKey"] != "vip" || binding["balanceCents"] != float64(750) || binding["concurrency"] != float64(6) {
+		t.Errorf("binding = %v, want group vip with balance preserved at 750", binding)
 	}
 	for _, key := range fake.snapshot() {
-		if key.ID == "mk-user-a" && (key.MaxConcurrency != 6 || key.Limit == nil || key.Limit.Cost != 10 || key.Off) {
-			t.Errorf("magpie key A after vip = %+v", key)
+		if key.ID == "mk-user-a" && (key.MaxConcurrency != 6 || key.Limit == nil || key.Limit.Cost != 7.5 || key.Off) {
+			t.Errorf("magpie key A after vip = %+v, want concurrency 6 and limit 7.50 (balance 750 preserved)", key)
 		}
 	}
 	// Setting a binding back to $0 disables the key; restoring positive balance

@@ -3,49 +3,107 @@ package httpapi
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
 
+// capWordingBanned are the phrases that must never reach a user/admin/CLI/
+// contract/OpenAPI surface: Magpie's private "cap" concept and the internal
+// 100000000 ledger guard wording.
+var capWordingBanned = []string{
+	"余额上限",
+	"积分上限",
+	"cost 上限",
+	"total cost 上限",
+	"单账号上限",
+	"额度",
+	"E_POINTS_CAP_EXCEEDED",
+	"balance_limit_exceeded",
+}
+
+// testNoBannedPhrases fails when text contains any banned phrase.
+func testNoBannedPhrases(t *testing.T, label, text string, banned []string) {
+	t.Helper()
+	for _, phrase := range banned {
+		if strings.Contains(text, phrase) {
+			t.Errorf("%s must not contain %q (cap wording is internal-only)", label, phrase)
+		}
+	}
+}
+
 // TestNoCapWordingOnPointsSurfaces pins the Owner decision that public and
 // admin surfaces must not expose Magpie's private "cap" concept: the points
 // admin pages and the CLI help must not say 余额上限 / 积分上限 / cost 上限 /
-// total cost 上限, and must not carry the dropped remainingCents field.
+// total cost 上限 / 单账号上限 / 额度, must not carry the dropped
+// remainingCents field, and must not leak the old E_POINTS_CAP_EXCEEDED code.
 func TestNoCapWordingOnPointsSurfaces(t *testing.T) {
 	repoRoot := filepath.Join("..", "..", "..")
 	files := []string{
 		filepath.Join(repoRoot, "apps", "web", "src", "routes", "apps", "magpie-manage-page.tsx"),
 		filepath.Join(repoRoot, "apps", "web", "src", "routes", "apps", "points-manage-page.tsx"),
 		filepath.Join(repoRoot, "cli", "internal", "cmd", "magpie.go"),
+		filepath.Join(repoRoot, "server", "docs", "contract.md"),
 	}
-	banned := []string{"余额上限", "积分上限", "cost 上限", "total cost 上限", "remainingCents"}
+	banned := append([]string{"remainingCents"}, capWordingBanned...)
 	for _, path := range files {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read %s: %v", path, err)
 		}
-		text := string(raw)
-		for _, phrase := range banned {
-			if strings.Contains(text, phrase) {
-				t.Errorf("%s must not contain %q (Magpie cap wording is internal-only)", path, phrase)
-			}
+		testNoBannedPhrases(t, path, string(raw), banned)
+	}
+}
+
+// quotedLiteral matches one double-quoted Go string literal.
+var quotedLiteral = regexp.MustCompile(`"([^"\\]|\\.)*"`)
+
+// TestNoCapWordingInGoSurfaceStrings scans the outward-facing string literals
+// of the points/Magpie handlers (error messages, DTO doc tags, operation
+// Description/Summary) while ignoring Go comments, so internal implementation
+// comments may still mention Magpie limits.
+func TestNoCapWordingInGoSurfaceStrings(t *testing.T) {
+	files := []string{
+		"chat_points.go",
+		"chat_recharge.go",
+		"apps_magpie.go",
+		"chat_auth.go",
+		"magpie_sync.go",
+	}
+	for _, name := range files {
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		for _, literal := range quotedLiteral.FindAllString(string(raw), -1) {
+			testNoBannedPhrases(t, name+" literal "+literal, literal, capWordingBanned)
 		}
 	}
 }
 
 // TestNoCapWordingInOpenAPI guards the emitted OpenAPI descriptions/titles so a
 // future handler comment cannot reintroduce "cap" wording into the CLI/API
-// contract.
+// contract. Generic bandwidth 额度 wording is unrelated, so only Magpie/points
+// specific phrases are banned here.
 func TestNoCapWordingInOpenAPI(t *testing.T) {
 	path := filepath.Join("..", "..", "api", "openapi.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	text := string(raw)
-	for _, phrase := range []string{"余额上限", "积分上限", "cost 上限", "total cost 上限", "remainingCents"} {
-		if strings.Contains(text, phrase) {
-			t.Errorf("server/api/openapi.json must not contain %q", phrase)
-		}
+	banned := []string{
+		"余额上限",
+		"积分上限",
+		"cost 上限",
+		"total cost 上限",
+		"单账号上限",
+		"余额额度",
+		"分发额度",
+		"可看额度",
+		"默认余额额度",
+		"remainingCents",
+		"E_POINTS_CAP_EXCEEDED",
+		"balance_limit_exceeded",
 	}
+	testNoBannedPhrases(t, path, string(raw), banned)
 }

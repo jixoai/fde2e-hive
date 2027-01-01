@@ -330,6 +330,9 @@ func (a *api) syncMagpieServiceUsage(ctx context.Context, serviceID string) (syn
 				}
 			}
 		}
+		// Sync never forces off-key: when the remote costLeft reaches 0 the
+		// derived limit already equals used, so Magpie rejects further spend on
+		// the gateway. This refresh only writes the usage/balance cache.
 		usedCents, hasUsed := magpieUsedFromRemote(remote)
 		if !hasUsed {
 			cancelKey()

@@ -1,6 +1,6 @@
 // FDE2E Hive web —— Hive Magpie 服务管理 /apps/magpie（管理员）
 //
-// 四个分区：Magpie 实例（baseUrl + Web Key）、用户分组（默认额度与并发批量下发）、
+// 四个分区：Magpie 实例（baseUrl + Web Key）、用户分组（初始积分余额与并发批量下发）、
 // 用户专属 Key 绑定（分组/余额调整）、批量分发积分余额（直接改余额，Magpie limit 仅内部派生）。
 // Web Key 只写不读：始终只展示掩码；审计由服务端记录。
 import { useMemo, useState } from "react";
@@ -637,7 +637,7 @@ function GroupsPanel() {
       <CardHeader>
         <CardTitle>用户分组</CardTitle>
         <CardDescription>
-          默认余额额度（USD）是新绑定用户的初始积分余额；修改并发会经 Magpie API 批量更新该分组所有用户 key 的 maxConcurrency。
+          初始积分余额（USD）是新绑定用户的积分余额；修改并发会经 Magpie API 批量更新该分组所有用户 key 的 maxConcurrency。
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
@@ -663,7 +663,7 @@ function GroupsPanel() {
           <TableHeader>
             <TableRow>
               <TableHead>分组</TableHead>
-              <TableHead className="text-right">默认余额额度（USD）</TableHead>
+              <TableHead className="text-right">初始积分余额（USD）</TableHead>
               <TableHead className="text-right">并发</TableHead>
               <TableHead className="text-right">成员</TableHead>
               <TableHead className="w-28 text-right">操作</TableHead>
@@ -721,7 +721,7 @@ function GroupsPanel() {
               <FieldError>{nameError}</FieldError>
             </Field>
             <Field data-invalid={balanceError ? true : undefined}>
-              <FieldLabel htmlFor="magpie-group-balance">默认余额额度（USD）</FieldLabel>
+              <FieldLabel htmlFor="magpie-group-balance">初始积分余额（USD）</FieldLabel>
               <Input
                 id="magpie-group-balance"
                 value={balance}
@@ -988,9 +988,9 @@ function BindingsPanel() {
                     <TableCell className="text-right tabular-nums">{item.concurrency}</TableCell>
                     <TableCell>
                       {item.quotasEnabled === true ? (
-                        <StatusBadge tone="success" label="可看额度" />
+                        <StatusBadge tone="success" label="可看用量" />
                       ) : item.quotasEnabled === false ? (
-                        <StatusBadge tone="neutral" label="不可看额度" />
+                        <StatusBadge tone="neutral" label="不可看用量" />
                       ) : (
                         <span className="text-xs text-muted-foreground">—</span>
                       )}
@@ -1142,7 +1142,7 @@ function GrantPanel() {
             onValueChange={(value) => setMode(value === "set" ? "set" : "add")}
             items={[
               { label: "累加余额（add）", value: "add" },
-              { label: "设为指定额度（set）", value: "set" },
+              { label: "设为指定余额（set）", value: "set" },
             ]}
           >
             <SelectTrigger aria-label="分发模式" className="w-52">
@@ -1151,7 +1151,7 @@ function GrantPanel() {
             <SelectContent>
               <SelectGroup>
                 <SelectItem value="add">累加余额（add）</SelectItem>
-                <SelectItem value="set">设为指定额度（set）</SelectItem>
+                <SelectItem value="set">设为指定余额（set）</SelectItem>
               </SelectGroup>
             </SelectContent>
           </Select>
@@ -1281,7 +1281,7 @@ function GrantPanel() {
             <FieldDescription>
               {mode === "add"
                 ? "在现有余额上累加，内部会同步 Magpie 限额。"
-                : "把积分余额设为该额度。"}
+                : "把积分余额设为该数值。"}
             </FieldDescription>
           )}
         </Field>

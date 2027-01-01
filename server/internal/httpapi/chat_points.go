@@ -54,7 +54,7 @@ func registerChatPointsOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/chat/points/me",
 		Summary:     "当前账号积分信息",
-		Description: "返回当前 chat 登录账号基础信息与积分（balanceCents=积分余额（可花费），usedCents=已使用，usageSyncedAt=用量同步时间；未绑定默认 0 与 normal 组），不含任何 trade key 字段。",
+		Description: "返回当前 chat 登录账号基础信息与积分（balanceCents=积分余额（可花费），usedCents=已使用，usageSyncedAt=用量同步时间；未绑定：余额 0、已用 0、usageSyncedAt null、normal 组），不含任何 trade key 字段。",
 		Tags:        []string{"chat", "points"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
@@ -66,7 +66,7 @@ func registerChatPointsOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/chat/points/refresh",
 		Summary:     "按需刷新当前账号积分用量",
-		Description: "用登录者本人专属 Magpie Key 调 Magpie /v1/magpie/me，取 limits[] 中 period=total（无则首个）的 cost 换算为分写入 used_cents/usage_synced_at（不改余额）并返回与 /api/chat/points/me 相同的 points DTO；每账号 2 秒内重复请求返回缓存不调上游；Magpie 未配置/无绑定 503、上游失败 502 且不改缓存。",
+		Description: "用登录者本人专属 Magpie Key 调 Magpie /v1/magpie/me，取 limits[] 中 period=total（无则首个）的 cost（已用）与 costLeft（余额）换算为分写入 used_cents/usage_synced_at 与 balance_cents 并返回同结构 points DTO；每账号 2 秒内重复请求返回缓存不调上游；Magpie 未配置/无绑定 503、上游失败 502 且不改缓存。",
 		Tags:        []string{"chat", "points"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 502, 503},
@@ -650,7 +650,7 @@ func (a *api) chatPointsMe(ctx context.Context, _ *struct{}) (*chatPointsMeOutpu
 
 // pointsBalanceForAccount builds the chat points DTO for one account from the
 // cached magpie_user_keys row. Without a binding it returns the unbound
-// default (balance=0, used=0, remaining=0, group=normal).
+// default (unbound: balance=0, used=0, usageSyncedAt=null, group=normal).
 func (a *api) pointsBalanceForAccount(ctx context.Context, accountID string) (pointsBalanceDTO, bool, *apierr.Error) {
 	points := defaultPointsBalanceDTO()
 	detail, err := a.queries.GetMagpieUserKeyDetailByAccount(ctx, accountID)
@@ -1115,7 +1115,7 @@ func (a *api) chatPointsTransferConfirm(ctx context.Context, in *chatPointsTrans
 	newFrom := fromAvail - amount
 	newTo := int64(toState.balance) + amount
 	if newTo > pointsMaxAmountCents {
-		return nil, pointsConflict("收款方积分将超过单账号最大额度", apierr.CodePointsCapExceeded).
+		return nil, pointsConflict("收款方余额超出单账号最大记账值", apierr.CodePointsBalanceTooLarge).
 			WithHint("单账号积分余额最大为 100000000 分（$1,000,000.00）")
 	}
 
