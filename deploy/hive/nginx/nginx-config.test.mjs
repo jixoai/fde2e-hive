@@ -450,7 +450,7 @@ test("令牌快速登录：account/hive 两域访问日志不记录查询串与 
     // 页面响应 Referrer-Policy 收紧为 no-referrer（令牌不入 Referer）
     assert.match(ac, /add_header Referrer-Policy no-referrer always;/);
     assert.doesNotMatch(ac, /Referrer-Policy strict-origin-when-cross-origin/);
-    // /api/auth/token/exchange 走既有 /api/ 反代
+    // /api/auth/token/validate 走既有 /api/ 反代
     const api = locationBlock(conf, "location /api/");
     assert.ok(api && /proxy_pass http:\/\/127\.0\.0\.1:8804;/.test(api), `${label} conf /api/ 反代 8804`);
   }

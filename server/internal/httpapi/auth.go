@@ -50,9 +50,9 @@ type meResponse struct {
 	// other audience. Machine credentials (PAT/CLI/chat bearer) carry no host
 	// audience and return null.
 	SessionAudience *string `json:"sessionAudience" nullable:"true" enum:"accounts,hive" doc:"会话受众：accounts＝账号中心/用户端；hive＝Hive 管理端；机器凭据（令牌）为 null"`
-	// TokenLogin reports whether the current session was established by
-	// exchanging an AI employee API token (shell identity badge).
-	TokenLogin bool `json:"tokenLogin" doc:"当前会话是否由 API 令牌快速登录建立"`
+	// TokenLogin reports whether the current request acts with a URL-token
+	// identity (AI employee API token kept in the page URL; shell identity badge).
+	TokenLogin bool `json:"tokenLogin" doc:"当前请求是否以 URL 令牌身份访问（令牌登录）"`
 }
 
 // sessionAudienceValue returns a pointer copy of snap.Audience, or nil when
@@ -114,7 +114,7 @@ func registerAuth(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/auth/logout",
 		Summary:     "登出并清除会话 Cookie",
-		Description: "幂等：会话不存在时仍清除 Cookie。会话存在时在同一事务中删除会话与写入 logout 审计。",
+		Description: "幂等：会话不存在时仍清除 Cookie。浏览器会话存在时在同一事务中删除会话与写入 logout 审计。URL 令牌身份不删除任何会话、不发 Set-Cookie、不触发 backchannel，仅写 logout 审计并返回 {ok:true}。",
 		Tags:        []string{"auth"},
 		Errors:      []int{500, 503},
 	}, a.logout)
@@ -517,6 +517,33 @@ func (a *api) logout(ctx context.Context, _ *struct{}) (*logoutOutput, error) {
 		}, nil
 	}
 	meta := requestMetaFrom(ctx)
+	// URL-token identity: no DB session exists and the browser owner's cookie
+	// belongs to someone else. Clear nothing (no Set-Cookie), delete no session
+	// row and send no back-channel notification; only record that this token
+	// identity ended its tab session.
+	if snap.TokenSession() {
+		if err := audit.Insert(ctx, a.queries, audit.Event{
+			AccountID:  &snap.AccountID,
+			ActorName:  snap.Account.Username,
+			EventType:  "logout",
+			Summary:    audit.Summary("logout", ""),
+			Severity:   audit.SeverityInfo,
+			IP:         meta.IP,
+			UserAgent:  meta.UserAgent,
+			TargetKind: "account",
+			TargetID:   &snap.AccountID,
+			Meta: map[string]any{
+				"username":   snap.Account.Username,
+				"tokenLogin": true,
+				"tokenId":    snap.OriginTokenID,
+			},
+		}); err != nil {
+			a.logger.Error("audit write failed; refusing to log out", "error", err, "account_id", snap.AccountID)
+			return nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "登出失败，请稍后重试").
+				WithHint("本次登出未能写入审计")
+		}
+		return &logoutOutput{Body: logoutResponse{OK: true}}, nil
+	}
 
 	tx, err := a.pool.Begin(ctx)
 	if err != nil {

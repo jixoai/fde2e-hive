@@ -6,7 +6,9 @@ import {
   normalizeSession,
   webmailApi,
   webmailAttachmentUrl,
+  webmailEventsUrl,
 } from "./webmail-api";
+import { resetUrlTokenForTests, setActiveUrlToken } from "@/lib/url-token";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -17,6 +19,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  resetUrlTokenForTests();
 });
 
 describe("webmailApi 与 BFF 契约", () => {
@@ -68,6 +71,24 @@ describe("webmailApi 与 BFF 契约", () => {
     expect(webmailAttachmentUrl("blob-1", "报告.pdf")).toBe(
       "/api/mail/webmail/attachments?blobId=blob-1&name=%E6%8A%A5%E5%91%8A.pdf",
     );
+  });
+
+  it("URL 令牌模式：附件 URL 与 SSE URL 追加 token 查询（EventSource/<a href> 无法设头）", () => {
+    setActiveUrlToken("tok-tab");
+    expect(webmailAttachmentUrl("blob-1", "a.pdf")).toBe(
+      "/api/mail/webmail/attachments?blobId=blob-1&name=a.pdf&token=tok-tab",
+    );
+    expect(webmailEventsUrl()).toBe("/api/mail/webmail/events?token=tok-tab");
+  });
+
+  it("URL 令牌模式：webmailFetch 注入 X-Hive-Token 且请求 URL 不带 token", async () => {
+    setActiveUrlToken("tok-tab");
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ items: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    await webmailApi.emails({ mailbox: "inbox" });
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(path).not.toContain("tok-tab");
+    expect((init.headers as Headers).get("X-Hive-Token")).toBe("tok-tab");
   });
 
   it("列表：没有 $seen 即未读；详情映射数组 messageId/inReplyTo 与 remoteImages 对象", () => {

@@ -134,18 +134,6 @@ func InsertParamsWithAudience(p PreparedSession, accountID string, ip, userAgent
 	}
 }
 
-// InsertParamsForTokenLogin builds insert params for a session minted by
-// POST /api/auth/token/exchange: the session records origin_token_id so every
-// later request re-checks the token and caps scopes.
-func InsertParamsForTokenLogin(p PreparedSession, accountID string, ip, userAgent *string, audience, originTokenID string) sqlcgen.InsertSessionParams {
-	params := InsertParamsWithAudience(p, accountID, ip, userAgent, audience)
-	if originTokenID != "" {
-		id := originTokenID
-		params.OriginTokenID = &id
-	}
-	return params
-}
-
 // Session audiences. A session minted on account.fde2e.com (audience=accounts)
 // is rejected by hive management APIs and vice versa.
 const (
@@ -184,6 +172,12 @@ const (
 	// user session, and only the surfaces that explicitly allow chat Bearer
 	// (/api/me/attributes, /api/chat/*) accept it.
 	AuthSourceChat = "chat"
+	// AuthSourceURLToken marks a per-request identity resolved from a URL
+	// token credential (X-Hive-Token header, or the token query param on
+	// GET/HEAD). It is not a DB session and not a machine credential:
+	// Machine() is false, TokenSession() is true (OriginTokenID set) so the
+	// existing scope caps, mustChange exemption and admin refusals apply.
+	AuthSourceURLToken = "url_token"
 )
 
 // Token issuance sources (api_tokens.issued_via). The value records how a
@@ -215,19 +209,20 @@ type Snapshot struct {
 	Audience string
 	Account  Account
 
-	// AuthSource is "session" for browser cookies and "token" for machine
-	// credentials (Authorization: Bearer / x-api-key).
+	// AuthSource is "session" for browser cookies, "token" for machine
+	// credentials (Authorization: Bearer / x-api-key), "chat" for chat Bearer
+	// sessions and "url_token" for URL-token identities.
 	AuthSource string
 	// TokenScopes carries the token's authorized scopes. It is nil for cookie
 	// sessions, which are governed by the capability model instead.
 	TokenScopes []string
-	// TokenIssuedVia records the machine credential's issuance source
-	// (IssuedViaSelfService / IssuedViaCLI / IssuedViaAttachment). For a
-	// token-login browser session it echoes the origin token's issuance source.
+	// TokenIssuedVia records the token credential's issuance source
+	// (IssuedViaSelfService / IssuedViaCLI / IssuedViaAttachment). For a URL
+	// token identity it echoes the token's issuance source.
 	TokenIssuedVia string
-	// OriginTokenID is the api_tokens id behind a token-login browser session
-	// (empty for password/SSO/Passkey sessions). The session is re-checked
-	// against this token on every request and stays scope-capped.
+	// OriginTokenID is the api_tokens id behind a URL-token identity (empty for
+	// password/SSO/Passkey cookie sessions). URL tokens stay in the URL and are
+	// re-validated against this token on every request; no session row exists.
 	OriginTokenID string
 }
 
@@ -235,18 +230,19 @@ type Snapshot struct {
 // token rather than a browser session.
 func (s Snapshot) Machine() bool { return s.AuthSource == AuthSourceToken }
 
-// TokenSession reports whether the browser session was established by
-// exchanging an API token (POST /api/auth/token/exchange).
+// TokenSession reports whether the request acts with an AI employee API token
+// identity (URL-token credential resolved per request, OriginTokenID set).
+// It stays scope-capped and never becomes a DB session.
 func (s Snapshot) TokenSession() bool { return s.OriginTokenID != "" }
 
 // Scoped reports whether the caller's authority is additionally capped by
-// token scopes: machine credentials (Bearer/PAT/CLI) AND token-login browser
-// sessions. Ordinary browser sessions always pass scope checks.
+// token scopes: machine credentials (Bearer/PAT/CLI) AND URL-token identities.
+// Ordinary browser sessions always pass scope checks.
 func (s Snapshot) Scoped() bool { return s.Machine() || s.TokenSession() }
 
 // HasScope reports whether a scoped credential carries a scope. Browser
 // password/SSO sessions always pass; their authority is checked by capability
-// gates. Machine credentials and token-login sessions are scope-capped so a
+// gates. Machine credentials and URL-token identities are scope-capped so a
 // narrow token can never be amplified into a full browser session.
 func (s Snapshot) HasScope(scope string) bool {
 	if !s.Scoped() {
@@ -294,30 +290,18 @@ func (m *Manager) LookupByHash(ctx context.Context, tokenHash string) (Snapshot,
 		CreatedAt: row.CreatedAt.Time,
 		Audience:  row.Audience,
 		Account: Account{
-			ID:                 row.AccountID,
-			Username:           row.Username,
-			DisplayName:        row.DisplayName,
-			Realm:              row.Realm,
-			ActorKind:          row.ActorKind,
-			Role:               row.Role,
-			Status:             row.Status,
-			MustChangePassword: row.MustChangePassword,
-			// Token-login sessions are exempt from the forced password-change
-			// gate: a token is not a password (Owner-decided default #1).
+			ID:                       row.AccountID,
+			Username:                 row.Username,
+			DisplayName:              row.DisplayName,
+			Realm:                    row.Realm,
+			ActorKind:                row.ActorKind,
+			Role:                     row.Role,
+			Status:                   row.Status,
+			MustChangePassword:       row.MustChangePassword,
 			InitialPasswordExpiresAt: timePtr(row.InitialPasswordExpiresAt),
 			CreatedVia:               row.CreatedVia,
 			CreatedAt:                row.AccountCreatedAt.Time,
 		},
-	}
-	if row.OriginTokenID != "" {
-		snap.OriginTokenID = row.OriginTokenID
-		snap.TokenScopes = row.OriginTokenScopes
-		if row.OriginTokenIssuedVia != nil {
-			snap.TokenIssuedVia = *row.OriginTokenIssuedVia
-		}
-		if snap.Account.MustChangePassword {
-			snap.Account.MustChangePassword = false
-		}
 	}
 	return snap, nil
 }

@@ -1,5 +1,5 @@
 // FDE2E Hive web —— accounts 用户端「登录与安全」单测：两栏结构 / 密码状态卡 / 工作邮箱与令牌显隐
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => ({
@@ -19,6 +19,11 @@ vi.mock("@/lib/capability-gate", async (importOriginal) => {
 
 import { AccountSecurityPage } from "@/routes/account-security-page";
 import { json, makeMe, mountApi, renderPage } from "@/test/list-harness";
+import { resetUrlTokenForTests, setActiveUrlToken } from "@/lib/url-token";
+
+afterEach(() => {
+  resetUrlTokenForTests();
+});
 
 function meWith(overrides: Record<string, unknown>) {
   return {
@@ -44,6 +49,7 @@ beforeEach(() => {
     can: (need: string) => need === "mail.basic",
     isLoading: false,
   });
+  resetUrlTokenForTests();
 });
 
 describe("AccountSecurityPage", () => {
@@ -53,6 +59,24 @@ describe("AccountSecurityPage", () => {
     expect(await screen.findByText("登录与安全")).toBeInTheDocument();
     expect(screen.queryByText("工作邮箱")).toBeNull();
     expect(screen.queryByText(/没有工作邮箱/)).toBeNull();
+  });
+
+  it("URL 令牌模式：hive 外链（/mail、/tokens）带 token 查询；无令牌时不变", async () => {
+    setActiveUrlToken("tok-tab");
+    mocks.useMe.mockReturnValue(meWith({ workMailbox: "alice@fde2e.com", realm: "internal" }));
+    mocks.useCapabilities.mockReturnValue({
+      capabilities: [{ capability: "tokens:read", source: "manual", expiresAt: null }],
+      can: (need: string) => need === "mail.basic" || need === "tokens:read",
+      isLoading: false,
+    });
+    renderPage(<AccountSecurityPage />, { route: "/account/security" });
+    expect(await screen.findByText("工作邮箱")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /查看工作邮箱设置/ }).getAttribute("href")).toBe(
+      "https://hive.fde2e.com/mail?token=tok-tab",
+    );
+    expect(screen.getByRole("button", { name: /管理访问令牌/ }).getAttribute("href")).toBe(
+      "https://hive.fde2e.com/tokens?token=tok-tab",
+    );
   });
 
   it("workMailbox 有值且具备 mail.basic 时渲染工作邮箱卡片与地址，入口外链到 hive /mail", async () => {

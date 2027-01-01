@@ -12,6 +12,7 @@
 // 筛选在**完整数据集**上做（真实筛选，不是假筛选）；作用域 `all` 是导航维度，令牌按账号隔离，
 // 页面显式说明（不伪造全站令牌）。
 import { useCallback, useMemo, useRef, useState } from "react";
+import { Link } from "react-router";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -394,7 +395,7 @@ export function TokensPage() {
             title="需要相应权限"
             description="当前账号没有访问 API 令牌的权限，请联系管理员确认能力分配。"
             action={
-              <Button render={<a href="/" />} nativeButton={false}>
+              <Button render={<Link to="/" />} nativeButton={false}>
                 返回总览
               </Button>
             }

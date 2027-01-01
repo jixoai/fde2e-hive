@@ -35,6 +35,11 @@ const (
 	modelsWSAuthTimeout      = 10 * time.Second
 )
 
+// modelsWSRecheckInterval bounds how long an accepted WS socket can outlive its
+// credential (session logout/expiry, URL-token revocation/expiry, account
+// ban). A failed recheck closes the socket. Tests may lower it.
+var modelsWSRecheckInterval = 30 * time.Second
+
 type modelsWSClientMessage struct {
 	Type string `json:"type"`
 }
@@ -117,6 +122,29 @@ func (a *api) modelsWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	// Long-lived sockets must not outlive their credential: re-check every
+	// modelsWSRecheckInterval (URL-token identities re-validate the token row,
+	// cookie sessions the sessions row). A failed check cancels ctx and closes
+	// the socket.
+	go func() {
+		ticker := time.NewTicker(modelsWSRecheckInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				checkCtx, cancelCheck := context.WithTimeout(ctx, 5*time.Second)
+				_, alive := a.revalidatedStreamIdentity(checkCtx, snap)
+				cancelCheck()
+				if !alive {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
 	notify := modelsHub.subscribe(snap.AccountID)
 	defer modelsHub.unsubscribe(snap.AccountID, notify)
 
@@ -150,23 +178,38 @@ func (a *api) modelsWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// modelsWSAuthenticate resolves the browser cookie or machine bearer token.
+// modelsWSAuthenticate resolves the URL token (X-Hive-Token header or GET
+// query token), the browser cookie, or the machine bearer token — in the same
+// precedence as sessionMiddleware (URL token wins over cookie; an explicit
+// invalid URL token fails closed and never falls through).
 func (a *api) modelsWSAuthenticate(r *http.Request) (session.Snapshot, *apierr.Error) {
 	var snap session.Snapshot
 	var have bool
 	viaCookie := false
-	if cookie, err := r.Cookie(session.CookieName); err == nil && cookie.Value != "" {
-		if resolved, lookupErr := a.sessions.Lookup(r.Context(), cookie.Value); lookupErr == nil {
-			snap, have, viaCookie = resolved, true, true
-		} else if !errors.Is(lookupErr, session.ErrInvalidSession) {
-			return snap, internalError(a.logger, "resolve models ws session", lookupErr)
+	if raw, ok := readURLTokenCredential(r); ok {
+		resolved, _, _, _, tokenErr := a.resolveURLTokenLogin(r.Context(), raw, requestHost(r, a.cfg.TrustProxy))
+		if tokenErr != nil {
+			if errors.Is(tokenErr, errInvalidURLToken) {
+				return snap, invalidURLTokenError()
+			}
+			return snap, internalError(a.logger, "resolve models ws url token", tokenErr)
+		}
+		snap, have = resolved, true
+	}
+	if !have {
+		if cookie, err := r.Cookie(session.CookieName); err == nil && cookie.Value != "" {
+			if resolved, lookupErr := a.sessions.Lookup(r.Context(), cookie.Value); lookupErr == nil {
+				snap, have, viaCookie = resolved, true, true
+			} else if !errors.Is(lookupErr, session.ErrInvalidSession) {
+				return snap, internalError(a.logger, "resolve models ws session", lookupErr)
+			}
 		}
 	}
 	if !have {
 		raw, ok := readTokenCredential(r.Header)
 		if !ok {
 			return snap, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated, "请先登录").
-				WithAction("WS 需携带 Bearer 令牌或登录 Cookie")
+				WithAction("WS 需携带 Bearer 令牌、URL 令牌或登录 Cookie")
 		}
 		resolved, _, tokenErr := a.resolveToken(r.Context(), raw)
 		if tokenErr != nil {
@@ -184,9 +227,10 @@ func (a *api) modelsWSAuthenticate(r *http.Request) (session.Snapshot, *apierr.E
 		return snap, apierr.New(http.StatusUnauthorized, apierr.CodeAccountBanned, "账号已被禁用，请联系管理员")
 	}
 	// WS is mounted outside the session middleware: enforce the same host
-	// audience boundary here (browser cookie sessions must be accounts-audience;
-	// machine credentials are not host-bound, matching enforceSessionAudience).
-	if viaCookie && snap.Audience != session.AudienceAccounts {
+	// audience boundary here. Browser identities (cookie sessions AND
+	// URL-token identities, which carry the request Host audience) must be
+	// accounts-audience; machine credentials are not host-bound.
+	if (viaCookie || snap.TokenSession()) && snap.Audience != session.AudienceAccounts {
 		a.auditFailedGate(r.Context(), snap, "admin.access.denied", "wrong_session_audience", map[string]any{"path": r.URL.Path, "method": r.Method})
 		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该接口只接受 accounts 用户端会话").
 			WithHint("当前会话属于 hive 管理端").
@@ -204,7 +248,7 @@ func (a *api) modelsWSAuthenticate(r *http.Request) (session.Snapshot, *apierr.E
 		return snap, apiErr
 	}
 	// WS is mounted outside mustChangeGate: apply the same exemption predicate
-	// (token-login sessions and attachment-issued Bearer tokens pass; browser
+	// (URL-token identities and attachment-issued Bearer tokens pass; browser
 	// sessions, self-service PATs and CLI tokens stay gated).
 	if snap.Account.MustChangePassword && !mustChangeExempt(snap) {
 		return snap, apierr.New(http.StatusForbidden, apierr.CodePasswordChangeRequired, "首次登录须先修改初始密码，之后才能使用其它功能").

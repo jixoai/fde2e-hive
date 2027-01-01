@@ -2,7 +2,7 @@
 //
 // 覆盖：目录筛选/分页/五态、详情（正文/文件树/下载/元数据）、文件树凭据不足、
 // 治理面能力门、按块降级、账本口径（系统 actor / 基于账本聚合）、无 Agent/MCP/安装命令。
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 
 import type { Capability } from "@/lib/api";
@@ -15,6 +15,11 @@ import type {
 } from "@/lib/skills-api";
 import { SkillsApp } from "@/routes/apps/skills-app";
 import { json, makeMe, mountApi, renderPage } from "@/test/list-harness";
+import { resetUrlTokenForTests, setActiveUrlToken } from "@/lib/url-token";
+
+afterEach(() => {
+  resetUrlTokenForTests();
+});
 
 const SELF = "xiaohongshu/xhs-task-cards";
 const SECOND = "fde2e/social/x-writer";
@@ -233,6 +238,18 @@ describe("详情 /apps/skills/:name", () => {
     expect(screen.queryByText("Agent")).not.toBeInTheDocument();
   });
 
+
+  it("URL 令牌模式：下载锚点带 token 查询（原生 <a download> 无法设 X-Hive-Token 头）", async () => {
+    setActiveUrlToken("tok-tab");
+    mountSkills({ route: `/apps/skills/${encodeURIComponent(SELF)}`, handler: detailHandler() });
+    expect(await screen.findByRole("heading", { name: SELF })).toBeInTheDocument();
+    const download = await screen.findByRole("link", { name: /tar\.gz/ });
+    expect(download).toHaveAttribute(
+      "href",
+      `/api/apps/skills/skills/${encodeURIComponent(SELF)}/download?token=tok-tab`,
+    );
+    expect(download).toHaveAttribute("download");
+  });
   it("文件树凭据不足（403）：显示「需申请文件浏览能力」，正文仍可用", async () => {
     mountSkills({
       route: `/apps/skills/${encodeURIComponent(SELF)}`,

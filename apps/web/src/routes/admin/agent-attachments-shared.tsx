@@ -129,13 +129,13 @@ export function AttachmentTokenDialog({
     >
       <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
         <LinkIcon className="size-3.5" aria-hidden />
-        <span>快速登录链接在浏览器打开即免密以该 AI 员工身份登录（令牌会被页面立即从地址栏去除）。</span>
+        <span>快速登录链接在浏览器打开即以免密方式以该 AI 员工身份访问；令牌会保留在地址栏中作为凭证（不写入浏览器存储），同一浏览器可同时打开多个 AI 员工的链接互不冲突。请妥善保管，勿公开分享。</span>
       </div>
     </OneTimeSecretDialog>
   );
 }
 
-/** 撤销挂靠确认（破坏性：吊销令牌并终止令牌会话）。 */
+/** 撤销挂靠确认（破坏性：吊销令牌并终止其 URL 令牌登录身份）。 */
 export function RevokeAttachmentDialog({
   open,
   onOpenChange,
@@ -158,7 +158,7 @@ export function RevokeAttachmentDialog({
       title="撤销挂靠？"
       description={
         <>
-          将撤销「{agentName}」挂靠给 {mentorName} 的关系，并立即吊销该 AI 员工的访问令牌、结束其令牌登录会话。
+          将撤销「{agentName}」挂靠给 {mentorName} 的关系，并立即吊销该 AI 员工的访问令牌、结束其 URL 令牌登录身份。
         </>
       }
       confirmLabel="撤销挂靠"
@@ -191,7 +191,7 @@ export function RevokeAttachmentTokenDialog({
       title="吊销访问令牌？"
       description={
         <>
-          将吊销「{attachment?.agentDisplayName || attachment?.agentUsername || "该 AI 员工"}」的挂靠访问令牌，其快速登录会话立即失效。
+          将吊销「{attachment?.agentDisplayName || attachment?.agentUsername || "该 AI 员工"}」的挂靠访问令牌，其快速登录链接立即失效。
         </>
       }
       confirmLabel="吊销令牌"

@@ -73,6 +73,9 @@ type testEnv struct {
 	// oidc is set by helpers that enable the OIDC provider (chat exchange
 	// tests need provider.Crypto to mint opaque access-token material).
 	oidc *serveroidc.Provider
+	// urlToken, when set, is injected as X-Hive-Token on every request sent
+	// through do/doHost (URL-token identity per request; no cookie/session).
+	urlToken string
 }
 
 func newTestEnv(t *testing.T, pool *pgxpool.Pool, mutate func(*httpapi.Config)) *testEnv {
@@ -132,6 +135,9 @@ func (e *testEnv) do(t *testing.T, method, path, body string, headers map[string
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
+	}
+	if e.urlToken != "" && req.Header.Get("X-Hive-Token") == "" {
+		req.Header.Set("X-Hive-Token", e.urlToken)
 	}
 	resp, err := e.client.Do(req)
 	if err != nil {

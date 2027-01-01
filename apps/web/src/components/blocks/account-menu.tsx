@@ -12,6 +12,7 @@
 // 「我的 WebRTC」入口仅在 hive 管理端账户菜单给出（change fix-hive-login-entry 后 accounts
 // 用户端导航与账户菜单不再出现 WebRTC 入口；accounts 经我的应用卡片可达）。
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router";
 import {
   ArrowLeftRightIcon,
@@ -55,6 +56,7 @@ import {
 import { SidebarMenuButton } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { useLogout } from "@/lib/hooks";
+import { clearActiveUrlToken } from "@/lib/url-token";
 import { avatarImageUrl, initialsOf } from "@/lib/avatar";
 import type { Account } from "@/lib/api";
 
@@ -90,12 +92,22 @@ function AccountMenuContent({
   tokenLogin?: boolean;
 }) {
   const logout = useLogout();
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
   const entry = useEntry();
   const { can } = useCapabilities();
   const [logoutOpen, setLogoutOpen] = useState(false);
   const signOut = () => {
+    if (tokenLogin) {
+      /* URL 令牌模式：只清本标签页内存令牌并整页回登录页，不调用服务端登出、
+         不触碰浏览器属主 Cookie 会话、不影响其它令牌标签页（令牌在地址栏，清空后
+         跳到 /login 不再带 token）。 */
+      clearActiveUrlToken();
+      queryClient.clear();
+      assignExternal("/login");
+      return;
+    }
     const afterLogout = () => {
       if (entry === "accounts") {
         navigate("/login", { replace: true });
@@ -212,7 +224,9 @@ function AccountMenuContent({
           <AlertDialogHeader>
             <AlertDialogTitle>退出登录？</AlertDialogTitle>
             <AlertDialogDescription>
-              将结束当前设备上的登录会话，下次访问需要重新输入用户名与密码。
+              {tokenLogin
+                ? "将清除本标签页的登录令牌并返回登录页，不影响其它标签页或浏览器已登录的账号。"
+                : "将结束当前设备上的登录会话，下次访问需要重新输入用户名与密码。"}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

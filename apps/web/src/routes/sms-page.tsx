@@ -3,6 +3,7 @@
 // 权限门：进入需 sms:read 或 admin；写/发/管理动作分别按 sms:write/sms:send/sms:admin 能力（isAdmin 直通）
 // 显示；审核归阿里云（无本地审核通过/标记通过），服务端仍二次校验。
 // 五态：加载骨架 / 引导式空态 / 错误可重试 / 权限不足 / 成功 toast；<1024 卡片化。
+import { withUrlTokenQuery } from "@/lib/url-token";
 import { useEffect, useLayoutEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -1216,7 +1217,7 @@ function RamGuideLink() {
   return (
     <Button
       variant="outline"
-      render={<a href={`${hiveOrigin()}/aliyun-ram`} />}
+      render={<a href={withUrlTokenQuery(`${hiveOrigin()}/aliyun-ram`)} />}
       nativeButton={false}
     >
       前往阿里云 RAM
@@ -1236,7 +1237,7 @@ function RamFieldLink({ children }: { children: ReactNode }) {
     );
   }
   return (
-    <a href={`${hiveOrigin()}/aliyun-ram`} className={className}>
+    <a href={withUrlTokenQuery(`${hiveOrigin()}/aliyun-ram`)} className={className}>
       {children}
     </a>
   );
@@ -1255,7 +1256,7 @@ function RamLink({ isAdmin }: { isAdmin: boolean }) {
     );
   }
   return (
-    <a href={`${hiveOrigin()}/aliyun-ram`} className={className}>
+    <a href={withUrlTokenQuery(`${hiveOrigin()}/aliyun-ram`)} className={className}>
       查看 RAM 账户
       <ExternalLinkIcon className="size-3" aria-hidden="true" />
     </a>

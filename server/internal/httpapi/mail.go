@@ -377,7 +377,7 @@ func (a *api) mailMe(ctx context.Context, _ *struct{}) (*mailMeOutput, error) {
 		return nil, apiErr
 	}
 	// Self-service read: browser sessions keep their capability-based authority;
-	// machine credentials and token-login sessions must carry mail:read explicitly.
+	// machine credentials and URL-token identities must carry mail:read explicitly.
 	if snap.Scoped() && !snap.HasScope(mailScopeRead) {
 		return nil, webmailTokenScopeDenied(mailScopeRead)
 	}
@@ -424,7 +424,7 @@ func (a *api) mailResetOwnPassword(ctx context.Context, in *mailResetPasswordInp
 	// Token-login sessions carry no proof of the current Hive password either;
 	// resetting the mailbox password stays a browser-login-only operation.
 	if snap.TokenSession() {
-		return nil, webmailBrowserOnly("令牌登录会话不能重置邮箱密码：需要浏览器登录并校验当前 Hive 密码")
+		return nil, webmailBrowserOnly("令牌登录身份不能重置邮箱密码：需要浏览器登录并校验当前 Hive 密码")
 	}
 	if apiErr := a.requireInternalOnlyCapability(ctx, snap, "mail.basic"); apiErr != nil {
 		return nil, apiErr

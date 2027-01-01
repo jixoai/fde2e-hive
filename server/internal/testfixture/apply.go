@@ -854,9 +854,6 @@ func (st *applyState) revokeAPIToken(ctx context.Context, tx pgx.Tx, q *sqlcgen.
 		}
 		return databaseError(err)
 	}
-	if _, execErr := tx.Exec(ctx, `DELETE FROM sessions WHERE origin_token_id = $1::uuid`, handle.ID); execErr != nil {
-		return databaseError(execErr)
-	}
 	updated := handle
 	updated.Plaintext = ""
 	st.handles.Tokens[label] = updated
@@ -1348,8 +1345,14 @@ func (st *applyState) issueAttachmentToken(ctx context.Context, tx pgx.Tx, q *sq
 	if err != nil {
 		return apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "生成挂靠令牌失败，已回滚")
 	}
+	// 挂靠令牌 id 由应用侧生成（与快捷登录派生令牌同一条写路径），sqlc 参数必需。
+	tokenID, idErr := newUUIDv4()
+	if idErr != nil {
+		return apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "生成挂靠令牌失败，已回滚")
+	}
 	name := truncateRunes("挂靠令牌 · "+agent.username, tokenNameMaxLength)
 	created, createErr := q.CreateAttachmentToken(ctx, sqlcgen.CreateAttachmentTokenParams{
+		ID:           tokenID,
 		AccountID:    agent.id,
 		Name:         name,
 		Prefix:       prefix,
@@ -1437,9 +1440,6 @@ func (st *applyState) revokeAttachment(ctx context.Context, tx pgx.Tx, q *sqlcge
 	tokenIDs := make([]string, 0, len(revokedTokens))
 	for _, tok := range revokedTokens {
 		tokenIDs = append(tokenIDs, tok.ID)
-		if _, execErr := tx.Exec(ctx, `DELETE FROM sessions WHERE origin_token_id = $1::uuid`, tok.ID); execErr != nil {
-			return databaseError(execErr)
-		}
 	}
 	if auditErr := audit.Insert(ctx, q, audit.Event{
 		AccountID:  st.actor.AccountID,

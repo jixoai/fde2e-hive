@@ -12,6 +12,7 @@
 //   - 停止服务（public_off）→ 状态页；
 //   - 未知 key → unknown（UI 不渲染卡片，避免 404）。
 import { chatOrigin, hiveOrigin, type Entry } from "@/lib/entry";
+import { withUrlTokenQuery } from "@/lib/url-token";
 import type { MyApp } from "@/lib/api";
 
 export type AppEntryResolution =
@@ -61,7 +62,7 @@ export function resolveAppEntry(
   if (key === "hive") {
     /* 聚合入口：始终跳 hive 管理端首页（不管 entryUrl）；external/未知 realm 不暴露。 */
     if (!isInternal) return { kind: "unavailable" };
-    return { kind: "hive", href: `${hiveOrigin()}/` };
+    return { kind: "hive", href: withUrlTokenQuery(`${hiveOrigin()}/`) };
   }
 
   if (PRODUCT_KEYS.has(key)) {
@@ -72,7 +73,7 @@ export function resolveAppEntry(
     if (isInternal) {
       const route =
         app.entryUrl && app.entryUrl.startsWith("/") ? app.entryUrl : HIVE_ROUTES[key];
-      return { kind: "hive", href: `${hiveOrigin()}${route}` };
+      return { kind: "hive", href: withUrlTokenQuery(`${hiveOrigin()}${route}`) };
     }
     if (Object.prototype.hasOwnProperty.call(ACCOUNTS_ROUTES, key)) {
       return { kind: "route", to: ACCOUNTS_ROUTES[key] };

@@ -78,6 +78,7 @@ import {
   formatAuditTime,
 } from "@/lib/audit-format";
 import { useAudit, useLogout } from "@/lib/hooks";
+import { clearActiveUrlToken } from "@/lib/url-token";
 import { useScope } from "@/lib/scope";
 
 const PAGE_SIZES = [10, 20, 50] as const;
@@ -277,6 +278,10 @@ function TokenScopeRelogin() {
   const logout = useLogout();
   const navigate = useNavigate();
   const signOut = () => {
+    /* URL-token tab: clear this tab's active token first so the /login page and
+       subsequent requests never re-inject X-Hive-Token (and the owner's cookie
+       session stays untouched). useLogout also clears it on success. */
+    clearActiveUrlToken();
     void logout
       .mutateAsync()
       .then(() => navigate("/login", { replace: true }))

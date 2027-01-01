@@ -120,18 +120,9 @@ func TestAgentQuickAccessTokenDerivation(t *testing.T) {
 	if matchedPlain == "" {
 		t.Fatalf("no quick access item for agent A")
 	}
-	exchangeEnv := newTestEnv(t, pool, nil)
-	ex := exchangeEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": matchedPlain}), nil)
-	if ex.status != http.StatusOK {
-		t.Fatalf("token exchange with derived token status = %d, body %s", ex.status, ex.body)
-	}
-	cookie := sessionTokenFromSetCookie(t, ex)
-	if cookie == "" {
-		t.Fatalf("no session cookie from derived token exchange")
-	}
-	useSessionToken(t, exchangeEnv, cookie)
-	me := assertStatus(t, exchangeEnv.do(t, http.MethodGet, "/api/auth/me", "", nil), http.StatusOK)
+	// The derived token authenticates the AI employee as a URL-token identity
+	// (X-Hive-Token header; no DB session or cookie minted).
+	me := assertStatus(t, newTestEnv(t, pool, nil).doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/auth/me", "", matchedPlain), http.StatusOK)
 	acct := objectField(t, me, "account")
 	if got := stringField(t, acct, "username"); got != agentAName {
 		t.Errorf("derived token authenticated as %q, want %q", got, agentAName)
@@ -224,14 +215,8 @@ func TestAgentQuickAccessScopeAndAuth(t *testing.T) {
 	}
 	derived := stringField(t, arrayField(t, decode(t, first.body), "items")[0].(map[string]any), "quickLoginToken")
 	tokenLoginEnv := newTestEnv(t, pool, nil)
-	ex := tokenLoginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": derived}), nil)
-	if ex.status != http.StatusOK {
-		t.Fatalf("token exchange status = %d, body %s", ex.status, ex.body)
-	}
-	useSessionToken(t, tokenLoginEnv, sessionTokenFromSetCookie(t, ex))
-	if got := tokenLoginEnv.do(t, http.MethodGet, "/api/agent-quick-access", "", nil); got.status != http.StatusForbidden {
-		t.Errorf("token-login session quick access status = %d, want 403 (body %s)", got.status, got.body)
+	if got := tokenLoginEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/agent-quick-access", "", derived); got.status != http.StatusForbidden {
+		t.Errorf("URL-token identity quick access status = %d, want 403 (body %s)", got.status, got.body)
 	}
 
 	// Anonymous: 401.
@@ -314,8 +299,7 @@ func TestAgentQuickAccessLegacyUpgradeRenewAndExclusion(t *testing.T) {
 	}
 	// Old legacy plaintext no longer authenticates.
 	oldEnv := newTestEnv(t, pool, nil)
-	if got := oldEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": legacyPlain}), nil); got.status != http.StatusUnauthorized {
+	if got := oldEnv.doURLTokenHost(t, "hive.fde2e.com", http.MethodGet, "/api/auth/me", "", legacyPlain); got.status != http.StatusUnauthorized {
 		t.Errorf("legacy plaintext still authenticates after upgrade: status %d", got.status)
 	}
 

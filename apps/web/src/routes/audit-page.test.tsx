@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter, useLocation } from "react-router";
 
 import { AuditPage } from "@/routes/audit-page";
+import { getActiveUrlToken, resetUrlTokenForTests, setActiveUrlToken } from "@/lib/url-token";
 import { ScopeProvider, useScope, type Scope } from "@/lib/scope";
 import { PageChromeProvider } from "@/components/blocks/page-chrome";
 import { ChromeTitleProbe } from "@/test/list-harness";
@@ -103,6 +104,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.localStorage.clear();
+  resetUrlTokenForTests();
 });
 
 describe("AuditPage", () => {
@@ -223,6 +225,23 @@ describe("AuditPage", () => {
       ).toBe(true),
     );
     await waitFor(() => expect(screen.getByTestId("location-probe")).toHaveTextContent("/login"));
+  });
+
+  it("403（E_TOKEN_SCOPE）URL 令牌模式：清本标签活动令牌，后续请求不再带 X-Hive-Token", async () => {
+    setActiveUrlToken("tok-audit-tab");
+    stubFetch((url) => {
+      if (url === "/api/auth/logout") return jsonResponse({ ok: true });
+      return jsonResponse({ code: "E_TOKEN_SCOPE", message: "该操作仅限网页会话" }, 403);
+    });
+    renderPage({ isAdmin: true });
+
+    await waitFor(() => expect(screen.getByText("请使用网页会话登录")).toBeInTheDocument());
+    // 页面首拉请求带上了 X-Hive-Token（URL 令牌标签页）。
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("X-Hive-Token")).toBe("tok-audit-tab");
+
+    fireEvent.click(screen.getByRole("button", { name: "退出并重新登录" }));
+    await waitFor(() => expect(screen.getByTestId("location-probe")).toHaveTextContent("/login"));
+    expect(getActiveUrlToken()).toBeNull();
   });
 
   it("403（全站）：点「查看我的资产」确实切到 mine 并发出不带 all=1 的请求", async () => {

@@ -29,6 +29,7 @@
 // - 远程图片：`GET /emails/{id}?remoteImages=1` 由 BFF 把外域图片重写为同源代理后返回。
 // - SSE：BFF 以 `event: state` 转发 Stalwart `StateChange`；前端同时监听 `message`。
 import { ApiError } from "@/lib/api";
+import { urlTokenHeaders, withUrlTokenQuery } from "@/lib/url-token";
 
 // —— 基础 DTO ——
 
@@ -385,7 +386,7 @@ export function withWebmailMailboxScope(path: string): string {
 }
 
 async function webmailFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
+  const headers = urlTokenHeaders(init.headers);
   headers.set("Accept", "application/json");
   if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -712,18 +713,18 @@ export function webmailEmailPath(id: string, options: { remoteImages?: boolean }
   return withWebmailMailboxScope(options.remoteImages ? `${path}?remoteImages=1` : path);
 }
 
-/** 附件下载走 BFF 代理；`name` 让浏览器保存为原始文件名。 */
+/** 附件下载走 BFF 代理；`name` 让浏览器保存为原始文件名。URL 令牌模式下 <a href> 无法设头，追加 token 查询。 */
 export function webmailAttachmentUrl(blobId: string, name?: string): string {
   const params = new URLSearchParams({ blobId });
   if (name) params.set("name", name);
-  return withWebmailMailboxScope(`/api/mail/webmail/attachments?${params.toString()}`);
+  return withUrlTokenQuery(withWebmailMailboxScope(`/api/mail/webmail/attachments?${params.toString()}`));
 }
 
 export const webmailEventsPath = "/api/mail/webmail/events";
 
-/** 当前作用域下的 SSE 地址（代读时带 `mailboxId`）。 */
+/** 当前作用域下的 SSE 地址（代读时带 `mailboxId`；URL 令牌模式下 EventSource 无法设头，追加 token 查询）。 */
 export function webmailEventsUrl(): string {
-  return withWebmailMailboxScope(webmailEventsPath);
+  return withUrlTokenQuery(withWebmailMailboxScope(webmailEventsPath));
 }
 
 /** 客户端幂等键（失败重试复用；成功后换新）。 */

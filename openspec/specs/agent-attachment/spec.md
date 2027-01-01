@@ -31,7 +31,7 @@ AI 员工挂靠 SHALL 以 `agent_attachments` 表承载：委托方 `agent_accou
 
 ### Requirement: 挂靠令牌的签发、轮换、撤销与界面
 
-受托人 SHALL 可凭有效挂靠关系为该 AI 员工签发或轮换一枚 `api_tokens` 记录：owner MUST 为该 AI 员工，`issued_via=attachment`，`attachment_id` 指向挂靠记录，明文仅签发/轮换响应一次；同一挂靠至多一枚有效令牌，轮换 MUST 吊销旧令牌后签新令牌。作用域 MUST 为白名单子集（排除 `tokens:read`/`tokens:write`）并与 AI 员工当前能力取交集，不得提权；挂靠令牌与其令牌会话 MUST NOT 经 `POST /api/tokens` 铸造新令牌，且不进属主 `GET /api/tokens` 列表与吊销面；撤销/到期 MUST 立即吊销令牌并终止其会话。签发/轮换/撤销落审计（不含明文/哈希）。hive 管理端 SHALL 提供 admin 挂靠管理与受托人自助视图（五态）。挂靠令牌豁免首登强改密门，HTTP 与 `/api/models/ws` MUST 共用 `mustChangeExempt` 谓词。
+受托人 SHALL 可凭有效挂靠关系为该 AI 员工签发或轮换一枚 `api_tokens` 记录：owner MUST 为该 AI 员工，`issued_via=attachment`，`attachment_id` 指向挂靠记录，明文仅签发/轮换响应一次；同一挂靠至多一枚有效令牌，轮换 MUST 吊销旧令牌后签新令牌。作用域 MUST 为白名单子集（排除 `tokens:read`/`tokens:write`）并与 AI 员工当前能力取交集，不得提权；挂靠令牌与其 URL 令牌身份 MUST NOT 经 `POST /api/tokens` 铸造新令牌，且不进属主 `GET /api/tokens` 列表与吊销面；撤销/到期 MUST 立即吊销令牌并使其 URL 令牌身份失效。签发/轮换/撤销落审计（不含明文/哈希）。hive 管理端 SHALL 提供 admin 挂靠管理与受托人自助视图（五态）。挂靠令牌豁免首登强改密门，HTTP 与 `/api/models/ws` MUST 共用 `mustChangeExempt` 谓词。
 
 #### Scenario: 签发挂靠令牌
 
@@ -46,12 +46,12 @@ AI 员工挂靠 SHALL 以 `agent_attachments` 表承载：委托方 `agent_accou
 #### Scenario: 轮换使旧令牌失效
 
 - **WHEN** 受托人调用轮换（`POST /api/agent-attachments/{id}/token/rotate`）且已有有效挂靠令牌
-- **THEN** 旧令牌被吊销、新令牌一次性返回，旧令牌及其令牌会话立即 401；写 `agent.attachment.token.rotate` 审计
+- **THEN** 旧令牌被吊销、新令牌一次性返回，旧令牌及其 URL 令牌身份立即 401；写 `agent.attachment.token.rotate` 审计
 
 #### Scenario: 撤销挂靠与撤销令牌
 
 - **WHEN** 受托人调用 `DELETE /api/agent-attachments/{id}/token` 或挂靠被撤销/过期
-- **THEN** 对应令牌 `revoked_at` 置位、令牌会话立即失效，写 `agent.attachment.token.revoke` 审计；后续使用返回 401
+- **THEN** 对应令牌 `revoked_at` 置位、URL 令牌身份立即失效，写 `agent.attachment.token.revoke` 审计；后续使用返回 401
 
 #### Scenario: 受托人不能越权控制其他 AI 员工
 
@@ -78,10 +78,10 @@ AI 员工挂靠 SHALL 以 `agent_attachments` 表承载：委托方 `agent_accou
 - **WHEN** 属主 AI 员工 `mustChangePassword=true` 且持有效挂靠令牌，以该 Bearer 调用 HTTP 业务端点（如 `/api/mail/webmail/*`、`/api/models/profiles`）或 `GET /api/models/ws`
 - **THEN** 均按令牌作用域正常放行（200 / WS 建连）；同一账号的自助类 PAT 与人类 must_change PAT 仍返回 403 `E_PASSWORD_CHANGE_REQUIRED`；由该令牌换来的 token 登录 cookie 会话保持豁免且同样通过
 
-#### Scenario: 挂靠令牌与令牌会话不能铸造新自服务令牌
+#### Scenario: 挂靠令牌与 URL 令牌身份不能铸造新自服务令牌
 
-- **WHEN** 以挂靠令牌 Bearer 或由其换来的令牌登录会话请求 `POST /api/tokens`
-- **THEN** 返回 403 可读错误「挂靠令牌不能创建新的 API 令牌」/「令牌会话不能创建新的 API 令牌」；`GET /api/tokens` 不列 attachment 令牌，`DELETE /api/tokens/{id}` 对挂靠令牌（含调用者自己的）返回 404
+- **WHEN** 以挂靠令牌 Bearer 或 URL 令牌身份请求 `POST /api/tokens`
+- **THEN** 返回 403 可读错误「挂靠令牌不能创建新的 API 令牌」/「令牌登录身份不能创建新的 API 令牌」；`GET /api/tokens` 不列 attachment 令牌，`DELETE /api/tokens/{id}` 对挂靠令牌（含调用者自己的）返回 404
 
 ### Requirement: AI 员工默认挂靠到 HiveOwner
 

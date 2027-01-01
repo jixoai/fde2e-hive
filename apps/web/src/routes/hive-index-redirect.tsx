@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { useCapabilities } from "@/lib/capability-gate";
 import { accountsOrigin } from "@/lib/entry";
 import { useAgentQuickAccessNav, useMe } from "@/lib/hooks";
+import { withUrlTokenQuery } from "@/lib/url-token";
 import { isAdminAccount } from "@/lib/scope";
 
 const TOUCH_BUTTON = "max-md:h-11 pointer-coarse:h-11";
@@ -57,7 +58,7 @@ export function HiveIndexRedirect() {
         <Button
           variant="outline"
           className={TOUCH_BUTTON}
-          render={<a href={`${accountsOrigin()}/`} />}
+          render={<a href={withUrlTokenQuery(`${accountsOrigin()}/`)} />}
           nativeButton={false}
         >
           返回 FDE2E 账号

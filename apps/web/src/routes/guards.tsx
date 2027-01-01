@@ -8,6 +8,7 @@
 //   redirectTo → /authorize 授权确认页（刚性确认：只有用户点「允许」才签发 sso_code）；
 //   否则访问 /login 等 → 归位。会话受众必须为 accounts，不匹配同样视为未登录。
 import type * as React from "react";
+import { withUrlTokenQuery } from "@/lib/url-token";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { ShieldAlertIcon } from "lucide-react";
 
@@ -186,7 +187,7 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
     }
     return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
-  // 令牌登录会话豁免首登强改密门（令牌不是密码；服务端已置 false，此处防御式兜底）。
+  // URL 令牌身份豁免首登强改密门（令牌不是密码；服务端已置 false，此处防御式兜底）。
   if (me.data.mustChangePassword && !tokenLogin && location.pathname !== "/change-password") {
     return <Navigate to={changePasswordHref(location)} replace />;
   }
@@ -224,7 +225,7 @@ export function RamAdminDenied() {
           <EmptyContent>
             <Button
               variant="outline"
-              render={entry === "hive" ? <Link to={smsHref} /> : <a href={smsHref} />}
+              render={entry === "hive" ? <Link to={smsHref} /> : <a href={withUrlTokenQuery(smsHref)} />}
               nativeButton={false}
             >
               前往短信服务
@@ -270,7 +271,7 @@ export function RequireAdmin({
                 <Button
                   variant="outline"
                   render={
-                    entry === "accounts" ? <Link to={home} /> : <a href={home} />
+                    entry === "accounts" ? <Link to={home} /> : <a href={withUrlTokenQuery(home)} />
                   }
                   nativeButton={false}
                 >

@@ -1,17 +1,23 @@
-// Token quick-login: exchange an AI employee API token for a browser session
-// on the host the request arrived at (hive or accounts).
+// URL token quick-login: the AI employee API token lives in the page URL
+// (?token= / #token=) and is sent on every request as X-Hive-Token (or as the
+// `token` query param on GET/HEAD resource channels that cannot set headers).
+// It is NEVER written to the database: no session row, no cookie, no
+// hive_accounts mount. Because the browser cookie jar is untouched, one
+// browser can hold multiple AI employee links in parallel tabs.
 //
 // Contract (spec token-browser-login):
-//   - anonymous POST /api/auth/token/exchange {token}, no-store, rate limited
-//     per IP and per token prefix bucket;
+//   - anonymous GET /api/auth/token/validate (no-store, rate limited per IP
+//     and per token prefix bucket, token read ONLY from X-Hive-Token header);
 //   - only a live, unrevoked, unexpired api_token whose owner is an internal,
 //     active, actor_kind=agent account is accepted (human/external/banned/
-//     revoked/expired -> uniform 401 E_INVALID_CREDENTIALS + token.login.fail);
-//   - the session audience is decided by the request Host (never crosses
-//     audiences), expires no later than the token, records origin_token_id;
-//   - no hive_accounts mount, no /authorize consent;
-//   - token-login sessions are re-checked against the token on every request
-//     and stay scope-capped; they are exempt from the mustChangePassword gate.
+//     revoked/expired/attachment-inactive -> uniform 401 E_INVALID_CREDENTIALS
+//   - token.login.fail);
+//   - success writes token.login audit (fail-closed), best-effort touches
+//     last_used_at, and returns account + audience from the request Host;
+//   - per-request authentication resolves the same token via
+//     resolveURLTokenLogin, produces a Snapshot with AuthSource=url_token and
+//     OriginTokenID set (TokenSession()=true) so all existing scope caps,
+//     mustChange exemption and admin refusals keep applying.
 package httpapi
 
 import (
@@ -27,40 +33,56 @@ import (
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/audit"
+	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
-type tokenExchangeInput struct {
-	Body struct {
-		Token string `json:"token" minLength:"1" maxLength:"512" doc:"AI 员工 API 令牌（只出现在请求体中，不写入 URL/日志/审计）"`
-	}
+const urlTokenHeader = "X-Hive-Token"
+
+var errInvalidURLToken = errors.New("url token: invalid or expired")
+
+// invalidURLTokenError is the uniform 401 for any invalid, revoked, expired,
+// disabled or missing URL-token credential (no existence/state oracle).
+func invalidURLTokenError() *apierr.Error {
+	return apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "登录链接已失效或已过期").
+		WithAction("请向受托方重新生成登录链接，或使用 FDE2E 账号登录")
 }
 
-type tokenExchangeOutput struct {
-	CacheControl string   `header:"Cache-Control" doc:"no-store"`
-	SetCookies   []string `header:"Set-Cookie" doc:"host-only 会话 Cookie（audience 由请求 Host 决定）；不写多账户挂载"`
-	Body         loginResponse
+type tokenValidateInput struct {
+	Token string `header:"X-Hive-Token" doc:"AI 员工 API 令牌（只在请求头中携带，不写入 URL 查询、请求体、审计或日志）"`
+}
+
+type tokenValidateResponse struct {
+	Account            AccountDTO `json:"account" doc:"当前账号快照"`
+	MustChangePassword bool       `json:"mustChangePassword" doc:"固定 false：令牌身份豁免首登强改密门"`
+	TokenLogin         bool       `json:"tokenLogin" doc:"固定 true：当前请求以 URL 令牌身份访问"`
+	Audience           string     `json:"audience" enum:"accounts,hive" doc:"由请求 Host 决定的受众（account.fde2e.com→accounts，hive.fde2e.com→hive）"`
+}
+
+type tokenValidateOutput struct {
+	CacheControl string `header:"Cache-Control" doc:"no-store"`
+	Body         tokenValidateResponse
 }
 
 func init() { registerAPISlice("auth-token-login", registerAuthTokenLogin) }
 
 func registerAuthTokenLogin(humaAPI huma.API, a *api) {
-	// hive-cli:ignore: 令牌快速登录是浏览器入口（?token= 只在 SPA 剥离后经 POST body 交换 host-only 会话 cookie），CLI 凭据交换走 hive auth login 与 Bearer 令牌
+	// hive-cli:ignore: 令牌快速登录是浏览器入口（令牌常留页面地址栏，浏览器以 X-Hive-Token 头或 GET query token 调校验端点），CLI 凭据走 hive auth login 与 Bearer 令牌
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "auth-token-exchange",
-		Method:      http.MethodPost,
-		Path:        "/api/auth/token/exchange",
-		Summary:     "以 AI 员工 API 令牌换取浏览器会话（令牌快速登录）",
-		Description: "匿名端点（no-store，按 IP 与令牌前缀限流）：仅接受有效未吊销未过期、属主为 internal active AI 员工（actor_kind=agent）的 api_tokens；成功签发 host-only 浏览器会话，受众由请求 Host 决定（account.fde2e.com→accounts，hive.fde2e.com→hive，绝不跨受众），会话到期不晚于令牌到期并记录 origin_token_id；不写多账户挂载、不走 /authorize consent；令牌会话豁免首登强改密门且按令牌 scopes 逐请求封顶。失败统一 401 E_INVALID_CREDENTIALS 并写 token.login.fail。",
+		OperationID: "auth-token-validate",
+		Method:      http.MethodGet,
+		Path:        "/api/auth/token/validate",
+		Summary:     "校验 URL 令牌登录身份（令牌快速登录）",
+		Description: "匿名端点（no-store，按 IP 与令牌前缀限流），仅从请求头 X-Hive-Token 读取令牌（绝不读查询串/请求体）：仅接受有效、未吊销、未过期、挂靠有效且属主为 internal active AI 员工（actor_kind=agent）的 api_tokens；成功返回 {account, mustChangePassword:false, tokenLogin:true, audience}（受众由请求 Host 决定，绝不跨受众），写 token.login 审计并 best-effort 更新 last_used_at；不写 sessions 行、不发 Set-Cookie、不写 hive_accounts。失败统一 401 E_INVALID_CREDENTIALS「登录链接已失效或已过期」并写 token.login.fail；限流返回 429 E_RATE_LIMITED + Retry-After。",
 		Tags:        []string{"auth"},
 		Middlewares: noStore,
-		Errors:      []int{400, 401, 403, 422, 429, 500, 503},
-	}, a.tokenExchange)
+		Errors:      []int{401, 403, 422, 429, 500, 503},
+	}, a.tokenValidate)
 }
 
-// tokenExchangeLimiter initializes and returns the per-IP / per-token-prefix
-// budget for the anonymous exchange endpoint.
-func (a *api) tokenExchangeLimiterFor() *oidcRateLimiter {
+// tokenLoginLimiterFor initializes and returns the per-IP / per-token-prefix
+// budget for the anonymous token validation endpoint.
+func (a *api) tokenLoginLimiterFor() *oidcRateLimiter {
 	if a.tokenLoginLimiter == nil {
 		// 30 requests/min, burst 10 per bucket (same shape as sso exchange).
 		a.tokenLoginLimiter = newOIDCRateLimiter(30, 10)
@@ -68,20 +90,129 @@ func (a *api) tokenExchangeLimiterFor() *oidcRateLimiter {
 	return a.tokenLoginLimiter
 }
 
-func (a *api) tokenExchange(ctx context.Context, in *tokenExchangeInput) (*tokenExchangeOutput, error) {
+// urlTokenCheck is the outcome of a URL-token candidate lookup. Reason is
+// empty when the token is valid for quick-login; otherwise it is the readable
+// audit reason. AccountID/TokenID are attached only when the token row exists.
+type urlTokenCheck struct {
+	Candidate sqlcgen.GetTokenLoginCandidateRow
+	AccountID *string
+	TokenID   *string
+	Reason    string
+}
+
+// lookupURLTokenCandidate hashes the raw token and loads its candidate row,
+// classifying every rejection reason for audit. A DB error is returned as-is
+// (the caller maps it to 500/503); invalid tokens are not errors.
+func (a *api) lookupURLTokenCandidate(ctx context.Context, raw string) (urlTokenCheck, error) {
+	if raw == "" || len(raw) > maxTokenCredentialLength {
+		return urlTokenCheck{Reason: "malformed"}, nil
+	}
+	candidate, err := a.queries.GetTokenLoginCandidate(ctx, hashSecret(raw))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return urlTokenCheck{Reason: "token_not_found"}, nil
+	}
+	if err != nil {
+		return urlTokenCheck{}, err
+	}
+	accountID := candidate.AccountID
+	tokenID := candidate.ID
+	return urlTokenCheck{
+		Candidate: candidate,
+		AccountID: &accountID,
+		TokenID:   &tokenID,
+		Reason:    tokenLoginFailureReason(candidate),
+	}, nil
+}
+
+// tokenLoginFailureReason classifies why a token cannot quick-login. Every
+// reason maps to the same uniform 401 response (no existence/state oracle).
+func tokenLoginFailureReason(candidate sqlcgen.GetTokenLoginCandidateRow) string {
+	switch {
+	case candidate.RevokedAt.Valid:
+		return "token_not_found"
+	case candidate.ExpiresAt.Valid && !candidate.ExpiresAt.Time.After(time.Now()):
+		return "token_expired"
+	case candidate.AttachmentInactive:
+		return "token_attachment_off"
+	case candidate.Status != "active":
+		return "token_banned"
+	case candidate.Realm != "internal" || candidate.ActorKind != "agent":
+		return "token_owner_invalid"
+	default:
+		return ""
+	}
+}
+
+// resolveURLTokenLogin resolves a raw URL token into a per-request Snapshot.
+// It never writes the database. reason is non-empty when the token is invalid
+// (errInvalidURLToken); accountID/tokenID are populated for audit when known.
+func (a *api) resolveURLTokenLogin(ctx context.Context, raw, host string) (snap session.Snapshot, reason string, accountID, tokenID *string, err error) {
+	check, lookupErr := a.lookupURLTokenCandidate(ctx, raw)
+	if lookupErr != nil {
+		return snap, "", nil, nil, lookupErr
+	}
+	if check.Reason != "" {
+		return snap, check.Reason, check.AccountID, check.TokenID, errInvalidURLToken
+	}
+	return buildURLTokenSnapshot(check.Candidate, raw, host), "", check.AccountID, check.TokenID, nil
+}
+
+// buildURLTokenSnapshot constructs the request snapshot for a validated token.
+// SessionID stays empty (no DB session row exists); OriginTokenID is set so
+// TokenSession() and every existing scope/audience/mustChange guard applies.
+func buildURLTokenSnapshot(candidate sqlcgen.GetTokenLoginCandidateRow, raw, host string) session.Snapshot {
+	return buildURLTokenSnapshotWithAudience(candidate, session.HashToken(raw), audienceForHost(host))
+}
+
+// buildURLTokenSnapshotWithAudience is the shared snapshot builder for a
+// URL-token identity with an explicit TokenHash and Audience (the per-request
+// resolver and the long-lived stream revalidation both use it).
+func buildURLTokenSnapshotWithAudience(candidate sqlcgen.GetTokenLoginCandidateRow, tokenHash, audience string) session.Snapshot {
+	snap := session.Snapshot{
+		SessionID:      "",
+		AccountID:      candidate.AccountID,
+		TokenHash:      tokenHash,
+		CreatedAt:      time.Now(),
+		Audience:       audience,
+		AuthSource:     session.AuthSourceURLToken,
+		TokenScopes:    candidate.Scopes,
+		TokenIssuedVia: candidate.IssuedVia,
+		OriginTokenID:  candidate.ID,
+		Account: session.Account{
+			ID:                       candidate.AccountID,
+			Username:                 candidate.Username,
+			DisplayName:              candidate.DisplayName,
+			Realm:                    candidate.Realm,
+			ActorKind:                candidate.ActorKind,
+			Role:                     candidate.Role,
+			Status:                   candidate.Status,
+			MustChangePassword:       false, // token identities are exempt from the forced change gate
+			InitialPasswordExpiresAt: timePtr(candidate.InitialPasswordExpiresAt),
+			CreatedVia:               candidate.CreatedVia,
+			CreatedAt:                candidate.AccountCreatedAt.Time,
+		},
+	}
+	if candidate.ExpiresAt.Valid {
+		snap.ExpiresAt = candidate.ExpiresAt.Time
+	}
+	return snap
+}
+
+// tokenValidate is the anonymous validation endpoint the SPA calls before
+// rendering a token-login page. It never creates a session or cookie.
+func (a *api) tokenValidate(ctx context.Context, in *tokenValidateInput) (*tokenValidateOutput, error) {
 	meta := requestMetaFrom(ctx)
-	raw := strings.TrimSpace(in.Body.Token)
 	host := meta.Host
 	audience := audienceForHost(host)
+	raw := strings.TrimSpace(in.Token)
 
-	// Rate limit: per source IP and per token display prefix bucket (so one
-	// IP cannot brute force a single token fast, and a token cannot be tried
-	// from many IPs without each IP bucket counting). The prefix is not secret
-	// material (it is already returned in list responses) and never logged.
-	limiter := a.tokenExchangeLimiterFor()
+	// Rate limit: per source IP and per token display prefix bucket (same keys
+	// as the previous exchange). The prefix is not secret material and never
+	// logged.
+	limiter := a.tokenLoginLimiterFor()
 	ipKey := "token-login:ip:" + ipKeyValue(meta)
 	if allowed, wait := limiter.allow(ipKey); !allowed {
-		return nil, a.tokenExchangeRateLimited(ctx, host, audience, wait)
+		return nil, a.tokenLoginRateLimited(ctx, host, audience, wait)
 	}
 	if raw != "" {
 		prefix := raw
@@ -89,118 +220,57 @@ func (a *api) tokenExchange(ctx context.Context, in *tokenExchangeInput) (*token
 			prefix = prefix[:tokenPrefixLength]
 		}
 		if allowed, wait := limiter.allow("token-login:tok:" + hashSecret(prefix)); !allowed {
-			return nil, a.tokenExchangeRateLimited(ctx, host, audience, wait)
+			return nil, a.tokenLoginRateLimited(ctx, host, audience, wait)
 		}
 	}
 
-	// Malformed candidates fail uniformly, with a failure audit and no lookup.
-	if raw == "" || len(raw) > maxTokenCredentialLength {
-		return nil, a.tokenLoginFailure(ctx, nil, nil, "malformed", host, audience)
-	}
-
-	candidate, err := a.queries.GetTokenLoginCandidate(ctx, hashSecret(raw))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, a.tokenLoginFailure(ctx, nil, nil, "token_not_found", host, audience)
-	}
+	snap, reason, accountID, tokenID, err := a.resolveURLTokenLogin(ctx, raw, host)
 	if err != nil {
+		if errors.Is(err, errInvalidURLToken) {
+			return nil, a.tokenLoginFailure(ctx, accountID, tokenID, reason, host, audience)
+		}
 		return nil, internalError(a.logger, "load token login candidate", err)
 	}
 
-	accountID := candidate.AccountID
-	// Distinguish failure reasons for the audit only; every response is one
-	// uniform 401 (no existence/state oracle).
-	reason := ""
-	switch {
-	case candidate.RevokedAt.Valid:
-		reason = "token_not_found"
-	case candidate.ExpiresAt.Valid && !candidate.ExpiresAt.Time.After(time.Now()):
-		reason = "token_expired"
-	case candidate.AttachmentInactive:
-		reason = "token_attachment_off"
-	case candidate.Status != "active":
-		reason = "token_banned"
-	case candidate.Realm != "internal" || candidate.ActorKind != "agent":
-		reason = "token_owner_invalid"
-	}
-	if reason != "" {
-		// AccountID is attached only when the token exists and belongs to a
-		// real account; it is the audit subject, never echoed to the caller.
-		return nil, a.tokenLoginFailure(ctx, &accountID, &candidate.ID, reason, host, audience)
-	}
-
-	prepared, prepErr := a.sessions.Prepare()
-	if prepErr != nil {
-		return nil, internalError(a.logger, "mint token-login session", prepErr)
-	}
-	// Session expiry: never later than the token expiry.
-	expiresAt := prepared.ExpiresAt
-	if candidate.ExpiresAt.Valid && candidate.ExpiresAt.Time.Before(expiresAt) {
-		expiresAt = candidate.ExpiresAt.Time
-	}
-	loginPrepared := prepared
-	loginPrepared.ExpiresAt = expiresAt
-
-	tx, txErr := a.pool.Begin(ctx)
-	if txErr != nil {
-		return nil, internalError(a.logger, "begin token login transaction", txErr)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	qtx := a.queries.WithTx(tx)
-
-	if _, insertErr := qtx.InsertSession(ctx, session.InsertParamsForTokenLogin(loginPrepared, accountID, meta.IP, meta.UserAgent, audience, candidate.ID)); insertErr != nil {
-		return nil, internalError(a.logger, "insert token-login session", insertErr)
-	}
-	if auditErr := audit.Insert(ctx, qtx, audit.Event{
-		AccountID:  &accountID,
-		ActorName:  candidate.Username,
+	// Fail-closed on the success audit: no session/cookie is minted, but a
+	// login without its audit fact must not be acknowledged as valid.
+	if auditErr := audit.Insert(ctx, a.queries, audit.Event{
+		AccountID:  &snap.AccountID,
+		ActorName:  snap.Account.Username,
 		EventType:  "token.login",
 		Summary:    audit.Summary("token.login", ""),
 		Severity:   audit.SeverityInfo,
 		IP:         meta.IP,
 		UserAgent:  meta.UserAgent,
 		TargetKind: "account",
-		TargetID:   &accountID,
+		TargetID:   &snap.AccountID,
 		Meta: map[string]any{
-			"accountId":   accountID,
-			"tokenId":     candidate.ID,
+			"accountId":   snap.AccountID,
+			"tokenId":     snap.OriginTokenID,
 			"audience":    audience,
 			"host":        host,
-			"issuedVia":   candidate.IssuedVia,
-			"tokenPrefix": candidate.Prefix,
+			"issuedVia":   snap.TokenIssuedVia,
+			"tokenPrefix": strings.TrimSpace(in.Token)[:min(len(strings.TrimSpace(in.Token)), tokenPrefixLength)],
 		},
 	}); auditErr != nil {
-		a.logger.Error("audit write failed; refusing token login", "error", auditErr, "account_id", accountID)
+		a.logger.Error("audit write failed; refusing token login", "error", auditErr, "account_id", snap.AccountID)
 		return nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "登录失败，请稍后重试").
-			WithHint("本次登录未能写入审计，未建立会话")
-	}
-	if commitErr := tx.Commit(ctx); commitErr != nil {
-		return nil, internalError(a.logger, "commit token login transaction", commitErr)
+			WithHint("本次登录未能写入审计，请稍后重试")
 	}
 
-	// Best-effort last_used_at touch (same as resolveToken).
-	if _, touchErr := a.pool.Exec(ctx, `UPDATE api_tokens SET last_used_at = now() WHERE id = $1::text::uuid`, candidate.ID); touchErr != nil {
-		a.logger.Warn("touch token last_used_at failed", "token_id", candidate.ID, "error", touchErr)
+	// Best-effort last_used_at touch (validation is the only place that writes
+	// it; per-request authentication never touches the DB for this).
+	if _, touchErr := a.queries.TouchAPITokenLastUsedByID(ctx, snap.OriginTokenID); touchErr != nil {
+		a.logger.Warn("touch token last_used_at failed", "token_id", snap.OriginTokenID, "error", touchErr)
 	}
 
-	acct := session.Account{
-		ID:                       accountID,
-		Username:                 candidate.Username,
-		DisplayName:              candidate.DisplayName,
-		Realm:                    candidate.Realm,
-		ActorKind:                candidate.ActorKind,
-		Role:                     candidate.Role,
-		Status:                   candidate.Status,
-		MustChangePassword:       false, // token sessions are exempt from the forced change gate
-		InitialPasswordExpiresAt: timePtr(candidate.InitialPasswordExpiresAt),
-		CreatedVia:               candidate.CreatedVia,
-		CreatedAt:                candidate.AccountCreatedAt.Time,
-	}
-	return &tokenExchangeOutput{
+	return &tokenValidateOutput{
 		CacheControl: "no-store",
-		SetCookies:   []string{a.sessions.Cookie(prepared.Token, expiresAt)},
-		Body: loginResponse{
-			Account:            accountDTO(acct),
+		Body: tokenValidateResponse{
+			Account:            accountDTO(snap.Account),
 			MustChangePassword: false,
+			TokenLogin:         true,
+			Audience:           audience,
 		},
 	}, nil
 }
@@ -213,7 +283,7 @@ func ipKeyValue(meta requestMeta) string {
 	return *meta.IP
 }
 
-func (a *api) tokenExchangeRateLimited(ctx context.Context, host, audience string, wait time.Duration) error {
+func (a *api) tokenLoginRateLimited(ctx context.Context, host, audience string, wait time.Duration) error {
 	meta := requestMetaFrom(ctx)
 	_ = audit.Insert(ctx, a.queries, audit.Event{
 		EventType: "token.login.fail", ActorName: "token", Summary: audit.Summary("token.login.fail", "rate_limited"),
@@ -246,6 +316,5 @@ func (a *api) tokenLoginFailure(ctx context.Context, accountID, tokenID *string,
 		IP: meta.IP, UserAgent: meta.UserAgent, Result: audit.ResultFailed,
 		Meta: fields,
 	})
-	return apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "登录链接已失效或已过期").
-		WithAction("请向受托方重新生成登录链接，或使用 FDE2E 账号登录")
+	return invalidURLTokenError()
 }

@@ -1032,7 +1032,7 @@ WHERE account_id = $1::text::uuid
   AND (scope = 'shared' OR (scope = 'device' AND device_id = $2::text))
 ORDER BY created_at DESC, id DESC`, snap.AccountID, deviceID)
 	} else if snap.Scoped() {
-		// Machine credentials and token-login sessions without a deviceId only
+		// Machine credentials and URL-token identities without a deviceId only
 		// see account-shared profiles; device-private copies require proving
 		// the device secret.
 		rows, err = a.pool.Query(ctx, `

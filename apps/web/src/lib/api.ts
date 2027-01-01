@@ -2,6 +2,8 @@
 //
 // 契约：HTTP 状态码 + { code, message } 错误信封；cookie 会话（fetch credentials）。
 // 错误映射为 ApiError：code 机器可读（E_*）、message 中文人话、429 带 Retry-After 秒数。
+import { urlTokenHeaders } from "@/lib/url-token";
+
 export type ApiErrorPayload = { code: string; message: string };
 
 export class ApiError extends Error {
@@ -23,7 +25,7 @@ export function isUnauthenticated(error: unknown): boolean {
 }
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
+  const headers = urlTokenHeaders(init.headers);
   headers.set("Accept", "application/json");
   if (init.body !== undefined && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -127,11 +129,19 @@ export type MeResponse = {
   emails: EmailIdentity[];
   /** 会话受众：accounts＝账号中心/用户端；hive＝Hive 管理端；机器凭据为 null。可选以兼容旧夹具。 */
   sessionAudience?: "accounts" | "hive" | null;
-  /** 当前会话是否由 API 令牌快速登录建立（壳层「令牌登录」标识）。 */
+  /** 当前请求是否以 URL 令牌身份访问（壳层「令牌登录」标识）。 */
   tokenLogin?: boolean;
 };
 
 export type AuthResult = { account: Account; mustChangePassword: boolean };
+
+/** GET /api/auth/token/validate 成功响应：URL 令牌身份校验结果（无会话、无 Cookie）。 */
+export type TokenValidateResult = {
+  account: Account;
+  mustChangePassword: boolean;
+  tokenLogin: boolean;
+  audience: "accounts" | "hive";
+};
 
 // —— AI 员工挂靠（change feat-agent-attachment-token-login）——
 export type AgentAttachmentStatus = "active" | "revoked" | "expired";
@@ -1872,12 +1882,8 @@ export const api = {
       body: JSON.stringify({ code }),
     }),
 
-  /** 令牌快速登录：以 AI 员工 API 令牌换取 host-only 浏览器会话（匿名、no-store）。 */
-  tokenExchange: (token: string) =>
-    apiFetch<AuthResult>("/api/auth/token/exchange", {
-      method: "POST",
-      body: JSON.stringify({ token }),
-    }),
+  /** URL 令牌登录校验：X-Hive-Token 头由 apiFetch 自动注入（匿名、no-store，不建会话/不发 Cookie）。 */
+  tokenValidate: () => apiFetch<TokenValidateResult>("/api/auth/token/validate"),
 
   // —— AI 员工挂靠（管理面 + 受托人自助）——
   adminAgentAttachments: (params: {

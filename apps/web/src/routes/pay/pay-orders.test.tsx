@@ -9,6 +9,7 @@ import { Route, Routes } from "react-router";
 
 import { PayApp } from "@/routes/pay/pay-app";
 import { payOrdersExportUrl } from "@/lib/pay-api";
+import { resetUrlTokenForTests, setActiveUrlToken } from "@/lib/url-token";
 import { formatCents } from "@/routes/pay/pay-format";
 import { formatDateTime } from "@/lib/format";
 import { renderPage } from "@/test/list-harness";
@@ -28,6 +29,7 @@ function renderPay(route: string) {
 afterEach(() => {
   vi.unstubAllGlobals();
   window.localStorage.clear();
+  resetUrlTokenForTests();
 });
 
 describe("payOrdersExportUrl", () => {
@@ -40,6 +42,16 @@ describe("payOrdersExportUrl", () => {
       offset: 20,
     });
     expect(url).toBe("/api/pay/orders/export?appId=a1&status=CONFIRMED&limit=200&offset=20");
+  });
+
+  it("URL 令牌模式：导出链接追加 token 查询（原生 <a download> 无法设 X-Hive-Token 头）", () => {
+    setActiveUrlToken("tok-tab");
+    expect(payOrdersExportUrl()).toBe("/api/pay/orders/export?token=tok-tab");
+    expect(
+      payOrdersExportUrl({ appId: "a1", status: "CONFIRMED", limit: 200, offset: 20 }),
+    ).toBe("/api/pay/orders/export?appId=a1&status=CONFIRMED&limit=200&offset=20&token=tok-tab");
+    resetUrlTokenForTests();
+    expect(payOrdersExportUrl()).toBe("/api/pay/orders/export");
   });
 });
 
@@ -59,6 +71,15 @@ describe("交易订单列表 /pay/orders", () => {
       "href",
       "/api/pay/orders/export?limit=200&offset=0",
     );
+  });
+
+  it("URL 令牌模式：交易订单页导出锚点带 token 查询", async () => {
+    setActiveUrlToken("tok-tab");
+    mountPayApi({ capabilities: ["pay:read"] });
+    renderPay("/pay/orders");
+    expect(await screen.findByText("XM-2026-0001")).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: /导出 CSV/ });
+    expect(link.getAttribute("href")).toContain("token=tok-tab");
   });
 
   it("筛选：按支付状态选择后回写 URL 并发起带 status 的请求", async () => {

@@ -4,6 +4,7 @@
 // 的 `pay-*` operation。所有金额为整数分（*Cents），展示层统一走 `formatCents`。
 // 只调用既有端点；不造后端未提供的接口。
 import { ApiError, apiFetch, type ApiErrorPayload, type AuditEvent } from "@/lib/api";
+import { withUrlTokenQuery } from "@/lib/url-token";
 
 export type PayAppStatus = "active" | "paused" | "disabled";
 export type PayRole = "read" | "operate" | "manage";
@@ -392,16 +393,19 @@ function joinQuery(params: Record<string, string | number | undefined | null>): 
   return text ? `?${text}` : "";
 }
 
-/** 订单导出不是 JSON（CSV 附件）：返回可用作浏览器原生下载的链接。 */
+/**
+ * 订单导出不是 JSON（CSV 附件）：返回可用作浏览器原生下载的链接。
+ * URL 令牌模式下原生下载锚点无法设 X-Hive-Token 头，必须带 token 查询参数。
+ */
 export function payOrdersExportUrl(query: PayOrderQuery = {}): string {
-  return `/api/pay/orders/export${joinQuery({
+  return withUrlTokenQuery(`/api/pay/orders/export${joinQuery({
     appId: query.appId,
     channelId: query.channelId,
     status: query.status,
     checkoutStatus: query.checkoutStatus,
     limit: query.limit,
     offset: query.offset,
-  })}`;
+  })}`);
 }
 
 /** 导出错误体仍是 `{code,message}` 信封（与 contact 导出同口径）。 */

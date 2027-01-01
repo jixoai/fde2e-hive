@@ -1,7 +1,8 @@
 // FDE2E Hive web —— 应用入口解析单测（internal 聚合 Hive / external / 停止服务 / 未知 key）
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { resolveAppEntry, safeExternalHref } from "@/lib/app-entry";
+import { resetUrlTokenForTests, setActiveUrlToken } from "@/lib/url-token";
 import { chatOrigin, entryDocumentTitle, hiveOrigin } from "@/lib/entry";
 
 describe("resolveAppEntry（accounts 入口）", () => {
@@ -113,6 +114,31 @@ describe("resolveAppEntry（accounts 入口）", () => {
     expect(safeExternalHref("http://localhost:15434/x")).toBe("http://localhost:15434/x");
     expect(safeExternalHref("javascript:alert(1)")).toBeNull();
     expect(safeExternalHref("not a url")).toBeNull();
+  });
+});
+
+describe("URL 令牌模式下的 hive 入口", () => {
+  afterEach(() => resetUrlTokenForTests());
+  it("无活动令牌：hive 入口 href 不含 token", () => {
+    expect(resolveAppEntry({ key: "hive", state: "public_on" }, { isInternal: true })).toEqual({
+      kind: "hive",
+      href: `${hiveOrigin()}/`,
+    });
+  });
+  it("有活动令牌：hive 入口与托管应用 href 带 token 查询；external 产品入口不附加", () => {
+    setActiveUrlToken("tok-tab");
+    expect(resolveAppEntry({ key: "hive", state: "public_on" }, { isInternal: true })).toEqual({
+      kind: "hive",
+      href: `${hiveOrigin()}/?token=tok-tab`,
+    });
+    expect(resolveAppEntry({ key: "pay", state: "public_on" }, { isInternal: true })).toEqual({
+      kind: "hive",
+      href: `${hiveOrigin()}/pay?token=tok-tab`,
+    });
+    expect(resolveAppEntry({ key: "chat", state: "public_on" }, { isInternal: true })).toEqual({
+      kind: "external",
+      href: chatOrigin(),
+    });
   });
 });
 

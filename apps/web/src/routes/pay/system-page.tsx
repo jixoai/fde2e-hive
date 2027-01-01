@@ -291,9 +291,9 @@ export function SystemPage() {
               <CardDescription>交易相关审计事件；完整筛选与详情到审计日志页。</CardDescription>
             </div>
             {canAdmin ? (
-              <a className={buttonVariants({ variant: "outline", size: "sm", className: PAY_TOUCH_BUTTON })} href="/audit">
+              <Link to="/audit" className={buttonVariants({ variant: "outline", size: "sm", className: PAY_TOUCH_BUTTON })}>
                 前往审计日志
-              </a>
+              </Link>
             ) : null}
           </div>
         </CardHeader>

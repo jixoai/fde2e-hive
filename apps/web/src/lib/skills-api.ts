@@ -2,7 +2,7 @@
 //
 // 契约源：`server/internal/httpapi/apps_skills.go` 的 DTO（camelCase 外层键，
 // `tags`/`lineage`/`exec` 是上游 manifest 的透传 map，内部键仍是 snake_case）。
-// 页面只消费本文件的类型与助手；不 import 页面外的第二份接口定义。
+// 页面只消费本文件的类型与助手；不在此文件重复页面外的第二份接口定义。
 //
 // 事实纪律（产品报告 §0.3）：
 // - Skill 是资产，不是商品：没有版本历史、评分、下载量排行、安装命令；
@@ -11,6 +11,7 @@
 // - 已撤回（revokedAt）不得显示为「已发布」——展示态以 `revokedAt` 优先。
 import { ApiError, apiFetch } from "@/lib/api";
 import { errorInfo, type ErrorInfo } from "@/lib/errors";
+import { withUrlTokenQuery } from "@/lib/url-token";
 
 export type SkillsTags = Record<string, string[]>;
 
@@ -208,9 +209,10 @@ export const skillsApi = {
   network: () => apiFetch<SkillNetworkResponse>("/api/apps/skills/network"),
   /**
    * 下载是浏览器原生导航（BFF 流式转发、带 Content-Disposition），
-   * 不能用 apiFetch（会把二进制读成 JSON）。锚点可直接用这个 URL。
+   * 不能用 apiFetch（会把二进制读成 JSON）。锚点可直接用这个 URL；
+   * URL 令牌模式下原生锚点无法设 X-Hive-Token 头，追加 token 查询参数。
    */
-  downloadUrl: (name: string) => skillPath(name, "/download"),
+  downloadUrl: (name: string) => withUrlTokenQuery(skillPath(name, "/download")),
 };
 
 // ---------------------------------------------------------------------------

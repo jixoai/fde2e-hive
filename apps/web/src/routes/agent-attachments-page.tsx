@@ -294,7 +294,7 @@ export function AgentAttachmentsPage() {
         title="轮换访问令牌？"
         description={
           <>
-            将吊销「{rotateTarget?.agentDisplayName || rotateTarget?.agentUsername || "该 AI 员工"}」当前访问令牌并签发新令牌；旧令牌及其快速登录会话立即失效。
+            将吊销「{rotateTarget?.agentDisplayName || rotateTarget?.agentUsername || "该 AI 员工"}」当前访问令牌并签发新令牌；旧令牌及其快速登录链接立即失效。
           </>
         }
         confirmLabel="轮换令牌"
@@ -351,7 +351,7 @@ export function AgentAttachmentsPage() {
         title="吊销访问令牌？"
         description={
           <>
-            将吊销「{revokeTokenTarget?.agentDisplayName || revokeTokenTarget?.agentUsername || "该 AI 员工"}」的挂靠访问令牌，其快速登录会话立即失效。
+            将吊销「{revokeTokenTarget?.agentDisplayName || revokeTokenTarget?.agentUsername || "该 AI 员工"}」的挂靠访问令牌，其快速登录链接立即失效。
           </>
         }
         confirmLabel="吊销令牌"

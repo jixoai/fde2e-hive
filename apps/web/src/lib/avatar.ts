@@ -3,6 +3,8 @@
 // 服务端 `/api/auth/me` 下发 `avatarUrl` 基础路径（`/api/avatars/{accountId}`），
 // 展示时按需要的档位拼接 `/64`、`/128`、`/256`。无头像时为 null，调用方保留首字母占位。
 
+import { withUrlTokenQuery } from "@/lib/url-token";
+
 /** 服务端派生的头像尺寸档位。 */
 export type AvatarSize = 64 | 128 | 256;
 
@@ -20,7 +22,7 @@ export function avatarImageUrl(
   const trimmed = base.trim().replace(/\/+$/, "");
   if (!trimmed) return null;
   const url = `${trimmed}/${size}`;
-  return version ? `${url}?v=${encodeURIComponent(version)}` : url;
+  return withUrlTokenQuery(version ? `${url}?v=${encodeURIComponent(version)}` : url);
 }
 
 /** 显示名/用户名的首字母（大写）；空串回退 `?`。 */

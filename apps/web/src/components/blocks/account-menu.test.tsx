@@ -34,6 +34,7 @@ import { render } from "@testing-library/react";
 
 import { AccountMenu } from "@/components/blocks/account-menu";
 import { accountsLoginUrl, currentAbsoluteUrl } from "@/lib/entry";
+import { getActiveUrlToken, setActiveUrlToken } from "@/lib/url-token";
 import { EntryProvider } from "@/lib/entry-context";
 import { makeMe, renderPage } from "@/test/list-harness";
 
@@ -261,5 +262,27 @@ describe("AccountMenu", () => {
     await waitFor(() => expect(hooks.logout).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("login-stub")).toBeInTheDocument();
     expect(externalNav.replace).not.toHaveBeenCalled();
+  });
+
+  it("令牌登录模式退出：只清本标签内存令牌并整页回 /login，不调用服务端 logout；确认文案说明不影响其它标签页", async () => {
+    setActiveUrlToken("tok-tab");
+    renderPage(
+      <QueryClientProvider client={new QueryClient()}>
+        <EntryProvider entry="hive">
+          <AccountMenu account={account} isAdmin={false} tokenLogin />
+        </EntryProvider>
+      </QueryClientProvider>,
+      { route: "/users" },
+    );
+    openMenu();
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByRole("menuitem", { name: /切换账号/ })).toBeNull();
+    fireEvent.click(within(menu).getByText("退出登录"));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/不影响其它标签页/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "退出登录" }));
+    await waitFor(() => expect(externalNav.assign).toHaveBeenCalledWith("/login"));
+    expect(getActiveUrlToken()).toBeNull();
+    expect(hooks.logout).not.toHaveBeenCalled();
   });
 });

@@ -203,16 +203,10 @@ func TestTestFixturesAdminGates(t *testing.T) {
 		t.Fatalf("seed agent token: %v", err)
 	}
 	tokenEnv := newTestEnv(t, pool, fixtureEnabledConfig(60))
-	exRes := tokenEnv.doAnon(t, http.MethodPost, "/api/auth/token/exchange", mustJSON(t, map[string]any{"token": agentToken}), nil)
-	if exRes.status != http.StatusOK {
-		t.Fatalf("token exchange setup status = %d, body %s", exRes.status, exRes.body)
-	}
-	// The Set-Cookie has the token-login session; install it on the jar.
-	if cookieToken := sessionTokenFromSetCookie(t, exRes); cookieToken != "" {
-		tokenEnv.client.Jar.SetCookies(serverURL(t, tokenEnv), []*http.Cookie{{Name: session.CookieName, Value: cookieToken, Path: "/"}})
-	}
-	if res := tokenEnv.do(t, http.MethodPost, "/api/admin/test-fixtures/runs", scenario, nil); res.status != http.StatusForbidden {
-		t.Errorf("token-login session create status = %d, want 403 (body %s)", res.status, res.body)
+	// URL-token identity (X-Hive-Token header, no DB session) is refused by the
+	// admin surface before the fixture handler runs.
+	if res := tokenEnv.doURLTokenHost(t, "", http.MethodPost, "/api/admin/test-fixtures/runs", scenario, agentToken); res.status != http.StatusForbidden {
+		t.Errorf("URL-token identity fixture create status = %d, want 403 (body %s)", res.status, res.body)
 	}
 	// Admin env (real hive admin) is not used to create here; ensure nothing leaked.
 	if n := countRows(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE name = 'gates'`); n != 0 {

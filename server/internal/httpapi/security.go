@@ -177,7 +177,7 @@ func requireAdminConsole(ctx context.Context) (session.Snapshot, *apierr.Error) 
 	}
 	if snap.TokenSession() {
 		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "管理员操作不支持 API 令牌").
-			WithHint("令牌登录会话不获得管理端权限").WithAction("请使用浏览器管理员会话，或经 `hive auth login` 授权")
+			WithHint("令牌登录身份不获得管理端权限").WithAction("请使用浏览器管理员会话，或经 `hive auth login` 授权")
 	}
 	if snap.Scoped() && snap.TokenIssuedVia != session.IssuedViaCLI {
 		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "管理员操作不支持 API 令牌").
@@ -436,13 +436,13 @@ func (a *api) createToken(ctx context.Context, in *tokensCreateInput) (*tokensCr
 	if err != nil {
 		return nil, err
 	}
-	// Any token-derived principal is refused before scope checks: a token-login
-	// browser session or an attachment token (Bearer) must never mint a fresh
+	// Any token-derived principal is refused before scope checks: a URL-token
+	// identity or an attachment token (Bearer) must never mint a fresh
 	// self_service PAT (which would outlive revocation/rotation and escape the
 	// scopes of the origin token). Only interactive browser logins create PATs.
 	if snap.TokenSession() {
-		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "令牌会话不能创建新的 API 令牌").
-			WithHint("令牌登录会话受原令牌作用域封顶，不能签发新令牌").
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "令牌登录身份不能创建新的 API 令牌").
+			WithHint("令牌登录身份受原令牌作用域封顶，不能签发新令牌").
 			WithAction("请使用 FDE2E 账号或 Passkey 浏览器登录后创建令牌")
 	}
 	if snap.TokenIssuedVia == session.IssuedViaAttachment {

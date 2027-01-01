@@ -99,11 +99,11 @@ WHERE account_id=$1::uuid AND event_type='capability.denied' AND result='failed'
 	}
 }
 
-// Token quick-login session reading GET /api/mail/me: the hive-audience token
-// session is accepted when the token carries mail:read and the AI employee
-// holds mail.basic; without the scope it is refused (403); the reset endpoint
-// stays browser-login only (403 for token sessions).
-func TestMailMeTokenLoginSession(t *testing.T) {
+// URL-token identity reading GET /api/mail/me: the hive-audience identity is
+// accepted when the token carries mail:read and the AI employee holds
+// mail.basic; without the scope it is refused (403); the reset endpoint stays
+// browser-login only (403 for URL-token identities).
+func TestMailMeURLTokenIdentity(t *testing.T) {
 	pool := requireDatabase(t)
 	svc, _ := newMailTestService(pool)
 	suffix := randomSuffix(t)
@@ -115,16 +115,15 @@ func TestMailMeTokenLoginSession(t *testing.T) {
 
 	loginEnv := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
 	plain := issuePATForAgent(t, pool, agentID, "hive_pat_mailtok_"+suffix, "{mail:read}")
-	res := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": plain}), nil)
+	res := validateURLToken(t, loginEnv, "hive.fde2e.com", plain)
 	assertStatus(t, res, http.StatusOK)
-	useSessionToken(t, loginEnv, sessionTokenFromSetCookie(t, res))
+	useURLToken(loginEnv, plain)
 
-	me := loginEnv.do(t, http.MethodGet, "/api/mail/me", "", nil)
+	me := loginEnv.doHost(t, "hive.fde2e.com", http.MethodGet, "/api/mail/me", "", nil)
 	if me.status != http.StatusOK {
 		t.Fatalf("token-login /api/mail/me with mail:read status = %d, want 200 (body %s)", me.status, me.body)
 	}
-	pw := loginEnv.do(t, http.MethodPost, "/api/mail/me/password",
+	pw := loginEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/mail/me/password",
 		mustJSON(t, map[string]any{"currentPassword": agentPass, "mode": "random"}), nil)
 	if pw.status != http.StatusForbidden {
 		t.Errorf("token-login mail password reset status = %d, want 403 (body %s)", pw.status, pw.body)
@@ -133,11 +132,10 @@ func TestMailMeTokenLoginSession(t *testing.T) {
 	// Token without mail:read -> 403.
 	narrow := issuePATForAgent(t, pool, agentID, "hive_pat_mailnarrow_"+suffix, "{account:read}")
 	narrowEnv := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
-	res2 := narrowEnv.doHost(t, "hive.fde2e.com", http.MethodPost, "/api/auth/token/exchange",
-		mustJSON(t, map[string]any{"token": narrow}), nil)
+	res2 := validateURLToken(t, narrowEnv, "hive.fde2e.com", narrow)
 	assertStatus(t, res2, http.StatusOK)
-	useSessionToken(t, narrowEnv, sessionTokenFromSetCookie(t, res2))
-	if got := narrowEnv.do(t, http.MethodGet, "/api/mail/me", "", nil); got.status != http.StatusForbidden {
+	useURLToken(narrowEnv, narrow)
+	if got := narrowEnv.doHost(t, "hive.fde2e.com", http.MethodGet, "/api/mail/me", "", nil); got.status != http.StatusForbidden {
 		t.Errorf("token-login without mail:read status = %d, want 403 (body %s)", got.status, got.body)
 	}
 }

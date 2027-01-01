@@ -41,32 +41,11 @@ SELECT
   a.must_change_password,
   a.initial_password_expires_at,
   a.created_via,
-  a.created_at AS account_created_at,
-  COALESCE(s.origin_token_id::text, '')::text AS origin_token_id,
-  orig.scopes AS origin_token_scopes,
-  orig.issued_via AS origin_token_issued_via
+  a.created_at AS account_created_at
 FROM sessions s
 JOIN accounts a ON a.id = s.account_id
-LEFT JOIN api_tokens orig ON orig.id = s.origin_token_id AND orig.account_id = s.account_id
 WHERE s.token_hash = $1::text
   AND s.expires_at > now()
-  AND (
-    s.origin_token_id IS NULL
-    OR (
-      orig.id IS NOT NULL
-      AND orig.revoked_at IS NULL
-      AND (orig.expires_at IS NULL OR orig.expires_at > now())
-      AND (
-        orig.attachment_id IS NULL
-        OR EXISTS (
-          SELECT 1 FROM agent_attachments aa
-          WHERE aa.id = orig.attachment_id
-            AND aa.revoked_at IS NULL
-            AND (aa.expires_at IS NULL OR aa.expires_at > now())
-        )
-      )
-    )
-  )
 `
 
 type GetSessionByTokenHashRow struct {
@@ -86,18 +65,11 @@ type GetSessionByTokenHashRow struct {
 	InitialPasswordExpiresAt pgtype.Timestamptz `json:"initial_password_expires_at"`
 	CreatedVia               string             `json:"created_via"`
 	AccountCreatedAt         pgtype.Timestamptz `json:"account_created_at"`
-	OriginTokenID            string             `json:"origin_token_id"`
-	OriginTokenScopes        []string           `json:"origin_token_scopes"`
-	OriginTokenIssuedVia     *string            `json:"origin_token_issued_via"`
 }
 
-// GetSessionByTokenHash resolves a browser session and, for a token-login
-// session (origin_token_id NOT NULL), re-checks the origin API token on every
-// request: the token must still exist, belong to the same account, be
-// unrevoked, unexpired, and (for attachment tokens) its attachment must still
-// be active and unexpired. Revoked/rotated/expired tokens make the session
-// invalid (ErrInvalidSession -> 401) immediately. The origin token's scopes are
-// returned so token sessions stay scope-capped per request.
+// GetSessionByTokenHash resolves a plain browser session (password/SSO/Passkey).
+// URL-token identities never create session rows: they are re-validated against
+// api_tokens per request by resolveURLTokenLogin.
 func (q *Queries) GetSessionByTokenHash(ctx context.Context, tokenHash string) (GetSessionByTokenHashRow, error) {
 	row := q.db.QueryRow(ctx, getSessionByTokenHash, tokenHash)
 	var i GetSessionByTokenHashRow
@@ -118,36 +90,31 @@ func (q *Queries) GetSessionByTokenHash(ctx context.Context, tokenHash string) (
 		&i.InitialPasswordExpiresAt,
 		&i.CreatedVia,
 		&i.AccountCreatedAt,
-		&i.OriginTokenID,
-		&i.OriginTokenScopes,
-		&i.OriginTokenIssuedVia,
 	)
 	return i, err
 }
 
 const insertSession = `-- name: InsertSession :one
 
-INSERT INTO sessions (token_hash, account_id, ip, user_agent, expires_at, audience, origin_token_id)
+INSERT INTO sessions (token_hash, account_id, ip, user_agent, expires_at, audience)
 VALUES (
   $1::text,
   $2::text::uuid,
   $3::text::inet,
   $4::text,
   $5::timestamptz,
-  $6::text,
-  $7::text::uuid
+  $6::text
 )
 RETURNING id::text AS id, expires_at
 `
 
 type InsertSessionParams struct {
-	TokenHash     string             `json:"token_hash"`
-	AccountID     string             `json:"account_id"`
-	Ip            *string            `json:"ip"`
-	UserAgent     *string            `json:"user_agent"`
-	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
-	Audience      string             `json:"audience"`
-	OriginTokenID *string            `json:"origin_token_id"`
+	TokenHash string             `json:"token_hash"`
+	AccountID string             `json:"account_id"`
+	Ip        *string            `json:"ip"`
+	UserAgent *string            `json:"user_agent"`
+	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	Audience  string             `json:"audience"`
 }
 
 type InsertSessionRow struct {
@@ -164,7 +131,6 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (I
 		arg.UserAgent,
 		arg.ExpiresAt,
 		arg.Audience,
-		arg.OriginTokenID,
 	)
 	var i InsertSessionRow
 	err := row.Scan(&i.ID, &i.ExpiresAt)

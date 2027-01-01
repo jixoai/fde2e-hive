@@ -155,7 +155,7 @@ app password，MUST NOT 跟随或同步 FDE2E 密码；明文 MUST NOT 出现在
 - **WHEN** 已登录 `hive.fde2e.com` 的 internal 账号，或以带 `mail:read` 的 AI 员工令牌快速登录的会话，请求 `GET /api/mail/me`
 - **THEN** 返回该账号自己的邮箱设置（不再 403「该接口只接受 accounts 用户端会话」）；hive 域 `/mail/settings` 页面可正常展示；令牌会话无 `mail:read` 时 403；external 仍 403
 
-#### Scenario: 令牌会话重置邮箱密码被拒
+#### Scenario: URL 令牌身份重置邮箱密码被拒
 
 - **WHEN** 令牌快速登录会话（非浏览器登录）请求 `POST /api/mail/me/password`
 - **THEN** 返回 403 可读错误（需浏览器登录校验当前密码），邮箱密码不变

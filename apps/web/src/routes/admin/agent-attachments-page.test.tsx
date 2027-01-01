@@ -158,6 +158,9 @@ describe("AdminAgentAttachmentsPage", () => {
       expect(screen.getAllByDisplayValue(url).length).toBeGreaterThan(0);
     }
     expect(screen.getByText("仅显示一次。关闭后无法再次查看，请交给受托方妥善保存；登录链接包含令牌，请勿公开分享。")).toBeInTheDocument();
+    expect(screen.getByText(/令牌会保留在地址栏中作为凭证/)).toBeInTheDocument();
+    expect(screen.getByText(/同一浏览器可同时打开多个 AI 员工的链接互不冲突/)).toBeInTheDocument();
+    expect(screen.queryByText(/从地址栏去除/)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "我已保存，关闭" }));
     await waitFor(() => {
