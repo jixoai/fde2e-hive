@@ -1,10 +1,17 @@
-// FDE2E Hive web —— 管理端「权限模板」/permission-templates（hive-account-domains）
+// FDE2E Hive web —— 管理端「权限模板」/permission-templates（hive-account-domains；套用流程 Steps 化见
+// feat-hive-permission-templates-steps）
 //
 // 契约：GET/POST /api/admin/permission-templates、PUT/DELETE .../{id}、
 //   POST .../{id}/apply（dryRun 预览 + confirmed 写入 + previewHash 校验）、
 //   POST .../{id}/batch-apply（多目标 dry-run 与逐项结果）、GET /api/capabilities/catalog。
 // 五态：加载骨架 / 空态 / 可重试错误 / 权限不足由路由 AdminOnly 兜底 / 成功 Toast。
+//
+// 套用流程（change feat-hive-permission-templates-steps）：页内「套用模板」与「批量套用」两个对话框
+// 迁到共享 `Steps`（variant="dialog"）：选择范围 → 预览差异 → 确认写入；步骤状态机由对话框持有
+// （step / preview / stale / error），已完成步可回跳且草稿保留，在途禁回跳/禁关闭，409 回退预览步
+// 要求重新预览。不再有手写步骤按钮切换与说明句（DialogDescription 改 sr-only）。
 import { useMemo, useState } from "react";
+import type * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BadgeCheckIcon,
@@ -21,20 +28,30 @@ import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { PageHeader } from "@/components/blocks/page-header";
+import { StatusBadge } from "@/components/blocks/status-badge";
 import { Toolbar } from "@/components/blocks/toolbar";
 import { RowActions } from "@/components/blocks/row-actions";
-import { StatusBadge } from "@/components/blocks/status-badge";
+import {
+  MODE_LABEL,
+  SCOPE_LABEL,
+  TEMPLATE_APPLY_STEP,
+  TOUCH_TARGET,
+  TemplateApplyBackButton,
+  TemplateApplyErrorAlert,
+  TemplateApplyNextButton,
+  TemplateApplyPreviewHeading,
+  TemplateApplyPreviewSkeleton,
+  TemplateApplyResultList,
+  TemplateApplyStaleAlert,
+  TemplateApplyStepsDialog,
+  buildTemplateApplySteps,
+  completedTemplateApplyStep,
+  type TemplateApplyStepId,
+} from "@/components/blocks/template-apply-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -57,6 +74,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import {
   ApiError,
@@ -79,23 +97,15 @@ import {
   type AdminOrgOption,
 } from "@/routes/admin/admin-subject-options";
 
-const SCOPE_LABEL: Record<PermissionTemplate["scope"], string> = {
-  internal: "内部",
-  external: "外部",
-  both: "通用",
-};
-
 const SCOPE_OPTIONS: PermissionTemplate["scope"][] = ["internal", "external", "both"];
-
-const MODE_LABEL: Record<PermissionTemplateApplyMode, string> = {
-  replace: "整套替换",
-  append: "合并追加",
-};
 
 const TARGET_TYPE_LABEL: Record<PermissionTemplateApplyItem["targetType"], string> = {
   account: "账号",
   org: "组织",
 };
+
+const APPLY_STEPS = buildTemplateApplySteps("选择目标与方式", "预览差异", "确认写入");
+const BATCH_STEPS = buildTemplateApplySteps("选择模板与目标", "预览差异", "确认写入");
 
 const catalogQueryKey = ["admin", "capability-catalog"] as const;
 const templatesQueryKey = ["admin", "permission-templates"] as const;
@@ -624,47 +634,6 @@ function targetLabel(
   return accounts.find((account) => account.id === targetId)?.label ?? targetId;
 }
 
-function DiffList({ result }: { result: PermissionTemplateApplyItem }) {
-  const rows: Array<{ key: string; sign: string; label: string; slug: string }> = [
-    ...result.added.map((slug) => ({ key: `add-${slug}`, sign: "+", label: "新增", slug })),
-    ...result.removed.map((slug) => ({ key: `rem-${slug}`, sign: "−", label: "回收", slug })),
-    ...(result.skipped ?? []).map((slug) => ({ key: `skip-${slug}`, sign: "⊘", label: "跳过", slug })),
-    ...result.unchanged.map((slug) => ({ key: `keep-${slug}`, sign: "=", label: "不变", slug })),
-  ];
-  return (
-    <div className="flex flex-col gap-1">
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <StatusBadge tone="success" label={`新增 ${result.added.length}`} />
-        <StatusBadge tone="warning" label={`回收 ${result.removed.length}`} />
-        <StatusBadge tone="neutral" label={`不变 ${result.unchanged.length}`} />
-        {(result.skipped?.length ?? 0) > 0 ? (
-          <StatusBadge tone="danger" label={`跳过 ${result.skipped?.length ?? 0}`} />
-        ) : null}
-        {result.applied === true ? <StatusBadge tone="success" label="已写入" /> : null}
-      </div>
-      {rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">与当前授权一致，没有变化。</p>
-      ) : (
-        <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-md border p-2 text-sm">
-          {rows.map((row) => (
-            <li key={row.key} className="flex items-baseline gap-2">
-              <span className="w-4 shrink-0 font-mono">{row.sign}</span>
-              <span className="w-10 shrink-0 text-muted-foreground">{row.label}</span>
-              <span className="min-w-0 flex-1 truncate font-mono">{row.slug}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {result.previewHash ? (
-        <p className="text-sm text-muted-foreground">
-          预览标识：<span className="font-mono break-all">{result.previewHash}</span>
-        </p>
-      ) : null}
-      {result.error ? <FieldError>{result.error}</FieldError> : null}
-    </div>
-  );
-}
-
 function TemplateApplyDialog({
   template,
   onClose,
@@ -673,6 +642,7 @@ function TemplateApplyDialog({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
+  const [step, setStep] = useState<TemplateApplyStepId>(TEMPLATE_APPLY_STEP.select);
   const [targetType, setTargetType] = useState<"account" | "org">("account");
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
   const [selectedOrg, setSelectedOrg] = useState("");
@@ -727,9 +697,11 @@ function TemplateApplyDialog({
       setPreview(result);
       setStale(false);
       setError(null);
+      setStep(TEMPLATE_APPLY_STEP.preview);
     },
     onError: (err) => {
       setPreview(null);
+      setStale(false);
       setError(readableError(err));
     },
   });
@@ -755,8 +727,10 @@ function TemplateApplyDialog({
     },
     onError: (err) => {
       if (isConflict(err)) {
+        /* 预览已变化：确认作废，退回预览步；必须重新预览后才能再确认。 */
         setStale(true);
         setError("预览已变化，请重新预览后再确认。");
+        setStep(TEMPLATE_APPLY_STEP.preview);
       } else {
         setError(readableError(err));
       }
@@ -764,234 +738,326 @@ function TemplateApplyDialog({
   });
 
   const confirmable = preview?.results.filter((item) => !item.error).length ?? 0;
+  const pending = previewMutation.isPending || confirmMutation.isPending;
+  const confirmBlocked = !preview || stale || confirmable === 0 || pending;
 
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && confirmMutation.isPending) return;
-        if (!open) onClose();
-      }}
-    >
-      <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>套用模板「{template.name}」</DialogTitle>
-          <DialogDescription>
-            先预览差异，确认后再写入。整套替换会回收模板之外的能力，合并追加保留已有能力。
-          </DialogDescription>
-        </DialogHeader>
+  const runPreview = () => {
+    if (!hasTarget || pending) return;
+    setPreview(null);
+    setStale(false);
+    setError(null);
+    previewMutation.mutate();
+  };
 
-        <FieldGroup>
-          <Field>
-            <FieldLabel>目标类型</FieldLabel>
-            <RadioGroup
-              value={targetType}
-              onValueChange={(value) => {
-                setTargetType(value as "account" | "org");
-                resetPreview();
-              }}
-              aria-label="目标类型"
-            >
-              <div className="flex flex-wrap gap-2">
-                {(["account", "org"] as const).map((type) => (
-                  <div key={type} className="flex items-center gap-2 rounded-lg border p-3 text-sm">
-                    <RadioGroupItem id={`tpl-apply-target-${type}`} value={type} />
-                    <FieldLabel htmlFor={`tpl-apply-target-${type}`} className="font-normal">
-                      {TARGET_TYPE_LABEL[type]}
-                    </FieldLabel>
-                  </div>
-                ))}
-              </div>
-            </RadioGroup>
-          </Field>
+  /* Steps 只对已完成步触发回跳（在途时 onStepChange=undefined 禁回跳）；回跳清错误，草稿保留。 */
+  const jumpToStep = (id: string) => {
+    if (pending) return;
+    const target = completedTemplateApplyStep(APPLY_STEPS, step, id);
+    if (!target) return;
+    setError(null);
+    setStep(target);
+  };
 
-          {targetType === "account" ? (
-            <Field>
-              <FieldLabel htmlFor="tpl-apply-search">选择账号</FieldLabel>
-              <Input
-                id="tpl-apply-search"
-                value={search}
-                placeholder="搜索账号名称或用户名"
-                className="max-md:h-11 pointer-coarse:h-11"
-                onChange={(event) => setSearch(event.target.value)}
-              />
-              {accountsQuery.isPending ? (
-                <Skeleton className="h-24 w-full rounded-lg" />
-              ) : accountsQuery.isError ? (
-                <Alert variant="destructive">
-                  <AlertTitle>账号列表暂时无法加载</AlertTitle>
-                  <AlertDescription>
-                    {errorMessage(accountsQuery.error)}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="ml-2 max-md:h-11 pointer-coarse:h-11"
-                      onClick={() => void accountsQuery.refetch()}
-                    >
-                      重试
-                    </Button>
-                  </AlertDescription>
-                </Alert>
-              ) : filteredAccounts.length === 0 ? (
-                <p className="text-sm text-muted-foreground">没有匹配的账号。</p>
-              ) : (
-                <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto rounded-lg border p-3">
-                  {filteredAccounts.map((account) => (
-                    <Label key={account.id} className="flex items-start gap-2 font-normal">
-                      <Checkbox
-                        checked={selectedAccounts.includes(account.id)}
-                        aria-label={`选择 ${accountOptionLabel(account)}`}
-                        onCheckedChange={(checked) => {
-                          resetPreview();
-                          setSelectedAccounts((current) =>
-                            checked === true
-                              ? current.includes(account.id)
-                                ? current
-                                : [...current, account.id]
-                              : current.filter((id) => id !== account.id),
-                          );
-                        }}
-                      />
-                      <span className="text-sm">{accountOptionLabel(account)}</span>
-                    </Label>
-                  ))}
-                </div>
-              )}
-            </Field>
-          ) : (
-            <Field>
-              <FieldLabel htmlFor="tpl-apply-org">选择组织</FieldLabel>
-              {orgsQuery.isPending ? (
-                <Skeleton className="h-10 w-full rounded-lg" />
-              ) : orgsQuery.isError ? (
-                <Alert variant="destructive">
-                  <AlertTitle>组织列表暂时无法加载</AlertTitle>
-                  <AlertDescription>{errorMessage(orgsQuery.error)}</AlertDescription>
-                </Alert>
-              ) : (
-                <Select
-                  value={selectedOrg}
-                  onValueChange={(value) => {
-                    setSelectedOrg(value ?? "");
-                    resetPreview();
-                  }}
-                  items={orgs.map((org) => ({ value: org.id, label: org.label }))}
-                >
-                  <SelectTrigger
-                    id="tpl-apply-org"
-                    aria-label="选择组织"
-                    className="w-full max-md:h-11 pointer-coarse:h-11"
-                  >
-                    <SelectValue placeholder="选择组织" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {orgs.map((org) => (
-                        <SelectItem key={org.id} value={org.id}>
-                          {org.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              )}
-            </Field>
-          )}
+  const resultLabel = (result: PermissionTemplateApplyItem) =>
+    targetLabel(result.targetType, result.targetId, accounts, orgs);
+  const resultMeta = (result: PermissionTemplateApplyItem) => (
+    <>
+      {TARGET_TYPE_LABEL[result.targetType]}，{MODE_LABEL[mode]}
+    </>
+  );
 
-          <Field>
-            <FieldLabel>套用方式</FieldLabel>
-            <RadioGroup
-              value={mode}
-              onValueChange={(value) => {
-                setMode(value as PermissionTemplateApplyMode);
-                resetPreview();
-              }}
-              aria-label="套用方式"
-            >
-              <div className="flex flex-wrap gap-2">
-                {(["replace", "append"] as const).map((option) => (
-                  <div key={option} className="flex items-center gap-2 rounded-lg border p-3 text-sm">
-                    <RadioGroupItem id={`tpl-apply-mode-${option}`} value={option} />
-                    <FieldLabel htmlFor={`tpl-apply-mode-${option}`} className="font-normal">
-                      {MODE_LABEL[option]}
-                    </FieldLabel>
-                  </div>
-                ))}
-              </div>
-            </RadioGroup>
-          </Field>
-
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              className="max-md:h-11 pointer-coarse:h-11"
-              onClick={() => {
-                setError(null);
-                previewMutation.mutate();
-              }}
-              disabled={!hasTarget || previewMutation.isPending}
-            >
-              <ListChecksIcon data-icon="inline-start" />
-              预览差异
-            </Button>
-            <Button
-              className="max-md:h-11 pointer-coarse:h-11"
-              onClick={() => confirmMutation.mutate()}
-              disabled={!preview || stale || confirmable === 0 || confirmMutation.isPending}
-            >
-              确认写入（{confirmable}）
-            </Button>
-          </div>
-
-          {error ? (
-            <Alert variant="destructive">
-              <AlertTitle>套用失败</AlertTitle>
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          ) : null}
-
-          {stale ? (
-            <Alert>
-              <AlertTitle>授权已变化，需要重新预览</AlertTitle>
-              <AlertDescription>
-                确认时服务端重算的差异与预览不一致，请重新预览后再写入。
-              </AlertDescription>
-            </Alert>
-          ) : null}
-
-          {preview ? (
-            <div className="flex flex-col gap-3">
-              <h3 className="text-sm font-semibold">差异预览</h3>
-              {preview.results.map((result) => (
-                <div
-                  key={`${result.targetType}:${result.targetId}`}
-                  className="flex flex-col gap-2 rounded-lg border p-3"
-                >
-                  <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                    <span>{targetLabel(result.targetType, result.targetId, accounts, orgs)}</span>
-                    <span className="text-muted-foreground">
-                      {TARGET_TYPE_LABEL[result.targetType]}，{MODE_LABEL[mode]}
-                    </span>
-                  </div>
-                  <DiffList result={result} />
+  let content: React.ReactNode;
+  if (step === TEMPLATE_APPLY_STEP.select) {
+    content = (
+      <FieldGroup>
+        <Field>
+          <FieldLabel>目标类型</FieldLabel>
+          <RadioGroup
+            value={targetType}
+            onValueChange={(value) => {
+              setTargetType(value as "account" | "org");
+              resetPreview();
+            }}
+            aria-label="目标类型"
+            disabled={pending}
+          >
+            <div className="flex flex-wrap gap-2">
+              {(["account", "org"] as const).map((type) => (
+                <div key={type} className="flex items-center gap-2 rounded-lg border p-3 text-sm">
+                  <RadioGroupItem id={`tpl-apply-target-${type}`} value={type} />
+                  <FieldLabel htmlFor={`tpl-apply-target-${type}`} className="font-normal">
+                    {TARGET_TYPE_LABEL[type]}
+                  </FieldLabel>
                 </div>
               ))}
             </div>
-          ) : null}
-        </FieldGroup>
+          </RadioGroup>
+        </Field>
 
-        <DialogFooter>
-          <Button
-            variant="outline"
-            className="max-md:h-11 pointer-coarse:h-11"
-            onClick={onClose}
-            disabled={confirmMutation.isPending}
+        {targetType === "account" ? (
+          <Field>
+            <FieldLabel htmlFor="tpl-apply-search">选择账号</FieldLabel>
+            <Input
+              id="tpl-apply-search"
+              value={search}
+              placeholder="搜索账号名称或用户名"
+              disabled={pending}
+              className={TOUCH_TARGET}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            {accountsQuery.isPending ? (
+              <Skeleton className="h-24 w-full rounded-lg" />
+            ) : accountsQuery.isError ? (
+              <Alert variant="destructive">
+                <AlertTitle>账号列表暂时无法加载</AlertTitle>
+                <AlertDescription>
+                  {errorMessage(accountsQuery.error)}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="ml-2 max-md:h-11 pointer-coarse:h-11"
+                    onClick={() => void accountsQuery.refetch()}
+                  >
+                    重试
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            ) : filteredAccounts.length === 0 ? (
+              <p className="text-sm text-muted-foreground">没有匹配的账号。</p>
+            ) : (
+              <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto rounded-lg border p-3">
+                {filteredAccounts.map((account) => (
+                  <Label key={account.id} className="flex items-start gap-2 font-normal">
+                    <Checkbox
+                      checked={selectedAccounts.includes(account.id)}
+                      disabled={pending}
+                      aria-label={`选择 ${accountOptionLabel(account)}`}
+                      onCheckedChange={(checked) => {
+                        resetPreview();
+                        setSelectedAccounts((current) =>
+                          checked === true
+                            ? current.includes(account.id)
+                              ? current
+                              : [...current, account.id]
+                            : current.filter((id) => id !== account.id),
+                        );
+                      }}
+                    />
+                    <span className="text-sm">{accountOptionLabel(account)}</span>
+                  </Label>
+                ))}
+              </div>
+            )}
+          </Field>
+        ) : (
+          <Field>
+            <FieldLabel htmlFor="tpl-apply-org">选择组织</FieldLabel>
+            {orgsQuery.isPending ? (
+              <Skeleton className="h-10 w-full rounded-lg" />
+            ) : orgsQuery.isError ? (
+              <Alert variant="destructive">
+                <AlertTitle>组织列表暂时无法加载</AlertTitle>
+                <AlertDescription>{errorMessage(orgsQuery.error)}</AlertDescription>
+              </Alert>
+            ) : (
+              <Select
+                value={selectedOrg}
+                onValueChange={(value) => {
+                  setSelectedOrg(value ?? "");
+                  resetPreview();
+                }}
+                items={orgs.map((org) => ({ value: org.id, label: org.label }))}
+              >
+                <SelectTrigger
+                  id="tpl-apply-org"
+                  aria-label="选择组织"
+                  disabled={pending}
+                  className="w-full max-md:h-11 pointer-coarse:h-11"
+                >
+                  <SelectValue placeholder="选择组织" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {orgs.map((org) => (
+                      <SelectItem key={org.id} value={org.id}>
+                        {org.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            )}
+          </Field>
+        )}
+
+        <Field>
+          <FieldLabel>套用方式</FieldLabel>
+          <RadioGroup
+            value={mode}
+            onValueChange={(value) => {
+              setMode(value as PermissionTemplateApplyMode);
+              resetPreview();
+            }}
+            aria-label="套用方式"
+            disabled={pending}
           >
-            关闭
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+            <div className="flex flex-wrap gap-2">
+              {(["replace", "append"] as const).map((option) => (
+                <div key={option} className="flex items-center gap-2 rounded-lg border p-3 text-sm">
+                  <RadioGroupItem id={`tpl-apply-mode-${option}`} value={option} />
+                  <FieldLabel htmlFor={`tpl-apply-mode-${option}`} className="font-normal">
+                    {MODE_LABEL[option]}
+                  </FieldLabel>
+                </div>
+              ))}
+            </div>
+          </RadioGroup>
+        </Field>
+
+        {error ? <TemplateApplyErrorAlert title="套用失败" message={error} /> : null}
+      </FieldGroup>
+    );
+  } else if (step === TEMPLATE_APPLY_STEP.preview) {
+    content = (
+      <>
+        <TemplateApplyPreviewHeading
+          title="差异预览"
+          onRepreview={runPreview}
+          disabled={!hasTarget || pending}
+          pending={previewMutation.isPending}
+        />
+        {stale ? <TemplateApplyStaleAlert /> : null}
+        {error ? <TemplateApplyErrorAlert title="套用失败" message={error} /> : null}
+        {previewMutation.isPending && !preview ? (
+          <TemplateApplyPreviewSkeleton />
+        ) : preview ? (
+          <TemplateApplyResultList
+            results={preview.results}
+            labelOf={resultLabel}
+            metaOf={resultMeta}
+          />
+        ) : null}
+      </>
+    );
+  } else {
+    content = (
+      <>
+        <h3 className="text-sm font-semibold">确认写入「{template.name}」</h3>
+        <dl className="flex flex-col gap-1 text-sm">
+          <div className="flex gap-2">
+            <dt className="shrink-0 text-muted-foreground">目标</dt>
+            <dd className="min-w-0">
+              {targetType === "account"
+                ? selectedAccounts.map((id) => targetLabel("account", id, accounts, orgs)).join("、")
+                : targetLabel("org", selectedOrg, accounts, orgs)}
+            </dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="shrink-0 text-muted-foreground">套用方式</dt>
+            <dd className="min-w-0">{MODE_LABEL[mode]}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="shrink-0 text-muted-foreground">写入目标数</dt>
+            <dd className="min-w-0">{confirmable}</dd>
+          </div>
+        </dl>
+        {error ? <TemplateApplyErrorAlert title="套用失败" message={error} /> : null}
+        {preview ? (
+          <TemplateApplyResultList results={preview.results} labelOf={resultLabel} />
+        ) : null}
+      </>
+    );
+  }
+
+  let footer: React.ReactNode;
+  if (step === TEMPLATE_APPLY_STEP.select) {
+    footer = (
+      <>
+        <Button
+          type="button"
+          variant="ghost"
+          className={TOUCH_TARGET}
+          disabled={pending}
+          onClick={onClose}
+        >
+          取消
+        </Button>
+        <TemplateApplyNextButton disabled={!hasTarget || pending} onClick={runPreview}>
+          {previewMutation.isPending ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <ListChecksIcon data-icon="inline-start" />
+          )}
+          预览差异
+        </TemplateApplyNextButton>
+      </>
+    );
+  } else if (step === TEMPLATE_APPLY_STEP.preview) {
+    footer = (
+      <>
+        <TemplateApplyBackButton
+          disabled={pending}
+          onClick={() => {
+            setError(null);
+            setStep(TEMPLATE_APPLY_STEP.select);
+          }}
+        />
+        <TemplateApplyNextButton
+          disabled={confirmBlocked}
+          onClick={() => {
+            setError(null);
+            setStep(TEMPLATE_APPLY_STEP.confirm);
+          }}
+        >
+          下一步：确认写入
+        </TemplateApplyNextButton>
+      </>
+    );
+  } else {
+    footer = (
+      <>
+        <TemplateApplyBackButton
+          disabled={pending}
+          onClick={() => {
+            setError(null);
+            setStep(TEMPLATE_APPLY_STEP.preview);
+          }}
+        />
+        <Button
+          type="button"
+          className={TOUCH_TARGET}
+          onClick={() => confirmMutation.mutate()}
+          disabled={confirmBlocked}
+        >
+          {confirmMutation.isPending ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <ListChecksIcon data-icon="inline-start" />
+          )}
+          确认写入（{confirmable}）
+        </Button>
+      </>
+    );
+  }
+
+  return (
+    <TemplateApplyStepsDialog
+      open
+      onOpenChange={(open) => {
+        if (!open && pending) return;
+        if (!open) onClose();
+      }}
+      pending={pending}
+      title={`套用模板「${template.name}」`}
+      description={`分步套用模板「${template.name}」：选择目标与方式，预览差异，确认写入。`}
+      steps={APPLY_STEPS}
+      current={step}
+      onStepChange={pending ? undefined : jumpToStep}
+      ariaLabel="套用模板步骤"
+      footer={footer}
+    >
+      {content}
+    </TemplateApplyStepsDialog>
   );
 }
 
@@ -1003,6 +1069,7 @@ function TemplateBatchApplyDialog({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
+  const [step, setStep] = useState<TemplateApplyStepId>(TEMPLATE_APPLY_STEP.select);
   const [templateId, setTemplateId] = useState(templates[0]?.id ?? "");
   const [mode, setMode] = useState<PermissionTemplateApplyMode>("replace");
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
@@ -1044,9 +1111,11 @@ function TemplateBatchApplyDialog({
       setPreview(result);
       setStale(false);
       setError(null);
+      setStep(TEMPLATE_APPLY_STEP.preview);
     },
     onError: (err) => {
       setPreview(null);
+      setStale(false);
       setError(readableError(err));
     },
   });
@@ -1070,6 +1139,7 @@ function TemplateBatchApplyDialog({
       if (isConflict(err)) {
         setStale(true);
         setError("预览已变化，请重新预览后再确认。");
+        setStep(TEMPLATE_APPLY_STEP.preview);
       } else {
         setError(readableError(err));
       }
@@ -1077,6 +1147,25 @@ function TemplateBatchApplyDialog({
   });
 
   const confirmable = preview?.results.filter((item) => !item.error).length ?? 0;
+  const pending = previewMutation.isPending || confirmMutation.isPending;
+  const confirmBlocked = !preview || stale || confirmable === 0 || pending;
+  const selectBlocked = !templateId || !hasTarget || pending;
+
+  const runPreview = () => {
+    if (!templateId || !hasTarget || pending) return;
+    setPreview(null);
+    setStale(false);
+    setError(null);
+    previewMutation.mutate();
+  };
+
+  const jumpToStep = (id: string) => {
+    if (pending) return;
+    const target = completedTemplateApplyStep(BATCH_STEPS, step, id);
+    if (!target) return;
+    setError(null);
+    setStep(target);
+  };
 
   const toggle = (
     current: string[],
@@ -1088,216 +1177,291 @@ function TemplateBatchApplyDialog({
     setter(checked ? (current.includes(id) ? current : [...current, id]) : current.filter((x) => x !== id));
   };
 
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && confirmMutation.isPending) return;
-        if (!open) onClose();
-      }}
-    >
-      <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>批量套用权限模板</DialogTitle>
-          <DialogDescription>
-            选择模板与账号、组织，先预览全部目标的差异，再确认写入；每个目标独立生效。
-          </DialogDescription>
-        </DialogHeader>
+  const resultLabel = (result: PermissionTemplateApplyItem) =>
+    targetLabel(result.targetType, result.targetId, accounts, orgs);
+  const resultMeta = (result: PermissionTemplateApplyItem) => (
+    <span className="flex items-center gap-2">
+      {TARGET_TYPE_LABEL[result.targetType]}
+      {result.applied === false ? <StatusBadge tone="danger" label="未写入" /> : null}
+    </span>
+  );
 
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="tpl-batch-template">权限模板</FieldLabel>
-            <Select
-              value={templateId}
-              onValueChange={(value) => {
-                setTemplateId(value ?? "");
-                resetPreview();
-              }}
-              items={templates.map((item) => ({ value: item.id, label: item.name }))}
+  let content: React.ReactNode;
+  if (step === TEMPLATE_APPLY_STEP.select) {
+    content = (
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="tpl-batch-template">权限模板</FieldLabel>
+          <Select
+            value={templateId}
+            onValueChange={(value) => {
+              setTemplateId(value ?? "");
+              resetPreview();
+            }}
+            items={templates.map((item) => ({ value: item.id, label: item.name }))}
+          >
+            <SelectTrigger
+              id="tpl-batch-template"
+              aria-label="权限模板"
+              disabled={pending}
+              className="w-full max-md:h-11 pointer-coarse:h-11"
             >
-              <SelectTrigger
-                id="tpl-batch-template"
-                aria-label="权限模板"
-                className="w-full max-md:h-11 pointer-coarse:h-11"
-              >
-                <SelectValue placeholder="选择模板" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {templates.map((item) => (
-                    <SelectItem key={item.id} value={item.id}>
-                      {item.name}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            {template ? (
-              <p className="text-sm text-muted-foreground">
-                {SCOPE_LABEL[template.scope]}，{template.slugs.length} 项能力
-              </p>
-            ) : null}
-          </Field>
-
-          <Field>
-            <FieldLabel>套用方式</FieldLabel>
-            <RadioGroup
-              value={mode}
-              onValueChange={(value) => {
-                setMode(value as PermissionTemplateApplyMode);
-                resetPreview();
-              }}
-              aria-label="套用方式"
-            >
-              <div className="flex flex-wrap gap-2">
-                {(["replace", "append"] as const).map((option) => (
-                  <div key={option} className="flex items-center gap-2 rounded-lg border p-3 text-sm">
-                    <RadioGroupItem id={`tpl-batch-mode-${option}`} value={option} />
-                    <FieldLabel htmlFor={`tpl-batch-mode-${option}`} className="font-normal">
-                      {MODE_LABEL[option]}
-                    </FieldLabel>
-                  </div>
+              <SelectValue placeholder="选择模板" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {templates.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
+                    {item.name}
+                  </SelectItem>
                 ))}
-              </div>
-            </RadioGroup>
-          </Field>
-
-          <Field>
-            <FieldLabel>选择账号（{selectedAccounts.length}）</FieldLabel>
-            {accountsQuery.isPending ? (
-              <Skeleton className="h-24 w-full rounded-lg" />
-            ) : accountsQuery.isError ? (
-              <Alert variant="destructive">
-                <AlertTitle>账号列表暂时无法加载</AlertTitle>
-                <AlertDescription>{errorMessage(accountsQuery.error)}</AlertDescription>
-              </Alert>
-            ) : (
-              <div className="flex max-h-44 flex-col gap-1.5 overflow-y-auto rounded-lg border p-3">
-                {accounts.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">还没有可选账号。</p>
-                ) : (
-                  accounts.map((account) => (
-                    <Label key={account.id} className="flex items-start gap-2 font-normal">
-                      <Checkbox
-                        checked={selectedAccounts.includes(account.id)}
-                        aria-label={`账号 ${accountOptionLabel(account)}`}
-                        onCheckedChange={(checked) =>
-                          toggle(selectedAccounts, account.id, checked === true, setSelectedAccounts)
-                        }
-                      />
-                      <span className="text-sm">{accountOptionLabel(account)}</span>
-                    </Label>
-                  ))
-                )}
-              </div>
-            )}
-          </Field>
-
-          <Field>
-            <FieldLabel>选择组织（{selectedOrgs.length}）</FieldLabel>
-            {orgsQuery.isPending ? (
-              <Skeleton className="h-24 w-full rounded-lg" />
-            ) : orgsQuery.isError ? (
-              <Alert variant="destructive">
-                <AlertTitle>组织列表暂时无法加载</AlertTitle>
-                <AlertDescription>{errorMessage(orgsQuery.error)}</AlertDescription>
-              </Alert>
-            ) : (
-              <div className="flex max-h-44 flex-col gap-1.5 overflow-y-auto rounded-lg border p-3">
-                {orgs.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">还没有可选组织。</p>
-                ) : (
-                  orgs.map((org) => (
-                    <Label key={org.id} className="flex items-start gap-2 font-normal">
-                      <Checkbox
-                        checked={selectedOrgs.includes(org.id)}
-                        aria-label={`组织 ${org.label}`}
-                        onCheckedChange={(checked) =>
-                          toggle(selectedOrgs, org.id, checked === true, setSelectedOrgs)
-                        }
-                      />
-                      <span className="text-sm">{org.label}</span>
-                    </Label>
-                  ))
-                )}
-              </div>
-            )}
-          </Field>
-
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              className="max-md:h-11 pointer-coarse:h-11"
-              onClick={() => {
-                setError(null);
-                previewMutation.mutate();
-              }}
-              disabled={!templateId || !hasTarget || previewMutation.isPending}
-            >
-              <ListChecksIcon data-icon="inline-start" />
-              预览差异
-            </Button>
-            <Button
-              className="max-md:h-11 pointer-coarse:h-11"
-              onClick={() => confirmMutation.mutate()}
-              disabled={!preview || stale || confirmable === 0 || confirmMutation.isPending}
-            >
-              确认写入（{confirmable}）
-            </Button>
-          </div>
-
-          {error ? (
-            <Alert variant="destructive">
-              <AlertTitle>批量套用失败</AlertTitle>
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          {template ? (
+            <p className="text-sm text-muted-foreground">
+              {SCOPE_LABEL[template.scope]}，{template.slugs.length} 项能力
+            </p>
           ) : null}
+        </Field>
 
-          {stale ? (
-            <Alert>
-              <AlertTitle>授权已变化，需要重新预览</AlertTitle>
-              <AlertDescription>
-                确认时服务端重算的差异与预览不一致，请重新预览后再写入。
-              </AlertDescription>
-            </Alert>
-          ) : null}
-
-          {preview ? (
-            <div className="flex flex-col gap-3">
-              <h3 className="text-sm font-semibold">逐项结果</h3>
-              {preview.results.map((result) => (
-                <div
-                  key={`${result.targetType}:${result.targetId}`}
-                  className="flex flex-col gap-2 rounded-lg border p-3"
-                >
-                  <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                    <span>{targetLabel(result.targetType, result.targetId, accounts, orgs)}</span>
-                    <span className="text-muted-foreground">
-                      {TARGET_TYPE_LABEL[result.targetType]}
-                    </span>
-                    {result.applied === false ? (
-                      <StatusBadge tone="danger" label="未写入" />
-                    ) : null}
-                  </div>
-                  <DiffList result={result} />
+        <Field>
+          <FieldLabel>套用方式</FieldLabel>
+          <RadioGroup
+            value={mode}
+            onValueChange={(value) => {
+              setMode(value as PermissionTemplateApplyMode);
+              resetPreview();
+            }}
+            aria-label="套用方式"
+            disabled={pending}
+          >
+            <div className="flex flex-wrap gap-2">
+              {(["replace", "append"] as const).map((option) => (
+                <div key={option} className="flex items-center gap-2 rounded-lg border p-3 text-sm">
+                  <RadioGroupItem id={`tpl-batch-mode-${option}`} value={option} />
+                  <FieldLabel htmlFor={`tpl-batch-mode-${option}`} className="font-normal">
+                    {MODE_LABEL[option]}
+                  </FieldLabel>
                 </div>
               ))}
             </div>
-          ) : null}
-        </FieldGroup>
+          </RadioGroup>
+        </Field>
 
-        <DialogFooter>
-          <Button
-            variant="outline"
-            className="max-md:h-11 pointer-coarse:h-11"
-            onClick={onClose}
-            disabled={confirmMutation.isPending}
-          >
-            关闭
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <Field>
+          <FieldLabel>选择账号（{selectedAccounts.length}）</FieldLabel>
+          {accountsQuery.isPending ? (
+            <Skeleton className="h-24 w-full rounded-lg" />
+          ) : accountsQuery.isError ? (
+            <Alert variant="destructive">
+              <AlertTitle>账号列表暂时无法加载</AlertTitle>
+              <AlertDescription>{errorMessage(accountsQuery.error)}</AlertDescription>
+            </Alert>
+          ) : (
+            <div className="flex max-h-44 flex-col gap-1.5 overflow-y-auto rounded-lg border p-3">
+              {accounts.length === 0 ? (
+                <p className="text-sm text-muted-foreground">还没有可选账号。</p>
+              ) : (
+                accounts.map((account) => (
+                  <Label key={account.id} className="flex items-start gap-2 font-normal">
+                    <Checkbox
+                      checked={selectedAccounts.includes(account.id)}
+                      disabled={pending}
+                      aria-label={`账号 ${accountOptionLabel(account)}`}
+                      onCheckedChange={(checked) =>
+                        toggle(selectedAccounts, account.id, checked === true, setSelectedAccounts)
+                      }
+                    />
+                    <span className="text-sm">{accountOptionLabel(account)}</span>
+                  </Label>
+                ))
+              )}
+            </div>
+          )}
+        </Field>
+
+        <Field>
+          <FieldLabel>选择组织（{selectedOrgs.length}）</FieldLabel>
+          {orgsQuery.isPending ? (
+            <Skeleton className="h-24 w-full rounded-lg" />
+          ) : orgsQuery.isError ? (
+            <Alert variant="destructive">
+              <AlertTitle>组织列表暂时无法加载</AlertTitle>
+              <AlertDescription>{errorMessage(orgsQuery.error)}</AlertDescription>
+            </Alert>
+          ) : (
+            <div className="flex max-h-44 flex-col gap-1.5 overflow-y-auto rounded-lg border p-3">
+              {orgs.length === 0 ? (
+                <p className="text-sm text-muted-foreground">还没有可选组织。</p>
+              ) : (
+                orgs.map((org) => (
+                  <Label key={org.id} className="flex items-start gap-2 font-normal">
+                    <Checkbox
+                      checked={selectedOrgs.includes(org.id)}
+                      disabled={pending}
+                      aria-label={`组织 ${org.label}`}
+                      onCheckedChange={(checked) =>
+                        toggle(selectedOrgs, org.id, checked === true, setSelectedOrgs)
+                      }
+                    />
+                    <span className="text-sm">{org.label}</span>
+                  </Label>
+                ))
+              )}
+            </div>
+          )}
+        </Field>
+
+        {error ? <TemplateApplyErrorAlert title="批量套用失败" message={error} /> : null}
+      </FieldGroup>
+    );
+  } else if (step === TEMPLATE_APPLY_STEP.preview) {
+    content = (
+      <>
+        <TemplateApplyPreviewHeading
+          title={preview ? "逐项结果" : "预览全部差异"}
+          onRepreview={runPreview}
+          disabled={selectBlocked}
+          pending={previewMutation.isPending}
+        />
+        {stale ? <TemplateApplyStaleAlert /> : null}
+        {error ? <TemplateApplyErrorAlert title="批量套用失败" message={error} /> : null}
+        {previewMutation.isPending && !preview ? (
+          <TemplateApplyPreviewSkeleton />
+        ) : preview ? (
+          <TemplateApplyResultList
+            results={preview.results}
+            labelOf={resultLabel}
+            metaOf={resultMeta}
+          />
+        ) : null}
+      </>
+    );
+  } else {
+    content = (
+      <>
+        <h3 className="text-sm font-semibold">确认写入「{template?.name ?? templateId}」</h3>
+        <dl className="flex flex-col gap-1 text-sm">
+          <div className="flex gap-2">
+            <dt className="shrink-0 text-muted-foreground">目标</dt>
+            <dd className="min-w-0">
+              {[
+                ...selectedAccounts.map((id) => targetLabel("account", id, accounts, orgs)),
+                ...selectedOrgs.map((id) => targetLabel("org", id, accounts, orgs)),
+              ].join("、")}
+            </dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="shrink-0 text-muted-foreground">套用方式</dt>
+            <dd className="min-w-0">{MODE_LABEL[mode]}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="shrink-0 text-muted-foreground">写入目标数</dt>
+            <dd className="min-w-0">{confirmable}</dd>
+          </div>
+        </dl>
+        {error ? <TemplateApplyErrorAlert title="批量套用失败" message={error} /> : null}
+        {preview ? (
+          <TemplateApplyResultList
+            results={preview.results}
+            labelOf={resultLabel}
+            metaOf={resultMeta}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  let footer: React.ReactNode;
+  if (step === TEMPLATE_APPLY_STEP.select) {
+    footer = (
+      <>
+        <Button
+          type="button"
+          variant="ghost"
+          className={TOUCH_TARGET}
+          disabled={pending}
+          onClick={onClose}
+        >
+          取消
+        </Button>
+        <TemplateApplyNextButton disabled={selectBlocked} onClick={runPreview}>
+          {previewMutation.isPending ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <ListChecksIcon data-icon="inline-start" />
+          )}
+          预览差异
+        </TemplateApplyNextButton>
+      </>
+    );
+  } else if (step === TEMPLATE_APPLY_STEP.preview) {
+    footer = (
+      <>
+        <TemplateApplyBackButton
+          disabled={pending}
+          onClick={() => {
+            setError(null);
+            setStep(TEMPLATE_APPLY_STEP.select);
+          }}
+        />
+        <TemplateApplyNextButton
+          disabled={confirmBlocked}
+          onClick={() => {
+            setError(null);
+            setStep(TEMPLATE_APPLY_STEP.confirm);
+          }}
+        >
+          下一步：确认写入
+        </TemplateApplyNextButton>
+      </>
+    );
+  } else {
+    footer = (
+      <>
+        <TemplateApplyBackButton
+          disabled={pending}
+          onClick={() => {
+            setError(null);
+            setStep(TEMPLATE_APPLY_STEP.preview);
+          }}
+        />
+        <Button
+          type="button"
+          className={TOUCH_TARGET}
+          onClick={() => confirmMutation.mutate()}
+          disabled={confirmBlocked}
+        >
+          {confirmMutation.isPending ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <ListChecksIcon data-icon="inline-start" />
+          )}
+          确认写入（{confirmable}）
+        </Button>
+      </>
+    );
+  }
+
+  return (
+    <TemplateApplyStepsDialog
+      open
+      onOpenChange={(open) => {
+        if (!open && pending) return;
+        if (!open) onClose();
+      }}
+      pending={pending}
+      title="批量套用权限模板"
+      description="分步批量套用权限模板：选择模板与目标，预览全部差异，确认写入。"
+      steps={BATCH_STEPS}
+      current={step}
+      onStepChange={pending ? undefined : jumpToStep}
+      ariaLabel="批量套用权限模板步骤"
+      footer={footer}
+    >
+      {content}
+    </TemplateApplyStepsDialog>
   );
 }
 
