@@ -26,8 +26,8 @@ import (
 //	// handles.Accounts["a"].Password is the one-time plaintext password.
 //	// The registered t.Cleanup removes the fixture accounts and audit noise.
 //
-// A test may disable the automatic registration with AutoCleanupOptions{T: nil}
-// and drive Cleanup itself when it asserts cleanup internals.
+// Tests that assert cleanup internals call Apply/Cleanup directly instead of
+// AutoCleanup (AutoCleanup always registers the t.Cleanup teardown).
 func AutoCleanup(t *testing.T, pool *pgxpool.Pool, mailSvc *mail.Service, actor Actor, scene *Scenario, opts ...Options) (*Run, *Handles, error) {
 	t.Helper()
 	var opt Options

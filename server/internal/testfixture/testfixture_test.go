@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"reflect"
@@ -64,6 +66,9 @@ type fakeEngine struct {
 	deleted    int
 	failDelete bool
 	deleteErr  error
+	// onDelete runs (outside the lock) after a successful DeleteAccount; tests
+	// use it to inject a mailbox created AFTER cleanup's initial snapshot.
+	onDelete func(accountID string)
 }
 
 func newFakeEngine() *fakeEngine {
@@ -98,9 +103,10 @@ func (f *fakeEngine) GetAccountUsage(context.Context, string) (int64, error)    
 func (f *fakeEngine) Health(context.Context) error                                      { return nil }
 func (f *fakeEngine) DeleteAccount(_ context.Context, accountID string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if f.failDelete {
-		return f.deleteErr
+		err := f.deleteErr
+		f.mu.Unlock()
+		return err
 	}
 	f.deleted++
 	for local, id := range f.accounts {
@@ -108,7 +114,16 @@ func (f *fakeEngine) DeleteAccount(_ context.Context, accountID string) error {
 			delete(f.accounts, local)
 		}
 	}
+	hook := f.onDelete
+	f.mu.Unlock()
+	if hook != nil {
+		hook(accountID)
+	}
 	return nil
+}
+
+func discardLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
 func newMailService(pool *pgxpool.Pool, engine *fakeEngine) *mail.Service {
@@ -123,7 +138,7 @@ func newMailService(pool *pgxpool.Pool, engine *fakeEngine) *mail.Service {
 		DefaultQuotaBytes: 512 << 20,
 		MaxQuotaBytes:     2 << 30,
 		WebmailURL:        "https://mail.fde2e.com",
-	}, engine, nil)
+	}, engine, discardLogger())
 }
 
 func fixtureTestActor(t *testing.T, pool *pgxpool.Pool) testfixture.Actor {
@@ -187,7 +202,7 @@ func cleanupRuns(t *testing.T, pool *pgxpool.Pool, runIDs ...string) {
 				_, _ = pool.Exec(ctx, `DELETE FROM mailboxes WHERE owner_account_id = ANY($1::uuid[])`, accountIDs)
 				_, _ = pool.Exec(ctx, `DELETE FROM accounts WHERE id = ANY($1::uuid[])`, accountIDs)
 			}
-			_, _ = pool.Exec(ctx, `DELETE FROM audit_events WHERE target_id = $1`, runID)
+			_, _ = pool.Exec(ctx, `DELETE FROM audit_events WHERE target_id = $1 OR meta->>'fixtureRunId' = $1`, runID)
 			_, _ = pool.Exec(ctx, `DELETE FROM test_fixture_runs WHERE id = $1::uuid`, runID)
 		}
 	})
@@ -206,6 +221,10 @@ func TestParseScenarioStrictUnknownFields(t *testing.T) {
 	if len(scene.Accounts) != 1 || scene.Accounts[0].Key != "a" {
 		t.Fatalf("parsed scenario = %+v", scene)
 	}
+	// Boundary TTL 5 is accepted; 1 and 4 are rejected above.
+	if _, apiErr := testfixture.ParseScenario([]byte(`{"name":"ttl5","ttlMinutes":5}`)); apiErr != nil {
+		t.Errorf("ttlMinutes=5 rejected: %s", apiErr.Message)
+	}
 
 	bad := []string{
 		`{"name":"x","accuonts":[]}`,
@@ -220,6 +239,8 @@ func TestParseScenarioStrictUnknownFields(t *testing.T) {
 		`{"name":"x","accounts":[{"key":"a","password":"short"}]}`,
 		`{"name":"x","accounts":[{"key":"a"},{"key":"a"}]}`,
 		`{"name":"x","ttlMinutes":9999}`,
+		`{"name":"x","ttlMinutes":1}`,
+		`{"name":"x","ttlMinutes":4}`,
 		`{"name":"x"} trailing`,
 		``,
 	}
@@ -758,18 +779,21 @@ func TestCleanupRefusesBeforeEngineDeleteConfirmed(t *testing.T) {
 		t.Errorf("cleanup error status = %d, want 409 conflict", cleanErr.Status())
 	}
 	// Critical safety assertions: account + mailbox row still exist, run is
-	// 'cleaning' (retryable), and no account deletion happened.
+	// 'failed' with meta.retryable=true (retryable), and no account deletion happened.
 	if n := count(t, pool, `SELECT count(*) FROM accounts WHERE id = $1::uuid`, acc.ID); n != 1 {
 		t.Errorf("account deleted while engine account still alive: rows = %d, want 1", n)
 	}
 	if n := count(t, pool, `SELECT count(*) FROM mailboxes WHERE id = $1::uuid AND status = 'deleted'`, box.ID); n != 1 {
 		t.Errorf("mailbox row not soft-deleted: rows = %d, want 1 deleted", n)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND state = 'cleaning'`, run.ID); n != 1 {
-		t.Errorf("run state after retryable cleanup != cleaning")
+	if n := count(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND state = 'failed' AND meta->>'retryable' = 'true'`, run.ID); n != 1 {
+		t.Errorf("run state after retryable cleanup != failed+retryable")
 	}
 	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'test_fixture.run.cleanup' AND target_id = $1`, run.ID); n != 0 {
 		t.Errorf("summary cleanup audit written before completion")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'test_fixture.run.cleanup.fail' AND target_id = $1`, run.ID); n != 1 {
+		t.Errorf("cleanup.fail audit rows after retryable failure = %d, want 1 (one per run)", n)
 	}
 	// The engine account is still alive (fake map still has it).
 	engine.mu.Lock()
@@ -780,8 +804,8 @@ func TestCleanupRefusesBeforeEngineDeleteConfirmed(t *testing.T) {
 	}
 
 	// Now the engine recovers: the next Cleanup retry drains the delete job and
-	// deletes the account. (The retry re-acquires the run lock, resumes a
-	// 'cleaning' run, and drives the reconciler.)
+	// deletes the account. (The retry re-acquires the run lock, resumes the
+	// retryable-failed run, and drives the targeted mailbox jobs.)
 	engine.mu.Lock()
 	engine.failDelete = false
 	engine.mu.Unlock()
@@ -802,6 +826,9 @@ func TestCleanupRefusesBeforeEngineDeleteConfirmed(t *testing.T) {
 	engine.mu.Unlock()
 	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'test_fixture.run.cleanup' AND target_id = $1`, run.ID); n != 1 {
 		t.Errorf("summary cleanup audit rows = %d, want 1", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'test_fixture.run.cleanup.fail' AND target_id = $1`, run.ID); n != 1 {
+		t.Errorf("cleanup.fail audit rows after recovery = %d, want 1", n)
 	}
 }
 
@@ -835,8 +862,8 @@ func TestCleanupProviderBackedMailboxWithMailServiceDisabled(t *testing.T) {
 	if n := count(t, pool, `SELECT count(*) FROM accounts WHERE id = $1::uuid`, handles.Accounts["a"].ID); n != 1 {
 		t.Errorf("account deleted while provider engine account unconfirmed")
 	}
-	if n := count(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND state = 'cleaning'`, run.ID); n != 1 {
-		t.Errorf("run not in cleaning state after retryable refusal")
+	if n := count(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND state = 'failed' AND meta->>'retryable' = 'true'`, run.ID); n != 1 {
+		t.Errorf("run not retryable-failed after retryable refusal")
 	}
 	// Re-enable the mail service and retry: succeeds and deletes the engine account.
 	res, retryErr := testfixture.Cleanup(context.Background(), pool, svc, actor, run.ID, testfixture.Options{
@@ -916,7 +943,7 @@ func TestCleanupExpiredSweepsOnlyExpiredAutoCleanupFixtures(t *testing.T) {
 	// 1) expired + auto_cleanup=true → swept.
 	expiredRun, expiredHandles, err := testfixture.Apply(ctx, pool, nil, actor, &testfixture.Scenario{
 		Name:        "expired-auto",
-		TTLMinutes:  1,
+		TTLMinutes:  5,
 		AutoCleanup: boolPtr(true),
 		Accounts:    []testfixture.AccountSpec{{Key: "a"}},
 	}, testfixture.Options{TTLMinutes: 60, Now: func() time.Time { return time.Now().Add(-2 * time.Hour) }})
@@ -928,7 +955,7 @@ func TestCleanupExpiredSweepsOnlyExpiredAutoCleanupFixtures(t *testing.T) {
 	// 2) expired + auto_cleanup=false → kept.
 	pinnedRun, pinnedHandles, err := testfixture.Apply(ctx, pool, nil, actor, &testfixture.Scenario{
 		Name:        "expired-pinned",
-		TTLMinutes:  1,
+		TTLMinutes:  5,
 		AutoCleanup: boolPtr(false),
 		Accounts:    []testfixture.AccountSpec{{Key: "b"}},
 	}, testfixture.Options{TTLMinutes: 60, Now: func() time.Time { return time.Now().Add(-2 * time.Hour) }})
@@ -1008,21 +1035,34 @@ func TestStartJanitorStopsOnCancel(t *testing.T) {
 
 func TestAutoCleanupHelper(t *testing.T) {
 	pool := requireDatabase(t)
-	run, handles, err := testfixture.AutoCleanup(t, pool, nil, testfixture.Actor{Username: "tester"}, &testfixture.Scenario{
-		Name:     "autocleanup",
-		Accounts: []testfixture.AccountSpec{{Key: "a", Capabilities: []string{"chat.basic"}}},
-	}, testfixture.Options{TTLMinutes: 60})
-	if err != nil {
-		t.Fatalf("AutoCleanup failed: %v", err)
+	var accountID, runID string
+	t.Run("inner", func(t *testing.T) {
+		run, handles, err := testfixture.AutoCleanup(t, pool, nil, testfixture.Actor{Username: "tester"}, &testfixture.Scenario{
+			Name:     "autocleanup",
+			Accounts: []testfixture.AccountSpec{{Key: "a", Capabilities: []string{"chat.basic"}}},
+		}, testfixture.Options{TTLMinutes: 60})
+		if err != nil {
+			t.Fatalf("AutoCleanup failed: %v", err)
+		}
+		if run == nil || handles.Accounts["a"].Password == "" {
+			t.Fatalf("AutoCleanup returned incomplete run/handles")
+		}
+		runID, accountID = run.ID, handles.Accounts["a"].ID
+		if n := count(t, pool, `SELECT count(*) FROM accounts WHERE id = $1::uuid`, accountID); n != 1 {
+			t.Fatalf("account missing during test")
+		}
+	})
+	// The inner subtest's registered t.Cleanup has now run: the account is gone
+	// and the run is cleaned. Remove the cleaned run row + its summary audit so
+	// the shared test DB stays clean.
+	if n := count(t, pool, `SELECT count(*) FROM accounts WHERE id = $1::uuid`, accountID); n != 0 {
+		t.Errorf("AutoCleanup t.Cleanup did not delete the fixture account: rows = %d", n)
 	}
-	if run == nil || handles.Accounts["a"].Password == "" {
-		t.Fatalf("AutoCleanup returned incomplete run/handles")
+	if n := count(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND state = 'cleaned'`, runID); n != 1 {
+		t.Errorf("AutoCleanup run not marked cleaned")
 	}
-	// Registered t.Cleanup runs after the test; prove cleanup works now too by
-	// verifying the row exists before t.Cleanup fires.
-	if n := count(t, pool, `SELECT count(*) FROM accounts WHERE id = $1::uuid`, handles.Accounts["a"].ID); n != 1 {
-		t.Fatalf("account missing during test")
-	}
+	_, _ = pool.Exec(context.Background(), `DELETE FROM audit_events WHERE target_id = $1 OR meta->>'fixtureRunId' = $1`, runID)
+	_, _ = pool.Exec(context.Background(), `DELETE FROM test_fixture_runs WHERE id = $1::uuid`, runID)
 }
 
 func TestOptionsDefaults(t *testing.T) {
@@ -1040,6 +1080,10 @@ func TestOptionsDefaults(t *testing.T) {
 	scene.TTLMinutes = 5000
 	if got := scene.EffectiveTTLMinutes(90); got != testfixture.MaxTTLMinutes {
 		t.Errorf("clamped TTL = %d, want %d", got, testfixture.MaxTTLMinutes)
+	}
+	scene.TTLMinutes = 1
+	if got := scene.EffectiveTTLMinutes(90); got != testfixture.MinTTLMinutes {
+		t.Errorf("under-min TTL clamp = %d, want %d", got, testfixture.MinTTLMinutes)
 	}
 	if !(&testfixture.Scenario{}).AutoCleanupEnabled() {
 		t.Error("AutoCleanup default = false, want true")
@@ -1081,5 +1125,489 @@ func TestPickScopes(t *testing.T) {
 	}
 	if !reflect.DeepEqual(explicit, []string{"account:read", "mail:read"}) {
 		t.Errorf("explicit scopes = %v, want whitelist order", explicit)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// P0-1: targeted mail processing — no auto-provision of unrelated accounts
+// ---------------------------------------------------------------------------
+
+// TestCleanupDoesNotAutoProvisionRunAccountsWithoutMailbox proves the fixture
+// never calls the global ReconcileOnce: with a run containing account A (with a
+// mailbox) and account B (without a mailbox), Apply's reconcile_mail and
+// Cleanup must touch ONLY A's mailbox. B must NOT get an auto-provisioned
+// mailbox, and cleanup must leave no orphan engine account, no live
+// mail_addresses and an exactly balanced engine create/delete count.
+func TestCleanupDoesNotAutoProvisionRunAccountsWithoutMailbox(t *testing.T) {
+	pool := requireDatabase(t)
+	engine := newFakeEngine()
+	svc := newMailService(pool, engine)
+	actor := fixtureTestActor(t, pool)
+	tag := randomSuffix(t)
+	scene := &testfixture.Scenario{
+		Name: "p0-targeted-mail",
+		Accounts: []testfixture.AccountSpec{
+			{Key: "a", Capabilities: []string{"mail.basic"}},
+			{Key: "b", Capabilities: []string{"chat.basic"}}, // no create_mailbox step
+		},
+		Steps: []testfixture.Step{
+			{Op: testfixture.OpCreateMailbox, Account: "a", Label: "a-mail", LocalPart: "fxp0a" + tag},
+			{Op: testfixture.OpReconcileMail, TimeoutSeconds: 10},
+		},
+	}
+	run, handles, apiErr := testfixture.Apply(context.Background(), pool, svc, actor, scene, testfixture.Options{
+		TTLMinutes: 60, ReconcileTimeout: 10 * time.Second, ReconcilePoll: 30 * time.Millisecond,
+	})
+	if apiErr != nil {
+		t.Fatalf("Apply failed: %s (hint %s)", apiErr.Message, apiErr.Hint)
+	}
+	cleanupRuns(t, pool, run.ID)
+	accA := handles.Accounts["a"]
+	accB := handles.Accounts["b"]
+	boxA := handles.Mailboxes["a-mail"]
+
+	// After reconcile_mail: only A has a mailbox (B must NOT have been
+	// auto-provisioned), and the engine created exactly ONE account.
+	if n := count(t, pool, `SELECT count(*) FROM mailboxes WHERE owner_account_id = $1::uuid`, accB.ID); n != 0 {
+		t.Errorf("account B (no create_mailbox) got %d mailbox(es) — global auto-provision leaked", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM mailboxes WHERE owner_account_id = $1::uuid AND status = 'active' AND provider_account_id IS NOT NULL`, accA.ID); n != 1 {
+		t.Errorf("account A mailbox not provisioned: rows = %d, want 1 active+provider", n)
+	}
+	engine.mu.Lock()
+	createdBefore := engine.created
+	if createdBefore != 1 {
+		t.Errorf("fake engine created accounts = %d, want exactly 1 (only A's mailbox)", createdBefore)
+	}
+	engine.mu.Unlock()
+
+	// Cleanup: drive the targeted delete and delete the accounts.
+	res, cleanErr := testfixture.Cleanup(context.Background(), pool, svc, actor, run.ID, testfixture.Options{
+		ReconcileTimeout: 10 * time.Second, ReconcilePoll: 30 * time.Millisecond,
+	})
+	if cleanErr != nil {
+		t.Fatalf("Cleanup failed: %s (hint %s)", cleanErr.Message, cleanErr.Hint)
+	}
+	if res.State != testfixture.StateCleaned || res.AccountsDeleted != 2 || res.MailboxesDeleted != 1 {
+		t.Errorf("cleanup result = %+v, want cleaned/2 accounts/1 mailbox", res)
+	}
+
+	// No orphan engine accounts; engine create/delete balanced; no mailbox rows
+	// or active addresses left for either account.
+	engine.mu.Lock()
+	remaining := len(engine.accounts)
+	created := engine.created
+	deleted := engine.deleted
+	engine.mu.Unlock()
+	if remaining != 0 {
+		t.Errorf("orphan engine accounts remain after cleanup: %v", engine.accounts)
+	}
+	if deleted != created {
+		t.Errorf("engine create/delete imbalance: created=%d deleted=%d", created, deleted)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM mailboxes WHERE owner_account_id = ANY($1::uuid[])`, []string{accA.ID, accB.ID}); n != 0 {
+		t.Errorf("mailbox rows remain after cleanup = %d, want 0", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM mail_addresses WHERE status = 'active' AND owner_id = $1::uuid`, boxA.ID); n != 0 {
+		t.Errorf("active mail_addresses remain for fixture mailbox = %d, want 0", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM accounts WHERE id = ANY($1::uuid[])`, []string{accA.ID, accB.ID}); n != 0 {
+		t.Errorf("fixture accounts remain after cleanup = %d, want 0", n)
+	}
+}
+
+// TestApplyReconcileDoesNotTouchUnrelatedRealAccount seeds a real active
+// internal human account WITHOUT a mailbox, then runs a fixture scenario
+// (create_mailbox + reconcile_mail) and cleans it up: the real account must
+// still have 0 mailboxes, 0 engine accounts and no new audits.
+func TestApplyReconcileDoesNotTouchUnrelatedRealAccount(t *testing.T) {
+	pool := requireDatabase(t)
+	engine := newFakeEngine()
+	svc := newMailService(pool, engine)
+	actor := fixtureTestActor(t, pool)
+	ctx := context.Background()
+	tag := randomSuffix(t)
+
+	// Real internal human account with no mailbox: under the old global
+	// ReconcileOnce (MAIL_AUTO_PROVISION=true) this would have been
+	// auto-provisioned. Seed it with created_via=internal.
+	var realID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
+		VALUES ($1, $1, 'internal', 'human', 'user', 'active', 'internal')
+		RETURNING id::text`, "fxreal"+tag).Scan(&realID); err != nil {
+		t.Fatalf("seed real account: %v", err)
+	}
+	t.Cleanup(func() {
+		cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(cctx, `DELETE FROM mail_jobs WHERE mailbox_id IN (SELECT id FROM mailboxes WHERE owner_account_id = $1::uuid)`, realID)
+		_, _ = pool.Exec(cctx, `DELETE FROM mail_addresses WHERE owner_id IN (SELECT id FROM mailboxes WHERE owner_account_id = $1::uuid)`, realID)
+		_, _ = pool.Exec(cctx, `DELETE FROM mailboxes WHERE owner_account_id = $1::uuid`, realID)
+		_, _ = pool.Exec(cctx, `DELETE FROM accounts WHERE id = $1::uuid`, realID)
+	})
+
+	scene := &testfixture.Scenario{
+		Name:     "p0-unrelated-real",
+		Accounts: []testfixture.AccountSpec{{Key: "a", Capabilities: []string{"mail.basic"}}},
+		Steps: []testfixture.Step{
+			{Op: testfixture.OpCreateMailbox, Account: "a", Label: "m", LocalPart: "fxp0u" + tag},
+			{Op: testfixture.OpReconcileMail, TimeoutSeconds: 10},
+		},
+	}
+	run, _, apiErr := testfixture.Apply(ctx, pool, svc, actor, scene, testfixture.Options{
+		TTLMinutes: 60, ReconcileTimeout: 10 * time.Second, ReconcilePoll: 30 * time.Millisecond,
+	})
+	if apiErr != nil {
+		t.Fatalf("Apply failed: %s (hint %s)", apiErr.Message, apiErr.Hint)
+	}
+	cleanupRuns(t, pool, run.ID)
+	if _, cleanErr := testfixture.Cleanup(ctx, pool, svc, actor, run.ID, testfixture.Options{
+		ReconcileTimeout: 10 * time.Second, ReconcilePoll: 30 * time.Millisecond,
+	}); cleanErr != nil {
+		t.Fatalf("Cleanup failed: %s", cleanErr.Message)
+	}
+
+	// The unrelated real account was never auto-provisioned and has no engine
+	// account or new audits.
+	if n := count(t, pool, `SELECT count(*) FROM mailboxes WHERE owner_account_id = $1::uuid`, realID); n != 0 {
+		t.Errorf("unrelated real account got %d mailbox(es) from fixture reconcile", n)
+	}
+	engine.mu.Lock()
+	if len(engine.accounts) != 0 {
+		t.Errorf("engine accounts remain related to real account: %v", engine.accounts)
+	}
+	engine.mu.Unlock()
+	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE account_id = $1::uuid AND event_type LIKE 'mail.%'`, realID); n != 0 {
+		t.Errorf("unrelated real account got %d new mail audit rows", n)
+	}
+}
+
+// TestCleanupPreDeleteRecheckCatchesMailboxCreatedAfterSnapshot simulates the
+// race where a mailbox appears under a run account AFTER cleanup's initial
+// snapshot: the fake engine's DeleteAccount hook inserts a live pending mailbox
+// (with a provision job and an engine account it represents) mid-cleanup. The
+// pre-delete re-check must refuse to delete the account (retryable, 409),
+// re-enqueue the new mailbox's delete job, and the retry must settle it — no
+// orphan engine account.
+func TestCleanupPreDeleteRecheckCatchesMailboxCreatedAfterSnapshot(t *testing.T) {
+	pool := requireDatabase(t)
+	engine := newFakeEngine()
+	svc := newMailService(pool, engine)
+	actor := fixtureTestActor(t, pool)
+	ctx := context.Background()
+	tag := randomSuffix(t)
+
+	// Run with account A owning one mailbox (so Cleanup's Phase A.2 drives its
+	// delete), and account B without a mailbox.
+	scene := &testfixture.Scenario{
+		Name: "p0-recheck",
+		Accounts: []testfixture.AccountSpec{
+			{Key: "a", Capabilities: []string{"mail.basic"}},
+			{Key: "b", Capabilities: []string{"mail.basic"}},
+		},
+		Steps: []testfixture.Step{
+			{Op: testfixture.OpCreateMailbox, Account: "a", Label: "m", LocalPart: "fxp0r" + tag},
+			{Op: testfixture.OpReconcileMail, TimeoutSeconds: 10},
+		},
+	}
+	run, handles, apiErr := testfixture.Apply(ctx, pool, svc, actor, scene, testfixture.Options{
+		TTLMinutes: 60, ReconcileTimeout: 10 * time.Second, ReconcilePoll: 20 * time.Millisecond,
+	})
+	if apiErr != nil {
+		t.Fatalf("Apply failed: %s (hint %s)", apiErr.Message, apiErr.Hint)
+	}
+	cleanupRuns(t, pool, run.ID)
+	accB := handles.Accounts["b"]
+
+	// On the engine delete of A's mailbox, inject a stray live mailbox for B
+	// with an engine account (via provision) — exactly what a background
+	// auto-provision would create after cleanup's snapshot.
+	var raceMailboxID string
+	engine.onDelete = func(string) {
+		engine.mu.Lock()
+		// Register the engine account this stray mailbox represents.
+		engine.accounts["fxp0rb"+tag] = "acct-fxp0rb" + tag
+		if engine.created < 2 {
+			engine.created++
+		}
+		engine.onDelete = nil
+		engine.mu.Unlock()
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO mailboxes (address, local_part, domain, owner_type, owner_account_id, display_name, status, quota_bytes, provider_account_id)
+			VALUES ($1, $2, 'fde2e.com', 'account', $3::uuid, 'race', 'active', 536870912, $4)
+			RETURNING id::text`, "fxp0rb"+tag+"@fde2e.com", "fxp0rb"+tag, accB.ID, "acct-fxp0rb"+tag).Scan(&raceMailboxID); err != nil {
+			t.Errorf("inject race mailbox: %v", err)
+		}
+		_, _ = pool.Exec(ctx, `INSERT INTO mail_addresses (address, owner_kind, owner_id) VALUES ($1, 'mailbox', $2::uuid)`, "fxp0rb"+tag+"@fde2e.com", raceMailboxID)
+	}
+
+	opts := testfixture.Options{
+		ReconcileTimeout: 2 * time.Second, ReconcilePoll: 20 * time.Millisecond,
+		CleanupWait: 2 * time.Second,
+	}
+	_, cleanErr := testfixture.Cleanup(ctx, pool, svc, actor, run.ID, opts)
+	if cleanErr == nil {
+		t.Fatal("cleanup deleted the account despite a mailbox created after its snapshot")
+	}
+	if cleanErr.Status() != http.StatusConflict {
+		t.Errorf("pre-delete recheck error status = %d, want 409 (msg %s)", cleanErr.Status(), cleanErr.Message)
+	}
+	// Both accounts must still exist (the re-check refuses the whole delete).
+	if n := count(t, pool, `SELECT count(*) FROM accounts WHERE id = ANY($1::uuid[])`, []string{handles.Accounts["a"].ID, accB.ID}); n != 2 {
+		t.Errorf("accounts deleted despite post-snapshot mailbox: rows = %d, want 2", n)
+	}
+	if raceMailboxID == "" {
+		t.Fatal("race mailbox was never injected (hook did not run)")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM mailboxes WHERE id = $1::uuid AND status = 'deleted'`, raceMailboxID); n != 1 {
+		t.Errorf("race mailbox not soft-deleted by recheck")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM mail_jobs WHERE mailbox_id = $1::uuid AND action = 'delete'`, raceMailboxID); n == 0 {
+		t.Errorf("race mailbox missing delete job after recheck")
+	}
+
+	// Retry: the race mailbox is now in the snapshot; its delete job drives the
+	// targeted engine deletion, then both accounts are deleted.
+	res, retryErr := testfixture.Cleanup(ctx, pool, svc, actor, run.ID, opts)
+	if retryErr != nil {
+		t.Fatalf("retry cleanup failed: %s (hint %s)", retryErr.Message, retryErr.Hint)
+	}
+	if res.State != testfixture.StateCleaned || res.AccountsDeleted != 2 {
+		t.Errorf("retry cleanup result = %+v, want cleaned/2 accounts", res)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM accounts WHERE id = ANY($1::uuid[])`, []string{handles.Accounts["a"].ID, accB.ID}); n != 0 {
+		t.Errorf("accounts survived retry cleanup: %d", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM mailboxes WHERE id = $1::uuid`, raceMailboxID); n != 0 {
+		t.Errorf("race mailbox row survived retry (engine deleted it)")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM mail_addresses WHERE owner_id = $1::uuid AND status = 'active'`, raceMailboxID); n != 0 {
+		t.Errorf("active race address survived after retry")
+	}
+	engine.mu.Lock()
+	remaining := len(engine.accounts)
+	createdCount, deletedCount := engine.created, engine.deleted
+	engine.mu.Unlock()
+	if remaining != 0 {
+		t.Errorf("orphan engine accounts remain: %v", engine.accounts)
+	}
+	if createdCount != deletedCount {
+		t.Errorf("engine create/delete imbalance: created=%d deleted=%d", createdCount, deletedCount)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// P1-1 / P1-3: retryable-failed janitor retry + terminal failure audit-once
+// ---------------------------------------------------------------------------
+
+// TestCleanupExpiredRetriesRetryableFailureAfterEngineRecovers: an expired run
+// whose mail engine delete fails is left 'failed' + meta.retryable=true by the
+// first sweep; once the engine recovers the next CleanupExpired cleans it,
+// deletes the account and writes exactly one summary audit.
+func TestCleanupExpiredRetriesRetryableFailureAfterEngineRecovers(t *testing.T) {
+	pool := requireDatabase(t)
+	engine := newFakeEngine()
+	svc := newMailService(pool, engine)
+	actor := fixtureTestActor(t, pool)
+	ctx := context.Background()
+	tag := randomSuffix(t)
+
+	run, handles, apiErr := testfixture.Apply(ctx, pool, svc, actor, &testfixture.Scenario{
+		Name:       "janitor-retry",
+		TTLMinutes: 5,
+		Accounts:   []testfixture.AccountSpec{{Key: "a", Capabilities: []string{"mail.basic"}}},
+		Steps: []testfixture.Step{
+			{Op: testfixture.OpCreateMailbox, Account: "a", Label: "m", LocalPart: "fxjr" + tag},
+			{Op: testfixture.OpReconcileMail, TimeoutSeconds: 10},
+		},
+	}, testfixture.Options{TTLMinutes: 60, ReconcileTimeout: 10 * time.Second, ReconcilePoll: 20 * time.Millisecond})
+	if apiErr != nil {
+		t.Fatalf("Apply failed: %s (hint %s)", apiErr.Message, apiErr.Hint)
+	}
+	cleanupRuns(t, pool, run.ID)
+	accID := handles.Accounts["a"].ID
+	// Expire the run and make the engine delete fail.
+	if _, err := pool.Exec(ctx, `UPDATE test_fixture_runs SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid`, run.ID); err != nil {
+		t.Fatalf("expire run: %v", err)
+	}
+	engine.mu.Lock()
+	engine.failDelete = true
+	engine.deleteErr = context.DeadlineExceeded
+	engine.mu.Unlock()
+
+	sweepOpts := testfixture.Options{ReconcileTimeout: 150 * time.Millisecond, ReconcilePoll: 20 * time.Millisecond, SweepLimit: 100}
+	first, sweepErr := testfixture.CleanupExpired(ctx, pool, svc, sweepOpts)
+	if sweepErr != nil {
+		t.Fatalf("first CleanupExpired failed: %s", sweepErr.Message)
+	}
+	if first.Failed < 1 {
+		t.Errorf("first sweep failed = %d, want >= 1", first.Failed)
+	}
+	// Run must be retryable-failed (so the next janitor sweep picks it up).
+	if n := count(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND state = 'failed' AND meta->>'retryable' = 'true'`, run.ID); n != 1 {
+		t.Fatalf("run not left retryable-failed after engine failure")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM accounts WHERE id = $1::uuid`, accID); n != 1 {
+		t.Errorf("account deleted while engine delete failing")
+	}
+
+	// Second sweep while the engine still fails: the janitor retries it (state
+	// retryable), but must NOT add another cleanup.fail audit fact.
+	second, sweepErr2 := testfixture.CleanupExpired(ctx, pool, svc, sweepOpts)
+	if sweepErr2 != nil {
+		t.Fatalf("second CleanupExpired failed: %s", sweepErr2.Message)
+	}
+	if second.Failed < 1 {
+		t.Errorf("second sweep failed = %d, want >= 1 (still retrying)", second.Failed)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'test_fixture.run.cleanup.fail' AND target_id = $1`, run.ID); n != 1 {
+		t.Errorf("cleanup.fail audits after two failed sweeps = %d, want exactly 1", n)
+	}
+
+	// Engine recovers: the next janitor sweep cleans the run.
+	engine.mu.Lock()
+	engine.failDelete = false
+	engine.mu.Unlock()
+	third, sweepErr3 := testfixture.CleanupExpired(ctx, pool, svc, sweepOpts)
+	if sweepErr3 != nil {
+		t.Fatalf("third CleanupExpired failed: %s", sweepErr3.Message)
+	}
+	if third.Cleaned < 1 {
+		t.Errorf("third sweep cleaned = %d, want >= 1", third.Cleaned)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM accounts WHERE id = $1::uuid`, accID); n != 0 {
+		t.Errorf("account survived after engine recovery")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND state = 'cleaned' AND cleaned_at IS NOT NULL`, run.ID); n != 1 {
+		t.Errorf("run not marked cleaned after engine recovery")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'test_fixture.run.cleanup' AND target_id = $1`, run.ID); n != 1 {
+		t.Errorf("summary cleanup audits = %d, want 1", n)
+	}
+	engine.mu.Lock()
+	remaining := len(engine.accounts)
+	engine.mu.Unlock()
+	if remaining != 0 {
+		t.Errorf("engine accounts remain after janitor cleanup: %v", engine.accounts)
+	}
+}
+
+// TestCleanupExpiredSkipsTerminalFailureAndAuditsOnce: a terminal failure (FK
+// RESTRICT reference such as pay_channels.owner_account_id) must not be retried
+// by the janitor and must write at most one cleanup.fail audit across repeated
+// sweeps.
+func TestCleanupExpiredSkipsTerminalFailureAndAuditsOnce(t *testing.T) {
+	pool := requireDatabase(t)
+	actor := fixtureTestActor(t, pool)
+	ctx := context.Background()
+	tag := randomSuffix(t)
+
+	run, handles, apiErr := testfixture.Apply(ctx, pool, nil, actor, &testfixture.Scenario{
+		Name:       "terminal-fail",
+		TTLMinutes: 5,
+		Accounts:   []testfixture.AccountSpec{{Key: "a"}},
+	}, testfixture.Options{TTLMinutes: 60})
+	if apiErr != nil {
+		t.Fatalf("Apply failed: %s", apiErr.Message)
+	}
+	accID := handles.Accounts["a"].ID
+	// A pay_channels row owned by the fixture account references accounts(id)
+	// with ON DELETE RESTRICT: cleanup cannot delete the account → terminal.
+	var channelID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO pay_channels (owner_account_id, kind, label, status, sealed_config)
+		VALUES ($1::uuid, 'static_qr_alipay', $2, 'active', '\x00'::bytea)
+		RETURNING id::text`, accID, "fx-channel-"+tag).Scan(&channelID); err != nil {
+		t.Fatalf("seed restricting pay channel: %v", err)
+	}
+	t.Cleanup(func() {
+		cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(cctx, `DELETE FROM pay_channels WHERE id = $1::uuid`, channelID)
+		_, _ = pool.Exec(cctx, `DELETE FROM audit_events WHERE account_id = $1::uuid OR target_id = $2`, accID, run.ID)
+		_, _ = pool.Exec(cctx, `DELETE FROM test_fixture_accounts WHERE run_id = $1::uuid`, run.ID)
+		_, _ = pool.Exec(cctx, `DELETE FROM accounts WHERE id = $1::uuid`, accID)
+		_, _ = pool.Exec(cctx, `DELETE FROM test_fixture_runs WHERE id = $1::uuid`, run.ID)
+	})
+	if _, err := pool.Exec(ctx, `UPDATE test_fixture_runs SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid`, run.ID); err != nil {
+		t.Fatalf("expire run: %v", err)
+	}
+
+	sweepOpts := testfixture.Options{SweepLimit: 100}
+	first, sweepErr := testfixture.CleanupExpired(ctx, pool, nil, sweepOpts)
+	if sweepErr != nil {
+		t.Fatalf("first CleanupExpired failed: %s", sweepErr.Message)
+	}
+	if first.Failed < 1 {
+		t.Errorf("first sweep failed = %d, want >= 1", first.Failed)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND state = 'failed' AND meta->>'terminal' = 'true' AND COALESCE(meta->>'retryable','false') = 'false'`, run.ID); n != 1 {
+		t.Fatalf("run not left terminal-failed")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'test_fixture.run.cleanup.fail' AND target_id = $1`, run.ID); n != 1 {
+		t.Errorf("cleanup.fail audits after terminal failure = %d, want 1", n)
+	}
+
+	// Repeated sweeps: the terminal-failed run is skipped (never re-audited).
+	for i := 0; i < 2; i++ {
+		again, againErr := testfixture.CleanupExpired(ctx, pool, nil, sweepOpts)
+		if againErr != nil {
+			t.Fatalf("sweep %d failed: %s", i+2, againErr.Message)
+		}
+		for _, e := range again.Errors {
+			if strings.HasPrefix(e, run.ID) {
+				t.Errorf("janitor retried terminal-failed run on sweep %d: %s", i+2, e)
+			}
+		}
+	}
+	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'test_fixture.run.cleanup.fail' AND target_id = $1`, run.ID); n != 1 {
+		t.Errorf("cleanup.fail audits after repeated sweeps = %d, want 1", n)
+	}
+
+	// Explicit operator cleanup after clearing the reference still works.
+	if _, err := pool.Exec(ctx, `DELETE FROM pay_channels WHERE id = $1::uuid`, channelID); err != nil {
+		t.Fatalf("clear restricting pay channel: %v", err)
+	}
+	res, cleanErr := testfixture.Cleanup(ctx, pool, nil, actor, run.ID, testfixture.Options{})
+	if cleanErr != nil {
+		t.Fatalf("explicit cleanup after clearing reference failed: %s", cleanErr.Message)
+	}
+	if res.State != testfixture.StateCleaned || res.AccountsDeleted != 1 {
+		t.Errorf("explicit cleanup result = %+v, want cleaned/1 account", res)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'test_fixture.run.cleanup' AND target_id = $1`, run.ID); n != 1 {
+		t.Errorf("summary cleanup audits after explicit cleanup = %d, want 1", n)
+	}
+}
+
+// TestApplyCreateAccountStatusBanned: the create_account step honours the
+// status field (aligned with AccountSpec) and can create a banned account.
+func TestApplyCreateAccountStatusBanned(t *testing.T) {
+	pool := requireDatabase(t)
+	actor := fixtureTestActor(t, pool)
+	scene := &testfixture.Scenario{
+		Name: "step-status",
+		Accounts: []testfixture.AccountSpec{
+			{Key: "active", Capabilities: []string{"chat.basic"}},
+		},
+		Steps: []testfixture.Step{
+			{Op: testfixture.OpCreateAccount, Key: "banned", Status: "banned"},
+		},
+	}
+	run, handles, apiErr := testfixture.Apply(context.Background(), pool, nil, actor, scene, testfixture.Options{TTLMinutes: 60})
+	if apiErr != nil {
+		t.Fatalf("Apply failed: %s (hint %s)", apiErr.Message, apiErr.Hint)
+	}
+	cleanupRuns(t, pool, run.ID)
+	banned := handles.Accounts["banned"]
+	if banned.Status != "banned" {
+		t.Errorf("create_account status = %q, want banned", banned.Status)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM accounts WHERE id = $1::uuid AND status = 'banned'`, banned.ID); n != 1 {
+		t.Errorf("banned account row status != banned")
+	}
+	if _, err := testfixture.Cleanup(context.Background(), pool, nil, actor, run.ID, testfixture.Options{}); err != nil {
+		t.Fatalf("cleanup failed: %s", err.Message)
 	}
 }

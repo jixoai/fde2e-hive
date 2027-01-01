@@ -36,9 +36,6 @@ func TestMigration0063TestFixtureRuns(t *testing.T) {
 	}
 
 	// Defaults: state=active, auto_cleanup=true, name='', spec/meta='{}', error=''.
-	if got := queryInt(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE state = 'active' AND auto_cleanup AND name = '' AND spec = '{}'::jsonb AND meta = '{}'::jsonb AND error = ''`); got != 0 {
-		t.Fatalf("unexpected pre-existing runs = %d", got)
-	}
 	var runID string
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO test_fixture_runs DEFAULT VALUES

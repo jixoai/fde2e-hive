@@ -2,7 +2,8 @@
 // qa/test-fixtures/cli.mjs — standalone CLI for the test fixture harness.
 //
 //   node qa/test-fixtures/cli.mjs --scenario qa/test-fixtures/scenarios/example-two-accounts.json \
-//        [--reveal-secrets] [--base-url http://127.0.0.1:8804] [--env-file /path/.env]
+//        [--reveal-secrets] [--base-url http://127.0.0.1:8804] [--accounts-url https://account.fde2e.com]
+//        [--env-file /path/.env]
 //   node qa/test-fixtures/cli.mjs --cleanup <runId> [...]
 //   node qa/test-fixtures/cli.mjs --list [...]
 //   node qa/test-fixtures/cli.mjs --cleanup-expired [...]
@@ -31,6 +32,8 @@ function usage() {
 
 Options:
   --base-url <url>     Hive API base URL (default ${DEFAULT_BASE_URL}; production is https://hive.fde2e.com)
+  --accounts-url <url> Accounts origin for login + SSO consent (default derived from --base-url:
+                       hive.fde2e.com → account.fde2e.com; local/single origin → same as --base-url)
   --env-file <path>    .env file to read HIVE_ADMIN_USERNAME/HIVE_ADMIN_PASSWORD from (never echoed)
   --reveal-secrets     Print one-time passwords/token plaintexts (off by default)
   -h, --help           Show this help
@@ -50,6 +53,7 @@ async function main() {
         list: { type: "boolean", default: false },
         "cleanup-expired": { type: "boolean", default: false },
         "base-url": { type: "string", default: DEFAULT_BASE_URL },
+        "accounts-url": { type: "string" },
         "env-file": { type: "string" },
         "reveal-secrets": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
@@ -70,6 +74,7 @@ async function main() {
     }
     const opts = {
       baseUrl,
+      accountsUrl: flags["accounts-url"] || process.env.HIVE_ACCOUNTS_URL || undefined,
       envFile: flags["env-file"],
       adminUsername: process.env.HIVE_ADMIN_USERNAME,
       adminPassword: process.env.HIVE_ADMIN_PASSWORD,

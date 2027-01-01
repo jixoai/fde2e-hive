@@ -8,10 +8,14 @@ import (
 // configuration (TEST_FIXTURES_*) and tests may shorten the timing knobs.
 const (
 	DefaultTTLMinutes       = 60
+	MinTTLMinutes           = 5
 	DefaultReconcileTimeout = 30 * time.Second
 	DefaultReconcilePoll    = 250 * time.Millisecond
 	DefaultCleanupWait      = 15 * time.Second
 	DefaultSweepLimit       = 50
+	// DefaultCleaningStaleAfter bounds how long a 'cleaning' run may sit without
+	// progress before the janitor treats it as an abandoned claim and retries.
+	DefaultCleaningStaleAfter = 5 * time.Minute
 )
 
 // Actor is the audit identity for a fixture operation. The HTTP admin surface
@@ -47,6 +51,9 @@ type Options struct {
 	CleanupWait time.Duration
 	// SweepLimit caps how many expired runs one CleanupExpired pass handles.
 	SweepLimit int
+	// CleaningStaleAfter bounds how long a run may remain in 'cleaning' without
+	// being touched before the janitor retries it (crash recovery).
+	CleaningStaleAfter time.Duration
 	// Now is a test hook for the clock (nil = time.Now).
 	Now func() time.Time
 }
@@ -59,7 +66,7 @@ func (o Options) now() time.Time {
 }
 
 func (o Options) ttlDefault() int {
-	if o.TTLMinutes < 1 {
+	if o.TTLMinutes < MinTTLMinutes {
 		return DefaultTTLMinutes
 	}
 	if o.TTLMinutes > MaxTTLMinutes {
@@ -94,6 +101,13 @@ func (o Options) sweepLimit() int {
 		return DefaultSweepLimit
 	}
 	return o.SweepLimit
+}
+
+func (o Options) cleaningStaleAfter() time.Duration {
+	if o.CleaningStaleAfter <= 0 {
+		return DefaultCleaningStaleAfter
+	}
+	return o.CleaningStaleAfter
 }
 
 func (o Options) mailDomain() string {

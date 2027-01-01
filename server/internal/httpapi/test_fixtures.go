@@ -176,6 +176,28 @@ func (a *api) testFixtureOptions() testfixture.Options {
 	}
 }
 
+// testFixturesGateMiddleware answers 404 E_NOT_FOUND for every
+// /api/admin/test-fixtures/* request while the harness is disabled, before the
+// session middleware would turn anonymous requests into 401 or non-admin ones
+// into 403. When enabled it passes through unchanged (the handlers still run
+// requireTestFixturesEnabled + requireAdminConsole).
+func (a *api) testFixturesGateMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, testFixturesPathPrefix) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !a.cfg.TestFixtures.Enabled {
+			apierr.Write(w, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "测试夹具功能未启用").
+				WithHint("需设置 TEST_FIXTURES_ENABLED=true（生产还需 TEST_FIXTURES_ALLOW_PRODUCTION=true）"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+const testFixturesPathPrefix = "/api/admin/test-fixtures/"
+
 // requireTestFixturesEnabled returns 404 E_NOT_FOUND when the harness is off.
 // Routes stay registered so the OpenAPI contract is stable; the guard keeps the
 // admin surface closed by default.
@@ -188,11 +210,13 @@ func (a *api) requireTestFixturesEnabled() *apierr.Error {
 }
 
 func (a *api) adminTestFixtureCreateRun(ctx context.Context, in *testFixtureRunCreateInput) (*testFixtureRunCreateOutput, error) {
-	snap, apiErr := requireAdminConsole(ctx)
-	if apiErr != nil {
+	// Disabled-first: when the harness is off the surface is 404 for everyone
+	// (anonymous, non-admin, admin alike) — never an auth oracle on the state.
+	if apiErr := a.requireTestFixturesEnabled(); apiErr != nil {
 		return nil, apiErr
 	}
-	if apiErr := a.requireTestFixturesEnabled(); apiErr != nil {
+	snap, apiErr := requireAdminConsole(ctx)
+	if apiErr != nil {
 		return nil, apiErr
 	}
 	if !isInternalAdminSnapshot(snap) {
@@ -225,10 +249,10 @@ func (a *api) adminTestFixtureCreateRun(ctx context.Context, in *testFixtureRunC
 }
 
 func (a *api) adminTestFixtureListRuns(ctx context.Context, _ *struct{}) (*testFixtureRunListOutput, error) {
-	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
+	if apiErr := a.requireTestFixturesEnabled(); apiErr != nil {
 		return nil, apiErr
 	}
-	if apiErr := a.requireTestFixturesEnabled(); apiErr != nil {
+	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
 		return nil, apiErr
 	}
 	items, listErr := testfixture.ListRuns(ctx, a.pool, 50)
@@ -242,10 +266,10 @@ func (a *api) adminTestFixtureListRuns(ctx context.Context, _ *struct{}) (*testF
 }
 
 func (a *api) adminTestFixtureGetRun(ctx context.Context, in *testFixtureRunGetInput) (*testFixtureRunGetOutput, error) {
-	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
+	if apiErr := a.requireTestFixturesEnabled(); apiErr != nil {
 		return nil, apiErr
 	}
-	if apiErr := a.requireTestFixturesEnabled(); apiErr != nil {
+	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
 		return nil, apiErr
 	}
 	detail, getErr := testfixture.GetRun(ctx, a.pool, strings.TrimSpace(in.ID))
@@ -258,11 +282,11 @@ func (a *api) adminTestFixtureGetRun(ctx context.Context, in *testFixtureRunGetI
 }
 
 func (a *api) adminTestFixtureCleanupRun(ctx context.Context, in *testFixtureRunGetInput) (*testFixtureRunCleanupOutput, error) {
-	snap, apiErr := requireAdminConsole(ctx)
-	if apiErr != nil {
+	if apiErr := a.requireTestFixturesEnabled(); apiErr != nil {
 		return nil, apiErr
 	}
-	if apiErr := a.requireTestFixturesEnabled(); apiErr != nil {
+	snap, apiErr := requireAdminConsole(ctx)
+	if apiErr != nil {
 		return nil, apiErr
 	}
 	if !isInternalAdminSnapshot(snap) {
@@ -283,10 +307,10 @@ func (a *api) adminTestFixtureCleanupRun(ctx context.Context, in *testFixtureRun
 }
 
 func (a *api) adminTestFixtureCleanupExpired(ctx context.Context, _ *struct{}) (*testFixtureCleanupExpiredOutput, error) {
-	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
+	if apiErr := a.requireTestFixturesEnabled(); apiErr != nil {
 		return nil, apiErr
 	}
-	if apiErr := a.requireTestFixturesEnabled(); apiErr != nil {
+	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
 		return nil, apiErr
 	}
 	result, sweepErr := testfixture.CleanupExpired(ctx, a.pool, a.mail, a.testFixtureOptions())

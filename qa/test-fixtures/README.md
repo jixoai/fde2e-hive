@@ -18,9 +18,9 @@
 
 | 环境变量 | 默认 | 说明 |
 |---|---|---|
-| `TEST_FIXTURES_ENABLED` | `false` | 关闭时所有 `/api/admin/test-fixtures/*` 返回 **404 `E_NOT_FOUND`**（路由仍注册以稳定 OpenAPI/CLI 契约）。 |
+| `TEST_FIXTURES_ENABLED` | `false` | 关闭时所有 `/api/admin/test-fixtures/*` 对任何调用方（匿名/非管理员/管理员）返回 **404 `E_NOT_FOUND`**（handler 前置 middleware 守卫；路由仍注册以稳定 OpenAPI/CLI 契约）。 |
 | `TEST_FIXTURES_ALLOW_PRODUCTION` | `false` | `HIVE_ENV=production` 且 `TEST_FIXTURES_ENABLED=true` 时**必须**同时为 `true`，否则配置校验失败、进程拒绝启动（fail-closed）。 |
-| `TEST_FIXTURES_TTL_MINUTES` | `60` | 场景未写 `ttlMinutes` 时的默认寿命（5–1440 分钟）；到期由 janitor 清理。 |
+| `TEST_FIXTURES_TTL_MINUTES` | `60` | 场景未写 `ttlMinutes` 时的默认寿命（5–1440 分钟，场景 `ttlMinutes` 同范围）；到期由 janitor 清理。 |
 | `TEST_FIXTURES_JANITOR_INTERVAL_SECONDS` | `60` | 后台 janitor 扫描间隔（5–86400 秒，可选；compose 未注入时用默认值）。 |
 
 本地/测试库启用示例（`.env` 或进程环境）：
@@ -46,7 +46,7 @@ TEST_FIXTURES_TTL_MINUTES=30
 | `POST /api/admin/test-fixtures/runs` | body＝场景 JSON（严格拒绝未知字段；≤50 账号 / ≤200 步骤 / ≤256KiB）。**201** 返回 `{run, handles}`；`handles` 含一次性密码/令牌明文，仅此一次复现。失败 400 `E_VALIDATION`（含整轮回滚）。 |
 | `GET /api/admin/test-fixtures/runs` | 最近 50 条：`{total, items:[{id,name,state,accountCount,autoCleanup,createdAt,expiresAt,cleanedAt,error}]}`，永不含明文。 |
 | `GET /api/admin/test-fixtures/runs/{id}` | 详情：run + 非敏感账号/令牌前缀/邮箱/挂靠元数据；永不含密码/令牌明文或哈希。 |
-| `DELETE /api/admin/test-fixtures/runs/{id}` | 两阶段清理（幂等）。200 `{runId,state:"cleaned",accountsDeleted,mailboxesDeleted,auditRowsRemoved}`；已清理→ 200 且计数 0；引擎删除未排空→ **409 `E_CONFLICT`**（可重试，run 保持 `cleaning`，**不删账号**）。 |
+| `DELETE /api/admin/test-fixtures/runs/{id}` | 两阶段清理（幂等）。200 `{runId,state:"cleaned",accountsDeleted,mailboxesDeleted,auditRowsRemoved}`；已清理→ 200 且计数 0；引擎删除未排空→ **409 `E_CONFLICT`**（可重试：run 置 `failed` + `meta.retryable=true`，**不删账号**）。 |
 | `POST /api/admin/test-fixtures/cleanup-expired` | 手动 TTL 清扫（与 janitor 同一逻辑）：返回 `{scanned,cleaned,failed,errors?}`。 |
 
 审计：`test_fixture.run.create`、`test_fixture.run.cleanup`（一条汇总）、`test_fixture.run.cleanup.fail`
@@ -92,7 +92,7 @@ TEST_FIXTURES_TTL_MINUTES=30
 
 | `op` | 字段 | 语义 |
 |---|---|---|
-| `create_account` | AccountSpec 全部字段 | 步骤中再建账号并注册句柄。 |
+| `create_account` | AccountSpec 全部字段（含 `status`） | 步骤中再建账号并注册句柄；`status:"banned"` 可建封禁账号。 |
 | `grant_capability` | `account`, `capability`, `expiresInDays?` | 授予能力（幂等 upsert；写审计）。 |
 | `revoke_capability` | `account`, `capability` | 撤销直接能力（不存在→400）。 |
 | `set_attribute` | `account`, `attributeKey`, `value` | upsert 账号属性（写审计，不记 value）。 |
@@ -102,7 +102,7 @@ TEST_FIXTURES_TTL_MINUTES=30
 | `set_mailbox_status` | `mailbox`, `status`（`suspended`/`active`） | 停用/恢复（入队 `suspend`/`resume` 作业）。 |
 | `attach_agent` | `agent`（须 internal active agent）, `mentor`（internal active，可 human/agent，≠agent）, `expiresInDays?`, `label?` | 写 `agent_attachments`（重复 active 对→409）；写 `agent.attachment.create` 审计。 |
 | `issue_attachment_token` | `agent`, `mentor`, `scopes?`, `expiresInDays?`, `label?`（缺省＝挂靠 label） | 按既有挂靠令牌规则签发（排除 `tokens:*`、交集封顶、同一挂靠至多一枚有效）；明文只进 `handles.tokens[label]` 与 `handles.attachments[att].token`；写 `agent.attachment.token.issue` 审计。 |
-| `reconcile_mail` | `timeoutSeconds?`（默认 30） | 在**事务提交后**驱动邮件 reconciler 直到本 run 邮箱 provision 完成（限时）；需邮件服务启用（否则 Apply 早退 400）。 |
+| `reconcile_mail` | `timeoutSeconds?`（默认 30） | 在**事务提交后**用定向接口 `ProcessMailboxJobs` 只驱动本 run 邮箱的 provision 完成（限时）；**不走全量 ReconcileOnce**，不会给无关账号或本 run 无邮箱账号自动开邮箱；需邮件服务启用（否则 Apply 早退 400）。 |
 | `revoke_api_token` | `account`, `token`（label） | 吊销本 run 签发的 API 令牌（删其 token-login 会话；写 `token.revoke`）。 |
 | `revoke_attachment` | `agent`, `mentor` | 撤销挂靠并吊销其挂靠令牌（写 `agent.attachment.revoke`）。 |
 
@@ -135,22 +135,32 @@ TEST_FIXTURES_TTL_MINUTES=30
 清理由 `DELETE /api/admin/test-fixtures/runs/{id}`、janitor 或 JS 助手触发，幂等且并发安全
 （每 run 的 advisory lock + 状态机 `active|failed → cleaning → cleaned | failed`）：
 
-1. **阶段 A（邮箱）**：本 run 账号的每个未删邮箱：软删 `mailboxes.status='deleted'`、删 `mail_aliases`、
-   入队 `mail_jobs('delete')`。
-2. **阶段 A.2（引擎确认）**：邮件服务启用时，有界循环驱动 `mailService.ReconcileOnce`（≤30s，250ms 轮询，
-   并重新武装被退避推迟的 delete 作业）直到这些邮箱的 delete 作业 `done`。
+1. **阶段 A（邮箱）**：本 run 账号的**所有**邮箱（含已 deleted 历史里 delete 作业未 `done` 的、以及可能在
+   快照后由后台自动开通新建的）：未删的软删 `mailboxes.status='deleted'`、删 `mail_aliases`、入队
+   `mail_jobs('delete')`。
+2. **阶段 A.2（引擎确认）**：邮件服务启用时，有界循环调用**定向** `mailService.ProcessMailboxJobs(ids, forceRetry=true)`
+   （≤30s，250ms 轮询，重新武装被退避推迟或失败的 delete 作业）直到这些邮箱的 delete 作业 `done`。
+   **绝不调用全量 `ReconcileOnce`**（其 `scanNewAccounts`/`scanAccountStatus` 会给无关真实账号自动开邮箱）。
    - **规则：在引擎账号销毁未被确认前，绝不删除账号或邮箱行**——否则删账号会级联删掉 `mailboxes` /
-     在途 `mail_jobs`，留下孤儿 Stalwart 引擎账号。未确认时返回 **409 `E_CONFLICT`（可重试）**，run 保持
-     `cleaning`（账号仍在，下次重试接着驱动）。
-   - 若邮箱带 `provider_account_id` 但当前邮件服务未启用：同样拒绝并保持 `cleaning`（启用邮件后重试）。
+     在途 `mail_jobs`，留下孤儿 Stalwart 引擎账号。未确认时返回 **409 `E_CONFLICT`（可重试）**，run 置
+     `failed` + `meta.retryable=true`（账号仍在，下次重试/ janitor 接着驱动）。
+   - 若邮箱带 `provider_account_id` 但当前邮件服务未启用：同样拒绝并保持可重试（启用邮件后重试）。
    - 若**没有**邮件服务且邮箱**没有** `provider_account_id`（不可能有引擎账号）：直接释放地址并删
      `mailboxes` 行，清理不会挂起。
-3. **阶段 B（账号）**：删除本 run 账号（级联 `credentials`/`api_tokens`/`capability_grants`/
-   `account_attributes`/`sessions`/`agent_attachments`/`account_emails`/…）。外键 RESTRICT 引用
-   （`orgs.owner_account_id` / `pay_apps`）不在夹具契约内：清洁失败以可读错误置 `failed` 并保留账号待重试。
-4. **审计**：删除本 run 噪音（`account_id` 或 `target_id` 命中 run 账号/邮箱/令牌/挂靠的 `audit_events`），
-   写**一条** `test_fixture.run.cleanup` 汇总（`runId/accountsDeleted/mailboxesDeleted/auditRowsRemoved`）。
+3. **阶段 B 删除前复检（账号）**：在同一事务内重查本 run 账号下**所有**邮箱，若仍有 live 邮箱或未确认引擎
+   销毁（如快照后后台自动开通新建）→ 重新入队 delete 并返回可重试，**不删账号**（防级联造成孤儿引擎账号）。
+   复检通过后删除本 run 账号（级联 `credentials`/`api_tokens`/`capability_grants`/`account_attributes`/
+   `sessions`/`agent_attachments`/`account_emails`/…）。外键 RESTRICT 引用（`orgs`/`pay_channels`/`pay_apps`）
+   不在夹具契约内：以**终态失败**置 `failed` + `meta.terminal=true` 并保留账号（janitor 不自动重试；解除引用
+   后显式 DELETE 仍可清理）。
+4. **审计**：按 run 账号 IDs + 这些账号名下**全部** mailbox IDs（含 deleted 历史）+ 令牌/挂靠 IDs 删除
+   `audit_events`（`account_id` 或 `target_id` 命中），写**一条** `test_fixture.run.cleanup` 汇总
+   （`runId/accountsDeleted/mailboxesDeleted/auditRowsRemoved/state`）。
 5. **收尾**：run 置 `cleaned`、`cleaned_at=now()`；行保留作历史；再次清理幂等返回 0 计数、不新增审计。
+
+**失败分类**：`retryable`（邮件未排空 / 邮件服务未启用 / 复检未通过）→ `failed` + `meta.retryable=true`，
+由 janitor 与显式 DELETE 重试；`terminal`（FK RESTRICT 等）→ `failed` + `meta.terminal=true`，janitor 跳过；
+每个 run **至多写一条** `test_fixture.run.cleanup.fail`（重复 tick 不重复写）。
 
 并发：并行 `DELETE` 由 advisory lock 串行化——一方清理，其余等待后返回已清理结果（或等待超时 409 可重试）；
 汇总审计永远只有一条。
@@ -158,10 +168,10 @@ TEST_FIXTURES_TTL_MINUTES=30
 ## 6. TTL janitor
 
 `hive serve` 在夹具启用且 pool 非空时与邮件 reconciler 并行启动 janitor：每
-`TEST_FIXTURES_JANITOR_INTERVAL_SECONDS` 调 `CleanupExpired`，清扫 `state IN ('active','failed')`、
-`auto_cleanup=true` 且 `expires_at < now()` 的 run；单个失败记日志并保留 `failed` 待重试；**绝不触碰
-非夹具账号**；`ctx` 取消即停（无 goroutine 泄漏）。`POST /api/admin/test-fixtures/cleanup-expired` 可手动
-触发同逻辑。
+`TEST_FIXTURES_JANITOR_INTERVAL_SECONDS` 调 `CleanupExpired`，以 `FOR UPDATE SKIP LOCKED` 原子领取过期且
+`auto_cleanup=true` 的 run：`active`、`failed`+`meta.retryable=true`、以及 stale `cleaning`（超过 5 分钟无进展）；
+**终态失败**（`meta.terminal=true`）不自动重试；单个失败记日志并保留可重试状态；**绝不触碰非夹具账号**；
+`ctx` 取消即停（无 goroutine 泄漏）。`POST /api/admin/test-fixtures/cleanup-expired` 可手动触发同逻辑。
 
 ## 7. Go 测试助手（in-repo）
 
@@ -213,16 +223,24 @@ await withFixtures(
 - `withFixtures(scenario, fn, opts)`：创建 → 回调 → **`finally` 始终清理**；回调抛错后仍清理并重抛原错；
   清理失败时抛出清理错误（两者都失败时抛带原错信息的清理错误）。
 - 凭据来源：`opts.adminUsername/adminPassword` → 环境变量 `HIVE_ADMIN_USERNAME`/`HIVE_ADMIN_PASSWORD` →
-  `opts.envFile`（仅当显式提供时读取；**不会默认读仓库外的 .env**）。助手登录走 `POST /api/auth/login`
-  → `POST /api/auth/sso/consent` → `POST /api/auth/sso/exchange`（与浏览器管理会话一致），退出时 `logout`。
+  `opts.envFile`（仅当显式提供时读取；**不会默认读仓库外的 .env**）。
+- **双 origin（生产）**：`baseUrl` 是 hive 域（默认 `http://127.0.0.1:8804`；生产 `https://hive.fde2e.com`），
+  `accountsUrl` 是 accounts 域（默认由 baseUrl 推导：`hive.*`→`account.*`，否则同 baseUrl；可显式传
+  `accountsUrl` 或 `HIVE_ACCOUNTS_URL`）。流程：accounts 域 `POST /api/auth/login` → accounts 域
+  `POST /api/auth/sso/consent`（用 accounts Cookie）→ hive 域匿名 `POST /api/auth/sso/exchange {code}`
+  换 hive host-only 会话 → hive 域 `/api/admin/test-fixtures/*`。Cookie **按 origin 分桶（host-only）**：
+  accounts Cookie 绝不发往 hive 域，反之亦然。退出时两个域各自 best-effort `logout`。本地单源
+  （`127.0.0.1:8804`）accountsUrl == baseUrl，与原行为一致。
 - **脱敏**：助手绝不打印密码/令牌；错误信息经 `redactSecrets` 脱敏（`hive_*` 与 password/plaintext 字段）。
 - Node 内置 fetch 默认不走 `HTTP_PROXY`，本地 `127.0.0.1` 直连即可；若你的 shell 全局代理由其他工具处理，请自行放行本机地址。
 
 ### 独立 CLI
 
 ```sh
-# 列出
+# 列出（生产：--base-url https://hive.fde2e.com，--accounts-url 自动推导 https://account.fde2e.com）
 node qa/test-fixtures/cli.mjs --list --base-url http://127.0.0.1:8804 --env-file /path/.env
+# 显式双域
+node qa/test-fixtures/cli.mjs --list --base-url https://hive.fde2e.com --accounts-url https://account.fde2e.com --env-file /path/.env
 # 按场景创建（默认自动清理；handles 默认脱敏）
 node qa/test-fixtures/cli.mjs --scenario qa/test-fixtures/scenarios/example-two-accounts.json --env-file /path/.env
 # 仅调试时显式显示一次性密码/令牌
@@ -232,7 +250,8 @@ node qa/test-fixtures/cli.mjs --cleanup <runId> --env-file /path/.env
 node qa/test-fixtures/cli.mjs --cleanup-expired --env-file /path/.env
 ```
 
-默认 `--base-url` 为 `http://127.0.0.1:8804`；生产为 `https://hive.fde2e.com`（需先显式启用双开关）。
+默认 `--base-url` 为 `http://127.0.0.1:8804`；生产为 `https://hive.fde2e.com`（需先显式启用双开关；
+`--accounts-url` 缺省自动推导为 `https://account.fde2e.com`）。
 `--env-file` 只在显式给出时读取；绝不打印凭据。`--scenario` 模式总是创建后自动清理（不存在跳过清理的开关）。
 
 ## 9. 旧 ad-hoc 脚本迁移指引
@@ -246,8 +265,9 @@ node qa/test-fixtures/cli.mjs --cleanup-expired --env-file /path/.env
 
 ## 10. 测试与门禁
 
-- `node --test qa/test-fixtures/*.test.mjs`（11 个用例：脱敏、env 解析、handles 格式化、SSO 会话、
-  create/cleanup、`withFixtures` 异常仍清理、清理失败重抛、管理门拒绝、缺凭据）。
+- `node --test qa/test-fixtures/*.test.mjs`（15 个用例：脱敏、env 解析、handles 格式化、SSO 会话、
+  create/cleanup、`withFixtures` 异常仍清理、清理失败重抛、管理门拒绝、缺凭据、双 origin 生产拓扑
+  （hive login 404 / account admin 404 / host-only Cookie 隔离）、accountsUrl 推导）。
 - `node --check qa/lib/test-fixtures.mjs qa/test-fixtures/cli.mjs`。
 - Go：`server/internal/testfixture`（回滚、多账号多步骤、明文零残留、清理/幂等/并发、引擎未确认不删、
   janitor、AutoCleanup）、`server/internal/httpapi`（404 关闭、管理门、create/list/get/cleanup 流程、

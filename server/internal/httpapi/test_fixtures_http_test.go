@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -54,43 +55,68 @@ func fixtureScenarioJSON(t *testing.T, scene map[string]any) string {
 }
 
 // TestTestFixturesDisabledReturns404: with the default (disabled) config every
-// fixture endpoint answers 404 E_NOT_FOUND even for a real admin session, and
-// nothing is created.
+// fixture endpoint answers 404 E_NOT_FOUND for EVERY caller — anonymous,
+// non-admin and real admin alike (the enabled guard runs before auth, so the
+// closed surface is not an auth oracle) — and nothing is created.
 func TestTestFixturesDisabledReturns404(t *testing.T) {
 	pool := requireDatabase(t)
-	env, _, _ := adminFixtureEnv(t, pool, nil)
+	env, adminName, password := adminFixtureEnv(t, pool, nil)
 	scenario := fixtureScenarioJSON(t, map[string]any{
 		"name":     "disabled",
 		"accounts": []map[string]any{{"key": "a"}},
 	})
-	before := countRows(t, pool, `SELECT count(*) FROM accounts WHERE username LIKE 'fx%'`)
+	beforeRuns := countRows(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE name = 'disabled'`)
 
-	create := env.do(t, http.MethodPost, "/api/admin/test-fixtures/runs", scenario, nil)
-	if create.status != http.StatusNotFound {
-		t.Fatalf("disabled create status = %d, want 404 (body %s)", create.status, create.body)
-	}
-	body := decode(t, create.body)
-	if body["code"] != "E_NOT_FOUND" {
-		t.Errorf("disabled create code = %v, want E_NOT_FOUND", body["code"])
-	}
-
-	for _, tc := range []struct{ method, path string }{
+	endpoints := []struct{ method, path string }{
+		{http.MethodPost, "/api/admin/test-fixtures/runs"},
 		{http.MethodGet, "/api/admin/test-fixtures/runs"},
 		{http.MethodGet, "/api/admin/test-fixtures/runs/00000000-0000-4000-8000-000000000000"},
 		{http.MethodDelete, "/api/admin/test-fixtures/runs/00000000-0000-4000-8000-000000000000"},
 		{http.MethodPost, "/api/admin/test-fixtures/cleanup-expired"},
-	} {
-		res := env.do(t, tc.method, tc.path, "", nil)
+	}
+
+	// Admin (hive session): 404 E_NOT_FOUND on every endpoint.
+	for _, tc := range endpoints {
+		bodyToSend := ""
+		if tc.method == http.MethodPost && tc.path == "/api/admin/test-fixtures/runs" {
+			bodyToSend = scenario
+		}
+		res := env.do(t, tc.method, tc.path, bodyToSend, nil)
 		if res.status != http.StatusNotFound {
-			t.Errorf("disabled %s %s status = %d, want 404 (body %s)", tc.method, tc.path, res.status, res.body)
+			t.Errorf("disabled admin %s %s status = %d, want 404 (body %s)", tc.method, tc.path, res.status, res.body)
 		}
 		if decode(t, res.body)["code"] != "E_NOT_FOUND" {
-			t.Errorf("disabled %s %s code = %v, want E_NOT_FOUND", tc.method, tc.path, decode(t, res.body)["code"])
+			t.Errorf("disabled admin %s %s code = %v, want E_NOT_FOUND", tc.method, tc.path, decode(t, res.body)["code"])
 		}
 	}
-	if after := countRows(t, pool, `SELECT count(*) FROM accounts WHERE username LIKE 'fx%'`); after != before {
-		t.Errorf("disabled fixture endpoint created accounts: before=%d after=%d", before, after)
+
+	// Anonymous: also 404 (not 401) — guard runs before auth.
+	anonEnv := newTestEnv(t, pool, nil) // disabled harness
+	for _, tc := range endpoints {
+		bodyToSend := ""
+		if tc.method == http.MethodPost && tc.path == "/api/admin/test-fixtures/runs" {
+			bodyToSend = scenario
+		}
+		res := anonEnv.do(t, tc.method, tc.path, bodyToSend, nil)
+		if res.status != http.StatusNotFound {
+			t.Errorf("disabled anon %s %s status = %d, want 404 (body %s)", tc.method, tc.path, res.status, res.body)
+		}
 	}
+
+	// Non-admin internal account (accounts cookie, no hive session): 404 as well.
+	suffix := randomSuffix(t)
+	userName := "fxdu" + suffix
+	seedAccount(t, pool, accountSeed{Username: userName, Password: password})
+	userEnv := newTestEnv(t, pool, nil)
+	loginAccountsSession(t, userEnv, userName, password)
+	if res := userEnv.do(t, http.MethodGet, "/api/admin/test-fixtures/runs", "", nil); res.status != http.StatusNotFound {
+		t.Errorf("disabled non-admin list status = %d, want 404 (body %s)", res.status, res.body)
+	}
+
+	if after := countRows(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE name = 'disabled'`); after != beforeRuns {
+		t.Errorf("disabled fixture endpoint created runs: before=%d after=%d", beforeRuns, after)
+	}
+	_ = adminName
 }
 
 // TestTestFixturesAdminGates: anonymous 401; non-admin internal user 403;
@@ -498,7 +524,7 @@ func TestTestFixturesConcurrentCleanupHTTP(t *testing.T) {
 
 // TestTestFixturesCleanupRetryableOnUndrainedMailEngine: with a fake engine
 // that fails DeleteAccount, DELETE returns 409 conflict (retryable), keeps the
-// account, and leaves the run 'cleaning'.
+// account, and leaves the run 'failed' + meta.retryable=true.
 func TestTestFixturesCleanupRetryableOnUndrainedMailEngine(t *testing.T) {
 	pool := requireDatabase(t)
 	engine := newFakeMailEngine()
@@ -547,8 +573,8 @@ func TestTestFixturesCleanupRetryableOnUndrainedMailEngine(t *testing.T) {
 	if n := countRows(t, pool, `SELECT count(*) FROM accounts WHERE id = $1::uuid`, accountID); n != 1 {
 		t.Errorf("account deleted while engine delete failing")
 	}
-	if n := countRows(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND state = 'cleaning'`, runID); n != 1 {
-		t.Errorf("run not left in cleaning state")
+	if n := countRows(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE id = $1::uuid AND state = 'failed' AND meta->>'retryable' = 'true'`, runID); n != 1 {
+		t.Errorf("run not left in retryable-failed state")
 	}
 	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'test_fixture.run.cleanup' AND target_id = $1`, runID); n != 0 {
 		t.Errorf("summary cleanup audit written before completion")
@@ -589,5 +615,274 @@ func TestTestFixturesTokenScopeTableEqual(t *testing.T) {
 		if testfixture.TokenScopeOrder[i] != scope {
 			t.Errorf("scope[%d] = %q, want %q", i, testfixture.TokenScopeOrder[i], scope)
 		}
+	}
+}
+
+// TestTestFixturesAuditReadShowsRunFacts: the read-side audit allowlist keeps
+// the fixture run facts (accounts count on create, state on cleanup, error on
+// cleanup.fail) visible through GET /api/audit?all=1.
+func TestTestFixturesAuditReadShowsRunFacts(t *testing.T) {
+	pool := requireDatabase(t)
+	env, _, _ := adminFixtureEnv(t, pool, fixtureEnabledConfig(60))
+	scenario := fixtureScenarioJSON(t, map[string]any{
+		"name":     "audit-read",
+		"accounts": []map[string]any{{"key": "a"}, {"key": "b"}},
+	})
+	create := env.do(t, http.MethodPost, "/api/admin/test-fixtures/runs", scenario, nil)
+	if create.status != http.StatusCreated {
+		t.Fatalf("create status = %d, body %s", create.status, create.body)
+	}
+	runID := decode(t, create.body)["run"].(map[string]any)["id"].(string)
+	cleanupRunsHTTP(t, pool, runID)
+
+	// Seed a cleanup.fail row for the run (the real failure path is covered by
+	// the testfixture package; here we only assert read-side visibility).
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO audit_events (actor_name, event_type, target_kind, target_id, summary, severity, result, meta)
+		VALUES ('fixtureadmin', 'test_fixture.run.cleanup.fail', 'test_fixture', $1, '清理测试夹具运行失败', 'warning', 'failed', $2::jsonb)`,
+		runID, fmt.Sprintf(`{"runId":%q,"fixtureRunId":%q,"error":"engine not drained","reason":"cleanup_failed","password":"leak"}`, runID, runID)); err != nil {
+		t.Fatalf("seed cleanup.fail audit: %v", err)
+	}
+
+	if del := env.do(t, http.MethodDelete, "/api/admin/test-fixtures/runs/"+runID, "", nil); del.status != http.StatusOK {
+		t.Fatalf("cleanup status = %d, body %s", del.status, del.body)
+	}
+	// Read the fixture audits back through the admin audit feed.
+	res := env.do(t, http.MethodGet, "/api/audit?type=test_fixture.run&all=1&pageSize=50", "", nil)
+	if res.status != http.StatusOK {
+		// The seeded admin may lack audit:read capability; admin bypasses
+		// capabilities in the API, so a 403 here means a real regression.
+		t.Fatalf("audit list status = %d, body %s", res.status, res.body)
+	}
+	items, _ := decode(t, res.body)["items"].([]any)
+	var createMeta, cleanupMeta, failMeta map[string]any
+	for _, raw := range items {
+		item, _ := raw.(map[string]any)
+		meta, _ := item["meta"].(map[string]any)
+		switch item["type"] {
+		case "test_fixture.run.create":
+			if meta["runId"] == runID {
+				createMeta = meta
+			}
+		case "test_fixture.run.cleanup":
+			if meta["runId"] == runID {
+				cleanupMeta = meta
+			}
+		case "test_fixture.run.cleanup.fail":
+			if meta["runId"] == runID {
+				failMeta = meta
+			}
+		}
+	}
+	if createMeta == nil {
+		t.Fatalf("test_fixture.run.create not visible in audit feed")
+	}
+	if createMeta["accounts"] == nil || createMeta["accounts"].(float64) != 2 {
+		t.Errorf("create audit meta.accounts = %v, want 2", createMeta["accounts"])
+	}
+	if cleanupMeta == nil {
+		t.Fatalf("test_fixture.run.cleanup not visible in audit feed")
+	}
+	if cleanupMeta["state"] != "cleaned" {
+		t.Errorf("cleanup audit meta.state = %v, want cleaned", cleanupMeta["state"])
+	}
+	if failMeta == nil {
+		t.Fatalf("test_fixture.run.cleanup.fail not visible in audit feed")
+	}
+	if failMeta["error"] != "engine not drained" {
+		t.Errorf("cleanup.fail audit meta.error = %v", failMeta["error"])
+	}
+	if _, leaked := failMeta["password"]; leaked {
+		t.Errorf("audit read leaked password key: %v", failMeta)
+	}
+}
+
+// TestTestFixturesCleanupRemovesMailboxCreateAuditFromHistory: mail.mailbox.create
+// is audited against target_id=mailboxID. After a first cleanup soft-deletes
+// the mailbox and the engine delete settles, a second cleanup's snapshot no
+// longer sees that mailbox — the audit noise must STILL be removed because the
+// mailbox belongs to a run account.
+func TestTestFixturesCleanupRemovesMailboxCreateAuditFromHistory(t *testing.T) {
+	pool := requireDatabase(t)
+	engine := newFakeMailEngine()
+	svc := mail.New(pool, mail.Config{
+		Enabled: true, EngineURL: "http://fake", AdminUser: "admin@fde2e.com", AdminPassword: "fake-secret",
+		Domain: "fde2e.com", Hostname: "mail.fde2e.com", AutoProvision: true,
+		DefaultQuotaBytes: 512 << 20, MaxQuotaBytes: 2 << 30, WebmailURL: "https://mail.fde2e.com",
+	}, engine, nil)
+	env, _, _ := adminFixtureEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.Mail = svc
+		cfg.TestFixtures = httpapi.TestFixturesConfig{
+			Enabled: true, TTLMinutes: 60,
+			ReconcileTimeout: 10 * time.Second, ReconcilePoll: 20 * time.Millisecond,
+		}
+	})
+	scenario := fixtureScenarioJSON(t, map[string]any{
+		"name":     "mail-audit-history",
+		"accounts": []map[string]any{{"key": "a", "capabilities": []string{"mail.basic"}}},
+		"steps": []map[string]any{
+			{"op": "create_mailbox", "account": "a", "label": "m", "localPart": "fxmh" + randomSuffix(t)},
+			{"op": "reconcile_mail", "timeoutSeconds": 10},
+		},
+	})
+	create := env.do(t, http.MethodPost, "/api/admin/test-fixtures/runs", scenario, nil)
+	if create.status != http.StatusCreated {
+		t.Fatalf("create status = %d, body %s", create.status, create.body)
+	}
+	created := decode(t, create.body)
+	runID := created["run"].(map[string]any)["id"].(string)
+	cleanupRunsHTTP(t, pool, runID)
+	mailboxID := created["handles"].(map[string]any)["mailboxes"].(map[string]any)["m"].(map[string]any)["id"].(string)
+
+	// The create audit references the mailbox id (not the run account).
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'mail.mailbox.create' AND target_id = $1`, mailboxID); n != 1 {
+		t.Fatalf("mail.mailbox.create audit for mailbox = %d, want 1", n)
+	}
+
+	del := env.do(t, http.MethodDelete, "/api/admin/test-fixtures/runs/"+runID, "", nil)
+	if del.status != http.StatusOK {
+		t.Fatalf("cleanup status = %d, body %s", del.status, del.body)
+	}
+	// The mailbox row is retained as deleted history, but its audit noise must
+	// be gone after cleanup.
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'mail.mailbox.create' AND target_id = $1`, mailboxID); n != 0 {
+		t.Errorf("mail.mailbox.create audit survived cleanup: %d rows", n)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE target_id = $1`, mailboxID); n != 0 {
+		t.Errorf("mailbox-targeted audit rows survived cleanup: %d", n)
+	}
+}
+
+// TestTestFixturesCleanupTargetsAllRunMailboxesIncludingHistory: after a
+// first cleanup leaves the delete job pending (retryable), a second cleanup
+// after the engine settles must still delete the mailbox's audit rows even
+// though the mailbox is now soft-deleted history.
+func TestTestFixturesCleanupAuditRowsOnRetryAfterSoftDelete(t *testing.T) {
+	pool := requireDatabase(t)
+	engine := newFakeMailEngine()
+	engine.mu.Lock()
+	engine.failDelete = true
+	engine.deleteErr = errors.New("engine delete unavailable")
+	engine.mu.Unlock()
+	svc := mail.New(pool, mail.Config{
+		Enabled: true, EngineURL: "http://fake", AdminUser: "admin@fde2e.com", AdminPassword: "fake-secret",
+		Domain: "fde2e.com", Hostname: "mail.fde2e.com", AutoProvision: true,
+		DefaultQuotaBytes: 512 << 20, MaxQuotaBytes: 2 << 30, WebmailURL: "https://mail.fde2e.com",
+	}, engine, nil)
+	env, _, _ := adminFixtureEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.Mail = svc
+		cfg.TestFixtures = httpapi.TestFixturesConfig{
+			Enabled: true, TTLMinutes: 60,
+			ReconcileTimeout: 200 * time.Millisecond, ReconcilePoll: 20 * time.Millisecond,
+		}
+	})
+	scenario := fixtureScenarioJSON(t, map[string]any{
+		"name":     "mail-audit-retry",
+		"accounts": []map[string]any{{"key": "a", "capabilities": []string{"mail.basic"}}},
+		"steps": []map[string]any{
+			{"op": "create_mailbox", "account": "a", "label": "m", "localPart": "fxmr" + randomSuffix(t)},
+			{"op": "reconcile_mail", "timeoutSeconds": 10},
+		},
+	})
+	create := env.do(t, http.MethodPost, "/api/admin/test-fixtures/runs", scenario, nil)
+	if create.status != http.StatusCreated {
+		t.Fatalf("create status = %d, body %s", create.status, create.body)
+	}
+	created := decode(t, create.body)
+	runID := created["run"].(map[string]any)["id"].(string)
+	cleanupRunsHTTP(t, pool, runID)
+	mailboxID := created["handles"].(map[string]any)["mailboxes"].(map[string]any)["m"].(map[string]any)["id"].(string)
+
+	// First cleanup: engine fails → 409 retryable; mailbox soft-deleted, audit stays.
+	if del := env.do(t, http.MethodDelete, "/api/admin/test-fixtures/runs/"+runID, "", nil); del.status != http.StatusConflict {
+		t.Fatalf("first cleanup status = %d, want 409 (body %s)", del.status, del.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'mail.mailbox.create' AND target_id = $1`, mailboxID); n != 1 {
+		t.Fatalf("mailbox create audit lost before cleanup completed")
+	}
+	// Engine recovers; retry cleanup; the mailbox row is soft-deleted history by
+	// now, yet its audit rows must be removed.
+	engine.mu.Lock()
+	engine.failDelete = false
+	engine.mu.Unlock()
+	if del := env.do(t, http.MethodDelete, "/api/admin/test-fixtures/runs/"+runID, "", nil); del.status != http.StatusOK {
+		t.Fatalf("retry cleanup status = %d, body %s", del.status, del.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'mail.mailbox.create' AND target_id = $1`, mailboxID); n != 0 {
+		t.Errorf("mail.mailbox.create audit survived retry cleanup: %d rows", n)
+	}
+}
+
+// TestTestFixturesCleanupDoesNotAutoProvisionHTTP: HTTP-level P0-1 check — a run
+// with account A (mailbox) + B (no mailbox) and a real unrelated internal
+// human account: after create + cleanup, B has no mailbox, the real account
+// has no mailbox, and the fake engine has zero remaining accounts.
+func TestTestFixturesCleanupDoesNotAutoProvisionHTTP(t *testing.T) {
+	pool := requireDatabase(t)
+	engine := newFakeMailEngine()
+	svc := mail.New(pool, mail.Config{
+		Enabled: true, EngineURL: "http://fake", AdminUser: "admin@fde2e.com", AdminPassword: "fake-secret",
+		Domain: "fde2e.com", Hostname: "mail.fde2e.com", AutoProvision: true,
+		DefaultQuotaBytes: 512 << 20, MaxQuotaBytes: 2 << 30, WebmailURL: "https://mail.fde2e.com",
+	}, engine, nil)
+	env, _, _ := adminFixtureEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.Mail = svc
+		cfg.TestFixtures = httpapi.TestFixturesConfig{
+			Enabled: true, TTLMinutes: 60,
+			ReconcileTimeout: 10 * time.Second, ReconcilePoll: 20 * time.Millisecond,
+		}
+	})
+	// Unrelated real internal human account without a mailbox.
+	tag := randomSuffix(t)
+	realID := seedAccount(t, pool, accountSeed{Username: "fxrealh" + tag, Password: "real password 12345", Realm: "internal", ActorKind: "human"})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(ctx, `DELETE FROM mail_jobs WHERE mailbox_id IN (SELECT id FROM mailboxes WHERE owner_account_id = $1::uuid)`, realID)
+		_, _ = pool.Exec(ctx, `DELETE FROM mail_addresses WHERE owner_id IN (SELECT id FROM mailboxes WHERE owner_account_id = $1::uuid)`, realID)
+		_, _ = pool.Exec(ctx, `DELETE FROM mailboxes WHERE owner_account_id = $1::uuid`, realID)
+		_, _ = pool.Exec(ctx, `DELETE FROM audit_events WHERE account_id = $1::uuid`, realID)
+	})
+	scenario := fixtureScenarioJSON(t, map[string]any{
+		"name": "http-p0-targeted",
+		"accounts": []map[string]any{
+			{"key": "a", "capabilities": []string{"mail.basic"}},
+			{"key": "b", "capabilities": []string{"chat.basic"}},
+		},
+		"steps": []map[string]any{
+			{"op": "create_mailbox", "account": "a", "label": "a-mail", "localPart": "fxhp" + tag},
+			{"op": "reconcile_mail", "timeoutSeconds": 10},
+		},
+	})
+	create := env.do(t, http.MethodPost, "/api/admin/test-fixtures/runs", scenario, nil)
+	if create.status != http.StatusCreated {
+		t.Fatalf("create status = %d, body %s", create.status, create.body)
+	}
+	created := decode(t, create.body)
+	runID := created["run"].(map[string]any)["id"].(string)
+	cleanupRunsHTTP(t, pool, runID)
+	accounts := created["handles"].(map[string]any)["accounts"].(map[string]any)
+	bID := accounts["b"].(map[string]any)["id"].(string)
+	if n := countRows(t, pool, `SELECT count(*) FROM mailboxes WHERE owner_account_id = $1::uuid`, bID); n != 0 {
+		t.Errorf("run account B (no create_mailbox) got %d mailbox(es)", n)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM mailboxes WHERE owner_account_id = $1::uuid`, realID); n != 0 {
+		t.Errorf("real account got %d mailbox(es) from fixture reconcile", n)
+	}
+	del := env.do(t, http.MethodDelete, "/api/admin/test-fixtures/runs/"+runID, "", nil)
+	if del.status != http.StatusOK {
+		t.Fatalf("cleanup status = %d, body %s", del.status, del.body)
+	}
+	engine.mu.Lock()
+	// fakeMailEngine counts delete calls in engine.deleted and drops passwords;
+	// its accounts map keeps the local→id pairing (mirrors the test fake shape).
+	createdCount, deletedCount := engine.created, engine.deleted
+	remainingPasswords := len(engine.passwords)
+	engine.mu.Unlock()
+	if remainingPasswords != 0 {
+		t.Errorf("engine passwords remain (accounts not fully deleted): %v", engine.passwords)
+	}
+	if createdCount != deletedCount {
+		t.Errorf("engine create/delete imbalance: created=%d deleted=%d", createdCount, deletedCount)
 	}
 }

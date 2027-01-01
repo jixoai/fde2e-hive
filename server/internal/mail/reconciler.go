@@ -698,6 +698,131 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
+// ProcessMailboxJobs processes the mail outbox for ONLY the given mailbox ids.
+//
+// It is the targeted counterpart of ReconcileOnce for callers that must never
+// touch unrelated accounts (the test fixture harness): it drives the existing
+// per-job handlers (provision/update/suspend/resume/alias_sync/delete via
+// processJob + CompleteJob/RetryJob) but NEVER runs the global passes
+// (reconcileDomains, reapStaleJobs, scanNewAccounts, scanAccountStatus,
+// syncUsage). It therefore can never auto-provision a mailbox for an unrelated
+// account or for a fixture account the caller did not explicitly equip.
+//
+// Jobs are claimed from the pending lane for those mailboxes:
+//   - due jobs (next_attempt_at <= now()) are claimed and processed;
+//   - failed jobs for the new mailbox delete action are requeued a bounded
+//     number of times (maxAttempts from RetryJob, i.e. 8) so a transient engine
+//     error self-heals; once a delete job is terminal ('failed' after the
+//     attempts ceiling) it is left as failed for the caller to observe;
+//   - pending jobs whose next_attempt_at lies in the future (RetryJob backoff)
+//     are NOT pulled forward implicitly; pass forceRetry=true to drive them now
+//     (the fixture cleanup loop does so while waiting for engine destruction).
+//
+// Processing is serialised against the in-process reconciler via reconcileMu
+// (the same mutex ReconcileOnce uses) so a background pass cannot interleave
+// half-processed jobs for the same mailbox. The cross-instance advisory lock
+// held by Service.Run is intentionally NOT required: each per-mailbox job claim
+// uses FOR UPDATE SKIP LOCKED, so concurrent claimers cannot double-process.
+func (s *Service) ProcessMailboxJobs(ctx context.Context, mailboxIDs []string, forceRetry bool) error {
+	if !s.Enabled() {
+		return ErrDisabled
+	}
+	if len(mailboxIDs) == 0 {
+		return nil
+	}
+	if !s.reconcileMu.TryLock() {
+		// Another pass (background or another caller) is running right now:
+		// do not block; the caller's bounded poll loop will retry.
+		return nil
+	}
+	defer s.reconcileMu.Unlock()
+
+	if forceRetry {
+		// Pull backoff-delayed pending jobs (RetryJob schedules +1m/+5m/… for
+		// failed attempts) up to now, and requeue failed delete jobs so the
+		// bounded cleanup loop converges. Only this run's mailboxes are touched.
+		if _, err := s.pool.Exec(ctx, `
+			UPDATE mail_jobs
+			SET status='pending', attempts=0, next_attempt_at=now(), last_error=NULL, updated_at=now()
+			WHERE mailbox_id = ANY($1::uuid[])
+			  AND (
+			    (action = 'delete' AND status = 'failed')
+			    OR (status = 'pending' AND next_attempt_at > now())
+			  )`, mailboxIDs); err != nil {
+			return fmt.Errorf("mail: re-arm mailbox jobs: %w", err)
+		}
+	}
+
+	// Claim in batches (mirrors ClaimDueJobs but scoped to the given mailboxes).
+	total := 0
+	for {
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			return fmt.Errorf("mail: begin targeted job claim: %w", err)
+		}
+		jobs, claimErr := claimDueJobsForMailboxes(ctx, tx, mailboxIDs, 20)
+		if claimErr != nil {
+			_ = tx.Rollback(ctx)
+			return claimErr
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("mail: commit targeted job claim: %w", err)
+		}
+		if len(jobs) == 0 {
+			return nil
+		}
+		for _, job := range jobs {
+			total++
+			if err := s.processJob(ctx, job); err != nil {
+				s.log.Warn("mail: targeted job failed", "action", job.Action, "mailbox", job.MailboxID, "attempts", job.Attempts+1, "error", err)
+				_ = RetryJob(ctx, s.pool, job.ID, job.Attempts+1, err)
+			} else {
+				_ = CompleteJob(ctx, s.pool, job.ID)
+			}
+		}
+		// Guard against a flood of jobs for one mailbox; the outer bounded loop
+		// re-drives when needed.
+		if total >= 200 {
+			return nil
+		}
+	}
+}
+
+// claimDueJobsForMailboxes claims up to limit due pending jobs restricted to
+// the given mailbox ids (scoped twin of ClaimDueJobs).
+func claimDueJobsForMailboxes(ctx context.Context, tx pgx.Tx, mailboxIDs []string, limit int) ([]Job, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	rows, err := tx.Query(ctx, `
+		WITH due AS (
+		  SELECT id FROM mail_jobs
+		  WHERE status = 'pending' AND next_attempt_at <= now()
+		    AND mailbox_id = ANY($1::uuid[])
+		  ORDER BY next_attempt_at
+		  LIMIT $2
+		  FOR UPDATE SKIP LOCKED
+		)
+		UPDATE mail_jobs j
+		SET status = 'running', updated_at = now()
+		FROM due
+		WHERE j.id = due.id
+		RETURNING j.id::text, j.action, j.mailbox_id::text, j.attempts, j.payload`, mailboxIDs, limit)
+	if err != nil {
+		return nil, fmt.Errorf("mail: claim mailbox jobs: %w", err)
+	}
+	defer rows.Close()
+	var jobs []Job
+	for rows.Next() {
+		var j Job
+		if err := rows.Scan(&j.ID, &j.Action, &j.MailboxID, &j.Attempts, &j.Payload); err != nil {
+			return nil, fmt.Errorf("mail: scan mailbox job: %w", err)
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, rows.Err()
+}
+
 // ReconcileOnce runs one full pass (used by tests and the admin endpoint).
 // It returns false when another pass is already running in this process.
 func (s *Service) ReconcileOnce(ctx context.Context) bool {

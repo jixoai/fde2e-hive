@@ -42,3 +42,11 @@
 - [x] G2 `spec emit` / `spec check` / `spec lint-cli`；`cli gen` / `gen --check` / `go test ./...`
 - [x] G3 `node --check` + `node --test qa/test-fixtures/*.test.mjs`
 - [x] G4 提交、推送分支、开 PR（不合并）
+
+## R. 复核修复（PR #73 独立复核）
+
+- [x] R1 P0-1：`mail.Service.ProcessMailboxJobs` 定向接口（仅按 mailboxIDs 驱动，绝不全量 ReconcileOnce）；Apply `reconcile_mail` 与 Cleanup 改用定向接口；Cleanup 删除账号前复检邮箱；测试：无邮箱 run 账号不被自动开通、无关真实账号不受影响、快照后新邮箱被复检拦截
+- [x] R2 P1-1/P1-3：可重试失败 → `failed`+meta.retryable（janitor 重试）；终态失败 → `failed`+meta.terminal（janitor 不重试）；CleanupExpired 原子 SKIP LOCKED 领取 active/retryable-failed/stale-cleaning；每 run 至多一条 cleanup.fail 审计；测试：引擎失败→恢复后 janitor 清成功；终态失败重复 tick 不重试/不重复审计
+- [x] R3 P1-2：JS 助手双 origin（accountsUrl 推导/显式；Cookie 按 host 分桶）+ CLI `--accounts-url`；node:test 覆盖生产两域拓扑（hive login 404 / account admin 404）
+- [x] R4 P2：audit allowlist 补 `accounts`/`state`/`error`/`revoked` + /api/audit 读侧测试；scope 规则对等测试（httpapi parity test）
+- [x] R5 P3：create_account status、TTL 5–1440 统一、AutoCleanup 注释、关闭态对所有调用方 404（提前 middleware 守卫）、迁移测试恒真断言删除、测试残留清理、历史邮箱审计清理、CLI/README/PR body 更新

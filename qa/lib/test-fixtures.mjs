@@ -2,11 +2,23 @@
 // scripts (change feat-test-fixture-harness).
 //
 // Wraps the admin test-fixture API (POST/GET/DELETE /api/admin/test-fixtures/…):
-//   - logs in as the internal admin (accounts login → SSO consent → hive
-//     session exchange), the same browser handoff an admin does;
+//   - logs in as the internal admin (accounts login → SSO consent on the
+//     accounts origin → hive session exchange on the hive origin), the same
+//     browser handoff an admin does;
 //   - creates a declarative run (accounts + multi-step data) transactionally;
 //   - returns one-time handles (passwords/tokens) WITHOUT printing them;
 //   - withFixtures(scenario, fn) ALWAYS cleans up in a finally block.
+//
+// Two origins (production):
+//   - `baseUrl`     hive origin (default http://127.0.0.1:8804) — admin
+//                   /api/admin/* calls + the anonymous sso/exchange leg;
+//   - `accountsUrl` accounts origin (default derived from baseUrl: a `hive`
+//                   host maps to `account`, e.g. https://hive.fde2e.com →
+//                   https://account.fde2e.com; otherwise same as baseUrl) —
+//                   /api/auth/login + /api/auth/sso/consent.
+// Single-origin local dev (one 127.0.0.1:8804) works with accountsUrl=baseUrl.
+// Cookies are host-only: each origin keeps its own jar, so the accounts cookie
+// is never sent to the hive origin and vice versa (matching the browser).
 //
 // Zero new npm dependencies: only the Node 24 built-in fetch is used. Node's
 // global fetch ignores HTTP_PROXY/HTTPS_PROXY by default; if your environment
@@ -80,21 +92,52 @@ export async function resolveCredentials(opts = {}) {
   return { username, password };
 }
 
-/** Build a Cookie header from a list of Set-Cookie header values. */
-function applySetCookies(jar, setCookies) {
-  for (const line of setCookies || []) {
-    const first = String(line).split(";")[0];
-    const eq = first.indexOf("=");
-    if (eq <= 0) continue;
-    const name = first.slice(0, eq).trim();
-    const value = first.slice(eq + 1).trim();
-    if (!value) jar.delete(name);
-    else jar.set(name, value);
+// A lightweight cookie-carrying fetch wrapper (Node's fetch has no cookie jar).
+// Cookies are HOST-ONLY (browser semantics): each origin (scheme://host:port)
+// has its own jar, so an accounts-origin cookie never travels to the hive
+// origin and vice versa.
+class CookieJar {
+  constructor() {
+    this.byOrigin = new Map();
   }
-}
-
-function cookieHeader(jar) {
-  return [...jar.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
+  originOf(url) {
+    try {
+      return new URL(url).origin;
+    } catch {
+      return "";
+    }
+  }
+  cookiesFor(url) {
+    const origin = this.originOf(url);
+    const jar = this.byOrigin.get(origin);
+    if (!jar || jar.size === 0) return "";
+    return [...jar.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
+  }
+  setCookiesFor(url, setCookieLines) {
+    const origin = this.originOf(url);
+    let jar = this.byOrigin.get(origin);
+    if (!jar) {
+      jar = new Map();
+      this.byOrigin.set(origin, jar);
+    }
+    for (const line of setCookieLines || []) {
+      const first = String(line).split(";")[0];
+      const eq = first.indexOf("=");
+      if (eq <= 0) continue;
+      const name = first.slice(0, eq).trim();
+      const value = first.slice(eq + 1).trim();
+      if (!value) jar.delete(name);
+      else jar.set(name, value);
+    }
+    return jar;
+  }
+  clearFor(url) {
+    this.byOrigin.delete(this.originOf(url));
+  }
+  get(url, name) {
+    const jar = this.byOrigin.get(this.originOf(url));
+    return jar ? jar.get(name) : undefined;
+  }
 }
 
 function getSetCookies(res) {
@@ -103,24 +146,63 @@ function getSetCookies(res) {
   return raw ? [raw] : [];
 }
 
-// A lightweight cookie-carrying fetch wrapper (Node's fetch has no cookie jar).
+function trimTrailingSlash(url) {
+  return String(url || "").replace(/\/+$/, "");
+}
+
+/** Derive the accounts origin from the hive origin (hive.fde2e.com → account.fde2e.com). */
+export function deriveAccountsUrl(baseUrl) {
+  try {
+    const u = new URL(baseUrl);
+    const first = u.hostname.split(".")[0];
+    let mapped = u.hostname;
+    if (first === "hive") {
+      mapped = ["account", ...u.hostname.split(".").slice(1)].join(".");
+    } else if (first.endsWith("-hive")) {
+      mapped = [first.slice(0, -"-hive".length) + "-account", ...u.hostname.split(".").slice(1)].join(".");
+    }
+    if (mapped !== u.hostname) {
+      u.hostname = mapped;
+    }
+    return u.origin;
+  } catch {
+    return trimTrailingSlash(baseUrl);
+  }
+}
+
+/** Resolve the two origins from options/env (see header comment). */
+export function resolveOrigins(opts = {}) {
+  const baseUrl = trimTrailingSlash(opts.baseUrl || process.env.HIVE_API_BASE_URL || DEFAULT_BASE_URL);
+  let accountsUrl = opts.accountsUrl || opts.accountsBaseUrl || process.env.HIVE_ACCOUNTS_URL || "";
+  if (!accountsUrl) {
+    accountsUrl = deriveAccountsUrl(baseUrl);
+  }
+  return { apiBaseUrl: baseUrl, accountsUrl: trimTrailingSlash(accountsUrl) };
+}
+
+// The admin session wraps the two origins + host-only cookie jar. `request`
+// targets the hive API origin (baseUrl); `accountsRequest` targets the
+// accounts origin (used for login + SSO consent). `baseUrl` is kept as the
+// hive origin for callers.
 class CookieSession {
-  constructor(baseUrl) {
-    this.baseUrl = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
-    this.jar = new Map();
+  constructor(baseUrl, accountsUrl) {
+    this.baseUrl = trimTrailingSlash(baseUrl || DEFAULT_BASE_URL);
+    this.accountsUrl = trimTrailingSlash(accountsUrl || deriveAccountsUrl(this.baseUrl));
+    this.jar = new CookieJar();
   }
 
-  async request(method, path, body, extraHeaders = {}) {
+  async send(base, method, path, body, extraHeaders = {}) {
+    const url = `${base}${path}`;
     const headers = { Accept: "application/json", ...extraHeaders };
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const cookie = cookieHeader(this.jar);
+    const cookie = this.jar.cookiesFor(url);
     if (cookie) headers.Cookie = cookie;
-    const res = await fetch(`${this.baseUrl}${path}`, {
+    const res = await fetch(url, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    applySetCookies(this.jar, getSetCookies(res));
+    this.jar.setCookiesFor(url, getSetCookies(res));
     const text = await res.text();
     let json = null;
     try {
@@ -128,7 +210,17 @@ class CookieSession {
     } catch {
       json = null;
     }
-    return { status: res.status, json, text, headers: res.headers };
+    return { status: res.status, json, text, headers: res.headers, url };
+  }
+
+  // Admin/hive-origin request (baseUrl).
+  async request(method, path, body, extraHeaders = {}) {
+    return this.send(this.baseUrl, method, path, body, extraHeaders);
+  }
+
+  // Accounts-origin request (login / SSO consent).
+  async accountsRequest(method, path, body, extraHeaders = {}) {
+    return this.send(this.accountsUrl, method, path, body, extraHeaders);
   }
 
   async ensureOk(label, res, secrets = []) {
@@ -141,16 +233,26 @@ class CookieSession {
 }
 
 /**
- * Log in as the admin and complete the SSO consent → hive exchange handoff so
- * the session can call /api/admin/*. Returns the authenticated CookieSession.
+ * Log in as the admin and complete the browser handoff so the session can call
+ * /api/admin/* on the hive origin:
+ *
+ *   1. accounts origin: POST /api/auth/login        (accounts session cookie)
+ *   2. accounts origin: POST /api/auth/sso/consent (one-time sso_code; needs
+ *      the accounts cookie — the accounts origin only sees its own cookies)
+ *   3. hive origin:     POST /api/auth/sso/exchange {code} (anonymous; mints
+ *      the hive host-only session cookie in the hive origin's jar)
+ *
+ * With a single local origin (accountsUrl == baseUrl) all three calls hit the
+ * same host, exactly like the old behavior. Returns the authenticated
+ * CookieSession.
  */
 export async function adminSession(opts = {}) {
-  const baseUrl = opts.baseUrl || DEFAULT_BASE_URL;
+  const { apiBaseUrl, accountsUrl } = resolveOrigins(opts);
   const { username, password } = await resolveCredentials(opts);
   const secrets = [password];
-  const session = new CookieSession(baseUrl);
+  const session = new CookieSession(apiBaseUrl, accountsUrl);
 
-  const login = await session.request("POST", "/api/auth/login", {
+  const login = await session.accountsRequest("POST", "/api/auth/login", {
     identifier: username,
     password,
   });
@@ -158,22 +260,33 @@ export async function adminSession(opts = {}) {
   if (login.json?.mustChangePassword) {
     throw new Error("admin account must change its initial password before test fixtures can be used");
   }
-  const consent = await session.request("POST", "/api/auth/sso/consent", {
+  const consent = await session.accountsRequest("POST", "/api/auth/sso/consent", {
     redirectTo: "/",
   });
   await session.ensureOk("sso consent", consent, secrets);
   const code = consent.json?.ssoCode;
   if (!code) throw new Error("sso consent returned no ssoCode");
+  // The exchange is anonymous and must run on the hive origin so the minted
+  // session cookie lands in the hive host-only jar (audience=hive).
   const exchange = await session.request("POST", "/api/auth/sso/exchange", { code });
   await session.ensureOk("sso exchange", exchange, secrets);
   return session;
 }
 
 async function logoutQuietly(session) {
+  // Best effort: log out the hive session (and the accounts session when a
+  // separate accounts origin was used). Failures must never mask the result.
   try {
     await session.request("POST", "/api/auth/logout");
   } catch {
-    // best effort: logout failure must never mask the real result
+    // ignore
+  }
+  if (session.accountsUrl !== session.baseUrl) {
+    try {
+      await session.accountsRequest("POST", "/api/auth/logout");
+    } catch {
+      // ignore
+    }
   }
 }
 

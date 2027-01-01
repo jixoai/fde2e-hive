@@ -12,10 +12,12 @@ import {
   cleanupExpired,
   cleanupRun,
   createRun,
+  deriveAccountsUrl,
   formatHandles,
   listRuns,
   parseEnvFile,
   redactSecrets,
+  resolveOrigins,
   withFixtures,
 } from "../lib/test-fixtures.mjs";
 
@@ -189,7 +191,10 @@ test("adminSession performs login → consent → exchange → hive session", as
   const stub = await startStub();
   try {
     const session = await adminSession({ baseUrl: stub.baseUrl, ...creds });
-    assert.equal(session.jar.get("hive_session"), "hive-session-token");
+    // Single origin: accountsUrl derived == baseUrl; hive cookie stored in the
+    // baseUrl origin jar.
+    assert.equal(session.accountsUrl, stub.baseUrl);
+    assert.equal(session.jar.get(session.baseUrl, "hive_session"), "hive-session-token");
     const paths = stub.calls.map((c) => `${c.method} ${c.path}`);
     assert.deepEqual(paths, [
       "POST /api/auth/login",
@@ -339,4 +344,278 @@ test("missing credentials throws without printing anything", async () => {
     () => adminSession({ baseUrl: "http://127.0.0.1:1", adminUsername: "", adminPassword: "" }),
     /missing admin credentials/,
   );
+});
+
+
+// ---------------------------------------------------------------------------
+// Dual-origin (production topology): hive.fde2e.com + account.fde2e.com
+// ---------------------------------------------------------------------------
+
+test("deriveAccountsUrl maps hive origins to the accounts origin", () => {
+  assert.equal(deriveAccountsUrl("https://hive.fde2e.com"), "https://account.fde2e.com");
+  assert.equal(deriveAccountsUrl("https://alpha-hive.fde2e.com"), "https://alpha-account.fde2e.com");
+  assert.equal(deriveAccountsUrl("https://hive.fde2e.com/"), "https://account.fde2e.com");
+  assert.equal(deriveAccountsUrl("http://127.0.0.1:8804"), "http://127.0.0.1:8804");
+  assert.equal(deriveAccountsUrl("https://example.test"), "https://example.test");
+  const origins = resolveOrigins({ baseUrl: "https://hive.fde2e.com" });
+  assert.equal(origins.apiBaseUrl, "https://hive.fde2e.com");
+  assert.equal(origins.accountsUrl, "https://account.fde2e.com");
+  const explicit = resolveOrigins({ baseUrl: "https://hive.fde2e.com", accountsUrl: "https://account.example.test/" });
+  assert.equal(explicit.accountsUrl, "https://account.example.test");
+});
+
+// Production topology in two real HTTP servers:
+//   - hive origin: /api/auth/login returns 404 (nginx); /api/admin/* works only
+//     with a hive-audience cookie; /api/auth/sso/exchange mints that cookie.
+//   - account origin: /api/auth/login + /api/auth/sso/consent work with the
+//     accounts cookie; /api/admin/* returns 404 (nginx).
+// The client must log in on account, consent on account (cookie host-only),
+// exchange on hive, and call admin APIs with the hive cookie only.
+function startHiveOriginStub() {
+  const calls = [];
+  const runs = new Map();
+  let runCounter = 0;
+  const control = { failNextCleanup: false };
+  const server = createServer(async (req, res) => {
+    const body = [];
+    for await (const chunk of req) body.push(chunk);
+    const raw = Buffer.concat(body).toString("utf8");
+    const json = raw ? JSON.parse(raw) : null;
+    const url = new URL(req.url, "http://stub.local");
+    const cookies = Object.fromEntries(
+      (req.headers.cookie || "")
+        .split(";")
+        .map((part) => part.trim().split("="))
+        .filter((pair) => pair.length === 2 && pair[0]),
+    );
+    const send = (status, payload, setCookies = []) => {
+      const headers = { "Content-Type": "application/json" };
+      if (setCookies.length) headers["Set-Cookie"] = setCookies;
+      res.writeHead(status, headers);
+      res.end(JSON.stringify(payload));
+      return true;
+    };
+    calls.push({ host: "hive", method: req.method, path: url.pathname, cookies, json });
+
+    // nginx on hive: password login is 404.
+    if (url.pathname === "/api/auth/login") {
+      return send(404, { code: "E_NOT_FOUND", message: "not found" });
+    }
+    // sso exchange is anonymous on hive and mints the hive-audience cookie.
+    if (req.method === "POST" && url.pathname === "/api/auth/sso/exchange") {
+      if (json?.code !== "sso-code-two-origin-0123456789") {
+        return send(401, { code: "E_INVALID_CREDENTIALS", message: "bad code" });
+      }
+      return send(200, { account: { username: "hiveowner" } }, [
+        "hive_session=hive-hive-session-token; Path=/; HttpOnly",
+      ]);
+    }
+    if (req.method === "POST" && url.pathname === "/api/auth/logout") {
+      return send(200, { ok: true });
+    }
+    const adminGate = () => {
+      // Only the hive-audience cookie is accepted here; an accounts token from
+      // another host would never be sent anyway (host-only jars).
+      if (cookies.hive_session === "hive-hive-session-token") return false;
+      if (!cookies.hive_session) return send(401, { code: "E_UNAUTHENTICATED", message: "请先登录" });
+      return send(403, { code: "E_FORBIDDEN", message: "此操作需要管理员权限" });
+    };
+    if (req.method === "POST" && url.pathname === "/api/admin/test-fixtures/runs") {
+      const denied = adminGate();
+      if (denied) return denied;
+      runCounter++;
+      const id = `run-${runCounter}`;
+      const state = { run: { id, name: json?.name || "", state: "active", autoCleanup: true }, cleaned: false };
+      runs.set(id, state);
+      return send(201, {
+        run: state.run,
+        handles: {
+          accounts: { a: { id: `acct-${runCounter}`, username: `fx${runCounter}`, password: `plainpw-${runCounter}-abcdef` } },
+          tokens: {},
+          attachments: {},
+          mailboxes: {},
+        },
+      });
+    }
+    const cleanupMatch = url.pathname.match(/^\/api\/admin\/test-fixtures\/runs\/([^/]+)$/);
+    if (req.method === "DELETE" && cleanupMatch) {
+      const denied = adminGate();
+      if (denied) return denied;
+      const id = decodeURIComponent(cleanupMatch[1]);
+      const state = runs.get(id);
+      if (!state) return send(404, { code: "E_NOT_FOUND", message: "夹具运行不存在" });
+      if (control.failNextCleanup) {
+        control.failNextCleanup = false;
+        return send(409, { code: "E_CONFLICT", message: "等待邮件引擎销毁账号超时" });
+      }
+      state.cleaned = true;
+      return send(200, { runId: id, state: "cleaned", accountsDeleted: 1, mailboxesDeleted: 0, auditRowsRemoved: 1 });
+    }
+    if (req.method === "GET" && url.pathname === "/api/admin/test-fixtures/runs") {
+      const denied = adminGate();
+      if (denied) return denied;
+      return send(200, { total: runs.size, items: [] });
+    }
+    return send(404, { code: "E_NOT_FOUND", message: "not found" });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      resolve({ baseUrl: `http://127.0.0.1:${port}`, calls, runs, control, close: () => new Promise((r) => server.close(r)) });
+    });
+  });
+}
+
+function startAccountOriginStub() {
+  const calls = [];
+  const server = createServer(async (req, res) => {
+    const body = [];
+    for await (const chunk of req) body.push(chunk);
+    const raw = Buffer.concat(body).toString("utf8");
+    const json = raw ? JSON.parse(raw) : null;
+    const url = new URL(req.url, "http://stub.local");
+    const cookies = Object.fromEntries(
+      (req.headers.cookie || "")
+        .split(";")
+        .map((part) => part.trim().split("="))
+        .filter((pair) => pair.length === 2 && pair[0]),
+    );
+    const send = (status, payload, setCookies = []) => {
+      const headers = { "Content-Type": "application/json" };
+      if (setCookies.length) headers["Set-Cookie"] = setCookies;
+      res.writeHead(status, headers);
+      res.end(JSON.stringify(payload));
+      return true;
+    };
+    calls.push({ host: "account", method: req.method, path: url.pathname, cookies, json });
+
+    // nginx on account: admin API is 404.
+    if (url.pathname.startsWith("/api/admin/")) {
+      return send(404, { code: "E_NOT_FOUND", message: "not found" });
+    }
+    if (req.method === "POST" && url.pathname === "/api/auth/login") {
+      if (json?.identifier === "hiveowner" && json?.password === "p@ss=word-123") {
+        return send(200, { account: { username: "hiveowner" }, mustChangePassword: false }, [
+          "hive_session=accounts-accounts-token; Path=/; HttpOnly",
+          "hive_accounts=accounts-accounts-token; Path=/; HttpOnly",
+        ]);
+      }
+      return send(401, { code: "E_INVALID_CREDENTIALS", message: "invalid credentials" });
+    }
+    if (req.method === "POST" && url.pathname === "/api/auth/sso/consent") {
+      // Needs the ACCOUNTS cookie (host-only on this origin).
+      if (cookies.hive_session !== "accounts-accounts-token") {
+        return send(403, { code: "E_FORBIDDEN", message: "仅 accounts 会话可以授权" });
+      }
+      return send(200, { ssoCode: "sso-code-two-origin-0123456789" });
+    }
+    if (req.method === "POST" && url.pathname === "/api/auth/logout") {
+      return send(200, { ok: true });
+    }
+    if (req.method === "POST" && url.pathname === "/api/auth/sso/exchange") {
+      // The exchange belongs to the hive host; reaching it on account means
+      // the client sent it to the wrong origin.
+      return send(404, { code: "E_NOT_FOUND", message: "not found" });
+    }
+    return send(404, { code: "E_NOT_FOUND", message: "not found" });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      resolve({ baseUrl: `http://127.0.0.1:${port}`, calls, close: () => new Promise((r) => server.close(r)) });
+    });
+  });
+}
+
+test("production topology: login/consent on account origin, exchange + admin API on hive origin", async () => {
+  const hive = await startHiveOriginStub();
+  const account = await startAccountOriginStub();
+  try {
+    const { run, handles } = await createRun(
+      { name: "two-origin", accounts: [{ key: "a" }] },
+      { baseUrl: hive.baseUrl, accountsUrl: account.baseUrl, ...creds },
+    );
+    assert.equal(run.state, "active");
+    assert.match(handles.accounts.a.password, /^plainpw-1-/);
+
+    // Account origin saw login + consent, never the admin API; hive origin saw
+    // exchange + admin API, never password login.
+    // Account origin saw login + consent (+ best-effort logout on cleanup),
+    // never the admin API or the exchange; hive origin saw exchange + admin
+    // API, never password login.
+    const accountPaths = account.calls.map((c) => `${c.method} ${c.path}`);
+    assert.deepEqual(accountPaths, [
+      "POST /api/auth/login",
+      "POST /api/auth/sso/consent",
+      "POST /api/auth/logout",
+    ]);
+    const hivePaths = hive.calls.map((c) => `${c.method} ${c.path}`);
+    assert.deepEqual(hivePaths, [
+      "POST /api/auth/sso/exchange",
+      "POST /api/admin/test-fixtures/runs",
+      "POST /api/auth/logout",
+    ]);
+    // Host-only cookie isolation: the admin call carried ONLY the hive cookie
+    // and the consent call carried ONLY the accounts cookie.
+    const adminCall = hive.calls.find((c) => c.path === "/api/admin/test-fixtures/runs");
+    assert.equal(adminCall.cookies.hive_session, "hive-hive-session-token");
+    assert.equal("hive_accounts" in adminCall.cookies, false);
+    const consentCall = account.calls.find((c) => c.path === "/api/auth/sso/consent");
+    assert.equal(consentCall.cookies.hive_session, "accounts-accounts-token");
+    assert.equal(consentCall.cookies.hive_session === "hive-hive-session-token", false);
+
+    // Cleanup runs on the hive origin with the hive cookie.
+    const cleanup = await cleanupRun(run.id, { baseUrl: hive.baseUrl, accountsUrl: account.baseUrl, ...creds });
+    assert.equal(cleanup.state, "cleaned");
+    assert.equal(cleanup.accountsDeleted, 1);
+    // Logout ran on both origins (best effort): createRun logs out its own
+    // session, cleanupRun logs out its own session → one logout per origin per
+    // session.
+    const hiveLogouts = hive.calls.filter((c) => c.path === "/api/auth/logout").length;
+    const accountLogouts = account.calls.filter((c) => c.path === "/api/auth/logout").length;
+    assert.equal(hiveLogouts, 2);
+    assert.equal(accountLogouts, 2);
+  } finally {
+    await hive.close();
+    await account.close();
+  }
+});
+
+test("production topology: withFixtures cleans up even when the callback throws", async () => {
+  const hive = await startHiveOriginStub();
+  const account = await startAccountOriginStub();
+  try {
+    await assert.rejects(
+      () =>
+        withFixtures(
+          { name: "two-origin-throw", accounts: [{ key: "a" }] },
+          async () => {
+            throw new Error("callback exploded");
+          },
+          { baseUrl: hive.baseUrl, accountsUrl: account.baseUrl, ...creds },
+        ),
+      /callback exploded/,
+    );
+    assert.equal(hive.runs.get("run-1").cleaned, true);
+  } finally {
+    await hive.close();
+    await account.close();
+  }
+});
+
+test("production topology: wrong accountsUrl fails cleanly without leaking secrets", async () => {
+  const hive = await startHiveOriginStub();
+  try {
+    // Pointing accountsUrl at the hive origin hits nginx's 404 login → typed error.
+    await assert.rejects(
+      () => adminSession({ baseUrl: hive.baseUrl, accountsUrl: hive.baseUrl, ...creds }),
+      (err) => {
+        assert.match(err.message, /404 E_NOT_FOUND/);
+        assert.equal(err.message.includes(creds.adminPassword), false);
+        return true;
+      },
+    );
+  } finally {
+    await hive.close();
+  }
 });

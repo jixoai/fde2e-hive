@@ -297,8 +297,11 @@ func Apply(ctx context.Context, pool *pgxpool.Pool, mailSvc *mail.Service, actor
 	return run, &handles, nil
 }
 
-// runReconcileAfterCommit drives the mail reconciler until every mailbox of
-// this run has finished provisioning (status <> 'pending' or the row is gone).
+// runReconcileAfterCommit drives the mail outbox for ONLY this run's mailboxes
+// until each has finished provisioning (status <> 'pending' or the row is
+// gone). It calls the targeted mail.Service.ProcessMailboxJobs — never the
+// global ReconcileOnce — so unrelated accounts (and run accounts without a
+// mailbox) are never auto-provisioned.
 func (st *applyState) runReconcileAfterCommit(ctx context.Context, pool *pgxpool.Pool, mailSvc *mail.Service) *apierr.Error {
 	if len(st.mailByID) == 0 {
 		return nil
@@ -314,7 +317,9 @@ func (st *applyState) runReconcileAfterCommit(ctx context.Context, pool *pgxpool
 		ids = append(ids, id)
 	}
 	for {
-		mailSvc.ReconcileOnce(ctx)
+		if err := mailSvc.ProcessMailboxJobs(ctx, ids, true); err != nil && !errors.Is(err, mail.ErrDisabled) {
+			return databaseError(err)
+		}
 		var pending, failed int
 		if err := pool.QueryRow(ctx, `
 			SELECT
@@ -336,7 +341,7 @@ func (st *applyState) runReconcileAfterCommit(ctx context.Context, pool *pgxpool
 		if time.Now().After(deadline) {
 			return apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable,
 				"等待邮件开通超时，夹具邮箱仍在 pending").
-				WithHint("邮件 reconciler 尚未完成开通；本轮 run 已标记 failed，可稍后清理")
+				WithHint("邮件开通尚未完成；本轮 run 已标记 failed，可稍后清理")
 		}
 		if err := sleepCtx(ctx, poll); err != nil {
 			return databaseError(err)

@@ -122,6 +122,19 @@ type runMeta struct {
 	// re-reads.
 	CleaningSince *time.Time    `json:"cleaningSince,omitempty"`
 	Cleanup       *runMetaClean `json:"cleanup,omitempty"`
+	// Retryable marks a 'failed' run whose failure is transient (mail engine
+	// not drained / mail service disabled / reconcile timeout) and therefore
+	// safe for the TTL janitor to retry automatically. Terminal failures
+	// (e.g. FK RESTRICT references) leave it false: the janitor never retries
+	// them; only an explicit DELETE (after the operator clears the reference)
+	// does.
+	Retryable bool `json:"retryable,omitempty"`
+	// Terminal marks a terminal (non-retryable) failure.
+	Terminal bool `json:"terminal,omitempty"`
+	// LastAttemptAt / Attempts record cleanup attempts for observability and
+	// to guarantee one cleanup.fail audit per run.
+	LastAttemptAt *time.Time `json:"lastAttemptAt,omitempty"`
+	Attempts      int        `json:"attempts,omitempty"`
 }
 
 type runMetaAccount struct {

@@ -55,7 +55,7 @@ const (
 // admin HTTP API. JSON decoding rejects unknown fields so a typo fails loudly.
 type Scenario struct {
 	Name        string        `json:"name,omitempty" doc:"夹具运行名称（仅用于展示与审计）"`
-	TTLMinutes  int           `json:"ttlMinutes,omitempty" doc:"本 run 的自动清理寿命（分钟；缺省用服务端配置 TTL，范围 1–1440）"`
+	TTLMinutes  int           `json:"ttlMinutes,omitempty" doc:"本 run 的自动清理寿命（分钟；缺省用服务端配置 TTL，范围 5–1440）"`
 	AutoCleanup *bool         `json:"autoCleanup,omitempty" doc:"是否由 TTL janitor 自动清理（缺省 true）"`
 	Accounts    []AccountSpec `json:"accounts,omitempty" doc:"声明式账号（按声明顺序创建；最多 50 个）"`
 	Steps       []Step        `json:"steps,omitempty" doc:"账号创建之后按顺序执行的步骤（最多 200 步）"`
@@ -175,8 +175,8 @@ func (s *Scenario) Validate() *apierr.Error {
 	if strings.ContainsRune(s.Name, 0) || utf8.RuneCountInString(s.Name) > MaxNameRunes {
 		return validationErr("夹具运行名称过长（最长 128 字符）", "body.name")
 	}
-	if s.TTLMinutes < 0 || s.TTLMinutes > MaxTTLMinutes {
-		return validationErr("ttlMinutes 须在 1–1440 之间", "body.ttlMinutes")
+	if s.TTLMinutes != 0 && (s.TTLMinutes < MinTTLMinutes || s.TTLMinutes > MaxTTLMinutes) {
+		return validationErr("ttlMinutes 须在 5–1440 之间", "body.ttlMinutes")
 	}
 	if len(s.Accounts) > MaxAccounts {
 		return validationErr("场景账号数超过上限 50", "body.accounts")
@@ -423,7 +423,7 @@ func stepFieldSet(st *Step) []string {
 }
 
 var stepAllowedFields = map[string]map[string]bool{
-	OpCreateAccount:        setOf("key", "username", "realm", "actorKind", "role", "mustChangePassword", "password", "capabilities", "attributes", "email", "displayName"),
+	OpCreateAccount:        setOf("key", "username", "realm", "actorKind", "role", "status", "mustChangePassword", "password", "capabilities", "attributes", "email", "displayName"),
 	OpGrantCapability:      setOf("account", "capability", "expiresInDays"),
 	OpRevokeCapability:     setOf("account", "capability"),
 	OpSetAttribute:         setOf("account", "attributeKey", "value"),
@@ -601,9 +601,12 @@ func (s *Scenario) EffectiveTTLMinutes(defaultMinutes int) int {
 		if s.TTLMinutes > MaxTTLMinutes {
 			return MaxTTLMinutes
 		}
+		if s.TTLMinutes < MinTTLMinutes {
+			return MinTTLMinutes
+		}
 		return s.TTLMinutes
 	}
-	if defaultMinutes < 1 {
+	if defaultMinutes < MinTTLMinutes {
 		return 60
 	}
 	if defaultMinutes > MaxTTLMinutes {
