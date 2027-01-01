@@ -23,6 +23,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/audit"
@@ -351,19 +352,25 @@ type chatKeyStatusDTO struct {
 	GroupKey        string     `json:"groupKey,omitempty" doc:"分组标识"`
 	GroupName       string     `json:"groupName,omitempty" doc:"分组名称"`
 	BalanceCents    int        `json:"balanceCents,omitempty" doc:"余额上限（分；Magpie total cost 上限）"`
+	UsedCents       int        `json:"usedCents" doc:"已用积分（分；同步自 Magpie used.cost）"`
+	RemainingCents  *int       `json:"remainingCents" nullable:"true" doc:"剩余积分（分；上限−已用；null＝未知/无限）"`
+	UsageSyncedAt   *time.Time `json:"usageSyncedAt" nullable:"true" doc:"用量缓存最近同步时间（尚未同步为 null）"`
 	Concurrency     int        `json:"concurrency,omitempty" doc:"并发上限"`
 	MagpieKeyMasked string     `json:"magpieKeyMasked,omitempty" doc:"Key 掩码"`
 	CreatedAt       *time.Time `json:"createdAt,omitempty" doc:"绑定时间"`
 }
 
 type chatKeyPublicDTO struct {
-	Bound           bool   `json:"bound" doc:"是否已绑定专属 Magpie Key"`
-	GroupKey        string `json:"groupKey" doc:"分组标识（未绑定默认 normal）"`
-	GroupName       string `json:"groupName,omitempty" doc:"分组名称"`
-	BalanceCents    int    `json:"balanceCents" doc:"余额上限（分）"`
-	Concurrency     int    `json:"concurrency" doc:"并发上限"`
-	MagpieKeyMasked string `json:"magpieKeyMasked,omitempty" doc:"Key 掩码"`
-	BaseURL         string `json:"baseUrl,omitempty" doc:"Magpie 网关地址"`
+	Bound           bool       `json:"bound" doc:"是否已绑定专属 Magpie Key"`
+	GroupKey        string     `json:"groupKey" doc:"分组标识（未绑定默认 normal）"`
+	GroupName       string     `json:"groupName,omitempty" doc:"分组名称"`
+	BalanceCents    int        `json:"balanceCents" doc:"积分上限（分；即 Magpie total cost 上限，不等于剩余）"`
+	UsedCents       int        `json:"usedCents" doc:"已用积分（分；同步自 Magpie used.cost）"`
+	RemainingCents  *int       `json:"remainingCents" nullable:"true" doc:"剩余积分（分；上限−已用；null＝未知/无限）"`
+	UsageSyncedAt   *time.Time `json:"usageSyncedAt" nullable:"true" doc:"用量缓存最近同步时间（尚未同步为 null）"`
+	Concurrency     int        `json:"concurrency" doc:"并发上限"`
+	MagpieKeyMasked string     `json:"magpieKeyMasked,omitempty" doc:"Key 掩码"`
+	BaseURL         string     `json:"baseUrl,omitempty" doc:"Magpie 网关地址"`
 }
 
 type chatKeyStatusOutput struct {
@@ -374,15 +381,18 @@ type chatKeyStatusOutput struct {
 type chatKeyEnsureOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
-		Bound           bool   `json:"bound" doc:"是否已绑定专属 Magpie Key"`
-		BaseURL         string `json:"baseUrl,omitempty" doc:"Magpie 网关地址"`
-		APIKey          string `json:"apiKey,omitempty" doc:"登录者本人专属 Magpie Key"`
-		GroupKey        string `json:"groupKey,omitempty" doc:"分组标识"`
-		GroupName       string `json:"groupName,omitempty" doc:"分组名称"`
-		BalanceCents    int    `json:"balanceCents" doc:"余额上限（分）"`
-		Concurrency     int    `json:"concurrency" doc:"并发上限"`
-		MagpieKeyMasked string `json:"magpieKeyMasked,omitempty" doc:"Key 掩码"`
-		Created         bool   `json:"created" doc:"本次是否新建了绑定"`
+		Bound           bool       `json:"bound" doc:"是否已绑定专属 Magpie Key"`
+		BaseURL         string     `json:"baseUrl,omitempty" doc:"Magpie 网关地址"`
+		APIKey          string     `json:"apiKey,omitempty" doc:"登录者本人专属 Magpie Key"`
+		GroupKey        string     `json:"groupKey,omitempty" doc:"分组标识"`
+		GroupName       string     `json:"groupName,omitempty" doc:"分组名称"`
+		BalanceCents    int        `json:"balanceCents" doc:"积分上限（分；即 Magpie total cost 上限，不等于剩余）"`
+		UsedCents       int        `json:"usedCents" doc:"已用积分（分；同步自 Magpie used.cost）"`
+		RemainingCents  *int       `json:"remainingCents" nullable:"true" doc:"剩余积分（分；上限−已用；null＝未知/无限）"`
+		UsageSyncedAt   *time.Time `json:"usageSyncedAt" nullable:"true" doc:"用量缓存最近同步时间（尚未同步为 null）"`
+		Concurrency     int        `json:"concurrency" doc:"并发上限"`
+		MagpieKeyMasked string     `json:"magpieKeyMasked,omitempty" doc:"Key 掩码"`
+		Created         bool       `json:"created" doc:"本次是否新建了绑定"`
 	}
 }
 
@@ -526,7 +536,36 @@ func magpieBindingPublic(row sqlcgen.GetMagpieUserKeyDetailByAccountRow) chatKey
 		MagpieKeyMasked: row.MagpieKeyMasked,
 		BaseURL:         row.BaseUrl,
 	}
+	fillChatKeyUsage(&dto, row.UsedCents, row.RemainingCents, row.UsageSyncedAt)
 	return dto
+}
+
+// fillChatKeyUsage copies the cached usage columns onto the chat key DTO.
+// remainingCents is nil when Magpie reports no total limit (unknown/unlimited).
+func fillChatKeyUsage(dto *chatKeyPublicDTO, usedCents int32, remaining *int32, syncedAt pgtype.Timestamptz) {
+	dto.UsedCents = int(usedCents)
+	if remaining != nil {
+		v := int(*remaining)
+		dto.RemainingCents = &v
+	}
+	if syncedAt.Valid {
+		t := syncedAt.Time
+		dto.UsageSyncedAt = &t
+	}
+}
+
+// unboundChatKeyPublicDTO returns the key view for an account without a
+// Magpie binding: used=0, remaining=0 (spec: unbound users report 0/0) and no
+// usageSyncedAt.
+func unboundChatKeyPublicDTO(groupKey string) chatKeyPublicDTO {
+	zero := 0
+	return chatKeyPublicDTO{
+		Bound:          false,
+		GroupKey:       groupKey,
+		BalanceCents:   0,
+		UsedCents:      0,
+		RemainingCents: &zero,
+	}
 }
 
 func (a *api) chatRuntimeConfig(ctx context.Context, _ *chatConfigInput) (*chatConfigOutput, error) {
@@ -552,7 +591,7 @@ func (a *api) chatRuntimeConfig(ctx context.Context, _ *chatConfigInput) (*chatC
 	} else if !errors.Is(detailErr, pgx.ErrNoRows) {
 		return nil, internalError(a.logger, "chat config load key", detailErr)
 	} else {
-		out.Body.Key.GroupKey = groupKey
+		out.Body.Key = unboundChatKeyPublicDTO(groupKey)
 	}
 	resolvedModel, resolvedModels, resolveErr := chatResolveGroupModels(cfg, groupKey)
 	if resolveErr != nil {
@@ -978,6 +1017,15 @@ func (a *api) chatKeyEnsure(ctx context.Context, _ *struct{}) (*chatKeyEnsureOut
 	out.Body.Concurrency = int(detail.Concurrency)
 	out.Body.MagpieKeyMasked = detail.MagpieKeyMasked
 	out.Body.Created = created
+	out.Body.UsedCents = int(detail.UsedCents)
+	if detail.RemainingCents != nil {
+		v := int(*detail.RemainingCents)
+		out.Body.RemainingCents = &v
+	}
+	if detail.UsageSyncedAt.Valid {
+		t := detail.UsageSyncedAt.Time
+		out.Body.UsageSyncedAt = &t
+	}
 	return out, nil
 }
 

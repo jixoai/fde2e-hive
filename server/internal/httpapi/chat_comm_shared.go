@@ -145,10 +145,25 @@ type pointsAccountRefDTO struct {
 }
 
 type pointsBalanceDTO struct {
-	BalanceCents int    `json:"balanceCents"`
-	GroupKey     string `json:"groupKey"`
-	GroupName    string `json:"groupName"`
-	Concurrency  int    `json:"concurrency"`
+	BalanceCents   int        `json:"balanceCents" doc:"积分上限（分；即 Magpie total cost 上限，不等于剩余）"`
+	UsedCents      int        `json:"usedCents" doc:"已用积分（分；同步自 Magpie used.cost）"`
+	RemainingCents *int       `json:"remainingCents" nullable:"true" doc:"剩余积分（分；上限−已用，同步自 Magpie used.costLeft；null＝未知/无限）"`
+	UsageSyncedAt  *time.Time `json:"usageSyncedAt" nullable:"true" doc:"用量缓存最近同步时间（尚未同步为 null）"`
+	GroupKey       string     `json:"groupKey"`
+	GroupName      string     `json:"groupName"`
+	Concurrency    int        `json:"concurrency"`
+}
+
+func defaultPointsBalanceDTO() pointsBalanceDTO {
+	zero := 0
+	return pointsBalanceDTO{
+		BalanceCents:   0,
+		UsedCents:      0,
+		RemainingCents: &zero,
+		GroupKey:       pointsDefaultGroupKey,
+		GroupName:      pointsDefaultGroupName,
+		Concurrency:    pointsDefaultConcur,
+	}
 }
 
 func pointsSessionAccountDTO(snap session.Snapshot) pointsAccountRefDTO {

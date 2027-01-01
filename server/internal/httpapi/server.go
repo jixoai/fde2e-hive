@@ -344,6 +344,18 @@ type api struct {
 	// pointsIntents is the in-memory pending transfer store (one per sender,
 	// 10-minute TTL, lost on process restart).
 	pointsIntents *pointsIntentStore
+	// pointsRefreshMu guards pointsRefreshAt, the per-account time of the last
+	// on-demand usage refresh (2s throttle for
+	// POST /api/chat/points/refresh).
+	pointsRefreshMu sync.Mutex
+	pointsRefreshAt map[string]time.Time
+	// pointsRefreshLock serialises the whole refresh (throttle check + upstream
+	// call + cache write) per account so concurrent callers cannot both hit
+	// Magpie inside one throttle window.
+	pointsRefreshLock keyedMutex
+	// pointsRefreshNow is a test clock override for the refresh throttle
+	// (nil = time.Now in production).
+	pointsRefreshNow func() time.Time
 	// pointsAuditHook is a test-only audit failure injection point (nil in
 	// production). When set, pointsAudit calls it instead of audit.Insert.
 	pointsAuditHook func(ctx context.Context, eventType, intentID string) error

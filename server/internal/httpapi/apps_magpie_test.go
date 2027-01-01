@@ -77,13 +77,53 @@ type fakeMagpieAdmin struct {
 	callerKeysGate chan struct{}
 	callerKeysOnce sync.Once
 	callerKeysOpen chan struct{}
-	server         *httptest.Server
+	// Gateway self endpoint (/v1/magpie/me) state used by the on-demand points
+	// refresh tests: meSecrets maps a caller key secret to its key id; meCalls
+	// counts gateway /me requests; meLimits overrides the limits[] payload;
+	// meStatus != 0 makes /me fail with that HTTP status.
+	meSecrets map[string]string
+	meCalls   int
+	meLimits  []map[string]any
+	meStatus  int
+	server    *httptest.Server
 }
 
 func newFakeMagpieAdmin(t *testing.T) *fakeMagpieAdmin {
 	t.Helper()
-	f := &fakeMagpieAdmin{webKey: "magpie-web-key-test", quotasCallsAt: map[string]bool{}}
+	f := &fakeMagpieAdmin{webKey: "magpie-web-key-test", quotasCallsAt: map[string]bool{}, meSecrets: map[string]string{}}
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/magpie/me" {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.meCalls++
+			if f.meStatus != 0 {
+				http.Error(w, `{"error":"upstream refused"}`, f.meStatus)
+				return
+			}
+			auth := strings.TrimSpace(r.Header.Get("Authorization"))
+			token := strings.TrimPrefix(auth, "Bearer ")
+			keyID, ok := f.meSecrets[strings.TrimSpace(token)]
+			if !ok || strings.TrimSpace(token) == "" {
+				http.Error(w, `{"error":"invalid api key"}`, http.StatusUnauthorized)
+				return
+			}
+			if f.meLimits != nil {
+				magpieTestJSON(w, map[string]any{"name": "fake-magpie", "limits": f.meLimits})
+				return
+			}
+			limits := make([]map[string]any, 0, 1)
+			for _, key := range f.keys {
+				if key.ID != keyID || key.Used == nil {
+					continue
+				}
+				limits = append(limits, map[string]any{
+					"period": key.Used.Period, "cost": key.Used.Cost,
+					"costLimit": key.Used.CostLimit, "costLeft": key.Used.CostLeft,
+				})
+			}
+			magpieTestJSON(w, map[string]any{"name": "fake-magpie", "limits": limits})
+			return
+		}
 		if r.URL.Path == "/" {
 			if r.URL.Query().Get("k") == f.webKey {
 				http.SetCookie(w, &http.Cookie{Name: "magpie", Value: "ok", Path: "/"})

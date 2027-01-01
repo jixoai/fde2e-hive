@@ -183,6 +183,7 @@ var cliOperations = map[string]cliOperation{
 	// 零存储通讯（chat 站点面）：积分账本、用户查询、频道消息与 WS 中继
 	// 都绑定 chat Bearer 会话；CLI 不代持站点会话或加密载荷。
 	"chat-points-me":               browser(reasonChatPointsBrowser),
+	"chat-points-refresh":          browser(reasonChatPointsBrowser),
 	"chat-users-search":            browser(reasonChatPointsBrowser),
 	"chat-points-transfer-create":  browser(reasonChatPointsBrowser),
 	"chat-points-transfer-confirm": browser(reasonChatPointsBrowser),

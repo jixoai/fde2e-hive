@@ -5951,7 +5951,7 @@
             "type": "string"
           },
           "balanceCents": {
-            "description": "余额上限（分）",
+            "description": "积分上限（分；即 Magpie total cost 上限，不等于剩余）",
             "format": "int64",
             "type": "integer"
           },
@@ -5983,11 +5983,35 @@
           "magpieKeyMasked": {
             "description": "Key 掩码",
             "type": "string"
+          },
+          "remainingCents": {
+            "description": "剩余积分（分；上限−已用；null＝未知/无限）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "usageSyncedAt": {
+            "description": "用量缓存最近同步时间（尚未同步为 null）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "usedCents": {
+            "description": "已用积分（分；同步自 Magpie used.cost）",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
           "bound",
           "balanceCents",
+          "usedCents",
+          "remainingCents",
+          "usageSyncedAt",
           "concurrency",
           "created"
         ],
@@ -5997,7 +6021,7 @@
         "additionalProperties": false,
         "properties": {
           "balanceCents": {
-            "description": "余额上限（分）",
+            "description": "积分上限（分；即 Magpie total cost 上限，不等于剩余）",
             "format": "int64",
             "type": "integer"
           },
@@ -6025,12 +6049,36 @@
           "magpieKeyMasked": {
             "description": "Key 掩码",
             "type": "string"
+          },
+          "remainingCents": {
+            "description": "剩余积分（分；上限−已用；null＝未知/无限）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "usageSyncedAt": {
+            "description": "用量缓存最近同步时间（尚未同步为 null）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "usedCents": {
+            "description": "已用积分（分；同步自 Magpie used.cost）",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
           "bound",
           "groupKey",
           "balanceCents",
+          "usedCents",
+          "remainingCents",
+          "usageSyncedAt",
           "concurrency"
         ],
         "type": "object"
@@ -6252,6 +6300,26 @@
         "type": "object"
       },
       "ChatPointsMeOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/PointsAccountRefDTO"
+          },
+          "points": {
+            "$ref": "#/components/schemas/PointsBalanceDTO"
+          }
+        },
+        "required": [
+          "account",
+          "points"
+        ],
+        "type": "object"
+      },
+      "ChatPointsRefreshInputBody": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "ChatPointsRefreshOutputBody": {
         "additionalProperties": false,
         "properties": {
           "account": {
@@ -14347,6 +14415,7 @@
         "additionalProperties": false,
         "properties": {
           "balanceCents": {
+            "description": "积分上限（分；即 Magpie total cost 上限，不等于剩余）",
             "format": "int64",
             "type": "integer"
           },
@@ -14359,10 +14428,34 @@
           },
           "groupName": {
             "type": "string"
+          },
+          "remainingCents": {
+            "description": "剩余积分（分；上限−已用，同步自 Magpie used.costLeft；null＝未知/无限）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "usageSyncedAt": {
+            "description": "用量缓存最近同步时间（尚未同步为 null）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "usedCents": {
+            "description": "已用积分（分；同步自 Magpie used.cost）",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
           "balanceCents",
+          "usedCents",
+          "remainingCents",
+          "usageSyncedAt",
           "groupKey",
           "groupName",
           "concurrency"
@@ -14544,12 +14637,28 @@
         "additionalProperties": false,
         "properties": {
           "balanceCents": {
+            "description": "确认后的积分上限（分；Magpie total cost 上限）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "remainingCents": {
+            "description": "剩余积分（分；新上限−已用）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "usedCents": {
+            "description": "已用积分（分）",
             "format": "int64",
             "type": "integer"
           }
         },
         "required": [
-          "balanceCents"
+          "balanceCents",
+          "usedCents",
+          "remainingCents"
         ],
         "type": "object"
       },
@@ -38445,7 +38554,7 @@
     },
     "/api/chat/points/me": {
       "get": {
-        "description": "返回当前 chat 登录账号基础信息与积分（magpie_user_keys.balance_cents，未绑定默认 0 与 normal 组），不含任何 trade key 字段。",
+        "description": "返回当前 chat 登录账号基础信息与积分（balanceCents=Magpie total cost 上限，usedCents=已用，remainingCents=剩余；未绑定默认 0 与 normal 组），不含任何 trade key 字段。",
         "operationId": "chat-points-me",
         "responses": {
           "200": {
@@ -38507,6 +38616,109 @@
           }
         },
         "summary": "当前账号积分信息",
+        "tags": [
+          "chat",
+          "points"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分账本（转账/确认/流水）：交易密码与本地确认口令只在浏览器持有，CLI 不得代持确认"
+      }
+    },
+    "/api/chat/points/refresh": {
+      "post": {
+        "description": "用登录者本人专属 Magpie Key 调 Magpie /v1/magpie/me，取 limits[] 中 period=total（无则首个）的 cost/costLeft 换算为分写入缓存并返回与 /api/chat/points/me 相同的 points DTO；每账号 2 秒内重复请求返回缓存不调上游；Magpie 未配置/无绑定 503、上游失败 502 且不改缓存。",
+        "operationId": "chat-points-refresh",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatPointsRefreshInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatPointsRefreshOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "按需刷新当前账号积分用量",
         "tags": [
           "chat",
           "points"

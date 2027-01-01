@@ -856,11 +856,17 @@ func (a *api) chatRechargePayWebhook(w http.ResponseWriter, r *http.Request) {
 		writeRechargeWebhookError(w, http.StatusInternalServerError, "internal_error", "服务暂时不可用")
 		return
 	}
+	// points_ledger.balance_after_cents records the spendable remainder after
+	// the credit: new cap − used (clamped ≥ 0 for the schema CHECK).
+	rechargeRemaining := newCap - int64(detail.UsedCents)
+	if rechargeRemaining < 0 {
+		rechargeRemaining = 0
+	}
 	if _, err := qtx.InsertPointsLedger(ctx, sqlcgen.InsertPointsLedgerParams{
 		ID:                    randomUUIDv4(),
 		AccountID:             row.AccountID,
 		DeltaCents:            int32(row.CreditsCents),
-		BalanceAfterCents:     int32(newCap),
+		BalanceAfterCents:     int32(rechargeRemaining),
 		CounterpartyAccountID: nil,
 		CounterpartyUsername:  "",
 		Reason:                "recharge",
