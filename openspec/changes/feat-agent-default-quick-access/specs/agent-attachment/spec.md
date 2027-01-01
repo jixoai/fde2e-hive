@@ -24,9 +24,9 @@
 #### Scenario: 存量 AI 员工回填且不重复
 
 - **WHEN** 迁移 0061 在已有数据的库上执行 Up，库内存在 active internal human admin 与若干 `realm=internal AND actor_kind=agent` 账号，其中某对已有 active 挂靠
-- **THEN** 为每个尚无该管理员有效挂靠的内部 AI 员工插入挂靠（`created_by IS NULL`、`expires_at NULL`）并逐条写 `agent.attachment.create` 审计（actor `migration:0061`、`reason:"default_owner_backfill"`）；已有有效对不重复；human/external 账号不动；其他受托方的既有挂靠保留；无管理员时整段跳过
+- **THEN** 以 `INSERT ... RETURNING` 捕获本次实际插入的 attachment id（临时表），为每个尚无该管理员有效挂靠的内部 AI 员工插入挂靠（`expires_at NULL`、`created_by NULL`），并仅对这批 id 逐条写 `agent.attachment.create` 审计（actor `migration:0061`、`reason:"default_owner_backfill"`、meta 含 `attachmentId/agentAccountId/mentorAccountId/source`）；已有有效对不重复；human/external 账号不动；其他受托方的既有挂靠保留；既存走 `created_by IS NULL` 的手工行不被写迁移审计；无管理员时整段跳过
 
 #### Scenario: 迁移 Down 可逆
 
 - **WHEN** 迁移 0061 执行 Down
-- **THEN** 删除 `created_by IS NULL` 的挂靠行并清理 `actor_name='migration:0061'` 的审计；手动创建（`created_by` 非空）的挂靠保留；再次 Up 可重新回填出相同集合
+- **THEN** 按 `actor_name='migration:0061'` 且 `event_type='agent.attachment.create'` 审计中的 `attachmentId` 精确找出本次迁移插入的挂靠行：先吊销其挂靠令牌（`api_tokens`），再删除这些行，最后清理 `migration:0061` 审计；任何手工挂靠（含 `created_by IS NULL` 的历史行）均保留；再次 Up 可重新回填出相同集合

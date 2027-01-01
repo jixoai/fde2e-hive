@@ -87,6 +87,10 @@ type Config struct {
 	// contact-hub AI employee account. Empty or unmatched falls back to the
 	// earliest active internal human admin.
 	AdminUsername string
+	// AgentUsername overrides the contact-hub AI employee username (default:
+	// normalized mailboxOwnerRef "contacthub"). Deployments leave it empty; tests
+	// inject a unique value so they never depend on shared database state.
+	AgentUsername string
 }
 
 // Service owns the contact tables and the contact@ worker.
@@ -99,6 +103,9 @@ type Service struct {
 	local   string // contact mailbox local part (lowercase)
 	domain  string // contact mailbox domain (lowercase)
 	now     func() time.Time
+	// agentUsername is the normalized contact-hub AI employee username
+	// (Config.AgentUsername override or the historical "contacthub").
+	agentUsername string
 
 	// subMu guards subscribers: the admin SSE endpoint subscribes to change
 	// notifications and the write paths broadcast after commit. The hub is
@@ -122,16 +129,21 @@ func New(pool *pgxpool.Pool, mailSvc MailControl, webmailSvc Webmail, cfg Config
 	}
 	address := strings.ToLower(strings.TrimSpace(cfg.Mailbox))
 	local, domain := splitAddress(address)
+	agentUsername := contactAgentUsername()
+	if strings.TrimSpace(cfg.AgentUsername) != "" {
+		agentUsername = normalizeAgentUsername(cfg.AgentUsername)
+	}
 	s := &Service{
-		cfg:         cfg,
-		pool:        pool,
-		mailSvc:     mailSvc,
-		webmail:     webmailSvc,
-		log:         logger,
-		local:       local,
-		domain:      domain,
-		now:         time.Now,
-		subscribers: make(map[chan struct{}]struct{}),
+		cfg:           cfg,
+		pool:          pool,
+		mailSvc:       mailSvc,
+		webmail:       webmailSvc,
+		log:           logger,
+		local:         local,
+		domain:        domain,
+		now:           time.Now,
+		agentUsername: agentUsername,
+		subscribers:   make(map[chan struct{}]struct{}),
 	}
 	return s
 }

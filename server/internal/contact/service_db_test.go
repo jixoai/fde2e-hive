@@ -46,7 +46,8 @@ func requireDatabase(t *testing.T) *pgxpool.Pool {
 // requests; the real provisioning path (mail.CreateMailbox) is covered by the
 // mail package.
 type fakeMailControl struct {
-	created []mail.CreateMailboxParams
+	created       []mail.CreateMailboxParams
+	agentUsername string
 }
 
 func (f *fakeMailControl) Enabled() bool { return true }
@@ -57,7 +58,10 @@ func (f *fakeMailControl) Config() mail.Config {
 
 func (f *fakeMailControl) CreateMailbox(_ context.Context, p mail.CreateMailboxParams) (*mail.Mailbox, error) {
 	f.created = append(f.created, p)
-	username := contactAgentUsername()
+	username := f.agentUsername
+	if username == "" {
+		username = contactAgentUsername()
+	}
 	return &mail.Mailbox{
 		ID: "fake-mb", Address: p.LocalPart + "@fde2e.com", LocalPart: p.LocalPart,
 		OwnerType: p.OwnerType, OwnerActorKind: "agent", OwnerUsername: &username,
@@ -72,6 +76,39 @@ func newDBService(t *testing.T, pool *pgxpool.Pool, mailbox string) (*Service, *
 		Enabled: true, Mailbox: mailbox, PollInterval: time.Minute,
 	}, nil)
 	return svc, mailSvc
+}
+
+// newIsolatedContactService builds a service whose contact-hub agent username
+// and mailbox are unique per call, so DB tests never depend on (or race with)
+// the shared production "contacthub" account or each other. The cleanup
+// removes every row the test created in FK order.
+func newIsolatedContactService(t *testing.T, pool *pgxpool.Pool, prefix string) (*Service, string, string) {
+	t.Helper()
+	suffix := strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")
+	local := prefix + suffix
+	username := local
+	if len(username) > 30 {
+		username = username[:30]
+	}
+	mailSvc := &fakeMailControl{agentUsername: username}
+	svc := New(pool, mailSvc, newFakeWebmail(), Config{
+		Enabled: true, Mailbox: local + "@fde2e.com", PollInterval: time.Minute,
+		AgentUsername: username,
+	}, nil)
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var agentID string
+		if err := pool.QueryRow(cleanupCtx, `SELECT id::text FROM accounts WHERE username = $1`, username).Scan(&agentID); err != nil {
+			return
+		}
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM api_tokens WHERE account_id = $1::text::uuid`, agentID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM audit_events WHERE target_id IN (SELECT id::text FROM agent_attachments WHERE agent_account_id = $1::text::uuid) OR meta->>'agentAccountId' = $1 OR account_id = $1::text::uuid`, agentID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM agent_attachments WHERE agent_account_id = $1::text::uuid OR mentor_account_id = $1::text::uuid`, agentID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM mailboxes WHERE owner_account_id = $1::text::uuid`, agentID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM accounts WHERE id = $1::text::uuid`, agentID)
+	})
+	return svc, username, local + "@fde2e.com"
 }
 
 func TestSubmitListPatchExportAndSubscriptions(t *testing.T) {
@@ -376,7 +413,9 @@ func TestEnsureMailboxProvisionsAgentMailboxOnce(t *testing.T) {
 // attachment (change feat-agent-default-quick-access): the contact AI employee
 // is idempotently attached to the default HiveOwner (earliest active internal
 // human admin), only an actual insert writes the audit fact, and a revoked
-// attachment is not resurrected.
+// attachment is not resurrected. Uses a unique per-test agent username so it
+// never depends on the shared "contacthub" account (reliable under -shuffle
+// and repeated runs).
 func TestEnsureAgentAccountDefaultAttachment(t *testing.T) {
 	pool := requireDatabase(t)
 	ctx := context.Background()
@@ -395,27 +434,18 @@ func TestEnsureAgentAccountDefaultAttachment(t *testing.T) {
 			t.Fatalf("seed temp admin: %v", err)
 		}
 		adminID = tempAdminID
+		t.Cleanup(func() {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, _ = pool.Exec(cleanupCtx, `DELETE FROM accounts WHERE id=$1::text::uuid`, tempAdminID)
+		})
 	}
-	svc, _ := newDBService(t, pool, "contact-attach@fde2e.com")
+	svc, _, _ := newIsolatedContactService(t, pool, "ctattach")
 	agentID, err := svc.ensureAgentAccount(ctx)
 	if err != nil {
 		t.Fatalf("ensureAgentAccount: %v", err)
 	}
 	var pairID string
-	t.Cleanup(func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM audit_events WHERE target_id IN (SELECT id::text FROM agent_attachments WHERE agent_account_id=$1::text::uuid) OR (event_type='agent.attachment.create' AND meta->>'agentAccountId'=$1)`, agentID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM agent_attachments WHERE agent_account_id=$1::text::uuid`, agentID)
-		// The contact agent account is shared; only delete it when this test created it
-		// (no mailbox references it in the isolated test db).
-		if tempAdminID != "" {
-			_, _ = pool.Exec(cleanupCtx, `DELETE FROM accounts WHERE id=$1::text::uuid`, tempAdminID)
-		}
-		if countContactRows(t, pool, `SELECT count(*) FROM mailboxes WHERE owner_account_id=$1::text::uuid`, agentID) == 0 {
-			_, _ = pool.Exec(cleanupCtx, `DELETE FROM accounts WHERE id=$1::text::uuid`, agentID)
-		}
-	})
 	if err := pool.QueryRow(ctx, `
 		SELECT id::text FROM agent_attachments
 		WHERE agent_account_id=$1::text::uuid AND mentor_account_id=$2::text::uuid AND revoked_at IS NULL`,
@@ -461,41 +491,51 @@ func TestEnsureAgentAccountDefaultAttachment(t *testing.T) {
 // contact-hub username belongs to a human/external account (username is
 // globally unique), ensureAgentAccount MUST NOT adopt that account, MUST NOT
 // attach it, and MUST fail clearly instead of creating an attachment for a
-// non-agent account.
+// non-agent account. Uses a unique per-test username (no dependency on the
+// shared "contacthub" account or test ordering).
 func TestEnsureAgentAccountRejectsNonAgentPayload(t *testing.T) {
 	pool := requireDatabase(t)
 	ctx := context.Background()
-	username := contactAgentUsername()
+	suffix := strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")
+	username := "cthijack" + suffix
+	if len(username) > 30 {
+		username = username[:30]
+	}
 	// Seed a human account with the contact username (username is globally unique).
-	if _, err := pool.Exec(ctx, `
+	var humanID string
+	if err := pool.QueryRow(ctx, `
 		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
 		VALUES ($1, 'Human Hijack', 'internal', 'human', 'user', 'active', 'internal')
-		ON CONFLICT (username) DO NOTHING`, username); err != nil {
+		RETURNING id::text`, username).Scan(&humanID); err != nil {
 		t.Fatalf("seed human contact username: %v", err)
-	}
-	var humanID string
-	if err := pool.QueryRow(ctx, `SELECT id::text FROM accounts WHERE username = $1`, username).Scan(&humanID); err != nil {
-		t.Fatalf("load human contact account: %v", err)
-	}
-	var actorKind, realm string
-	if err := pool.QueryRow(ctx, `SELECT actor_kind, realm FROM accounts WHERE id = $1::text::uuid`, humanID).Scan(&actorKind, &realm); err != nil {
-		t.Fatalf("load human contact account kind: %v", err)
 	}
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM api_tokens WHERE account_id=$1::text::uuid`, humanID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM audit_events WHERE meta->>'agentAccountId'=$1 OR target_id IN (SELECT id::text FROM agent_attachments WHERE agent_account_id=$1::text::uuid)`, humanID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM agent_attachments WHERE agent_account_id=$1::text::uuid`, humanID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM accounts WHERE id=$1::text::uuid AND actor_kind <> 'agent'`, humanID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM agent_attachments WHERE agent_account_id=$1::text::uuid OR mentor_account_id=$1::text::uuid`, humanID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM accounts WHERE id=$1::text::uuid`, humanID)
 	})
-	svc, _ := newDBService(t, pool, "contact-hijack@fde2e.com")
+	mailSvc := &fakeMailControl{agentUsername: username}
+	svc := New(pool, mailSvc, newFakeWebmail(), Config{
+		Enabled: true, Mailbox: username + "@fde2e.com", PollInterval: time.Minute,
+		AgentUsername: username,
+	}, nil)
 	// Must not return the human account, and must not attach it.
 	id, err := svc.ensureAgentAccount(ctx)
 	if err == nil {
-		t.Fatalf("ensureAgentAccount adopted non-agent account %s (%s/%s); want an error", id, realm, actorKind)
+		t.Fatalf("ensureAgentAccount adopted non-agent account %s; want an error", id)
+	}
+	if id == humanID {
+		t.Fatalf("ensureAgentAccount returned the human account id %s; want refusal", id)
 	}
 	if n := countContactRows(t, pool, `SELECT count(*) FROM agent_attachments WHERE agent_account_id=$1::text::uuid`, humanID); n != 0 {
 		t.Errorf("human account got %d attachment rows, want 0", n)
+	}
+	// No new agent account was created under that username either.
+	if n := countContactRows(t, pool, `SELECT count(*) FROM accounts WHERE username=$1 AND actor_kind='agent'`, username); n != 0 {
+		t.Errorf("agent account created under hijacked username: %d rows", n)
 	}
 }
 

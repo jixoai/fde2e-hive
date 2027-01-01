@@ -10,7 +10,7 @@
 - [x] B2 `httpapi` 默认管理员解析 helper（按用户名查 internal human admin active，回退最早 active internal human admin，无则 nil）
 - [x] B3 `adminCreateAccount` 创建 internal agent 同事务写默认挂靠 + `agent.attachment.create` 审计（`auto:true`, `reason:"default_owner"`）
 - [x] B4 contact-hub `ensureAgentAccount` 幂等确保挂靠最早 active internal human admin + 审计（无管理员跳过）；补 DB 测试
-- [x] B5 迁移 `0061_agent_default_owner.sql`（Up 回填 + 审计、Down 删 `created_by IS NULL` 行与审计）+ `migration_agent_default_owner_test.go`
+- [x] B5 迁移 `0061_agent_default_owner.sql`（Up 以 `INSERT ... RETURNING` 临时表仅对本次插入行写 `migration:0061` 审计；Down 按迁移审计 `attachmentId` 精确删行、先吊销迁移挂靠令牌并清理审计，保留手工行含 `created_by IS NULL`）+ `migration_agent_default_owner_test.go`
 
 ## B. 可推导挂靠令牌
 

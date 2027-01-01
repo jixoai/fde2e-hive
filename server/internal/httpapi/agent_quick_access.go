@@ -89,6 +89,20 @@ func normalizeAdminUsername(raw string) string {
 	return strings.ToLower(strings.TrimSpace(raw))
 }
 
+// attachmentActiveAfterLock is the pure post-lock activity predicate: an
+// attachment still active at `now` (not revoked, not expired). Kept as a named
+// helper so the quick-access skip behaviour (per-row skip, never a whole-list
+// 404) is unit-testable on the exact boundary without a database.
+func attachmentActiveAfterLock(expiresAt pgtype.Timestamptz, revoked bool, now time.Time) bool {
+	if revoked {
+		return false
+	}
+	if expiresAt.Valid && !expiresAt.Time.After(now) {
+		return false
+	}
+	return true
+}
+
 // utcTimePtr renders a nullable timestamp in UTC for the quick-access DTO
 // (all DTO timestamps are UTC; created_at/expires_at otherwise keep the pgx
 // session local offset).
@@ -363,7 +377,7 @@ func (a *api) listAgentQuickAccessOnce(ctx context.Context, snap session.Snapsho
 		if lockErr != nil {
 			return nil, lockErr
 		}
-		if !attachmentActive(locked, now) || locked.MentorAccountID != snap.AccountID {
+		if !attachmentActiveAfterLock(locked.ExpiresAt, locked.RevokedAt.Valid, now) || locked.MentorAccountID != snap.AccountID {
 			continue
 		}
 		agent, agentErr := qtx.GetAccountByID(ctx, locked.AgentAccountID)

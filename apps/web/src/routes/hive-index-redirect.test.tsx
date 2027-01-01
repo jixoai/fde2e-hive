@@ -137,6 +137,36 @@ describe("HiveIndexRedirect", () => {
     expect(await screen.findByText("quick-access-page:/agent-quick-access")).toBeInTheDocument();
   });
 
+  it("admin 在挂靠查询 pending 时仍立即落 /users（不被挂靠查询阻塞）", async () => {
+    const requests: string[] = [];
+    mountApi((url) => {
+      requests.push(url);
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin", realm: "internal" }));
+      if (url.startsWith("/api/agent-quick-access")) {
+        return new Promise<Response>(() => undefined) as unknown as Response;
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EntryProvider entry="hive">
+          <MemoryRouter initialEntries={["/"]}>
+            <Routes>
+              <Route path="/" element={<HiveIndexRedirect />} />
+              <Route path="/users" element={<PathStub label="users-page" />} />
+            </Routes>
+          </MemoryRouter>
+        </EntryProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("users-page:/users")).toBeInTheDocument();
+    // admin 不需要挂靠查询：既不发请求也不被其 pending 阻塞
+    expect(requests.some((url) => url.startsWith("/api/agent-quick-access"))).toBe(false);
+  });
+
   it("admin 有挂靠 → 仍落 /users（AI 员工直达排在 admin 条目之后）", async () => {
     renderIndex([], makeMe({ role: "admin", realm: "internal" }).account, [
       {

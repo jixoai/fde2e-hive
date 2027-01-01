@@ -112,7 +112,7 @@ func (s *Service) ensureMailbox(ctx context.Context) (*mail.Mailbox, error) {
 	address := s.Address()
 	mb, err := mail.GetMailboxByAddress(ctx, s.pool, address)
 	if err == nil {
-		if !mailboxOwnedByHub(mb) {
+		if !s.mailboxOwnedByHub(mb) {
 			// Fail closed: never adopt an employee/self-registered account
 			// mailbox that happens to use the configured address.
 			return nil, fmt.Errorf("contact: mailbox %s is not owned by %s (owner=%s)", address, mailboxOwnerRef, mb.OwnerType)
@@ -136,7 +136,7 @@ func (s *Service) ensureMailbox(ctx context.Context) (*mail.Mailbox, error) {
 	if createErr != nil {
 		// A concurrent starter may have won the race; re-read before failing.
 		if existing, retryErr := mail.GetMailboxByAddress(ctx, s.pool, address); retryErr == nil {
-			if !mailboxOwnedByHub(existing) {
+			if !s.mailboxOwnedByHub(existing) {
 				return nil, fmt.Errorf("contact: mailbox %s was created by another owner (owner=%s)", address, existing.OwnerType)
 			}
 			return existing, nil
@@ -150,7 +150,13 @@ func (s *Service) ensureMailbox(ctx context.Context) (*mail.Mailbox, error) {
 // contactAgentUsername is the normalized username of the contact-hub AI
 // employee account (matches migration 0044 owner_ref normalization).
 func contactAgentUsername() string {
-	raw := strings.ToLower(mailboxOwnerRef)
+	return normalizeAgentUsername(mailboxOwnerRef)
+}
+
+// normalizeAgentUsername applies the migration 0044 owner_ref normalization
+// (lowercase alnum, at most 30 chars, at least 3 by appending "agent").
+func normalizeAgentUsername(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
 	clean := make([]byte, 0, len(raw))
 	for i := 0; i < len(raw); i++ {
 		c := raw[i]
@@ -179,7 +185,10 @@ func contactAgentUsername() string {
 // path keeps the realm/actor_kind/status filter and fails clearly when the
 // name belongs to another kind of account).
 func (s *Service) ensureAgentAccount(ctx context.Context) (string, error) {
-	username := contactAgentUsername()
+	username := s.agentUsername
+	if username == "" {
+		username = contactAgentUsername()
+	}
 	var id string
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text FROM accounts
@@ -325,10 +334,24 @@ func defaultMentorAccountID(ctx context.Context, pool *pgxpool.Pool, adminUserna
 // an account-type mailbox owned by an internal AI employee whose username is
 // the normalized contact-hub agent username.
 func mailboxOwnedByHub(mb *mail.Mailbox) bool {
+	return mailboxOwnedByAgentUsername(mb, contactAgentUsername())
+}
+
+// mailboxOwnedByAgentUsername is mailboxOwnedByHub parameterised by the
+// expected agent username (Service-level override for tests).
+func mailboxOwnedByAgentUsername(mb *mail.Mailbox, agentUsername string) bool {
 	if mb == nil || mb.OwnerType != "account" || mb.OwnerActorKind != "agent" || mb.OwnerUsername == nil {
 		return false
 	}
-	return *mb.OwnerUsername == contactAgentUsername()
+	return *mb.OwnerUsername == agentUsername
+}
+
+func (s *Service) mailboxOwnedByHub(mb *mail.Mailbox) bool {
+	username := s.agentUsername
+	if username == "" {
+		username = contactAgentUsername()
+	}
+	return mailboxOwnedByAgentUsername(mb, username)
 }
 
 // processInbound runs one inbox pass for the already-ensured mailbox.

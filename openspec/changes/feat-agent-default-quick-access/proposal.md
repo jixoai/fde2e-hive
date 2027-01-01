@@ -28,7 +28,9 @@ Owner 需求（原文）：
   - contact-hub `ensureAgentAccount` 创建/找到 contact AI 员工后，幂等确保挂靠到最早 active
     internal human admin 并写审计（无管理员时静默跳过）。
   - 迁移 `0061_agent_default_owner.sql`：为所有 `internal` + `actor_kind=agent` 账号回填默认挂靠
-    （已有 active 对不重复；`created_by IS NULL` 标记迁移行，Down 可逆删除并清理审计）。
+    （已有 active 对不重复）；Up 以 `INSERT ... RETURNING` 临时表仅记录本次插入的行并只给这批行
+    写 `migration:0061` 审计；Down 按迁移审计的 `attachmentId` 精确删行、先吊销其挂靠令牌并清理
+    审计（任何手工行，含 `created_by IS NULL` 的历史行，均保留），可逆。
 - **可推导挂靠令牌**：
   - 挂靠令牌明文改为由 `token row id + AUTH_SECRET`（HKDF-SHA256 隔离标签）确定性推导：
     `hive_` + base64url(HMAC-SHA256(key, "attachment-token\x00" + tokenID))，仍 43 字符后缀；
