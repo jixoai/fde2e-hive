@@ -126,14 +126,25 @@ func NewWithTransport(baseURL, webKey string, transport http.RoundTripper) *Clie
 // the gateway usage endpoint (/v1/magpie/usage/requests) and /v1/magpie/me
 // directly with the caller's API key as Bearer.
 func NewGatewayOnly(baseURL string) *Client {
+	return NewGatewayOnlyWithTransport(baseURL, nil)
+}
+
+// NewGatewayOnlyWithTransport builds a gateway-only client using transport
+// (nil keeps the default transport). Hive passes the netguard transport so an
+// operator-configured base URL cannot reach private ranges.
+func NewGatewayOnlyWithTransport(baseURL string, transport http.RoundTripper) *Client {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if base == "" {
 		base = DefaultBaseURL
 	}
+	httpClient := &http.Client{Timeout: 25 * time.Second}
+	if transport != nil {
+		httpClient.Transport = transport
+	}
 	return &Client{
 		baseURL:     base,
 		gatewayOnly: true,
-		http:        &http.Client{Timeout: 25 * time.Second},
+		http:        httpClient,
 		keys:        map[string]keyCacheEntry{},
 	}
 }

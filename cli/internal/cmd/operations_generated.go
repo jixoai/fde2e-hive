@@ -303,6 +303,7 @@ var generatedOperations = []generatedOperation{
 	{Key: "POST /api/chat/auth/oidc/exchange", OperationID: "chat-auth-oidc-exchange", Command: "", Audience: "browser", Destructive: false},
 	{Key: "POST /api/chat/channel/{publicKey}", OperationID: "chat-channel-publish", Command: "", Audience: "browser", Destructive: false},
 	{Key: "POST /api/chat/key/ensure", OperationID: "chat-key-ensure", Command: "", Audience: "browser", Destructive: false},
+	{Key: "POST /api/chat/points/refresh", OperationID: "chat-points-refresh", Command: "", Audience: "browser", Destructive: false},
 	{Key: "POST /api/chat/points/transfers", OperationID: "chat-points-transfer-create", Command: "", Audience: "browser", Destructive: false},
 	{Key: "POST /api/chat/points/transfers/{id}/cancel", OperationID: "chat-points-transfer-cancel", Command: "", Audience: "browser", Destructive: false},
 	{Key: "POST /api/chat/points/transfers/{id}/confirm", OperationID: "chat-points-transfer-confirm", Command: "", Audience: "browser", Destructive: false},
