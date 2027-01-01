@@ -11,6 +11,7 @@
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, useNavigate, useParams } from "react-router";
 import {
+  ArrowLeftIcon,
   Building2Icon,
   CircleSlashIcon,
   ClockIcon,
@@ -617,6 +618,7 @@ function OrgDetailShell({ tab, headerActions, render }: OrgDetailShellProps) {
               render={<Link to="/orgs" />}
               nativeButton={false}
             >
+              <ArrowLeftIcon data-icon="inline-start" />
               返回我的组织
             </Button>
           </div>

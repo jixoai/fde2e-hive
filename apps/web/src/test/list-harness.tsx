@@ -8,8 +8,27 @@ import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
 
+import { PageChromeProvider, usePageIdentity } from "@/components/blocks/page-chrome";
 import type { Account, MeResponse } from "@/lib/api";
 import { ScopeProvider, type Scope } from "@/lib/scope";
+
+/**
+ * 单测用顶栏身份探针：与 AppShell 顶栏同构地消费 `PageChromeProvider` 注册的标题
+ * （未注册回落到 `ROUTE_META`），让页面单测在独立挂载时仍能用 `getByRole("heading", …)`
+ * 断言页面标题（change feat-hive-topbar-page-header）。
+ */
+export function ChromeTitleProbe() {
+  const identity = usePageIdentity();
+  if (!identity) return null;
+  return (
+    <>
+      <h1 data-testid="chrome-title" id="page-title">
+        {identity.title}
+      </h1>
+      {identity.meta ? <span data-slot="page-meta">{identity.meta}</span> : null}
+    </>
+  );
+}
 
 export function makeMe(overrides: Partial<Account> = {}): MeResponse {
   const account: Account = {
@@ -73,7 +92,12 @@ export function renderPage(
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[options.route ?? "/"]}>
-        <ScopeProvider isAdmin={options.isAdmin ?? false}>{element}</ScopeProvider>
+        <ScopeProvider isAdmin={options.isAdmin ?? false}>
+          <PageChromeProvider>
+            <ChromeTitleProbe />
+            {element}
+          </PageChromeProvider>
+        </ScopeProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );

@@ -73,9 +73,6 @@ import {
 } from "@/routes/apps/points/points-hooks";
 
 const PAGE_TITLE = "积分管理";
-const PAGE_DESC =
-  "查看全站账户积分与积分流水（转账 / 支付 / 充值），核对累计转入转出与统计；金额以整数积分展示。";
-
 type ReasonFilter = "all" | PointsTransactionReason;
 
 const REASON_OPTIONS: Array<{ value: ReasonFilter; label: string }> = [
@@ -636,11 +633,7 @@ export function PointsManagePage() {
   if (forbidden) {
     return (
       <div className="flex flex-col gap-4" data-app="points">
-        <PageHeader
-          title={PAGE_TITLE}
-          description={PAGE_DESC}
-          actions={<Badge variant="outline">仅管理员可见</Badge>}
-        />
+        <PageHeader title={PAGE_TITLE} />
         <PointsPermissionDenied />
       </div>
     );
@@ -648,11 +641,7 @@ export function PointsManagePage() {
 
   return (
     <div className="flex flex-col gap-4" data-app="points">
-      <PageHeader
-        title={PAGE_TITLE}
-        description={PAGE_DESC}
-        actions={<Badge variant="outline">仅管理员可见</Badge>}
-      />
+      <PageHeader title={PAGE_TITLE} />
       {statsError ? (
         <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           积分统计暂时无法加载（{statsError.message}）；账户积分与流水仍可使用。

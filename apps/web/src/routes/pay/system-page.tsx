@@ -100,7 +100,7 @@ export function SystemPage() {
   if (forbidden) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="system">
-        <PageHeader eyebrow="业务 · 交易" title="交易系统" description="系统状态、手动查账与审计。" />
+        <PageHeader title="交易系统" />
         <PayForbidden description="查看交易系统状态需要「查看交易」能力。" />
       </div>
     );
@@ -126,9 +126,7 @@ export function SystemPage() {
   return (
     <div className="flex flex-col gap-4" data-app="pay" data-screen="system">
       <PageHeader
-        eyebrow="业务 · 交易"
         title="交易系统"
-        description="交易系统的运行状态、手动查账任务与交易审计记录；手动查账与审计仅管理员可用。"
         actions={
           <Button
             variant="outline"

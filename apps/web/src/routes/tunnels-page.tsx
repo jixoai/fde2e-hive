@@ -306,7 +306,13 @@ export function TunnelsPage() {
         )}
         刷新
       </Button>
-    </Toolbar>
+      {!forbidden ? (
+    <Button className="ml-auto" onClick={() => setCreateOpen(true)}>
+      <PlusIcon data-icon="inline-start" />
+      创建隧道
+    </Button>
+  ) : null}
+</Toolbar>
   );
 
   const emptyView = (
@@ -343,18 +349,7 @@ export function TunnelsPage() {
       <ListPageLayout
         header={
           <div className="flex flex-col gap-4">
-            <PageHeader
-              title="隧道"
-              description="把公网地址接到你的服务：代理转发线上服务，或把本机服务穿透到公网。"
-              actions={
-                !forbidden ? (
-                  <Button onClick={() => setCreateOpen(true)}>
-                    <PlusIcon data-icon="inline-start" />
-                    创建隧道
-                  </Button>
-                ) : undefined
-              }
-            />
+            <PageHeader title="隧道" />
             {!forbidden ? (
               <TunnelsQuotaBand
                 options={options.data}

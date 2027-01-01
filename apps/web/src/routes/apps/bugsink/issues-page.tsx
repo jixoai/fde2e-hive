@@ -329,7 +329,6 @@ function IssuesView() {
     <>
       <PageHeader
         title={currentProject ? currentProject.name : "全部问题"}
-        description="按状态查看异常：计数区分「归并次数」与「仍落库事件」；选中后批量处置，行内进入详情。"
         actions={headerActions}
       />
 

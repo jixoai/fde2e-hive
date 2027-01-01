@@ -287,33 +287,7 @@ export function AdminMailboxesPage() {
     });
   };
 
-  const header = (
-    <PageHeader
-      title="邮箱管理"
-      actions={
-        <>
-          <Button
-            variant="outline"
-            size="sm"
-            className="max-md:h-11 pointer-coarse:h-11"
-            onClick={reconcile}
-            disabled={reconcileMutation.isPending}
-          >
-            <RefreshCwIcon data-icon="inline-start" />
-            {reconcileMutation.isPending ? "同步中…" : "同步"}
-          </Button>
-          <Button
-            size="sm"
-            className="max-md:h-11 pointer-coarse:h-11"
-            onClick={openCreate}
-          >
-            <PlusIcon data-icon="inline-start" />
-            新建邮箱
-          </Button>
-        </>
-      }
-    />
-  );
+  const header = <PageHeader title="邮箱管理" />;
 
   const toolbar = (
     <Toolbar>
@@ -362,7 +336,23 @@ export function AdminMailboxesPage() {
         <RefreshCwIcon data-icon="inline-start" className="max-sm:size-4" />
         <span className="max-sm:sr-only">刷新</span>
       </Button>
-    </Toolbar>
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+    <Button
+      variant="outline"
+      size="sm"
+      className="max-md:h-11 pointer-coarse:h-11"
+      onClick={reconcile}
+      disabled={reconcileMutation.isPending}
+    >
+      <RefreshCwIcon data-icon="inline-start" />
+      {reconcileMutation.isPending ? "同步中…" : "同步"}
+    </Button>
+    <Button size="sm" className="max-md:h-11 pointer-coarse:h-11" onClick={openCreate}>
+      <PlusIcon data-icon="inline-start" />
+      新建邮箱
+    </Button>
+  </div>
+</Toolbar>
   );
 
   const clearFilters = () => {

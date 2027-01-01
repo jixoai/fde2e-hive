@@ -1368,7 +1368,7 @@ export function DomainsPage() {
   if (channels.length === 0) {
     return (
       <div className="@container flex flex-col gap-4" data-app="domains">
-        <PageHeader title={PAGE_TITLE} description="0 个通道 · 0 个域名" />
+        <PageHeader title={PAGE_TITLE} meta="0 个通道 · 0 个域名" />
         <EmptyState
           icon={<NetworkIcon />}
           title="还没有域名通道"
@@ -1408,7 +1408,7 @@ export function DomainsPage() {
     <div className="@container flex flex-col gap-4" data-app="domains">
       <PageHeader
         title={PAGE_TITLE}
-        description={
+        meta={
           activeChannelUsable && domainsQuery.data
             ? `${channels.length} 个通道 · ${domainsTotal} 个域名`
             : `${channels.length} 个通道`

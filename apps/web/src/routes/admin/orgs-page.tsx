@@ -144,27 +144,7 @@ export function AdminOrgsPage() {
   return (
     <>
       <ListPageLayout
-        header={
-          <PageHeader
-            title="组织列表"
-            actions={
-              <>
-                <Button
-                  variant="outline"
-                  render={<Link to="/org-requests" className="max-md:h-11 pointer-coarse:h-11" />}
-                  nativeButton={false}
-                >
-                  <InboxIcon data-icon="inline-start" />
-                  创建申请审核（{pendingCount}）
-                </Button>
-                <Button onClick={openCreateDialog} className="max-md:h-11 pointer-coarse:h-11">
-                  <PlusIcon data-icon="inline-start" />
-                  创建组织
-                </Button>
-              </>
-            }
-          />
-        }
+        header={<PageHeader title="组织列表" />}
         toolbar={
           <Toolbar>
             <InputGroup className="max-w-xs">
@@ -178,15 +158,29 @@ export function AdminOrgsPage() {
                 onChange={(event) => setSearch(event.target.value)}
               />
             </InputGroup>
-            <Button
-              variant="outline"
-              className="max-md:h-11 pointer-coarse:h-11 ml-auto"
-              onClick={() => void query.refetch()}
-              disabled={query.isFetching}
-            >
-              <RefreshCcwIcon data-icon="inline-start" />
-              刷新
-            </Button>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                className="max-md:h-11 pointer-coarse:h-11"
+                onClick={() => void query.refetch()}
+                disabled={query.isFetching}
+              >
+                <RefreshCcwIcon data-icon="inline-start" />
+                刷新
+              </Button>
+              <Button
+                variant="outline"
+                render={<Link to="/org-requests" className="max-md:h-11 pointer-coarse:h-11" />}
+                nativeButton={false}
+              >
+                <InboxIcon data-icon="inline-start" />
+                创建申请审核（{pendingCount}）
+              </Button>
+              <Button onClick={openCreateDialog} className="max-md:h-11 pointer-coarse:h-11">
+                <PlusIcon data-icon="inline-start" />
+                创建组织
+              </Button>
+            </div>
           </Toolbar>
         }
         isEmpty={items.length === 0}

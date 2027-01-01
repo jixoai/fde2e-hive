@@ -15,6 +15,7 @@ import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog";
 import { PageHeader } from "@/components/blocks/page-header";
+import { Toolbar } from "@/components/blocks/toolbar";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
 import { Button } from "@/components/ui/button";
 import {
@@ -245,27 +246,12 @@ export function AppsPage() {
     </Button>
   ) : undefined;
 
-  const header = (
-    <PageHeader
-      eyebrow="业务 · 交易"
-      title="交易应用"
-      description="应用可绑定渠道并分配给个人账号。"
-      actions={
-        <>
-          <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => void appsQuery.refetch()}>
-            <RefreshCcwIcon data-icon="inline-start" />
-            刷新
-          </Button>
-          {createButton}
-        </>
-      }
-    />
-  );
+  const header = <PageHeader title="交易应用" />;
 
   if (forbidden) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="apps">
-        <PageHeader eyebrow="业务 · 交易" title="交易应用" description="每个应用对应一个 appid 与一对独立密钥；应用可绑定渠道并分配给个人账号。" />
+        <PageHeader title="交易应用" />
         <PayForbidden description="查看交易应用需要「查看交易」能力，或被分配到某个交易应用。" />
       </div>
     );
@@ -285,7 +271,21 @@ export function AppsPage() {
 
   return (
     <div className="flex flex-col gap-4" data-app="pay" data-screen="apps">
-      <ListPageLayout header={header} isEmpty={!appsQuery.isPending && !appsQuery.isError && items.length === 0}>
+      <ListPageLayout
+        header={header}
+        toolbar={
+          <Toolbar>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => void appsQuery.refetch()}>
+                <RefreshCcwIcon data-icon="inline-start" />
+                刷新
+              </Button>
+              {createButton}
+            </div>
+          </Toolbar>
+        }
+        isEmpty={!appsQuery.isPending && !appsQuery.isError && items.length === 0}
+      >
         {appsQuery.isPending ? (
           isMobile ? (
             <MobileCardSkeleton rows={3} />

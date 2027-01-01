@@ -1,49 +1,45 @@
-// FDE2E Hive web —— PageHeader（页面头通用件，design §2.3 通用页面骨架）
+// FDE2E Hive web —— PageHeader（页面身份注册 + 内容区操作条）
 //
-// 层级：h1（24px，页面唯一主标题）→ 右上主操作/次操作；新页面不使用 eyebrow/description。
-// 窄屏（<sm）主操作下移满宽（thumb-reach）。
-// 纯布局组合件（无自造材质）：标题走语义令牌，动作区放官方 Button 等。
-import type * as React from "react";
+// 形态（change feat-hive-topbar-page-header）：
+// - 页面身份（分组面包屑 + h1 页面标题 + 动态事实 meta）统一渲染在 topbar；本组件通过
+//   `PageChromeProvider` 注册标题/meta，卸载时只清理自己的注册 id（回落到 ROUTE_META 标题）；
+// - 内容区不再有标题行/说明句/眉标：本组件只渲染可选动作条（`data-slot="page-header"`）；
+//   有 Toolbar 的列表页应把动作并入 Toolbar，无 Toolbar 页面才用动作条；
+// - 无 Provider（独立挂载/单测）时只渲染动作条，不报错、不复制标题。
+import { useId, useLayoutEffect, type ReactNode } from "react";
 
+import { usePageChrome } from "@/components/blocks/page-chrome";
 import { cn } from "@/lib/utils";
 
-export function PageHeader({
-  eyebrow,
-  title,
-  description,
-  actions,
-  className,
-}: {
-  /** @deprecated 设计圣杯：眉标不再使用（保留兼容未迁移页面）。 */
-  eyebrow?: React.ReactNode;
-  title: React.ReactNode;
-  /** @deprecated 设计圣杯：页面说明句不再使用（保留兼容未迁移页面）。 */
-  description?: React.ReactNode;
-  actions?: React.ReactNode;
+export type PageHeaderProps = {
+  /** 页面主标题（进入顶栏 `<h1 id="page-title">`）。 */
+  title: ReactNode;
+  /** 动态事实（数量统计、作用域、appid/角色等）；不接受静态功能说明句。 */
+  meta?: ReactNode;
+  /** 页面操作动作（留在内容区；列表页优先并入 Toolbar）。 */
+  actions?: ReactNode;
   className?: string;
-}) {
+};
+
+export function PageHeader({ title, meta, actions, className }: PageHeaderProps) {
+  const chrome = usePageChrome();
+  const id = useId();
+
+  /* 拆成两个 effect：身份更新随渲染依赖走；清理只在卸载/id 变化时执行，保证注册次序稳定。 */
+  useLayoutEffect(() => {
+    chrome?.register(id, { title, meta });
+  }, [chrome, id, title, meta]);
+  useLayoutEffect(() => {
+    return () => chrome?.unregister(id);
+  }, [chrome, id]);
+
+  if (!actions) return null;
   return (
     <div
       data-slot="page-header"
-      className={cn(
-        "flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between",
-        className,
-      )}
+      className={cn("flex flex-wrap items-center justify-end gap-2 max-sm:*:flex-1", className)}
     >
-      <div className="flex min-w-0 flex-col gap-1">
-        {eyebrow ? (
-          <p className="text-xs font-medium text-muted-foreground">{eyebrow}</p>
-        ) : null}
-        <h1 className="text-2xl font-semibold tracking-tight text-balance">{title}</h1>
-        {description ? (
-          <p className="text-sm text-muted-foreground text-pretty">{description}</p>
-        ) : null}
-      </div>
-      {actions ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:*:flex-1">
-          {actions}
-        </div>
-      ) : null}
+      {actions}
     </div>
   );
 }

@@ -398,7 +398,7 @@ export function SkillDetailPanel({ name }: { name: string }) {
     <div className="flex flex-col gap-4" data-skill-detail={name}>
       <PageHeader
         title={<span className="font-mono break-all">{name}</span>}
-        description={card?.description || "读取技能元数据与正文；获取路径见右侧。"}
+        meta={card?.description}
         actions={
           <Button variant="outline" render={<Link to="/apps/skills" />} nativeButton={false}>
             <ArrowLeftIcon data-icon="inline-start" />

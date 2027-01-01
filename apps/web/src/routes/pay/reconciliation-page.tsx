@@ -188,9 +188,7 @@ export function ReconciliationPage() {
 
   const header = (
     <PageHeader
-      eyebrow="业务 · 交易"
       title="对账中心"
-      description="无法自动确认的流水进入待认款候选；金额或时间冲突进入对账异常。人工认款与撤销在订单详情页完成。"
       actions={
         <Button
           variant="outline"
@@ -211,7 +209,7 @@ export function ReconciliationPage() {
   if (forbidden) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="reconciliation">
-        <PageHeader eyebrow="业务 · 交易" title="对账中心" description="自动匹配无法确认的流水与对账异常。" />
+        <PageHeader title="对账中心" />
         <PayForbidden description="对账队列需要「人工对账」能力；请联系管理员授予。" />
       </div>
     );

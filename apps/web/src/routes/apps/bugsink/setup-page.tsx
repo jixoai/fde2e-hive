@@ -187,9 +187,8 @@ function BugsinkSetupView() {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
-                title="接入向导"
-            description="选一个项目，把 DSN 写进 Sentry 兼容 SDK 的初始化配置，应用启动后异常就会归入该项目。"
-            actions={
+        title="接入向导"
+        actions={
               <Button variant="outline" render={<Link to="/apps/bugsink" />} nativeButton={false}>
                 <ArrowLeftIcon data-icon="inline-start" />
                 返回项目列表

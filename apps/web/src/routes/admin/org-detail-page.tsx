@@ -334,15 +334,7 @@ export function AdminOrgDetailPage() {
   if (query.isPending) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader
-          title="组织详情"
-          actions={
-            <Button variant="outline" render={<Link to="/orgs" className="max-md:h-11 pointer-coarse:h-11" />} nativeButton={false}>
-              <ArrowLeftIcon data-icon="inline-start" />
-              返回组织列表
-            </Button>
-          }
-        />
+        <PageHeader title="组织详情" />
         <Skeleton className="h-32 w-full rounded-xl" />
         <Skeleton className="h-64 w-full rounded-xl" />
       </div>
@@ -352,15 +344,7 @@ export function AdminOrgDetailPage() {
   if (query.isError) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader
-          title="组织详情"
-          actions={
-            <Button variant="outline" render={<Link to="/orgs" className="max-md:h-11 pointer-coarse:h-11" />} nativeButton={false}>
-              <ArrowLeftIcon data-icon="inline-start" />
-              返回组织列表
-            </Button>
-          }
-        />
+        <PageHeader title="组织详情" />
         <ErrorState
           title="组织详情暂时无法加载"
           message={errorMessage(query.error)}

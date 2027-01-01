@@ -176,9 +176,9 @@ function EmailHeader({
   return (
     <header className="flex flex-col gap-3">
       <div className="flex items-start gap-2">
-        <h1 className="min-w-0 flex-1 text-xl font-semibold tracking-tight text-balance">
+        <h2 className="min-w-0 flex-1 text-xl font-semibold tracking-tight text-balance">
           {subjectOrPlaceholder(email.subject)}
-        </h1>
+        </h2>
         <Button
           variant="ghost"
           size="icon-sm"

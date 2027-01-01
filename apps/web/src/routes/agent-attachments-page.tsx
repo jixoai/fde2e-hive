@@ -14,6 +14,7 @@ import { ErrorState } from "@/components/blocks/error-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
+import { Toolbar } from "@/components/blocks/toolbar";
 import { Empty } from "@/components/ui/empty";
 import {
   EmptyContent,
@@ -111,23 +112,22 @@ export function AgentAttachmentsPage() {
   return (
     <ListPageLayout
       isEmpty={items.length === 0 && !query.isPending && !query.isError}
-      header={
-        <PageHeader
-          title="挂靠的 AI 员工"
-          actions={
-            <div className="flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" className={TOUCH} onClick={() => void query.refetch()}>
-                <RefreshCwIcon data-icon="inline-start" />
-                刷新
-              </Button>
-            </div>
-          }
-        />
-      }
+      header={<PageHeader title="挂靠的 AI 员工" />}
       toolbar={
-        <span className="text-sm text-muted-foreground" aria-live="polite">
-          {query.isError ? "列表暂不可用" : `共 ${total} 条挂靠`}
-        </span>
+        <Toolbar>
+          <span className="text-sm text-muted-foreground" aria-live="polite">
+            {query.isError ? "列表暂不可用" : `共 ${total} 条挂靠`}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            className={`${TOUCH} ml-auto`}
+            onClick={() => void query.refetch()}
+          >
+            <RefreshCwIcon data-icon="inline-start" />
+            刷新
+          </Button>
+        </Toolbar>
       }
       footer={
         total > PAGE_SIZE ? (

@@ -9,6 +9,8 @@ import { MemoryRouter, useLocation } from "react-router";
 
 import { AuditPage } from "@/routes/audit-page";
 import { ScopeProvider, useScope, type Scope } from "@/lib/scope";
+import { PageChromeProvider } from "@/components/blocks/page-chrome";
+import { ChromeTitleProbe } from "@/test/list-harness";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -84,9 +86,12 @@ function renderPage({ isAdmin = false, scope }: { isAdmin?: boolean; scope?: Sco
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={["/audit"]}>
         <ScopeProvider isAdmin={isAdmin}>
-          <ScopeProbe />
-          <LocationProbe />
-          <AuditPage />
+          <PageChromeProvider>
+            <ChromeTitleProbe />
+            <ScopeProbe />
+            <LocationProbe />
+            <AuditPage />
+          </PageChromeProvider>
         </ScopeProvider>
       </MemoryRouter>
     </QueryClientProvider>,

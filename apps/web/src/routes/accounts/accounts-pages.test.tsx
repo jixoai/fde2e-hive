@@ -7,7 +7,8 @@ import { MemoryRouter } from "react-router";
 import { AccountsHomePage } from "@/routes/accounts/accounts-home-page";
 import { MyAppsPage } from "@/routes/accounts/my-apps-page";
 import { MyOrgsPage } from "@/routes/orgs/orgs-pages";
-import { makeMe } from "@/test/list-harness";
+import { PageChromeProvider } from "@/components/blocks/page-chrome";
+import { ChromeTitleProbe, makeMe } from "@/test/list-harness";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -21,7 +22,12 @@ function renderWith(ui: React.ReactNode) {
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>{ui}</MemoryRouter>
+      <MemoryRouter>
+        <PageChromeProvider>
+          <ChromeTitleProbe />
+          {ui}
+        </PageChromeProvider>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }

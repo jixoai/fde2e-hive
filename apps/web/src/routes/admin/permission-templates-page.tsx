@@ -21,6 +21,7 @@ import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { PageHeader } from "@/components/blocks/page-header";
+import { Toolbar } from "@/components/blocks/toolbar";
 import { RowActions } from "@/components/blocks/row-actions";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -165,42 +166,38 @@ export function AdminPermissionTemplatesPage() {
   return (
     <>
       <ListPageLayout
-        header={
-          <PageHeader
-            title="权限模板"
-            actions={
-              items.length > 0 ? (
-                <>
-                  <Button
-                    variant="outline"
-                    className="max-md:h-11 pointer-coarse:h-11"
-                    onClick={() => setBatchOpen(true)}
-                  >
-                    <ListChecksIcon data-icon="inline-start" />
-                    批量套用
-                  </Button>
-                  <Button
-                    className="max-md:h-11 pointer-coarse:h-11"
-                    onClick={() => setFormState({ template: null })}
-                  >
-                    <PlusIcon data-icon="inline-start" />
-                    创建模板
-                  </Button>
-                </>
-              ) : undefined
-            }
-          />
-        }
+        header={<PageHeader title="权限模板" />}
         toolbar={
-          <Button
-            variant="outline"
-            className="max-md:h-11 pointer-coarse:h-11"
-            onClick={() => void query.refetch()}
-            disabled={query.isFetching}
-          >
-            <RefreshCcwIcon data-icon="inline-start" />
-            刷新
-          </Button>
+          <Toolbar>
+            <Button
+              variant="outline"
+              className="max-md:h-11 pointer-coarse:h-11"
+              onClick={() => void query.refetch()}
+              disabled={query.isFetching}
+            >
+              <RefreshCcwIcon data-icon="inline-start" />
+              刷新
+            </Button>
+            {items.length > 0 ? (
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  className="max-md:h-11 pointer-coarse:h-11"
+                  onClick={() => setBatchOpen(true)}
+                >
+                  <ListChecksIcon data-icon="inline-start" />
+                  批量套用
+                </Button>
+                <Button
+                  className="max-md:h-11 pointer-coarse:h-11"
+                  onClick={() => setFormState({ template: null })}
+                >
+                  <PlusIcon data-icon="inline-start" />
+                  创建模板
+                </Button>
+              </div>
+            ) : null}
+          </Toolbar>
         }
         isEmpty={items.length === 0}
       >

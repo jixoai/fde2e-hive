@@ -310,18 +310,7 @@ export function TokensPage() {
   return (
     <>
       <ListPageLayout
-        header={
-          <PageHeader
-            title="API 令牌"
-            description="用于脚本与 CI 免登录调用 Hive API；令牌按账号隔离，可随时吊销。"
-            actions={
-              <Button onClick={() => setCreateOpen(true)}>
-                <PlusIcon data-icon="inline-start" />
-                创建令牌
-              </Button>
-            }
-          />
-        }
+        header={<PageHeader title="API 令牌" />}
         toolbar={
           <Toolbar>
             <InputGroup className="max-w-xs">
@@ -368,7 +357,11 @@ export function TokensPage() {
               )}
               刷新
             </Button>
-          </Toolbar>
+            <Button onClick={() => setCreateOpen(true)} className="ml-auto">
+    <PlusIcon data-icon="inline-start" />
+    创建令牌
+  </Button>
+</Toolbar>
         }
         isEmpty={items.length === 0}
       >

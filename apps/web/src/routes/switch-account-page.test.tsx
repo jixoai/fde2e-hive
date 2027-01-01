@@ -8,7 +8,8 @@ import { SwitchAccountPage } from "@/routes/switch-account-page";
 import { LoginPage } from "@/routes/login-page";
 import { RedirectIfAuthenticated, RequireAuth } from "@/routes/guards";
 import { EntryProvider } from "@/lib/entry-context";
-import { makeMe } from "@/test/list-harness";
+import { PageChromeProvider } from "@/components/blocks/page-chrome";
+import { ChromeTitleProbe, makeMe } from "@/test/list-harness";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -121,12 +122,15 @@ function renderPage(options: {
     <QueryClientProvider client={queryClient}>
       <EntryProvider entry="accounts">
         <MemoryRouter initialEntries={[options.path ?? "/switch-account"]}>
-          <Routes>
-            <Route path="/switch-account" element={<SwitchAccountPage />} />
-            <Route path="/" element={<LocationStub label="home" />} />
-            <Route path="/login" element={<LocationStub label="login" />} />
-            <Route path="/authorize" element={<LocationStub label="authorize" />} />
-          </Routes>
+          <PageChromeProvider>
+            <ChromeTitleProbe />
+            <Routes>
+              <Route path="/switch-account" element={<SwitchAccountPage />} />
+              <Route path="/" element={<LocationStub label="home" />} />
+              <Route path="/login" element={<LocationStub label="login" />} />
+              <Route path="/authorize" element={<LocationStub label="authorize" />} />
+            </Routes>
+          </PageChromeProvider>
         </MemoryRouter>
       </EntryProvider>
     </QueryClientProvider>,

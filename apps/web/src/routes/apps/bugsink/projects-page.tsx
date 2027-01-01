@@ -127,24 +127,7 @@ function ProjectsView() {
 
   const content = (
     <>
-      <PageHeader
-        title="错误监控"
-        description="隧道上报的异常按项目归档：先看最近的项目，再进入问题列表按状态分诊。"
-        actions={
-          <>
-            <Button render={<Link to="/apps/bugsink/issues" />} nativeButton={false}>
-              查看全部问题
-            </Button>
-            <Button
-              variant="outline"
-              render={<Link to="/apps/bugsink/setup" />}
-              nativeButton={false}
-            >
-              接入指引
-            </Button>
-          </>
-        }
-      />
+      <PageHeader title="错误监控" />
       <ListPageLayout
         toolbar={
           <Toolbar>
@@ -159,19 +142,30 @@ function ProjectsView() {
                 onChange={(event) => commitSearch(event.target.value)}
               />
             </InputGroup>
-            <Button
-              variant="outline"
-              className="ml-auto"
-              onClick={() => void projects.refetch()}
-              disabled={projects.isFetching}
-            >
-              {projects.isFetching ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <RefreshCcwIcon data-icon="inline-start" />
-              )}
-              刷新
-            </Button>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                onClick={() => void projects.refetch()}
+                disabled={projects.isFetching}
+              >
+                {projects.isFetching ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <RefreshCcwIcon data-icon="inline-start" />
+                )}
+                刷新
+              </Button>
+              <Button render={<Link to="/apps/bugsink/issues" />} nativeButton={false}>
+                查看全部问题
+              </Button>
+              <Button
+                variant="outline"
+                render={<Link to="/apps/bugsink/setup" />}
+                nativeButton={false}
+              >
+                接入指引
+              </Button>
+            </div>
           </Toolbar>
         }
         isEmpty={items.length === 0}

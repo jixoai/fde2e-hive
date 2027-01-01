@@ -14,6 +14,7 @@ import { EmptyState } from "@/components/blocks/empty-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
+import { Toolbar } from "@/components/blocks/toolbar";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
 import { Button } from "@/components/ui/button";
@@ -462,27 +463,12 @@ export function ChannelsPage() {
     </Button>
   ) : undefined;
 
-  const header = (
-    <PageHeader
-      eyebrow="业务 · 交易"
-      title="交易渠道"
-      description="支付宝个人收款码渠道；渠道对归属账号、被分配应用的成员与管理员可见。"
-      actions={
-        <>
-          <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => void channelsQuery.refetch()}>
-            <RefreshCcwIcon data-icon="inline-start" />
-            刷新
-          </Button>
-          {createButton}
-        </>
-      }
-    />
-  );
+  const header = <PageHeader title="交易渠道" />;
 
   if (forbidden) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="channels">
-        <PageHeader eyebrow="业务 · 交易" title="交易渠道" description="支付宝个人收款码渠道：配置查账凭据、收款码内容与查账节奏。" />
+        <PageHeader title="交易渠道" />
         <PayForbidden description="查看交易渠道需要「查看交易」能力；渠道对归属账号、被分配应用的成员与管理员可见。" />
       </div>
     );
@@ -506,7 +492,21 @@ export function ChannelsPage() {
 
   return (
     <div className="flex flex-col gap-4" data-app="pay" data-screen="channels">
-      <ListPageLayout header={header} isEmpty={!channelsQuery.isPending && !channelsQuery.isError && items.length === 0}>
+      <ListPageLayout
+        header={header}
+        toolbar={
+          <Toolbar>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => void channelsQuery.refetch()}>
+                <RefreshCcwIcon data-icon="inline-start" />
+                刷新
+              </Button>
+              {createButton}
+            </div>
+          </Toolbar>
+        }
+        isEmpty={!channelsQuery.isPending && !channelsQuery.isError && items.length === 0}
+      >
         {channelsQuery.isPending ? (
           isMobile ? (
             <MobileCardSkeleton rows={3} />

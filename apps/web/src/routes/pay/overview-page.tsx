@@ -175,7 +175,7 @@ export function OverviewPage() {
   if (forbidden) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="overview">
-        <PageHeader eyebrow="业务 · 交易" title="交易" description="交易应用、渠道、订单、对账与通知投递的运行总览。" />
+        <PageHeader title="交易" />
         <PayForbidden />
       </div>
     );
@@ -193,9 +193,7 @@ export function OverviewPage() {
   return (
     <div className="flex flex-col gap-4" data-app="pay" data-screen="overview">
       <PageHeader
-        eyebrow="业务 · 交易"
         title="交易"
-        description="交易应用、渠道、订单、对账与通知投递的运行总览。"
         actions={
           <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => {
             void statusQuery.refetch();

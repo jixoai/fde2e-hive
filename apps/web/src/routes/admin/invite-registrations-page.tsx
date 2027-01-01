@@ -402,18 +402,7 @@ export function AdminInviteRegistrationsPage() {
   return (
     <>
       <ListPageLayout
-        header={
-          <PageHeader
-            title="邀请注册"
-            description="管理邀请注册：签发邀请码，控制谁能注册，并可预置初始能力。"
-            actions={
-              <Button onClick={() => setCreateOpen(true)}>
-                <PlusIcon data-icon="inline-start" />
-                创建邀请注册
-              </Button>
-            }
-          />
-        }
+        header={<PageHeader title="邀请注册" />}
         toolbar={
           <Toolbar>
             <InputGroup className="max-w-xs">
@@ -488,7 +477,11 @@ export function AdminInviteRegistrationsPage() {
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
-          </Toolbar>
+            <Button onClick={() => setCreateOpen(true)} className="ml-auto">
+    <PlusIcon data-icon="inline-start" />
+    创建邀请注册
+  </Button>
+</Toolbar>
         }
         isEmpty={total === 0}
         footer={

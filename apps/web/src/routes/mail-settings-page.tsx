@@ -103,7 +103,7 @@ export function MailSettingsPage() {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
-        title="工作邮箱"
+        title="邮箱设置"
         actions={
           <div className="flex flex-wrap gap-2">
             <Button

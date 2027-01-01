@@ -68,7 +68,6 @@ import {
   useViewPaySecret,
 } from "@/routes/pay/pay-hooks";
 import {
-  PAY_TOUCH_LINK,
   PayCardsSkeleton,
   PayForbidden,
   PayPanelError,
@@ -1010,9 +1009,8 @@ function AppDetailView({ id }: { id: string }) {
   return (
     <div className="flex flex-col gap-4" data-app="pay" data-screen="app-detail">
       <PageHeader
-        eyebrow="业务 · 交易 · 应用"
         title={app.name}
-        description={`appid ${app.appid} · 角色 ${PAY_ROLE[app.myRole as PayRole]?.label ?? app.myRole}`}
+        meta={`appid ${app.appid} · 角色 ${PAY_ROLE[app.myRole as PayRole]?.label ?? app.myRole}`}
         actions={
           <>
             <Button variant="outline" className={PAY_TOUCH_BUTTON} render={<Link to="/pay/apps" />} nativeButton={false}>
@@ -1077,13 +1075,15 @@ function AppDetailView({ id }: { id: string }) {
 
 function SkeletonHeader() {
   return (
-    <div className="flex flex-col gap-2">
-      <Link to="/pay/apps" className={`inline-flex items-center gap-1 text-sm text-muted-foreground hover:underline ${PAY_TOUCH_LINK}`}>
-        <ArrowLeftIcon className="size-3.5" />
-        返回列表
-      </Link>
-      <h1 className="text-2xl font-semibold tracking-tight">应用详情</h1>
-    </div>
+    <PageHeader
+      title="应用详情"
+      actions={
+        <Button variant="outline" className={PAY_TOUCH_BUTTON} render={<Link to="/pay/apps" />} nativeButton={false}>
+          <ArrowLeftIcon data-icon="inline-start" />
+          返回列表
+        </Button>
+      }
+    />
   );
 }
 
