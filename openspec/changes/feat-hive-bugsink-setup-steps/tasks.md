@@ -23,15 +23,18 @@
   `CopyButton` label「复制初始化片段」）、「如何确认接入成功」`Alert`；页脚「上一步 / 去问题列表看看」（`?project=` 透传）。
 - [x] C6 两层 `CapabilityGate` 与 fallback 原样；无 manage 不请求 setup；`?project=` 默认选第一项与切换写 URL 保留；
   步骤为本地 state（不引入 `?step=`，理由见 design Decision 3）。
-- [x] C7 窄屏 44px：页脚/页头按钮 `max-md:h-11 pointer-coarse:h-11`；步骤触发器由 `Steps` 内建 `max-md:min-h-11
-  pointer-coarse:min-h-11`；DSN `break-all` 不撑宽。
+- [x] C7 窄屏 44px：页头操作条与权限门 fallback 的「返回项目列表」、空态「刷新项目/查看项目列表」、错误态「重试」、
+  页脚按钮、DSN `CopyButton`、SDK `TabsTrigger`、SDK 片段 `CopyButton` 均带 `max-md:h-11 pointer-coarse:h-11`（`TabsList`
+  窄屏 `max-md:h-12 max-md:w-full max-md:justify-start`）；`Select` 触发器由官方件带 `max-md:min-h-11 pointer-coarse:min-h-11`；
+  步骤触发器由 `Steps` 内建 `max-md:min-h-11 pointer-coarse:min-h-11`；DSN `break-all` 不撑宽。
+  豁免：`ErrorBlock` 的「技术详情」内联展开触发器属共享块内联披露，不改共享组件、不纳入 44px 口径。
 - [x] C8 文案纪律（删除测试）：删除 3 张卡片说明句；保留 DSN 说明、安装方式见官方文档、如何确认接入成功。
 
 ## T. 测试与门禁
 
-- [x] T1 `bugsink-detail-setup.test.tsx` 保留既有 3 条并更新到三步路径；新增 Steps 语义（无手写编号圆圈/无卡片）、
+- [x] T1 `bugsink-detail-setup.test.tsx` 保留既有 3 条并更新到三步路径；向导用例 3 → 14 条（文件 10 → 21；本轮复核补 1 条 390 空态/错误态/无 manage 权限态触控用例）：Steps 语义（无手写编号圆圈/无卡片）、
   前进/后退/回跳保留项目与语言、项目空态/加载失败重试、DSN 加载中/失败重试约束、SDK 步语言切换/复制按钮/链接透传、
-  `?project=` 同步与直开、不存在项目不可前进、390 窄屏触控类与关键容器类名。
+  `?project=` 同步与直开、不存在项目不可前进、390 窄屏触控类（含页头返回 `44px`；去掉类名该断言即红）与关键容器类名。
 - [x] T2 `pnpm --filter @fde2e-hive/web test` 全量绿（记录文件/测试数）。
 - [x] T3 `pnpm --filter @fde2e-hive/web typecheck` 0 错；改动文件 `vp lint --deny-warnings` 0 诊断；
   `pnpm audit:contrast` 40/40 PASS。
@@ -39,9 +42,11 @@
 
 ## E. 证据与交付
 
-- [x] E1 `tools/screenshot-bugsink-steps.mjs`：before（`origin/main` @ `adf9a6ed`）/ after（本分支）同 fixture 真浏览器
-  截图矩阵（1440 + 390 × dark/light × project / dsn / sdk(browser) / sdk(go|node) / 无项目空态 / projects 错 /
-  setup 错 / 无 manage 权限态），采样 DOM 几何与语义字段。
+- [x] E1 `tools/screenshot-bugsink-steps.mjs`：before（`origin/main` @ `974c9e80`，与 after 的 base 一致）/
+  after（本分支）同 fixture 真浏览器截图矩阵（1440 + 390 × dark/light × project / dsn / sdk(browser) / sdk(go|node) /
+  无项目空态 / projects 错 / setup 错 / 无 manage 权限态），采样 DOM 几何与语义字段；390 断言「页面业务按钮 + 表单控件
+  （页头返回、重试/刷新、步骤页脚与触发器、Select 触发器、DSN CopyButton、SDK Tabs 触发器、问题列表链接）≥44px」，
+  ErrorBlock「技术详情」内联披露豁免。
 - [x] E2 主仓 `.agents/reports/hive/hive-bugsink-steps/`：`before/`、`after/`、`manifest.json`、`gen-steps.mjs`
   （读 manifest 真实采样 + 真跑全量 vitest + `git diff --name-only <base>..HEAD` 逐文件覆盖表，UNCOVERED=0）、
   `steps.json`、`report.html`/`index.html`（由 `apps-catalog/scripts/e2e-report-gen.mjs` 生成），绑定最终 head 与 base。

@@ -74,9 +74,13 @@
    - `PageHeader` 仅注册标题「接入向导」+ 内容区操作条（返回项目列表），无说明句。
 
 6. **窄屏与可访问性**：
-   - 页脚按钮与页头操作按钮加 `max-md:h-11 pointer-coarse:h-11`（与 `/capabilities`、`/tunnels` 同口径）；
+   - 页头操作条与权限门 fallback 的「返回项目列表」、空态「刷新项目/查看项目列表」、错误态「重试」、页脚按钮、DSN
+     `CopyButton`、SDK `TabsTrigger`、SDK 片段 `CopyButton` 均加 `max-md:h-11 pointer-coarse:h-11`（与 `/capabilities`、
+     `/tunnels` 同口径）；`TabsList` 窄屏 `max-md:h-12 max-md:w-full max-md:justify-start`；
      `Steps` 步骤触发器/标签自带 `max-md:min-h-11 pointer-coarse:min-h-11`，默认形态 `sm` 以下纵向步骤列表。
    - `Select` 官方触发器具 `max-md:min-h-11 pointer-coarse:min-h-11`，`w-full sm:w-72`；DSN 串 `min-w-0 flex-1 break-all`。
+   - 口径：390 断言「页面业务按钮 + 表单控件 ≥44px」；`ErrorBlock` 的「技术详情」内联展开触发器属共享块内联披露，
+     不改共享组件、不纳入 44px 口径（豁免原因写入 tasks.md 与报告 env）。
    - 可访问性由 `Steps` 提供：`nav[aria-label="接入向导步骤"] > ol > li[data-slot="step"][data-step]`，
      当前步 `aria-current="step"`；当前步内容区 `role="region"` 由 `aria-labelledby` 指向当前步标题；
      切步后焦点交回当前步标签（`Steps` 内建）。

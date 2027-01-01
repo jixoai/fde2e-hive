@@ -618,6 +618,10 @@ describe("错误监控 · 接入向导", () => {
       const list = screen.getByRole("list");
       expect(list.className).toContain("flex-col");
       expect(list.className).toContain("sm:flex-row");
+      // 页头操作条「返回项目列表」必须带 44px 触控类（规格：无 Toolbar 页面的操作条移动端触控 ≥44px）。
+      const backButton = screen.getByRole("button", { name: /返回项目列表/ });
+      expect(backButton.className).toContain("max-md:h-11");
+      expect(backButton.className).toContain("pointer-coarse:h-11");
       // 项目下拉满宽（窄屏不撑破 390）。
       const trigger = screen.getByRole("combobox", { name: "选择要接入的项目" });
       expect(trigger.className).toContain("w-full");
@@ -641,10 +645,68 @@ describe("错误监控 · 接入向导", () => {
       const doneTrigger = within(stepEl("project")).getByRole("button");
       expect(doneTrigger.className).toContain("max-md:min-h-11");
       expect(doneTrigger.className).toContain("pointer-coarse:min-h-11");
+      // DSN 复制按钮 44px 触控类。
+      const copyDsn = screen.getByRole("button", { name: "复制 DSN" });
+      expect(copyDsn.className).toContain("max-md:h-11");
+      expect(copyDsn.className).toContain("pointer-coarse:h-11");
       // DSN 长串可换行，不横向撑开。
       const dsnCode = screen.getByText("https://key@errors.example.com/7");
       expect(dsnCode.className).toContain("break-all");
       expect(dsnCode.className).toContain("min-w-0");
+
+      // 第 3 步：Tabs 触发器与「复制初始化片段」按钮 44px 触控类。
+      clickNext();
+      await screen.findByRole("tab", { name: "浏览器" });
+      for (const tab of screen.getAllByRole("tab")) {
+        expect(tab.className).toContain("max-md:h-11");
+        expect(tab.className).toContain("pointer-coarse:h-11");
+      }
+      const copySnippet = screen.getByRole("button", { name: "复制初始化片段" });
+      expect(copySnippet.className).toContain("max-md:h-11");
+      expect(copySnippet.className).toContain("pointer-coarse:h-11");
+      const problemLink = screen.getByRole("button", { name: /去问题列表看看/ });
+      expect(problemLink.className).toContain("max-md:h-11");
+      expect(problemLink.className).toContain("pointer-coarse:h-11");
+    } finally {
+      resetViewport();
+    }
+  });
+
+  it("390 窄屏：空态 / 错误态 / 无 manage 权限态的可见按钮均带 44px 触控类", async () => {
+    mountMobileViewport();
+    try {
+      // 空态：刷新项目 / 查看项目列表 + 页头返回。
+      mountBugsink(setupHandler({ projects: () => json({ items: [] }) }), [READ, MANAGE]);
+      const emptyView = renderSetup("/apps/bugsink/setup");
+      await screen.findByText("还没有可接入的项目");
+      for (const name of [/返回项目列表/, /刷新项目/, /查看项目列表/]) {
+        const button = screen.getByRole("button", { name });
+        expect(button.className).toContain("max-md:h-11");
+        expect(button.className).toContain("pointer-coarse:h-11");
+      }
+      emptyView.unmount();
+
+      // 项目错误态：页面业务按钮「重试」44px；ErrorBlock 的「技术详情」是共享件内联披露，不纳入 44px 口径。
+      mountBugsink(
+        setupHandler({
+          projects: () => json({ code: "E_APP_UNAVAILABLE", message: "应用暂时不可用，请稍后重试" }, 503),
+        }),
+        [READ, MANAGE],
+      );
+      const errorView = renderSetup("/apps/bugsink/setup");
+      await screen.findByText("项目列表暂时无法加载");
+      const retry = screen.getByRole("button", { name: /重试/ });
+      expect(retry.className).toContain("max-md:h-11");
+      expect(retry.className).toContain("pointer-coarse:h-11");
+      errorView.unmount();
+
+      // 无 manage 权限态：权限门 fallback 的「返回项目列表」。
+      mountBugsink(setupHandler(), [READ]);
+      renderSetup("/apps/bugsink/setup?project=7");
+      await screen.findByText("接入信息仅管理员可见");
+      const deniedBack = screen.getByRole("button", { name: /返回项目列表/ });
+      expect(deniedBack.className).toContain("max-md:h-11");
+      expect(deniedBack.className).toContain("pointer-coarse:h-11");
     } finally {
       resetViewport();
     }

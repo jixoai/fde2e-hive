@@ -349,6 +349,28 @@ async function samplePage(page) {
       values.length === 0 ? null : Math.min(...values.map((value) => round(value)));
     const footerHeights = footerButtons.map((button) => round(button.getBoundingClientRect().height));
     const stepTargetHeights = stepTargets.map((target) => round(target.getBoundingClientRect().height));
+    /* 页面业务按钮 + 表单控件（页头返回、错误重试/空态刷新、步骤页脚与触发器、Select 触发器、
+       DSN CopyButton、SDK Tabs 触发器、问题列表链接）。ErrorBlock 的「技术详情」内联披露触发器属共享件，
+       不在 44px 口径内（豁免原因记录在 tasks.md / 报告 env）。 */
+    const pageControls = Array.from(
+      app.querySelectorAll('a, button, [role="button"], [role="combobox"], [role="tab"]'),
+    )
+      .filter(visible)
+      .filter(
+        (el) =>
+          !(
+            el.closest('[data-slot="error-block"]') !== null &&
+            el.matches('[data-slot="collapsible-trigger"]')
+          ),
+      );
+    const pageControlList = pageControls.map((el) => ({
+      label: labelOf(el),
+      tag: el.tagName.toLowerCase(),
+      slot: el.getAttribute("data-slot"),
+      role: el.getAttribute("role"),
+      height: round(el.getBoundingClientRect().height),
+    }));
+    const pageControlHeights = pageControlList.map((item) => item.height);
     return {
       stepsCount: steps.length,
       stepsVariant: stepsRoot?.getAttribute("data-variant") ?? null,
@@ -379,6 +401,12 @@ async function samplePage(page) {
       stepTargetHeights,
       stepTargetMinHeight: minOf(stepTargetHeights),
       touchTargetMinHeight: minOf([...footerHeights, ...stepTargetHeights]),
+      pageControls: pageControlList,
+      pageControlHeights,
+      pageControlMinHeight: minOf(pageControlHeights),
+      pageControlsCount: pageControlList.length,
+      /* 低于 44px 的业务控件（用于定位回归）。 */
+      pageControlsBelow44: pageControlList.filter((item) => item.height < 44),
       projectSelectVisible: Boolean(selectTrigger && visible(selectTrigger)),
       projectSelectLabel: selectTrigger ? normalize(selectTrigger.textContent) : null,
       dsnVisible: text.includes("https://key@errors.example.com/7"),
@@ -463,9 +491,10 @@ try {
         }
         const sampled = await samplePage(page);
         const narrow = entry.viewport.width < 768;
-        const isWizard =
-          stateName !== "no-manage" && sampled.stepsCount === 3 && sampled.stepsVariant === "default";
-        const isPrimaryFooterTargets = stateName !== "sdk-browser" && stateName !== "sdk-go";
+        const pageControlsOk =
+          narrow && shotSet === "after"
+            ? (sampled.pageControlMinHeight ?? 0) >= 44
+            : null;
         if (shotSet === "after") {
           if (NORMAL_STATES.has(stateName) || stateName === "empty" || stateName === "projects-error" || stateName === "setup-error") {
             if (sampled.stepsCount !== 3) {
@@ -485,11 +514,10 @@ try {
             if (sampled.stepsCount !== 0) failures.push(`${stateName}@${viewportLabel(entry)} 无 manage 仍渲染 Steps`);
             if (state.setupRequests !== 0) failures.push(`${stateName}@${viewportLabel(entry)} 无 manage 仍请求 setup ${state.setupRequests}`);
           }
-          if (narrow && isWizard && isPrimaryFooterTargets) {
-            const minTouch = sampled.touchTargetMinHeight ?? 0;
-            if (minTouch < 44) {
-              failures.push(`${stateName}@${viewportLabel(entry)} 触控目标 ${minTouch}px < 44px`);
-            }
+          if (narrow && pageControlsOk === false) {
+            failures.push(
+              `${stateName}@${viewportLabel(entry)} 页面业务控件触控高度 ${sampled.pageControlMinHeight}px < 44px（${(sampled.pageControlsBelow44 ?? []).map((item) => `${item.label}=${item.height}`).join(", ")}）`,
+            );
           }
         }
         const fileName = `${stateName}__${entry.viewport.label}__${entry.theme}.png`;
@@ -505,7 +533,7 @@ try {
           overflowOk,
           pageErrors,
           setupRequests: state.setupRequests,
-          touchOk: narrow ? (isWizard ? (sampled.touchTargetMinHeight ?? 0) >= 44 : null) : null,
+          touchOk: pageControlsOk,
           ...sampled,
           note: stateDef.note,
         });

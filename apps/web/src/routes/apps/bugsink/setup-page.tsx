@@ -164,7 +164,12 @@ export function BugsinkSetupPage() {
               title="接入信息仅管理员可见"
               description="DSN 属于应用接入凭据：需要「管理错误监控」能力（且账号为管理员）。请联系管理员在 Hive 侧完成接入配置。"
               action={
-                <Button variant="outline" render={<Link to="/apps/bugsink" />} nativeButton={false}>
+                <Button
+                  variant="outline"
+                  className={TOUCH}
+                  render={<Link to="/apps/bugsink" />}
+                  nativeButton={false}
+                >
                   <ArrowLeftIcon data-icon="inline-start" />
                   返回项目列表
                 </Button>
@@ -291,7 +296,12 @@ function BugsinkSetupView() {
       <PageHeader
         title="接入向导"
         actions={
-          <Button variant="outline" render={<Link to="/apps/bugsink" />} nativeButton={false}>
+          <Button
+            variant="outline"
+            className={TOUCH}
+            render={<Link to="/apps/bugsink" />}
+            nativeButton={false}
+          >
             <ArrowLeftIcon data-icon="inline-start" />
             返回项目列表
           </Button>
@@ -312,7 +322,7 @@ function BugsinkSetupView() {
               title="项目列表暂时无法加载"
               message="读取项目失败，无法确定可接入的项目；可重试后继续。"
               actions={
-                <Button onClick={() => void projects.refetch()}>
+                <Button className={TOUCH} onClick={() => void projects.refetch()}>
                   <RefreshCcwIcon data-icon="inline-start" />
                   重试
                 </Button>
@@ -333,13 +343,17 @@ function BugsinkSetupView() {
               title="还没有可接入的项目"
               description="项目在上游错误监控里创建（Hive 不代建项目）；创建完成后回到这里取 DSN。"
               action={
-                <Button variant="outline" onClick={() => void projects.refetch()}>
+                <Button variant="outline" className={TOUCH} onClick={() => void projects.refetch()}>
                   <RefreshCcwIcon data-icon="inline-start" />
                   刷新项目
                 </Button>
               }
               secondaryAction={
-                <Button render={<Link to="/apps/bugsink" />} nativeButton={false}>
+                <Button
+                  className={TOUCH}
+                  render={<Link to="/apps/bugsink" />}
+                  nativeButton={false}
+                >
                   查看项目列表
                 </Button>
               }
@@ -376,7 +390,7 @@ function BugsinkSetupView() {
               title="DSN 暂时读不到"
               message="接入信息读取失败；项目本身不受影响，可重试。"
               actions={
-                <Button onClick={() => void setup.refetch()}>
+                <Button className={TOUCH} onClick={() => void setup.refetch()}>
                   <RefreshCcwIcon data-icon="inline-start" />
                   重试
                 </Button>
@@ -400,6 +414,7 @@ function BugsinkSetupView() {
                   showLabel
                   size="sm"
                   variant="outline"
+                  className={TOUCH}
                 />
               </div>
               <p className="text-xs text-muted-foreground">
@@ -419,9 +434,13 @@ function BugsinkSetupView() {
               value={language}
               onValueChange={(value) => setLanguage(String(value) as SdkLanguage)}
             >
-              <TabsList variant="line" aria-label="SDK 语言">
+              <TabsList
+                variant="line"
+                aria-label="SDK 语言"
+                className="max-md:h-12 max-md:w-full max-md:justify-start"
+              >
                 {SDK_LANGUAGES.map((item) => (
-                  <TabsTrigger key={item.id} value={item.id}>
+                  <TabsTrigger key={item.id} value={item.id} className={TOUCH}>
                     {item.label}
                   </TabsTrigger>
                 ))}
@@ -446,7 +465,7 @@ function BugsinkSetupView() {
                         showLabel
                         size="sm"
                         variant="outline"
-                        className="ml-auto"
+                        className={cn("ml-auto", TOUCH)}
                       />
                     </div>
                     <PlainTextBlock maxHeight="md">{item.code}</PlainTextBlock>
