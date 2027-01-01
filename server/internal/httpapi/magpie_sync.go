@@ -162,13 +162,17 @@ func magpieUsedCacheFromKey(key magpie.AdminKey, hasKey bool, prevUsedCents int)
 // silently skipped). All snapshotAt values come from the database clock
 // (GetMagpieClockTime), never the app host clock, so skips are deterministic.
 // A write path captures snapshotAt AFTER its own balance update, so its own bump
-// never guards out its cache refresh.
+// never guards out its cache refresh. Fresh writers do not bump updated_at, so
+// the fresh update additionally requires usage_synced_at < snapshotAt and stamps
+// usage_synced_at = snapshotAt: two concurrent fresh writers (background sync vs
+// POST /api/chat/points/refresh in another process) can then never land the
+// older snapshot last.
 //
 // balanceCents: nil = used-only update (write paths persist balance separately
 // via UpdateMagpieUserBalance, and fresh=false responses never touch balance);
 // non-nil = also write balance_cents (sync / refresh deriving costLeft).
-// fresh=true bumps usage_synced_at; otherwise only used (and balance when
-// provided) change.
+// fresh=true writes usage_synced_at = snapshotAt; otherwise only used (and
+// balance when provided) change.
 func (a *api) persistMagpieUsageCache(ctx context.Context, q *sqlcgen.Queries, accountID, magpieKeyID string, usedCents int, balanceCents *int, fresh bool, snapshotAt time.Time) error {
 	if a.persistMagpieUsageCacheFn != nil {
 		return a.persistMagpieUsageCacheFn(ctx, q, accountID, magpieKeyID, usedCents, fresh)

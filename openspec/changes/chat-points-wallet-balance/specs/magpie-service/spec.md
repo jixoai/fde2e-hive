@@ -35,7 +35,7 @@ total cost 上限」等概念（并发上限除外，它是用户可感知限制
 ### Requirement: 用量缓存与定时同步写已用与 costLeft 余额
 
 `magpie_user_keys` MUST 保留 `used_cents` 与 `usage_synced_at` 作为用量缓存、`balance_cents` 作为可花费余额
-（迁移 0061 删除 `remaining_cents`）。定时同步从 Magpie `used.cost`（缺失用 `spend.total.cost`）写 `used_cents`，
+（迁移 0064 删除 `remaining_cents`）。定时同步从 Magpie `used.cost`（缺失用 `spend.total.cost`）写 `used_cents`，
 并在存在 total limit（`used != null && costLimit > 0`）时写 `balance_cents = costLeft`；无 limit 时只写 used
 （余额不变）。`quotas-key` 自愈与写路径锁语义不变。写路径的用量缓存刷新只写 used，余额由写路径按余额 ± 金额
 单独写。

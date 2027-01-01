@@ -8,7 +8,7 @@ Owner 2027-01-02 指出：上一版（chat-points-remaining-usage）仍把积分
 
 ## 改什么
 
-1. **积分即以可花费余额为准**：迁移 0061 把 `magpie_user_keys.balance_cents` 重定义为钱包余额（取旧剩余值
+1. **积分即以可花费余额为准**：迁移 0064 把 `magpie_user_keys.balance_cents` 重定义为钱包余额（取旧剩余值
    `remaining_cents`；无剩余按 `max(old balance − used, 0)` 兜底），删除 `remaining_cents` 列。
 2. **公开 DTO**：`/api/chat/points/me`、`/api/chat/config`（key）、`/api/chat/key/ensure`、转账 confirm 的
    `points` 只返回 `balanceCents`（= 余额/已用后剩余，语义与前版 remainingCents 相同）、`usedCents`、
@@ -38,7 +38,7 @@ Owner 2027-01-02 指出：上一版（chat-points-remaining-usage）仍把积分
 
 ## Impact
 
-- Hive：迁移 `0061_points_wallet_balance.sql`、`server/internal/httpapi/{chat_comm_shared,chat_points,chat_auth,chat_recharge,apps_magpie,magpie_sync,magpie_settlement,apps_points_admin}.go`、
+- Hive：迁移 `0064_points_wallet_balance.sql`、`server/internal/httpapi/{chat_comm_shared,chat_points,chat_auth,chat_recharge,apps_magpie,magpie_sync,magpie_settlement,apps_points_admin}.go`、
   `server/internal/db/queries/{magpie,points}.sql` + sqlcgen、`server/api/openapi.json`、`cli/internal/cmd/magpie.go` 与 generated、
   `apps/web/src/{lib/api.ts,routes/apps/magpie-manage-page.tsx,...}`、`docs/contract.md`、相关 `_test.go`。
 - chat-client：`availablePoints` 直接取 `balanceCents`；账号弹窗删除「积分上限」行与「Magpie cost 上限」提示；

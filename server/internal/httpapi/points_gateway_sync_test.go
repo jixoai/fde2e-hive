@@ -426,3 +426,70 @@ VALUES ($1::uuid, $2::uuid, $3, $3, 'sk-stale', '\x01', 'normal', 500, 0)`, acco
 		t.Errorf("stale refresh wrote balance:%d used:%d, want untouched 100/0", balance, used)
 	}
 }
+
+// TestStaleFreshSyncCannotOverwriteNewerCache proves the second freshness
+// guard: two fresh writers (background sync and POST /api/chat/points/refresh
+// in another process) never bump updated_at, so freshness must also be tracked
+// on usage_synced_at — the writer whose DB snapshot is older must match 0 rows
+// even though the newer write left updated_at untouched.
+func TestStaleFreshSyncCannotOverwriteNewerCache(t *testing.T) {
+	pool := requirePointsGatewayTestDB(t)
+	ctx := context.Background()
+	accountID := randomUUIDv4()
+	serviceID := randomUUIDv4()
+	suffix := fmt.Sprintf("%x", rand4(t))
+	keyID := "mk-fresh-race-" + suffix
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM magpie_user_keys WHERE account_id = $1::uuid`, accountID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM magpie_services WHERE id = $1::uuid`, serviceID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM accounts WHERE id = $1::uuid`, accountID)
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, username, display_name, realm, actor_kind, role, status, created_via)
+VALUES ($1::uuid, $2, $2, 'internal', 'human', 'user', 'active', 'internal')`, accountID, "fresh"+suffix); err != nil {
+		t.Fatalf("insert account: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO magpie_services (id, slug, name, base_url, web_key_sealed, enabled, is_default, created_by)
+VALUES ($1::uuid, $2, 'fresh-race', 'http://127.0.0.1:1', '\x01', true, true, $3::uuid)`, serviceID, "fresh-"+suffix, accountID); err != nil {
+		t.Fatalf("insert service: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO magpie_user_keys (account_id, service_id, magpie_key_id, magpie_key_name, magpie_key_masked, magpie_key_secret_sealed, group_key, balance_cents, used_cents)
+VALUES ($1::uuid, $2::uuid, $3, $3, 'sk-fresh', '\x01', 'normal', 500, 0)`, accountID, serviceID, keyID); err != nil {
+		t.Fatalf("insert binding: %v", err)
+	}
+	q := sqlcgen.New(pool)
+	a := &api{pool: pool, queries: q, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+
+	// Two snapshots in the order the writers sampled the database clock.
+	older, err := q.GetMagpieClockTime(ctx)
+	if err != nil {
+		t.Fatalf("read clock: %v", err)
+	}
+	newer, err := q.GetMagpieClockTime(ctx)
+	if err != nil {
+		t.Fatalf("read clock: %v", err)
+	}
+
+	// The writer with the newer snapshot lands first and wins.
+	newerBalance, staleBalance := 200, 900
+	if err := a.persistMagpieUsageCache(ctx, q, accountID, keyID, 40, &newerBalance, true, newer.Time); err != nil {
+		t.Fatalf("persist newer fresh sync: %v", err)
+	}
+	// The older snapshot arrives late; nothing bumped updated_at in between.
+	if err := a.persistMagpieUsageCache(ctx, q, accountID, keyID, 10, &staleBalance, true, older.Time); err != nil {
+		t.Fatalf("persist stale fresh sync: %v", err)
+	}
+
+	var balance, used int
+	var syncedAt time.Time
+	if err := pool.QueryRow(ctx, `SELECT balance_cents, used_cents, usage_synced_at FROM magpie_user_keys WHERE account_id = $1::uuid`, accountID).Scan(&balance, &used, &syncedAt); err != nil {
+		t.Fatalf("read wallet: %v", err)
+	}
+	if balance != newerBalance || used != 40 {
+		t.Errorf("stale fresh sync wrote balance:%d used:%d, want the newer 200/40", balance, used)
+	}
+	if !syncedAt.Equal(newer.Time) {
+		t.Errorf("usage_synced_at = %v, want the winning snapshot %v", syncedAt, newer.Time)
+	}
+}

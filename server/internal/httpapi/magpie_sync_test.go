@@ -24,7 +24,7 @@ func syncTestServer(t *testing.T, pool *pgxpool.Pool, cfg httpapi.Config) *httpa
 
 // seedSyncBinding inserts one binding row for accountID on serviceID with a
 // cached wallet balance of 500 cents and used cents used. remaining_cents no
-// longer exists (migration 0061).
+// longer exists (migration 0064).
 func seedSyncBinding(t *testing.T, pool *pgxpool.Pool, accountID, serviceID, keyID string, used int) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), `

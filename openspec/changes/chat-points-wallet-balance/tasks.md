@@ -1,6 +1,6 @@
 # chat-points-wallet-balance — Tasks
 
-- [x] 1.1 迁移 0061：`balance_cents := COALESCE(remaining_cents, GREATEST(balance_cents - used_cents, 0))`，`DROP COLUMN remaining_cents`；迁移测试（旧值 1000/33/967 → 967；无 remaining 兜底 cap−used；0 边）→ `server/internal/db/migration_points_wallet_balance_test.go`（含 Down 回滚/重建）
+- [x] 1.1 迁移 0064：`balance_cents := COALESCE(remaining_cents, GREATEST(balance_cents - used_cents, 0))`，`DROP COLUMN remaining_cents`；迁移测试（旧值 1000/33/967 → 967；无 remaining 兜底 cap−used；0 边）→ `server/internal/db/migration_points_wallet_balance_test.go`（含 Down 回滚/重建）
 - [x] 1.2 查询与 sqlcgen：删 `remaining_cents` 读写（Insert/List/Update 查询与 `UpdateMagpieUserUsage*`），sqlc 重新生成；`UpdateMagpieUserUsage` 增加 `balance_cents` 参数（sync/refresh 写 costLeft，写路径传 NULL）
 - [x] 1.3 服务端 DTO：`pointsBalanceDTO`/`chatKey*DTO`/confirm points 返回 `balanceCents`（可花费余额）+`usedCents`+`usageSyncedAt`，删除 `remainingCents`；默认/未绑定 0；JSON 不含剩余字段
 - [x] 1.4 服务端写路径：充值 `balance += credits`；转账 `balance -= amount` / `+= amount`（校验余额）；grant add/set 与 update binding 改余额；账本/订单/审计 `balanceAfterCents` 记余额；写路径先读网关最新 `costLeft` 作为操作前余额，Magpie limit 内部派生 `balance+used`（0→最小正数+off，>0→on）
