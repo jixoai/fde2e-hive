@@ -557,20 +557,7 @@ export function ProductsPage() {
     </Button>
   ) : undefined;
 
-  const header = (
-    <PageHeader
-      title="商品"
-      actions={
-        <>
-          <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => void productsQuery.refetch()}>
-            <RefreshCcwIcon data-icon="inline-start" />
-            刷新
-          </Button>
-          {createButton}
-        </>
-      }
-    />
-  );
+  const header = <PageHeader title="商品" />;
 
   if (forbidden) {
     return (
@@ -686,7 +673,14 @@ export function ProductsPage() {
           清除筛选
         </Button>
       ) : null}
-    </Toolbar>
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+    <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => void productsQuery.refetch()}>
+      <RefreshCcwIcon data-icon="inline-start" />
+      刷新
+    </Button>
+    {createButton}
+  </div>
+</Toolbar>
   );
 
   return (

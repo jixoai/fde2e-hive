@@ -128,24 +128,12 @@ export function NotificationsPage() {
     });
   };
 
-  const header = (
-    <PageHeader
-      eyebrow="业务 · 交易"
-      title="通知投递"
-      description="失败按退避自动重试；接收端拒绝的投递会终止，可人工重试或补发。"
-      actions={
-        <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => void query.refetch()}>
-          <RefreshCcwIcon data-icon="inline-start" />
-          刷新
-        </Button>
-      }
-    />
-  );
+  const header = <PageHeader title="通知投递" />;
 
   if (forbidden) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="notifications">
-        <PageHeader eyebrow="业务 · 交易" title="通知投递" description="回调通知的投递状态与重试/补发。" />
+        <PageHeader title="通知投递" />
         <PayForbidden description="查看通知投递需要「查看交易」能力，或被分配到对应交易应用。" />
       </div>
     );
@@ -201,7 +189,11 @@ export function NotificationsPage() {
       {hasFilter ? (
         <Button variant="ghost" size="sm" className={PAY_TOUCH_BUTTON} onClick={clearFilters}>清除筛选</Button>
       ) : null}
-    </Toolbar>
+      <Button variant="outline" className={`${PAY_TOUCH_BUTTON} ml-auto`} onClick={() => void query.refetch()}>
+    <RefreshCcwIcon data-icon="inline-start" />
+    刷新
+  </Button>
+</Toolbar>
   );
 
   const actionsFor = (delivery: PayDelivery) => {

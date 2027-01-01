@@ -293,19 +293,26 @@ export function TunnelsPage() {
         </>
       ) : null}
 
-      <Button
-        variant="outline"
-        className="ml-auto"
-        onClick={() => void query.refetch()}
-        disabled={query.isFetching}
-      >
-        {query.isFetching ? (
-          <Spinner data-icon="inline-start" />
-        ) : (
-          <RefreshCcwIcon data-icon="inline-start" />
-        )}
-        刷新
-      </Button>
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          onClick={() => void query.refetch()}
+          disabled={query.isFetching}
+        >
+          {query.isFetching ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <RefreshCcwIcon data-icon="inline-start" />
+          )}
+          刷新
+        </Button>
+        {!forbidden ? (
+          <Button onClick={() => setCreateOpen(true)}>
+            <PlusIcon data-icon="inline-start" />
+            创建隧道
+          </Button>
+        ) : null}
+      </div>
     </Toolbar>
   );
 
@@ -343,18 +350,7 @@ export function TunnelsPage() {
       <ListPageLayout
         header={
           <div className="flex flex-col gap-4">
-            <PageHeader
-              title="隧道"
-              description="把公网地址接到你的服务：代理转发线上服务，或把本机服务穿透到公网。"
-              actions={
-                !forbidden ? (
-                  <Button onClick={() => setCreateOpen(true)}>
-                    <PlusIcon data-icon="inline-start" />
-                    创建隧道
-                  </Button>
-                ) : undefined
-              }
-            />
+            <PageHeader title="隧道" />
             {!forbidden ? (
               <TunnelsQuotaBand
                 options={options.data}

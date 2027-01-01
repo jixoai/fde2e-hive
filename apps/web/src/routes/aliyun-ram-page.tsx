@@ -720,13 +720,8 @@ export function AliyunRamPage() {
   return (
     <div className="flex flex-col gap-4" data-app="aliyun-ram">
       <PageHeader
-        title={
-          <span className="flex flex-wrap items-center gap-2">
-            {PAGE_TITLE}
-            <Badge variant="outline">仅管理员</Badge>
-          </span>
-        }
-        description={meta}
+        title={PAGE_TITLE}
+        meta={meta}
         actions={
           showHeaderCreate ? (
             <Button onClick={openCreate} disabled={loading}>

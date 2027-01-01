@@ -147,9 +147,9 @@ export function AccountsHomePage() {
           ) : null}
           <AvatarFallback className="font-medium">{initialsOf(displayName)}</AvatarFallback>
         </Avatar>
-        <h1 className="cn-font-heading max-w-full min-w-0 text-2xl leading-snug font-semibold break-words">
+        <h2 className="cn-font-heading max-w-full min-w-0 text-2xl leading-snug font-semibold break-words">
           {displayName}
-        </h1>
+        </h2>
         <span className="max-w-full text-sm text-muted-foreground break-all">
           {account.username ?? ""}
         </span>

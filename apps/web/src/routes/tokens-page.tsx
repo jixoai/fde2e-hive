@@ -310,18 +310,7 @@ export function TokensPage() {
   return (
     <>
       <ListPageLayout
-        header={
-          <PageHeader
-            title="API 令牌"
-            description="用于脚本与 CI 免登录调用 Hive API；令牌按账号隔离，可随时吊销。"
-            actions={
-              <Button onClick={() => setCreateOpen(true)}>
-                <PlusIcon data-icon="inline-start" />
-                创建令牌
-              </Button>
-            }
-          />
-        }
+        header={<PageHeader title="API 令牌" />}
         toolbar={
           <Toolbar>
             <InputGroup className="max-w-xs">
@@ -355,19 +344,20 @@ export function TokensPage() {
                 </SelectGroup>
               </SelectContent>
             </Select>
-            <Button
-              variant="outline"
-              className="ml-auto"
-              onClick={() => void query.refetch()}
-              disabled={query.isFetching}
-            >
-              {query.isFetching ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <RefreshCcwIcon data-icon="inline-start" />
-              )}
-              刷新
-            </Button>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <Button variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>
+                {query.isFetching ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <RefreshCcwIcon data-icon="inline-start" />
+                )}
+                刷新
+              </Button>
+              <Button onClick={() => setCreateOpen(true)}>
+                <PlusIcon data-icon="inline-start" />
+                创建令牌
+              </Button>
+            </div>
           </Toolbar>
         }
         isEmpty={items.length === 0}

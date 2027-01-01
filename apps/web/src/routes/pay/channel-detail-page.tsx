@@ -126,7 +126,7 @@ function ChannelDetailView({ id }: { id: string }) {
   if (query.isPending) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="channel-detail">
-        <PageHeader eyebrow="业务 · 交易 · 渠道" title="渠道详情" description="加载中…" />
+        <PageHeader title="渠道详情" />
         <PayCardsSkeleton label="渠道详情加载中" count={2} />
       </div>
     );
@@ -134,7 +134,7 @@ function ChannelDetailView({ id }: { id: string }) {
   if (isPayForbidden(query.error)) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="channel-detail">
-        <PageHeader eyebrow="业务 · 交易 · 渠道" title="渠道详情" description="渠道对归属账号、被分配应用的成员与管理员可见；修改仅归属账号可操作。" />
+        <PageHeader title="渠道详情" />
         <PayForbidden description="渠道对归属账号、被分配应用的成员与管理员可见。" />
       </div>
     );
@@ -142,7 +142,7 @@ function ChannelDetailView({ id }: { id: string }) {
   if (query.isError || !query.data) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="channel-detail">
-        <PageHeader eyebrow="业务 · 交易 · 渠道" title="渠道详情" description="无法加载渠道。" />
+        <PageHeader title="渠道详情" />
         <PayPanelError title="渠道详情暂时无法加载" error={query.error} onRetry={() => void query.refetch()} />
       </div>
     );
@@ -267,9 +267,8 @@ function ChannelDetailView({ id }: { id: string }) {
   return (
     <div className="flex flex-col gap-4" data-app="pay" data-screen="channel-detail">
       <PageHeader
-        eyebrow="业务 · 交易 · 渠道"
         title={channel.label}
-        description={`${PAY_CHANNEL_KIND[channel.kind as keyof typeof PAY_CHANNEL_KIND]?.label ?? channel.kind} · 归属账号 ${channel.ownerAccountId}`}
+        meta={`${PAY_CHANNEL_KIND[channel.kind as keyof typeof PAY_CHANNEL_KIND]?.label ?? channel.kind} · 归属账号 ${channel.ownerAccountId}`}
         actions={
           <>
             <Button variant="outline" className={PAY_TOUCH_BUTTON} render={<Link to="/pay/channels" />} nativeButton={false}>

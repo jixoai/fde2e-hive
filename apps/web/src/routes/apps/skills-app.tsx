@@ -25,11 +25,11 @@ import { RefreshButton } from "@/routes/apps/skills/skills-shared";
 const VIEWS = ["catalog", "inbox", "activity", "network"] as const;
 type SkillsView = (typeof VIEWS)[number];
 
-const VIEW_META: Record<SkillsView, { title: string; eyebrow: string; refresh: string }> = {
-  catalog: { title: "技能库", eyebrow: "应用", refresh: "刷新目录" },
-  inbox: { title: "治理收件箱", eyebrow: "应用", refresh: "刷新收件箱" },
-  activity: { title: "使用记录", eyebrow: "应用", refresh: "刷新记录" },
-  network: { title: "网络与同步", eyebrow: "应用", refresh: "刷新节点" },
+const VIEW_META: Record<SkillsView, { title: string; refresh: string }> = {
+  catalog: { title: "技能库", refresh: "刷新目录" },
+  inbox: { title: "治理收件箱", refresh: "刷新收件箱" },
+  activity: { title: "使用记录", refresh: "刷新记录" },
+  network: { title: "网络与同步", refresh: "刷新节点" },
 };
 
 function parseView(raw: string | null): SkillsView {
@@ -67,15 +67,6 @@ function SkillsIndex() {
     <div className="flex flex-col gap-4" data-skills-view={view}>
       <PageHeader
         title={meta.title}
-        description={
-          view === "catalog"
-            ? "企业能力资产库：查找、判断与取得技能包，并查看它的来源、指纹与扫描结论。"
-            : view === "inbox"
-              ? "待发布、反馈与缺口三块治理事实；写操作尚未接入，当前只读。"
-              : view === "activity"
-                ? "账本事件流：谁在什么时间取得了什么技能，以及消费计数。"
-                : "节点身份与对等节点关系；指纹用于校验节点身份。"
-        }
         actions={
           <RefreshButton
             label={meta.refresh}
@@ -177,10 +168,7 @@ function SkillsSurface() {
 function SkillsGateShell({ children }: { children?: ReactNode }) {
   return (
     <div className="flex flex-col gap-4" data-app="skills">
-      <PageHeader
-        title="技能库"
-        description="企业能力资产库：查找、判断与取得技能包，并查看它的来源、指纹与扫描结论。"
-      />
+      <PageHeader title="技能库" />
       {children}
     </div>
   );

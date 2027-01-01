@@ -78,9 +78,6 @@ import {
 } from "@/routes/apps/magpie/magpie-hooks";
 
 const PAGE_TITLE = "Hive Magpie";
-const PAGE_DESC =
-  "管理 Magpie 实例与 Magpie Web Key、用户分组（并发与默认余额额度）、用户专属 gateway key 绑定与余额分发（充值即改 total cost 上限）。";
-
 function centsToDollars(cents: number): string {
   return (cents / 100).toFixed(2);
 }
@@ -1349,11 +1346,7 @@ export function MagpieManagePage() {
 
   return (
     <div className="flex flex-col gap-4" data-app="magpie">
-      <PageHeader
-        title={PAGE_TITLE}
-        description={PAGE_DESC}
-        actions={<Badge variant="outline">仅管理员可见</Badge>}
-      />
+      <PageHeader title={PAGE_TITLE} />
       {servicesError ? (
         <Alert variant="destructive">
           <AlertTitle>Magpie 管理接口不可用</AlertTitle>

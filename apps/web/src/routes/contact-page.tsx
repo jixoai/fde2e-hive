@@ -118,9 +118,9 @@ const TOUCH_BUTTON = "max-md:min-h-11 pointer-coarse:min-h-11";
 const TOUCH_ICON = "max-md:size-11 pointer-coarse:size-11";
 const TOUCH_ITEM = "max-md:min-h-11 pointer-coarse:min-h-11";
 
-/** 工作区高度：扣掉 AppShell 顶栏、内容上边距、面包屑与间距；底部贴边（左右与容器边对齐）。 */
+/** 工作区高度：扣掉 AppShell 顶栏与内容上边距（p-4 pt-4 → 1rem；lg p-6 → 1.5rem）；底部贴边（左右与容器边对齐）。 */
 const WORKSPACE_FRAME =
-  "@container -mb-4 flex h-[calc(100dvh-var(--header-height)-3.25rem)] min-h-0 overflow-hidden border-t lg:-mb-6 lg:h-[calc(100dvh-var(--header-height)-3.75rem)]";
+  "@container -mb-4 flex h-[calc(100dvh-var(--header-height)-1rem)] min-h-0 overflow-hidden border-t lg:-mb-6 lg:h-[calc(100dvh-var(--header-height)-1.5rem)]";
 
 const STATUS_ITEMS = [
   { value: "all", label: "全部" },
@@ -305,7 +305,7 @@ function ContactSidebar({
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex flex-col gap-0.5 px-1">
-        <h1 className="text-lg font-semibold tracking-tight">线索箱</h1>
+        <h2 className="text-lg font-semibold tracking-tight">线索箱</h2>
         <p className="text-xs text-muted-foreground">官网表单线索</p>
       </div>
 
@@ -1068,9 +1068,9 @@ function ContactReader({
           </Button>
           <div className="flex min-w-0 flex-col gap-1">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <h1 className="min-w-0 text-lg font-semibold tracking-tight break-words">
+              <h2 className="min-w-0 text-lg font-semibold tracking-tight break-words">
                 {title}
-              </h1>
+              </h2>
               <Badge variant={personal ? "secondary" : "outline"}>
                 {personal ? <UserRoundIcon aria-hidden /> : <Building2Icon aria-hidden />}
                 {personal ? "个人" : "企业"}
@@ -1735,7 +1735,7 @@ export function ContactPage() {
 
   if (!canRead) {
     return (
-      <div className="flex h-[calc(100dvh-var(--header-height)-3.25rem)] items-center justify-center p-6">
+      <div className="flex h-[calc(100dvh-var(--header-height)-1rem)] items-center justify-center p-6">
         <CapabilityDenied
           need="contact:read"
           title="无法查看联系线索"

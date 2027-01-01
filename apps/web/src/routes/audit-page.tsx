@@ -379,7 +379,7 @@ function useMinuteTick(): number {
 
 export function AuditPage() {
   // 作用域唯一真源＝顶栏切换器（useScope）；页面不维护第二份选择，也不自带「全站」开关。
-  const { scope, setScope, isAdmin } = useScope();
+  const { scope, setScope } = useScope();
   const allEvents = scope === "all";
   const now = useMinuteTick();
 
@@ -431,10 +431,7 @@ export function AuditPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader
-        title="审计日志"
-        description={`关键操作的事实记录，只读不可修改。当前作用域：${scopeLabel}${isAdmin ? "；可在顶栏切换。" : "。"}`}
-      />
+      <PageHeader title="审计日志" meta={`当前作用域：${scopeLabel}`} />
 
       <Card>
         <CardContent className="flex flex-col gap-3">

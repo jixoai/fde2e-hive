@@ -8,8 +8,33 @@ import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
 
+import { PageChromeProvider, usePageIdentity } from "@/components/blocks/page-chrome";
 import type { Account, MeResponse } from "@/lib/api";
 import { ScopeProvider, type Scope } from "@/lib/scope";
+
+/**
+ * 单测用顶栏身份探针（change feat-hive-topbar-page-header）：
+ * - 以 `role="heading" aria-level=1`（**不是真实 `<h1>` 元素**）镜像 AppShell 顶栏注册的
+ *   标题与 meta，让独立挂载的页面单测可用 `getByRole("heading", { level: 1 })` 断言标题；
+ * - 不渲染真实 `<h1>`：页面若仍残留自己的 `<h1>`，`document.querySelectorAll("h1")` 会暴露出来
+ *   （见 test/single-h1-contract.test.tsx 的单 h1 契约断言），不会被探针掩蔽。
+ */
+export function ChromeTitleProbe() {
+  const identity = usePageIdentity();
+  if (!identity) return null;
+  return (
+    <div data-testid="chrome-title-probe">
+      <div role="heading" aria-level={1} id="page-title" data-testid="chrome-title">
+        {identity.title}
+      </div>
+      {identity.meta ? (
+        <span data-slot="page-meta" title={identity.metaText}>
+          {identity.meta}
+        </span>
+      ) : null}
+    </div>
+  );
+}
 
 export function makeMe(overrides: Partial<Account> = {}): MeResponse {
   const account: Account = {
@@ -73,7 +98,12 @@ export function renderPage(
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[options.route ?? "/"]}>
-        <ScopeProvider isAdmin={options.isAdmin ?? false}>{element}</ScopeProvider>
+        <ScopeProvider isAdmin={options.isAdmin ?? false}>
+          <PageChromeProvider>
+            <ChromeTitleProbe />
+            {element}
+          </PageChromeProvider>
+        </ScopeProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );

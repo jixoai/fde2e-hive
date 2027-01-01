@@ -327,11 +327,6 @@ export function DashboardPage() {
     <div className="flex flex-col gap-5">
       <PageHeader
         title={`欢迎回来，${account?.displayName ?? "朋友"}`}
-        description={
-          isAdmin
-            ? "管理接入、组织成员与平台治理；API 令牌可签发覆盖全部能力的机器凭据。"
-            : "管理你的接入、组织成员与个人资源。"
-        }
         actions={
           showOnboarding ? undefined : (
             <>

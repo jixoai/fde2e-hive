@@ -153,33 +153,27 @@ export function AdminAgentAttachmentsPage() {
   return (
     <ListPageLayout
       isEmpty={items.length === 0 && !query.isPending && !query.isError}
-      header={
-        <PageHeader
-          title="AI 员工挂靠"
-          actions={
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className={TOUCH}
-                onClick={() => void query.refetch()}
-              >
-                <RefreshCwIcon data-icon="inline-start" />
-                刷新
-              </Button>
-              <Button className={TOUCH} onClick={() => setCreateOpen(true)}>
-                <PlusIcon data-icon="inline-start" />
-                添加挂靠
-              </Button>
-            </div>
-          }
-        />
-      }
+      header={<PageHeader title="AI 员工挂靠" />}
       toolbar={
         <Toolbar>
           <span className="text-sm text-muted-foreground" aria-live="polite">
             {query.isError ? "列表暂不可用" : `共 ${total} 条挂靠`}
           </span>
+          <div className="ml-auto flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className={TOUCH}
+              onClick={() => void query.refetch()}
+            >
+              <RefreshCwIcon data-icon="inline-start" />
+              刷新
+            </Button>
+            <Button className={TOUCH} onClick={() => setCreateOpen(true)}>
+              <PlusIcon data-icon="inline-start" />
+              添加挂靠
+            </Button>
+          </div>
         </Toolbar>
       }
       footer={

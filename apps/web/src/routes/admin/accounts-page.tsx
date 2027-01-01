@@ -23,7 +23,6 @@ import {
   Columns3Icon,
   EllipsisIcon,
   EyeIcon,
-  InfoIcon,
   RefreshCcwIcon,
   SearchIcon,
   ShieldCheckIcon,
@@ -131,7 +130,6 @@ import {
   useAdminUnbanAccount,
   useDebouncedValue,
 } from "@/lib/hooks";
-import { useScope } from "@/lib/scope";
 import { toneFor } from "@/lib/status";
 import { AccountEmailIdentitySection } from "@/routes/admin/account-email-identities";
 
@@ -257,7 +255,6 @@ const STICKY_ACTIONS_CELL =
 export function AdminAccountsPage() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
-  const { scope } = useScope();
   const [searchParams, setSearchParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -452,38 +449,6 @@ export function AdminAccountsPage() {
     </Empty>
   );
 
-  /* 页头区：标题/主操作 + 作用域语义说明（同属页面头语境，随骨架 header 槽位渲染）。 */
-  const header = (
-    <div className="flex flex-col gap-4">
-      <PageHeader
-        title="员工列表"
-
-        actions={
-          <Button onClick={() => setCreateOpen(true)} className="max-md:h-11 pointer-coarse:h-11" >
-            <UserPlusIcon data-icon="inline-start" />
-            创建员工
-          </Button>
-        }
-      />
-
-      {/* 作用域语义说明（员工列表固定全站视图）。
-          账号管理没有「我的」子集，故页面固定全站；此处显式声明，避免顶栏开关成为无后果的空操作。 */}
-      <Alert>
-        <InfoIcon />
-        <AlertTitle>{scope === "all" ? "当前作用域：全站" : "本页固定为全站视图"}</AlertTitle>
-        <AlertDescription>
-          {scope === "all" ? (
-            "顶栏作用域为「全站」，与员工列表的全站数据一致。"
-          ) : (
-            <>
-              顶栏当前为「我的资产」；员工列表是管理员的全站治理视图，展示范围不随作用域变化。
-            </>
-          )}
-        </AlertDescription>
-      </Alert>
-    </div>
-  );
-
   const toolbar = (
     <Toolbar>
       <InputGroup className="max-w-xs">
@@ -572,6 +537,10 @@ export function AdminAccountsPage() {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      <Button onClick={() => setCreateOpen(true)} className="max-md:h-11 pointer-coarse:h-11 ml-auto">
+        <UserPlusIcon data-icon="inline-start" />
+        创建员工
+      </Button>
     </Toolbar>
   );
 
@@ -664,7 +633,7 @@ export function AdminAccountsPage() {
   return (
     <>
       <ListPageLayout
-        header={header}
+        header={<PageHeader title="员工列表" />}
         toolbar={toolbar}
         isEmpty={total === 0}
         footer={pagination}

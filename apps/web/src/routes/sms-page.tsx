@@ -2580,7 +2580,7 @@ export function SmsPage() {
   if (capabilitiesLoading) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader title={PAGE_TITLE} description={headerMeta} />
+        <PageHeader title={PAGE_TITLE} meta={headerMeta} />
         <div role="status" aria-label="加载中">
           <div className="flex flex-col gap-4">
             <StatCardSkeleton />
@@ -2620,7 +2620,7 @@ export function SmsPage() {
     <div className="flex flex-col gap-4" data-app="sms">
       <PageHeader
         title={PAGE_TITLE}
-        description={headerMeta}
+        meta={headerMeta}
         actions={
           showHeaderActions ? (
             <>

@@ -253,8 +253,8 @@ function IssueDetailView({ friendlyId }: { friendlyId: string | undefined }) {
                 {issue.value || "（无异常值）"}
               </span>
             }
-            description={
-              <span className="block break-all font-mono text-xs">
+            meta={
+              <span className="font-mono text-xs">
                 {issue.transaction || "未标注位置"}
               </span>
             }

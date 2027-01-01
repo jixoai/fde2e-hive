@@ -186,6 +186,8 @@ describe("TunnelsPage", () => {
     renderPage(<TunnelsPage />, { route: "/tunnels" });
 
     expect(await screen.findByText("shop")).toBeInTheDocument();
+    expect(document.querySelectorAll("h1")).toHaveLength(0);
+    expect(screen.getByRole("heading", { level: 1, name: "隧道" })).toBeInTheDocument();
     expect(screen.getByText("omni")).toBeInTheDocument();
     expect(screen.getAllByText("HTTP 隧道").length).toBeGreaterThan(0);
     expect(screen.getAllByText("隧道").length).toBeGreaterThan(0);

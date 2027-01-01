@@ -13,7 +13,8 @@ import { ScopeProvider } from "@/lib/scope";
 import { BugsinkApp } from "@/routes/apps/bugsink-app";
 import { SkillsApp } from "@/routes/apps/skills-app";
 import { buildRoutes } from "@/router";
-import { json, makeMe, mountApi } from "@/test/list-harness";
+import { PageChromeProvider } from "@/components/blocks/page-chrome";
+import { ChromeTitleProbe, json, makeMe, mountApi } from "@/test/list-harness";
 
 function capability(name: string): Capability {
   return { capability: name, source: "manual", expiresAt: null };
@@ -34,9 +35,12 @@ function renderApp(element: React.ReactNode, route = "/", path = "/*") {
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[route]}>
         <ScopeProvider isAdmin={false}>
-          <Routes>
-            <Route path={path} element={element} />
-          </Routes>
+          <PageChromeProvider>
+            <ChromeTitleProbe />
+            <Routes>
+              <Route path={path} element={element} />
+            </Routes>
+          </PageChromeProvider>
         </ScopeProvider>
       </MemoryRouter>
     </QueryClientProvider>,

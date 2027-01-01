@@ -11,7 +11,9 @@ import { MemoryRouter } from "react-router";
 import { toast } from "sonner";
 
 import type { MeOrder } from "@/lib/api";
+import { PageChromeProvider } from "@/components/blocks/page-chrome";
 import { AccountOrdersPage } from "@/routes/accounts/orders-page";
+import { ChromeTitleProbe } from "@/test/list-harness";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -58,7 +60,10 @@ function renderOrders() {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={["/orders"]}>
-        <AccountOrdersPage />
+        <PageChromeProvider>
+          <ChromeTitleProbe />
+          <AccountOrdersPage />
+        </PageChromeProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );

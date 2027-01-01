@@ -157,6 +157,21 @@
 }
 
 :root {
+  /* 全站顶栏高度（单一来源；AppShell 不再内联覆写）：
+     桌面（≥1024）= 56px 单行（工具 + 页面身份）；窄屏（<1024）= 108px 两行
+     （第一行工具 + 第二行页面身份；带动态 meta 时 meta 可折到第三小行）。
+     webmail/contact 全高工作区、吸顶卡与 sticky 偏移统一扣这个变量。 */
+  --header-height: calc(var(--spacing) * 14);
+}
+
+@media (max-width: 1023px) {
+  :root {
+    /* 两行顶栏：工具行 44px + 身份行（标题 24 + meta 16 可折第二行）+ 间距/内边距。 */
+    --header-height: calc(var(--spacing) * 27);
+  }
+}
+
+:root {
   --layer-backdrop: 20;
   --layer-float: 30;
   --layer-veil: 40;

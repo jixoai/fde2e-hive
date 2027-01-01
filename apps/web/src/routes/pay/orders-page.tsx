@@ -138,30 +138,12 @@ export function OrdersPage() {
     offset: 0,
   });
 
-  const header = (
-    <PageHeader
-      eyebrow="业务 · 交易"
-      title="交易订单"
-      description="筛选与分页回写链接，导出 CSV 复用当前筛选。"
-      actions={
-        <>
-          <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => void ordersQuery.refetch()}>
-            <RefreshCcwIcon data-icon="inline-start" />
-            刷新
-          </Button>
-          <a className={buttonVariants({ variant: "default", className: PAY_TOUCH_BUTTON })} href={exportHref} download>
-            <DownloadIcon data-icon="inline-start" />
-            导出 CSV
-          </a>
-        </>
-      }
-    />
-  );
+  const header = <PageHeader title="交易订单" />;
 
   if (forbidden) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="orders">
-        <PageHeader eyebrow="业务 · 交易" title="交易订单" description="查看交易订单、金额三栏与来源标注。" />
+        <PageHeader title="交易订单" />
         <PayForbidden description="查看交易订单需要「查看交易」能力，或被分配到订单所属应用。" />
       </div>
     );
@@ -264,7 +246,17 @@ export function OrdersPage() {
           清除筛选
         </Button>
       ) : null}
-    </Toolbar>
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+    <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => void ordersQuery.refetch()}>
+      <RefreshCcwIcon data-icon="inline-start" />
+      刷新
+    </Button>
+    <a className={buttonVariants({ variant: "default", className: PAY_TOUCH_BUTTON })} href={exportHref} download>
+      <DownloadIcon data-icon="inline-start" />
+      导出 CSV
+    </a>
+  </div>
+</Toolbar>
   );
 
   const emptyView = (

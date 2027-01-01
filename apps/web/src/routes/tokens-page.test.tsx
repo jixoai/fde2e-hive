@@ -76,6 +76,8 @@ describe("TokensPage", () => {
     renderPage(<TokensPage />, { route: "/tokens" });
 
     expect(await screen.findByText("CI 部署")).toBeInTheDocument();
+    expect(document.querySelectorAll("h1")).toHaveLength(0);
+    expect(screen.getByRole("heading", { level: 1, name: "API 令牌" })).toBeInTheDocument();
     expect(screen.getByText("hive_ci…")).toBeInTheDocument();
     /* 一级视图是人话标签；原始 scope 只作为技术标识出现在 title。 */
     expect(screen.getByText("读取域名")).toBeInTheDocument();

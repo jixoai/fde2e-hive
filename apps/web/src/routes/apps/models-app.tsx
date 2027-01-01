@@ -18,7 +18,6 @@ export function ModelsApp() {
     <div className="flex flex-col gap-4" data-app="models">
       <PageHeader
         title="模型管理"
-        description="管理 app 无关的模型组合（Keel Provider 体系）：V1 先配置带视觉的文本模型，用它模拟图片/视频生成；模型配置同步给 Void / Dive 设备。"
         actions={
           <Button
             onClick={() => {

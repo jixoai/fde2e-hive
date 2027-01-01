@@ -12,6 +12,8 @@ import type {
   PointsTransactionsPage,
 } from "@/lib/api";
 import { PointsManagePage } from "@/routes/apps/points-manage-page";
+import { PageChromeProvider } from "@/components/blocks/page-chrome";
+import { ChromeTitleProbe } from "@/test/list-harness";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -116,7 +118,10 @@ function renderPage() {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={["/apps/points"]}>
-        <PointsManagePage />
+        <PageChromeProvider>
+          <ChromeTitleProbe />
+          <PointsManagePage />
+        </PageChromeProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );

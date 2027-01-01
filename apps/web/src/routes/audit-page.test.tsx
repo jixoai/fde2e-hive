@@ -9,6 +9,8 @@ import { MemoryRouter, useLocation } from "react-router";
 
 import { AuditPage } from "@/routes/audit-page";
 import { ScopeProvider, useScope, type Scope } from "@/lib/scope";
+import { PageChromeProvider } from "@/components/blocks/page-chrome";
+import { ChromeTitleProbe } from "@/test/list-harness";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -84,9 +86,12 @@ function renderPage({ isAdmin = false, scope }: { isAdmin?: boolean; scope?: Sco
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={["/audit"]}>
         <ScopeProvider isAdmin={isAdmin}>
-          <ScopeProbe />
-          <LocationProbe />
-          <AuditPage />
+          <PageChromeProvider>
+            <ChromeTitleProbe />
+            <ScopeProbe />
+            <LocationProbe />
+            <AuditPage />
+          </PageChromeProvider>
         </ScopeProvider>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -125,6 +130,9 @@ describe("AuditPage", () => {
     renderPage();
 
     await waitFor(() => expect(screen.getByText("共 3 条")).toBeInTheDocument());
+    expect(document.querySelectorAll("h1")).toHaveLength(0);
+    expect(screen.getByRole("heading", { level: 1, name: "审计日志" })).toBeInTheDocument();
+    expect(screen.getByTitle(/当前作用域/)).toBeInTheDocument();
     expect(screen.getAllByText("申请域名").length).toBeGreaterThan(0);
     expect(screen.getAllByText("登录失败").length).toBeGreaterThan(0);
     // 语义色调：常规 neutral / 失败 danger / 限流 warning（不再一片绿）。

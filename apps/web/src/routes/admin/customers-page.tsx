@@ -134,23 +134,7 @@ export function AdminCustomersPage() {
   return (
     <>
       <ListPageLayout
-        header={
-          <PageHeader
-            title="客户列表"
-            actions={
-              <Button
-                className="max-md:h-11 pointer-coarse:h-11"
-                onClick={() => {
-                  setConvertError(null);
-                  setConvertOpen(true);
-                }}
-              >
-                <UserPlusIcon data-icon="inline-start" />
-                线索转客户
-              </Button>
-            }
-          />
-        }
+        header={<PageHeader title="客户列表" />}
         toolbar={
           <Toolbar>
             <InputGroup className="max-w-xs max-md:w-full">
@@ -164,15 +148,27 @@ export function AdminCustomersPage() {
                 onChange={(event) => setSearch(event.target.value)}
               />
             </InputGroup>
-            <Button
-              variant="outline"
-              className="ml-auto max-md:h-11 pointer-coarse:h-11"
-              onClick={() => void query.refetch()}
-              disabled={query.isFetching}
-            >
-              <RefreshCcwIcon data-icon="inline-start" />
-              刷新
-            </Button>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                className="max-md:h-11 pointer-coarse:h-11"
+                onClick={() => void query.refetch()}
+                disabled={query.isFetching}
+              >
+                <RefreshCcwIcon data-icon="inline-start" />
+                刷新
+              </Button>
+              <Button
+                className="max-md:h-11 pointer-coarse:h-11"
+                onClick={() => {
+                  setConvertError(null);
+                  setConvertOpen(true);
+                }}
+              >
+                <UserPlusIcon data-icon="inline-start" />
+                线索转客户
+              </Button>
+            </div>
           </Toolbar>
         }
         isEmpty={items.length === 0}

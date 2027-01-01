@@ -341,7 +341,7 @@ function OrderDetailView({ id }: { id: string }) {
   if (orderQuery.isPending) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="order-detail">
-        <PageHeader eyebrow="业务 · 交易 · 订单" title="订单详情" description="加载中…" />
+        <PageHeader title="订单详情" />
         <PayCardsSkeleton label="订单详情加载中" count={3} />
       </div>
     );
@@ -349,7 +349,7 @@ function OrderDetailView({ id }: { id: string }) {
   if (isPayForbidden(orderQuery.error)) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="order-detail">
-        <PageHeader eyebrow="业务 · 交易 · 订单" title="订单详情" description="订单对所属应用的归属账号、被分配成员与管理员可见。" />
+        <PageHeader title="订单详情" />
         <PayForbidden description="当前账号未被分配到该订单所属应用，也没有全局交易权限。" />
       </div>
     );
@@ -357,7 +357,7 @@ function OrderDetailView({ id }: { id: string }) {
   if (orderQuery.isError || !orderQuery.data) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="order-detail">
-        <PageHeader eyebrow="业务 · 交易 · 订单" title="订单详情" description="无法加载订单。" />
+        <PageHeader title="订单详情" />
         <PayPanelError title="订单详情暂时无法加载" error={orderQuery.error} onRetry={() => void orderQuery.refetch()} />
       </div>
     );
@@ -381,9 +381,8 @@ function OrderDetailView({ id }: { id: string }) {
   return (
     <div className="flex flex-col gap-4" data-app="pay" data-screen="order-detail">
       <PageHeader
-        eyebrow="业务 · 交易 · 订单"
         title={order.merchantOrderNo}
-        description={`${appName} · ${order.productName || "未命名商品"}`}
+        meta={`${appName} · ${order.productName || "未命名商品"}`}
         actions={
           <>
             <Button variant="outline" className={PAY_TOUCH_BUTTON} render={<Link to="/pay/orders" />} nativeButton={false}>

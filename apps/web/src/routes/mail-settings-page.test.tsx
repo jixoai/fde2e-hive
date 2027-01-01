@@ -98,6 +98,8 @@ describe("MailPage", () => {
     renderPage(<MailSettingsPage />, { route: "/mail/settings" });
 
     expect(await screen.findByText("邮件签名")).toBeInTheDocument();
+    expect(document.querySelectorAll("h1")).toHaveLength(0);
+    expect(screen.getByRole("heading", { level: 1, name: "邮箱设置" })).toBeInTheDocument();
     const textarea = await screen.findByLabelText("签名内容");
     expect((textarea as HTMLTextAreaElement).value).toContain("Alice");
     fireEvent.change(textarea, { target: { value: "-- \nAlice · FDE2E" } });

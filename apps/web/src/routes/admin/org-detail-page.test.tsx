@@ -4,7 +4,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 
+import { PageChromeProvider } from "@/components/blocks/page-chrome";
 import { AdminOrgDetailPage } from "@/routes/admin/org-detail-page";
+import { ChromeTitleProbe } from "@/test/list-harness";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -50,9 +52,12 @@ function renderDetail() {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={["/orgs/org-ys"]}>
-        <Routes>
-          <Route path="/orgs/:id" element={<AdminOrgDetailPage />} />
-        </Routes>
+        <PageChromeProvider>
+          <ChromeTitleProbe />
+          <Routes>
+            <Route path="/orgs/:id" element={<AdminOrgDetailPage />} />
+          </Routes>
+        </PageChromeProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );

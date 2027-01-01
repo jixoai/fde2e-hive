@@ -333,8 +333,7 @@ export function WebrtcPage() {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
-        title="我的 WebRTC"
-        description="领取公共 TURN 的长期凭证（默认不过期），供本机 omni 等 WebRTC 客户端使用；签发不限次数，仅受账号带宽额度约束。"
+        title="WebRTC"
         actions={
           data ? (
             <Button variant="outline" onClick={request} disabled={isPending}>

@@ -5,6 +5,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter } from "react-router";
 
 import { AdminCenterPage } from "@/routes/admin/center-page";
+import { PageChromeProvider } from "@/components/blocks/page-chrome";
+import { ChromeTitleProbe } from "@/test/list-harness";
 import type { CenterApp, CenterIcon } from "@/lib/api";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -198,7 +200,10 @@ function renderPage() {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <AdminCenterPage />
+        <PageChromeProvider>
+          <ChromeTitleProbe />
+          <AdminCenterPage />
+        </PageChromeProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );

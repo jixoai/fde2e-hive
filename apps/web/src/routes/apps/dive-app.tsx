@@ -18,7 +18,6 @@ export function DiveApp() {
     <div className="flex flex-col gap-4" data-app="dive">
       <PageHeader
         title="Dive 远程配置"
-        description="管理 Dive 设备的模型与服务配置档：共享配置下发到所有设备，设备私有副本只影响单台设备。"
         actions={
           <Button
             onClick={() => {

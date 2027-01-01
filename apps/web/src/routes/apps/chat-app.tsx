@@ -790,10 +790,7 @@ export function ChatApp() {
 
   return (
     <>
-      <PageHeader
-        title={PAGE_TITLE}
-        actions={<Badge variant="outline">仅管理员可见</Badge>}
-      />
+      <PageHeader title={PAGE_TITLE} />
 
       {/* 吸底保存栏悬浮在内容之上：底部预留 ≥ 栏高 + 16px，避免最后一张卡被压住（与 settings-page 同约定）。 */}
       <div className="grid items-start gap-4 pb-44 sm:pb-28 xl:grid-cols-[minmax(0,1fr)_22rem]">
