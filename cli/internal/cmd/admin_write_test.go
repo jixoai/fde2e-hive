@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const capabilityAdminFixture = `{
@@ -157,6 +158,9 @@ func TestAccountsGrantsGrant(t *testing.T) {
 "description":"读取令牌列表","group":"security","source":"manual","sourceLabel":"手动授予",
 "expiresAt":"2027-01-01T00:00:00Z","inheritedFromOrg":false,"inheritedFromOrgId":null}}`
 	})
+	// Pin the CLI clock so the --expires-at future-date assertion never becomes
+	// a wall-clock time bomb (2027-01-01T00:00:00Z must always be after "now").
+	app.Now = func() time.Time { return time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC) }
 	code, stdout, stderr := runCLI(t, app, "", "accounts", "grants", "grant", "acct-1",
 		"--capability", "tokens:read", "--expires-at", "2027-01-01T00:00:00Z")
 	if code != 0 {
@@ -178,6 +182,8 @@ func TestAccountsGrantsGrant(t *testing.T) {
 		{"accounts", "grants", "grant", "acct-1"},
 		{"accounts", "grants", "grant", "acct-1", "--capability", "tokens:read", "--expires-at", "tomorrow"},
 		{"accounts", "grants", "grant", "acct-1", "--capability", "tokens:read", "--expires-at", "2020-01-01T00:00:00Z"},
+		// boundary: deadline == injected clock -> deadline.After(now) is false -> usage error
+		{"accounts", "grants", "grant", "acct-1", "--capability", "tokens:read", "--expires-at", "2026-11-11T12:00:00Z"},
 	} {
 		code, _, _ := runCLI(t, app, "", args...)
 		if code != 2 {
