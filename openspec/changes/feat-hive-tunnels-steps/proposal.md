@@ -19,12 +19,13 @@
      两种模式（代理 / 客户端隧道）目标字段、命名与带宽/过期字段、加载/错误状态、Sheet 焦点归还。
    - 已完成步骤可经 `Steps` 回跳修改（不丢草稿；提交在途时禁用回跳与页脚按钮）。
    - Sheet 内步骤条压紧纵向节奏（`Steps` 间距与内容滚动区适配），窄屏内容不横向溢出、页脚与步骤触发器 ≥44px。
-2. **`Steps` 组件可选形态（不破坏既有 API）**：新增可选 `footerClassName` / 内容区与页脚布局槽
-   （仅供 Sheet 内嵌入：footer 自管 `SheetFooter` 边框/内距、内容区接 `min-h-0 flex-1 overflow-y-auto`），
-   默认行为与 `/capabilities` 零变化。
+2. **`Steps` 组件可选形态（不破坏既有 API）**：新增可选 `variant?: "default" | "sheet"`（默认 `"default"`）；
+   `sheet` 形态仅供 Sheet 内嵌：步骤条纵向紧凑、根布局 `min-h-0 flex-1 flex-col`、内容区自带
+   `min-h-0 flex-1 overflow-y-auto` 滚动、页脚仅 `shrink-0`（边框/内距由调用方 `SheetFooter` 承接），
+   默认形态输出与 `/capabilities` 零变化。
 3. **测试**：`tunnels-page.test.tsx` 覆盖步骤条语义（`aria-current="step"`/`data-status`）、前进/回退/已完成步回跳、
    校验拦截（缺上游地址 / label 为空 → 不提交且就地问题列表）、提交 payload（proxy fixed / tunnel / elastic）、
-   额度不足禁用、窄屏触控与无手写「第 N 步 / 共 3 步」文案；`steps.test.tsx` 补新可选槽的回归。
+   额度不足禁用、窄屏触控与无手写「第 N 步 / 共 3 步」文案；`steps.test.tsx` 补默认形态回归与 `variant="sheet"` 形态用例。
 4. **规格**：`openspec/specs/tunnel-ui`（创建向导改为 Steps 步骤工作流与场景）、`console-ux`（Steps 组件支持 Sheet 内嵌形态）。
 
 ## Capabilities
@@ -36,7 +37,7 @@
 ### Modified Capabilities
 
 - `tunnel-ui`：创建向导改为 `Steps` 步骤工作流；保留模式→目标→命名与额度的校验与一次性配置语义。
-- `console-ux`：`Steps` 组件补充 Sheet 内嵌可选布局槽（不改变默认页面形态）。
+- `console-ux`：`Steps` 组件新增可选 `variant="sheet"` Sheet 内嵌形态（不改变默认页面形态）。
 
 ## Impact
 
@@ -49,6 +50,7 @@
 ## Non-Goals
 
 - 不改隧道列表/详情/配额带，不改 `/capabilities` 既有行为与外观。
+- 规格同步说明：`tunnel-ui` 规格中「令牌仅本次显示」按当前实现（详情「连接配置」受控回显并记录审计）校正为「令牌回显路径」，属对既有行为的规格对齐，不是本次迁移引入的行为变更。
 - 不改任何校验规则、提交字段、额度计算、模式与命名逻辑。
 - 不引入第三方 stepper 依赖，不改 `Steps` 对外的既有 prop 语义。
 - 不部署生产、不上传 alpha（主代理负责复核/合并/部署）。

@@ -491,7 +491,7 @@ describe("TunnelsPage", () => {
     expect(within(dialog).getByText(/请输入公网地址前缀/)).toBeInTheDocument();
   });
 
-  it("创建向导 · 提交 payload：代理固定带宽只送代理字段与 bandwidthKbps；隧道只送目标 host/port", async () => {
+  it("创建向导 · 提交 payload：代理固定带宽只送代理字段与 bandwidthKbps（隧道 payload 由 tunnels.test.ts 的 buildCreateInput 覆盖）", async () => {
     const bodies: Record<string, unknown>[] = [];
     mountApi((url, init) => {
       if (url === "/api/tunnels" && init.method === "POST") {
