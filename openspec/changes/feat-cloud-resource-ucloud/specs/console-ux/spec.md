@@ -4,7 +4,7 @@
 
 ### Requirement: 云资源控制台页（/cloud）
 
-控制台 `/cloud` SHALL 按 `design/hive-cloud` 设计物呈现「云资源」作业台，作为前端 lane 的交付口径：
+控制台 `/cloud` SHALL 呈现「云资源」作业台：
 页面通过 `can("cloud:read")` 能力门（admin 直通；缺能力显示权限不足态且不请求接口），顶部展示 provider
 与扫描范围（`scannedRegions`）、手动刷新动作（触发 `refresh=1`）、跨地域错误汇总（`errors[]` 以稳定码
 + 可读文案呈现，不出现上游原文）。主区为实例表，行内动作以 `can("cloud:operate")` 为能力门。

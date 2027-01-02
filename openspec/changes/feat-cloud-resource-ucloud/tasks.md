@@ -17,3 +17,9 @@
 ## W. 前端（不在本 lane，仅 spec 文本）
 
 - [ ] W1 前端 lane：云资源页 `/cloud` 导航条目（应用组，`cloud:read` 能力门）、五态、实例表 + 生命周期确认对话框
+
+## G. 门禁（三轴）
+
+- [x] G1 门禁轴 A（代码/测试）：`gofmt -l` 空、`go build ./...`、`go vet`；fresh DB 跑 `ucloudrpc`/`cloud`/`httpapi` Cloud 用例并 `DROP DATABASE ... WITH (FORCE)`
+- [x] G2 门禁轴 B（契约/生成物）：`hive spec emit` + `spec check` + `spec lint-cli`、`cli gen --check`、`openspec validate feat-cloud-resource-ucloud --strict`、`git diff --check`
+- [x] G3 门禁轴 C（线上冒烟）：真实 key **只读** `providers`/`instances`（27 地域、2 台 ULightHost@hk-02、errors=0）；不执行任何生命周期动作；独立复核 VERDICT: MERGE

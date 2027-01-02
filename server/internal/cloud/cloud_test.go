@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -448,3 +449,42 @@ func (b *blockingProvider) ListInstances(context.Context, string) ([]Instance, e
 	return nil, nil
 }
 func (b *blockingProvider) Act(context.Context, ActInput) error { return nil }
+
+func TestUCloudProviderPaginatesOver100(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		switch r.PostForm.Get("Action") {
+		case "DescribeUHostInstance":
+			_, _ = w.Write([]byte(`{"RetCode":0,"TotalCount":0,"UHostSet":[]}`))
+			return
+		case "DescribeULHostInstance":
+		default:
+			t.Errorf("unexpected action %s", r.PostForm.Get("Action"))
+		}
+		offset, _, _ := strings.Cut(r.PostForm.Get("Offset"), ".")
+		if offset == "0" {
+			items := make([]string, 100)
+			for i := range items {
+				items[i] = `{"ULHostId":"uh-p1-` + fmt.Sprint(i) + `","Name":"p1-` + fmt.Sprint(i) + `","State":"Running","Zone":"hk-02","CPU":2,"Memory":2048}`
+			}
+			atomic.AddInt32(&calls, 1)
+			_, _ = w.Write([]byte(`{"RetCode":0,"TotalCount":101,"ULHostInstanceSets":[` + strings.Join(items, ",") + `]}`))
+			return
+		}
+		atomic.AddInt32(&calls, 1)
+		_, _ = w.Write([]byte(`{"RetCode":0,"TotalCount":101,"ULHostInstanceSets":[{"ULHostId":"uh-p2-0","Name":"p2-0","State":"Stopped","Zone":"hk-02","CPU":2,"Memory":2048}]}`))
+	}))
+	defer srv.Close()
+	p := NewUCloudProvider(UCloudConfig{AccessKeyID: "fake-ak", AccessKeySecret: "fake-sk", BaseURL: srv.URL})
+	instances, err := p.ListInstances(context.Background(), "hk")
+	if err != nil {
+		t.Fatalf("ListInstances error = %v", err)
+	}
+	if len(instances) != 101 {
+		t.Fatalf("len(instances) = %d, want 101 (100 + 1 across 2 pages)", len(instances))
+	}
+	if atomic.LoadInt32(&calls) != 2 {
+		t.Errorf("Describe calls = %d, want 2 pages", calls)
+	}
+}
