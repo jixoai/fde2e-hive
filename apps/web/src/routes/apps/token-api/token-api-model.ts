@@ -23,7 +23,7 @@ export const FDE2E_DEFAULT_TEMPLATE_BODY = `{
     "routes": [
       {
         "id": "fde2e-ip-direct",
-        "server": "154.81.12.236:28444",
+        "server": "154.81.12.236:8444",
         "serverName": "fde2e.aiweb.xin",
         "kind": "direct",
         "enabled": true
@@ -54,8 +54,8 @@ export const MAGPIE_TEMPLATE_BODY = `{
     "routes": [
       {
         "id": "ip-direct",
-        "server": "154.81.12.236:28444",
-        "serverName": "magpie.aiweb.xin",
+        "server": "magpie.fde2e.com:8444",
+        "serverName": "magpie.fde2e.com",
         "kind": "direct",
         "enabled": true
       },
@@ -89,13 +89,13 @@ export const TEMPLATE_PRESETS: readonly TokenApiTemplatePreset[] = [
   {
     id: "fde2e",
     name: "FDE2E 默认线路",
-    description: "FDE2E 双线路：IP 直连 154.81.12.236:28444 + fde2e.aiweb.xin:443（按容量动态分担）；服务端查询走 fde2e.aiweb.xin",
+    description: "FDE2E 双线路：IP 直连 154.81.12.236:8444 + fde2e.aiweb.xin:443（按容量动态分担）；服务端查询走 fde2e.aiweb.xin",
     body: FDE2E_DEFAULT_TEMPLATE_BODY,
   },
   {
     id: "magpie",
     name: "Magpie 旧线路",
-    description: "Magpie 双线路：magpie.aiweb.xin 直连与服务直连（按容量动态分担）；服务端查询走 magpie.aiweb.xin",
+    description: "Magpie 双线路：magpie.fde2e.com:8444 直连 + magpie.aiweb.xin:443 服务直连（按容量动态分担）；服务端查询走 magpie.aiweb.xin",
     body: MAGPIE_TEMPLATE_BODY,
   },
 ];
