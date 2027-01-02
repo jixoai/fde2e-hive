@@ -914,7 +914,7 @@ describe("Token API /apps/token-api", () => {
     expect(within(dialog).getByRole("button", { name: "FDE2E 默认线路" })).toHaveAttribute("aria-pressed", "true");
     expect(within(dialog).getByRole("button", { name: "Magpie 旧线路" })).toBeInTheDocument();
     expect(DEFAULT_TEMPLATE_BODY).toContain("fde2e.aiweb.xin");
-    expect(DEFAULT_TEMPLATE_BODY).toContain("154.81.12.236:28444");
+    expect(DEFAULT_TEMPLATE_BODY).toContain("154.81.12.236:8444");
     expect(DEFAULT_TEMPLATE_BODY).toContain('"client"');
     expect(DEFAULT_TEMPLATE_BODY).toContain('"server"');
     expect(DEFAULT_TEMPLATE_BODY).not.toContain("{{MAGPIE_WEB_KEY}}");
