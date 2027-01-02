@@ -9,7 +9,7 @@
 // 数据来自 /api/me/orgs* 与 /api/me/org-creation-requests*；后端未就绪时呈现错误/空态，不造假数据。
 // 角色边界：成员列表/邀请/组织应用列表仅 owner/admin 可访问；member 不发请求，直接呈现权限说明。
 import { useState, type ReactNode } from "react";
-import { Link, NavLink, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import {
   ArrowLeftIcon,
   Building2Icon,
@@ -31,6 +31,7 @@ import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog";
 import { PageHeader } from "@/components/blocks/page-header";
+import { PageTabs } from "@/components/blocks/page-tabs";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { AppEntryAction } from "@/routes/accounts/app-entry-action";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -89,7 +90,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
   api,
@@ -114,7 +114,6 @@ const ORG_REQUEST_KEY = ["me", "org-creation-requests"] as const;
 
 /** 390 触控热区 ≥44px（业务容器 className，不覆盖官方组件几何）。 */
 const TOUCH_BUTTON = "max-md:h-11 pointer-coarse:h-11";
-const TOUCH_TAB = "max-md:h-11 pointer-coarse:h-11";
 
 const INVITATION_STATUS_LABEL: Record<OrgInvitation["status"], string> = {
   active: "待接受",
@@ -624,38 +623,24 @@ function OrgDetailShell({ tab, headerActions, render }: OrgDetailShellProps) {
           </div>
         }
       />
-      <Tabs value={tab}>
-        <TabsList aria-label="组织页面" className="max-md:h-12 max-md:w-full">
-          <TabsTrigger
-            value="members"
-            className={TOUCH_TAB}
-            render={<NavLink to={`/orgs/${encodeURIComponent(id)}`} end />}
-          >
-            成员
-          </TabsTrigger>
-          <TabsTrigger
-            value="invitations"
-            className={TOUCH_TAB}
-            render={<NavLink to={`/orgs/${encodeURIComponent(id)}/invitations`} />}
-          >
-            邀请
-          </TabsTrigger>
-          <TabsTrigger
-            value="apps"
-            className={TOUCH_TAB}
-            render={<NavLink to={`/orgs/${encodeURIComponent(id)}/apps`} />}
-          >
-            应用
-          </TabsTrigger>
-          <TabsTrigger
-            value="settings"
-            className={TOUCH_TAB}
-            render={<NavLink to={`/orgs/${encodeURIComponent(id)}/settings`} />}
-          >
-            设置
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
+      <PageTabs
+        ariaLabel="组织页面"
+        items={[
+          { value: "members", label: "成员", to: `/orgs/${encodeURIComponent(id)}`, end: true },
+          {
+            value: "invitations",
+            label: "邀请",
+            to: `/orgs/${encodeURIComponent(id)}/invitations`,
+          },
+          { value: "apps", label: "应用", to: `/orgs/${encodeURIComponent(id)}/apps` },
+          {
+            value: "settings",
+            label: "设置",
+            to: `/orgs/${encodeURIComponent(id)}/settings`,
+          },
+        ]}
+        value={tab}
+      />
       {org.isPending ? (
         <Skeleton className="h-40 w-full rounded-xl" />
       ) : org.isError ? (

@@ -232,9 +232,16 @@ describe("管理端 390 触控热区与卡片化（C P1-7）", () => {
 
     expect(await screen.findByText("远山设计")).toBeInTheDocument();
     expect(screen.queryByRole("table")).toBeNull();
+    /* 页签走 PageTabs 标准：列表 h-8 + max-md:h-12（48px），触发 h-full（47px ≥44）、shrink-0。 */
+    const requestTabs = screen.getByRole("tablist", { name: "申请状态" });
+    expect(requestTabs.className).toContain("h-8");
+    expect(requestTabs.className).toContain("max-md:h-12");
+    expect(requestTabs.className).not.toContain("h-auto");
+    expect(requestTabs.className).not.toContain("flex-wrap");
+    expect(requestTabs.closest('[data-slot="page-tabs-scroll"]')?.className).toContain("overflow-x-auto");
     for (const tab of screen.getAllByRole("tab")) {
-      expect(tab.className).toContain("max-md:h-11");
-      expect(tab.className).toContain("pointer-coarse:h-11");
+      expect(tab.className).toContain("h-full");
+      expect(tab.className).toContain("shrink-0");
     }
     const approve = screen.getByRole("button", { name: /批准/ });
     expect(approve.className).toContain("max-md:h-11");
@@ -369,9 +376,13 @@ describe("管理端 390 触控热区与卡片化（C P1-7）", () => {
 
     expect(await screen.findByRole("heading", { name: "远山设计" })).toBeInTheDocument();
     expect(screen.queryByRole("table")).toBeNull();
+    const orgTabs = screen.getByRole("tablist", { name: "组织页面" });
+    expect(orgTabs.className).toContain("h-8");
+    expect(orgTabs.className).toContain("max-md:h-12");
+    expect(orgTabs.closest('[data-slot="page-tabs-scroll"]')?.className).toContain("overflow-x-auto");
     for (const tab of screen.getAllByRole("tab")) {
-      expect(tab.className).toContain("max-md:h-11");
-      expect(tab.className).toContain("pointer-coarse:h-11");
+      expect(tab.className).toContain("h-full");
+      expect(tab.className).toContain("shrink-0");
     }
   });
 });

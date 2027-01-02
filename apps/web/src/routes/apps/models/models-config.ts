@@ -365,7 +365,7 @@ export function buildModelsProfilePayload(
   }
   if (wire.text === undefined) {
     wire.text = {
-      ...(editingWire.text ?? {}),
+      ...editingWire.text,
       type: WIRE_FOR_ROLE.text.type,
       baseUrl,
     };

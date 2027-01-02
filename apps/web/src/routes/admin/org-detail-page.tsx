@@ -26,6 +26,7 @@ import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog";
 import { PageHeader } from "@/components/blocks/page-header";
+import { PageTabs } from "@/components/blocks/page-tabs";
 import { RowActions } from "@/components/blocks/row-actions";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { TemplateApplyDialog } from "@/components/blocks/template-apply-dialog";
@@ -72,7 +73,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   api,
@@ -503,22 +503,16 @@ export function AdminOrgDetailPage() {
           </CardContent>
         </Card>
 
-        <Tabs value={tab} onValueChange={(value) => setTab(value as OrgTab)}>
-          <TabsList
-            aria-label="组织页面"
-            className="max-md:h-12 max-md:w-full max-md:justify-start"
-          >
-            <TabsTrigger value="members" className="max-md:h-11 pointer-coarse:h-11">
-              成员与席位
-            </TabsTrigger>
-            <TabsTrigger value="grants" className="max-md:h-11 pointer-coarse:h-11">
-              组织授权
-            </TabsTrigger>
-            <TabsTrigger value="invites" className="max-md:h-11 pointer-coarse:h-11">
-              组织邀请
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <PageTabs
+          ariaLabel="组织页面"
+          items={[
+            { value: "members", label: "成员与席位" },
+            { value: "grants", label: "组织授权" },
+            { value: "invites", label: "组织邀请" },
+          ]}
+          value={tab}
+          onValueChange={(value) => setTab(value as OrgTab)}
+        />
 
         {tab === "members" ? (
           <Card>

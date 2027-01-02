@@ -19,6 +19,7 @@ import {
 
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
+import { PageTabs } from "@/components/blocks/page-tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -27,7 +28,6 @@ import { Item } from "@/components/ui/item";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { WebmailRealtimeStatus, WebmailEmailFilter } from "@/lib/webmail-hooks";
 import type { WebmailEmailSummary } from "@/lib/webmail-api";
 import { cn } from "@/lib/utils";
@@ -393,26 +393,17 @@ export function MessageList({
           </span>
         </div>
 
-        <Tabs
+        <PageTabs
+          variant="line"
+          ariaLabel="邮件过滤"
+          items={[
+            { value: "all", label: "全部" },
+            { value: "unread", label: `未读${unread ? ` ${unread}` : ""}` },
+            { value: "starred", label: "星标" },
+          ]}
           value={filter}
           onValueChange={(value) => onFilterChange(value as WebmailEmailFilter)}
-        >
-          <TabsList
-            variant="line"
-            aria-label="邮件过滤"
-            className="w-fit justify-start gap-3 max-md:h-12 max-md:w-full"
-          >
-            <TabsTrigger value="all" className="max-md:h-11 pointer-coarse:h-11">
-              全部
-            </TabsTrigger>
-            <TabsTrigger value="unread" className="max-md:h-11 pointer-coarse:h-11">
-              未读{unread ? ` ${unread}` : ""}
-            </TabsTrigger>
-            <TabsTrigger value="starred" className="max-md:h-11 pointer-coarse:h-11">
-              星标
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+        />
         {indexing ? (
           <p className="text-xs text-muted-foreground" role="status">
             全文索引可能尚未包含刚收到的邮件（约 2 秒），稍后会出现在结果里。

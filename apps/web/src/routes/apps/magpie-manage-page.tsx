@@ -999,7 +999,7 @@ function BindingsPanel() {
                       <div className="flex flex-col gap-0.5">
                         <span>{formatDateTime(item.updatedAt)}</span>
                         {item.usageSyncedAt ? (
-                          <span className="text-[11px]">同步于 {formatDateTime(item.usageSyncedAt)}</span>
+                          <span className="text-xs">同步于 {formatDateTime(item.usageSyncedAt)}</span>
                         ) : null}
                       </div>
                     </TableCell>

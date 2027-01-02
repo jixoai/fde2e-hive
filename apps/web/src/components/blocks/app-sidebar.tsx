@@ -8,6 +8,7 @@ import { ChevronRightIcon } from "lucide-react";
 
 import { NavUser } from "@/components/blocks/account-menu";
 import { AccountBrandMark } from "@/components/blocks/account-brand-mark";
+import { AppIcon } from "@/components/blocks/app-icon";
 import { BrandMark } from "@/components/blocks/brand-mark";
 import { matchNavItem, visibleNavGroups } from "@/components/blocks/nav-items";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -108,7 +109,11 @@ export function AppSidebar({
                     className="max-md:min-h-11 pointer-coarse:min-h-11"
                     render={<NavLink to={item.url} end={item.end} />}
                   >
-                    <item.icon />
+                    {item.appKey ? (
+                      <AppIcon appKey={item.appKey} inline className="size-4" />
+                    ) : item.icon ? (
+                      <item.icon />
+                    ) : null}
                     <span>{item.title}</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>

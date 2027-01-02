@@ -114,6 +114,28 @@ describe("CommandPalette", () => {
     expect(within(dialog).queryByText("权限模板")).toBeNull();
   });
 
+  it("hive admin：应用组命令项渲染标准应用图标（AppIcon）而非 lucide", async () => {
+    stubMe();
+    renderPalette("hive", true);
+
+    fireEvent.click(screen.getByRole("button", { name: "打开命令面板" }));
+    const dialog = await screen.findByRole("dialog");
+    /* 应用组带 appKey 的条目：Chat 应用 / 错误监控 / 交易 / Token API → [data-slot=app-icon]。 */
+    const chatItem = within(dialog).getByText("Chat 应用").closest('[data-slot="command-item"]') ?? within(dialog).getByText("Chat 应用").closest("div");
+    expect(chatItem).not.toBeNull();
+    const appIcons = dialog.querySelectorAll('[data-slot="app-icon"]');
+    expect(appIcons.length).toBeGreaterThan(0);
+    for (const icon of Array.from(appIcons)) {
+      expect(icon.className).toContain("size-4");
+      expect(icon.className).not.toMatch(/\brounded(-[a-z0-9]+)?\b/);
+      expect(icon.className).not.toContain("glass-control");
+    }
+    /* 非应用组条目（员工列表）仍 lucide 图标、不含 app-icon。 */
+    const usersRow = within(dialog).getByText("员工列表").parentElement;
+    expect(usersRow?.querySelector('[data-slot="app-icon"]')).toBeNull();
+    expect(usersRow?.querySelector("svg")).not.toBeNull();
+  });
+
   it("命令面板搜索输入在移动端/触屏具备 44px 触控高度", async () => {
     stubMe();
     renderPalette();

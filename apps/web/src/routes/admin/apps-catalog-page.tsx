@@ -14,6 +14,7 @@ import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
+import { PageTabs } from "@/components/blocks/page-tabs";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -41,7 +42,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ApiError,
   api,
@@ -185,25 +185,15 @@ export function AdminAppsPage() {
         />
       ) : (
         <>
-          <Tabs
+          <PageTabs
+            ariaLabel="应用分类"
+            items={categories.map((key) => ({
+              value: key,
+              label: key === "all" ? "全部" : categoryLabel(key),
+            }))}
             value={category}
             onValueChange={(value) => setCategory(value as AppCategory | "all")}
-          >
-            <TabsList
-              aria-label="应用分类"
-              className="h-auto max-w-full flex-wrap justify-start"
-            >
-              {categories.map((key) => (
-                <TabsTrigger
-                  key={key}
-                  value={key}
-                  className="max-md:min-h-11 pointer-coarse:min-h-11"
-                >
-                  {key === "all" ? "全部" : categoryLabel(key)}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+          />
           {items.length === 0 ? (
             <EmptyState
               icon={<LayoutGridIcon />}

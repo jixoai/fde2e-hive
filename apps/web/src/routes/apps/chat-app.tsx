@@ -182,7 +182,7 @@ function validateDisplayName(raw: string): string | null {
   const value = raw.trim();
   if (!value) return null;
   if (value.length > 64) return "展示名过长（上限 64 字）";
-  // eslint-disable-next-line no-control-regex
+  // eslint-disable-next-line no-control-regex -- 检测显示名中的 ASCII 控制字符（0x00-0x1f/0x7f）
   if (/[\u0000-\u001f\u007f]/.test(value)) return "展示名不能包含控制字符";
   return null;
 }
@@ -882,7 +882,7 @@ export function ChatApp() {
                   placeholder="由所选 Magpie 服务决定"
                   readOnly
                   aria-readonly="true"
-                  className="font-mono text-xs"
+                  className="font-mono"
                 />
               </Field>
 

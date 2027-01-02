@@ -622,7 +622,7 @@ try {
               failures.push(`${stateName}@${row.viewport.label}/${row.theme} 桌面缺数字页码窗口`);
             }
             for (const link of visibleLinks) {
-              if (!link.href || !/^\//.test(link.href)) {
+              if (!link.href || !link.href.startsWith("/")) {
                 failures.push(`${stateName}@${row.viewport.label}/${row.theme} 页码链接非真实 href（${link.label}=${link.href}）`);
               }
             }
@@ -670,7 +670,7 @@ const git = (cmd) =>
 const headSha = git("rev-parse --short HEAD");
 const baseSha = git("merge-base HEAD origin/main").slice(0, 8);
 const setBinding = {
-  ...(previous.setBinding ?? {}),
+  ...previous.setBinding,
   /* before 组绑定基点提交（origin/main 快照），after 组绑定本分支 HEAD（commit 时间晚于 PNG mtime 的检验用）。 */
   [shotSet]: { head: shotSet === "before" ? baseSha : headSha, base: baseSha, at: new Date().toISOString() },
 };

@@ -164,7 +164,7 @@
   /* ---------- 转移所有者 ---------- */
   D['org-owner-transfer'] = function (d) {
     const org = HC.orgById(d.org) || HC.ORGS[0];
-    const mem = HC.orgMember(org, d.id);
+    const _mem = HC.orgMember(org, d.id);
     const acc = HC.custById(d.id);
     const body = formOpen('org-owner-transfer') +
       '<div class="dialog-subject-row"><div class="dialog-subject-main">' + HC.avatar(acc ? acc.name : '', { icon: 'user' }) + '<span class="cell-strong">' + esc(acc ? acc.name : '') + '</span><span class="cell-muted mono">' + esc(acc ? acc.username : '') + '</span></div>' + HC.badge('新所有者', 'brand') + '</div>' +
@@ -243,7 +243,7 @@
   /* ---------- 套用模板到组织（差异预览 + 确认） ---------- */
   D['org-apply-template'] = function (d) {
     const org = HC.orgById(d.org) || HC.ORGS[0];
-    const base = (org.orgCaps || []).map(function (g) { return g.slug; });
+    const _base = (org.orgCaps || []).map(function (g) { return g.slug; });
     const tpl = HC.TEMPLATE_BY_ID['tpl_enterprise_seat'];
     const diff = HC.computeDiff(tpl, 'org', org.id, 'replace');
     const body = formOpen('org-apply-template') +
@@ -326,12 +326,12 @@
       { v: 'public_on', t: '公开 public_on', d: 'internal 可用；external 按应用授权与能力可用；新授权可开通。' },
       { v: 'public_off', t: '停止服务 public_off', d: 'external 隐藏入口、拒绝新授权，按应用契约吊销既有外部凭证；internal 仍可管理与迭代使用，数据与状态保留。' }
     ];
-    const orgSubs = (app.subjects || []).filter(function (x) { return x.type === 'org'; });
+    const _orgSubs = (app.subjects || []).filter(function (x) { return x.type === 'org'; });
     const body = formOpen('app-state') +
       '<div class="dialog-subject-row"><div class="dialog-subject-main"><span class="app-icon" aria-hidden="true">' + icon(app.icon) + '</span><span class="cell-strong">' + esc(app.name) + '</span><span class="app-key">' + esc(app.key) + '</span></div>' + HC.publishBadge(app.state) + '</div>' +
       '<div class="field"><span class="field-label" id="appStateLabel">目标发布状态</span><div class="choice-stack dialog-radio-stack" role="radiogroup" aria-labelledby="appStateLabel">' +
         options.map(function (o) {
-          const disabled = o.v === 'beta' && app.state !== 'beta' && false;
+          const _disabled = o.v === 'beta' && app.state !== 'beta' && false;
           return '<label class="choice"><input type="radio" name="target" value="' + o.v + '" data-action="app-state-change"' + (target === o.v ? ' checked' : '') + '><span class="choice-text"><span class="choice-title">' + o.t + (o.v === app.state ? '（当前）' : '') + '</span></span></label>';
         }).join('') +
       '</div></div>' +

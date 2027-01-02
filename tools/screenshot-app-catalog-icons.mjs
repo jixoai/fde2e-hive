@@ -382,7 +382,7 @@ const servedRef = process.env.SHOT_REF ? process.env.SHOT_REF.slice(0, 8) : (sho
 for (const entry of entries) entry.gitHead = servedRef;
 const sets = { ...previous.sets, [shotSet]: entries };
 const setBinding = {
-  ...(previous.setBinding ?? {}),
+  ...previous.setBinding,
   [shotSet]: { head: servedRef, base: baseShort, cleanWorktree: worktreeClean, generatedAt: new Date().toISOString() },
 };
 const topHead = shotSet === "after" ? headShort : (previous.head ?? headShort);

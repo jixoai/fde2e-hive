@@ -7,39 +7,30 @@
 //     关联的应用/我的组织）。
 // 分组与 canonical 路径只在此声明，壳层/命令面板/面包屑同源。
 //
-// 图标＝lucide 单色族（家族锁定）。
+// 图标＝lucide 单色族（家族锁定）；「应用」组里对应真实应用的条目改为 `appKey`，侧栏/命令面板
+// 统一用标准应用图标 `<AppIcon>`（超椭圆母图或 lucide 字形兜底），不再写 lucide `icon`
+// （lint `agent-ui/require-app-nav-icon` 门禁）。
 import {
   BadgeCheckIcon,
-  BugIcon,
   Building2Icon,
   CircleUserRoundIcon,
   CoinsIcon,
-  DatabaseIcon,
   FingerprintIcon,
-  GlobeIcon,
   InboxIcon,
   KeyRoundIcon,
-  KeySquareIcon,
   LayersIcon,
   LayoutGridIcon,
   MailIcon,
   MessageSquareIcon,
-  NetworkIcon,
-  PackageIcon,
-  RadioTowerIcon,
   ReceiptTextIcon,
   ScrollTextIcon,
   Settings2Icon,
   ShieldCheckIcon,
-  SlidersHorizontalIcon,
   SquareArrowOutUpRightIcon,
-  StoreIcon,
   TicketIcon,
   UserCheckIcon,
   UserRoundIcon,
   UsersIcon,
-  WalletIcon,
-  WaypointsIcon,
   type LucideIcon,
 } from "lucide-react";
 
@@ -52,7 +43,13 @@ export type NavItem = {
   url: string;
   /** 命令面板附加搜索词（中文别名 / 英文产品名）；与 title 同源参与检索。 */
   keywords?: string;
-  icon: LucideIcon;
+  /** lucide 单色图标（未设置 appKey 的条目必填）；与 appKey 互斥（有 appKey 时不写 icon）。 */
+  icon?: LucideIcon;
+  /**
+   * 应用图标 key（官方图标库名称路由 + APP_GLYPHS 兜底）：仅「应用」组对应真实应用的条目设置，
+   * 侧栏与命令面板用 `<AppIcon appKey inline />` 渲染标准应用图标。
+   */
+  appKey?: string;
   /** 仅 admin 可见 */
   admin?: boolean;
   /**
@@ -172,14 +169,14 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
       {
         title: "应用中心",
         url: "/apps/center",
-        icon: StoreIcon,
+        appKey: "center",
         adminOnly: true,
         keywords: "应用中心 center 图标 图标库 公开信息 上架 catalog icon",
       },
       {
         title: "联系线索",
         url: "/contact",
-        icon: InboxIcon,
+        appKey: "contact",
         adminOnly: true,
         keywords: "contact leads 联系 线索 表单 订阅",
         capability: "contact:read",
@@ -187,16 +184,16 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
       {
         title: "交易",
         url: "/pay",
-        icon: WalletIcon,
+        appKey: "pay",
         keywords: "pay 交易 支付 订单 对账 通知 渠道 应用",
         capabilityAny: ["pay:read", "pay.app:*"],
       },
-      { title: "错误监控", url: "/apps/bugsink", icon: BugIcon, adminOnly: true, capability: "bugtracker:read" },
-      { title: "技能库", url: "/apps/skills", icon: PackageIcon, adminOnly: true, capability: "skills:read" },
+      { title: "错误监控", url: "/apps/bugsink", appKey: "bugsink", adminOnly: true, capability: "bugtracker:read" },
+      { title: "技能库", url: "/apps/skills", appKey: "skills", adminOnly: true, capability: "skills:read" },
       {
         title: "Dive 远程配置",
         url: "/apps/dive",
-        icon: SlidersHorizontalIcon,
+        appKey: "dive",
         adminOnly: true,
         keywords: "Dive remote config profiles devices freefall",
         capability: "dive:read",
@@ -204,7 +201,7 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
       {
         title: "模型管理",
         url: "/apps/models",
-        icon: WaypointsIcon,
+        appKey: "models",
         adminOnly: true,
         keywords: "模型管理 model manager provider models routes hive sync void keel",
         capability: "models:read",
@@ -212,7 +209,7 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
       {
         title: "Token API",
         url: "/apps/token-api",
-        icon: KeySquareIcon,
+        appKey: "tokenapi",
         adminOnly: true,
         keywords: "Token API 授权码 配置模板 tokenapi",
         capability: "tokenapi:read",
@@ -236,42 +233,42 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
       {
         title: "域名管理",
         url: "/domains",
-        icon: NetworkIcon,
+        appKey: "domains",
         keywords: "域名 DNS 解析 domain alidns",
         capability: "domains:read",
       },
       {
         title: "隧道",
         url: "/tunnels",
-        icon: GlobeIcon,
+        appKey: "tunnels",
         keywords: "隧道 tunnel tunnels 代理 frpc",
         capability: "tunnels:read",
       },
       {
         title: "WebRTC",
         url: "/webrtc",
-        icon: RadioTowerIcon,
+        appKey: "webrtc",
         keywords: "WebRTC TURN STUN 音视频 webrtc",
         capability: "webrtc:read",
       },
       {
         title: "工作邮箱",
         url: "/mail",
-        icon: MailIcon,
+        appKey: "mail",
         keywords: "工作邮箱 mail email 邮件 收发",
         capability: "mail.basic",
       },
       {
         title: "Chat 应用",
         url: "/apps/chat",
-        icon: MessageSquareIcon,
+        appKey: "chat",
         adminOnly: true,
         keywords: "Chat chat.fde2e.com DeepSeek API Key 聊天 对话 小程序",
       },
       {
         title: "Magpie 服务",
         url: "/apps/magpie",
-        icon: DatabaseIcon,
+        appKey: "magpie",
         admin: true,
         adminOnly: true,
         keywords: "Magpie 网关 magpie.aiweb.xin fde2e.aiweb.xin 余额 并发 VIP SVIP key",
@@ -308,7 +305,7 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         icon: FingerprintIcon,
         keywords: "OIDC SSO 第三方登录 应用",
       },
-      { title: "API 令牌", url: "/tokens", icon: KeyRoundIcon, keywords: "tokens 令牌" },
+      { title: "API 令牌", url: "/tokens", appKey: "tokens", keywords: "tokens 令牌" },
       { title: "审计日志", url: "/audit", icon: ScrollTextIcon, keywords: "audit 审计" },
       { title: "注册策略", url: "/settings", icon: Settings2Icon, keywords: "settings 注册 策略" },
     ],

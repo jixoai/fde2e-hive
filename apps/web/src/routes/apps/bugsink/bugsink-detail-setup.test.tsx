@@ -657,9 +657,14 @@ describe("错误监控 · 接入向导", () => {
       // 第 3 步：Tabs 触发器与「复制初始化片段」按钮 44px 触控类。
       clickNext();
       await screen.findByRole("tab", { name: "浏览器" });
+      /* SDK 语言页签走 PageTabs：列表 h-8 + max-md:h-12，触发 h-full（47px ≥44）。 */
+      const sdkTabs = screen.getByRole("tablist", { name: "SDK 语言" });
+      expect(sdkTabs.className).toContain("h-8");
+      expect(sdkTabs.className).toContain("max-md:h-12");
+      expect(sdkTabs.closest('[data-slot="page-tabs-scroll"]')?.className).toContain("overflow-x-auto");
       for (const tab of screen.getAllByRole("tab")) {
-        expect(tab.className).toContain("max-md:h-11");
-        expect(tab.className).toContain("pointer-coarse:h-11");
+        expect(tab.className).toContain("h-full");
+        expect(tab.className).toContain("shrink-0");
       }
       const copySnippet = screen.getByRole("button", { name: "复制初始化片段" });
       expect(copySnippet.className).toContain("max-md:h-11");
