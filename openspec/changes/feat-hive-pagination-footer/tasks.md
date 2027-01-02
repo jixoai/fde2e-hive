@@ -64,5 +64,5 @@
 
 ## D. 提交
 
-- [x] D1 显式路径 `git add` 提交并推送 `origin feat/hive-pagination-footer`（trailer `🤖jixoai/fde2e-hive@tide73⌨️`）：`015b60c8`（实现+测试+OpenSpec+截图工具）→ `eb37708f`（截图工具 before/after 绑定修正）→ `b6867fea`（OpenSpec tasks 审查门禁与提交记录回填）→ 审查修复轮提交 `a83418fb`（URL 分页/窄屏阅读态/真实断言/文档回填；rebase 到最新 origin/main 后重写为 `f5ec7667`）→ Delta 复审修复轮提交（见最终 head 记录）
+- [x] D1 显式路径 `git add` 提交并推送 `origin feat/hive-pagination-footer`（trailer `🤖jixoai/fde2e-hive@tide73⌨️`）：`015b60c8`（实现+测试+OpenSpec+截图工具）→ `eb37708f`（截图工具 before/after 绑定修正）→ `b6867fea`（OpenSpec tasks 审查门禁与提交记录回填）→ 审查修复轮提交 `a83418fb`（URL 分页/窄屏阅读态/真实断言/文档回填；rebase 到最新 origin/main 后重写为 `f5ec7667`）→ Delta 复审修复轮提交 `215b70ab`（容器宽度判据/真实链接 clearKeys/parsePage/历史 push/文档）
 - [x] D2 首次 rebase 到 `5aa6d068`；Delta 复审前按最新 origin/main 再次 rebase 到 `ab7aa2a8`（无冲突）；证据重采绑定最终 HEAD（before 保持 `5aa6d068` 未重采，after 在新 head 干净工作区重采）；dev server 按 pid 回收（13660/13662 无监听）；临时 before worktree 已 `git worktree remove`
