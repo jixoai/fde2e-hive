@@ -7,6 +7,7 @@
 //   触发 pointer-coarse:h-11（44px ≥44）。
 // - 列表 `p-0` + 1px 透明底边：让触发 h-full 精确落在 31/47；横向溢出交给外层滚动容器
 //   （`[data-slot="page-tabs-scroll"]` overflow-x-auto）单行滚动（禁 flex-wrap / h-auto 折行压缩）。
+//   列表自身 MUST NOT 设 overflow：官方 line 下划线 `after:bottom-[-5px]` 会伸出列表底部。
 // - `variant="line"` 的官方激活下划线为触发器 `after:bottom-[-5px]`（伸出列表底部）：列表自身
 //   MUST NOT 设 overflow（否则下划线被裁），滚动容器补底部内距 `pb-2` 容纳下划线，静止即可见。
 // - 触发 `h-full flex-none shrink-0 whitespace-nowrap`：窄屏不压缩文字，改为整条横向滚动。

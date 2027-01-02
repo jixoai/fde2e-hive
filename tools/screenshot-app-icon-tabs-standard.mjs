@@ -245,6 +245,8 @@ async function sampleCatalog(page) {
       return { width: Math.round(r.width), height: Math.round(r.height), top: Math.round(r.top), bottom: Math.round(r.bottom) };
     };
     const listCs = list ? getComputedStyle(list) : null;
+    const scroll = list?.closest('[data-slot="page-tabs-scroll"]') ?? list?.parentElement ?? null;
+    const scrollCs = scroll ? getComputedStyle(scroll) : null;
     const triggerRects = triggers.map((t) => rectOf(t));
     /* 图标采样只取应用卡片内的 AppIcon（侧栏也有 app-icon，单独由 sampleSidebar 采样）。 */
     const cards = Array.from(document.querySelectorAll('[data-slot="card"]'));
@@ -269,6 +271,15 @@ async function sampleCatalog(page) {
             triggerOverflowCount: triggerRects.filter((t) => t.bottom > rectOf(list).bottom + 1).length,
             hasHFalse: !/(?:^|\s)h-auto(?=\s|$)/.test(list.className),
             hasFlexWrap: /(?:^|\s)flex-wrap(?=\s|$)/.test(list.className),
+            scroll: scroll
+              ? {
+                  slot: scroll.getAttribute("data-slot"),
+                  className: scroll.className,
+                  overflowX: scrollCs.overflowX,
+                  overflowY: scrollCs.overflowY,
+                  horizontalScrollable: scroll.scrollWidth > scroll.clientWidth + 1,
+                }
+              : null,
           }
         : null,
       icons: iconNodes.map((node) => {
