@@ -400,6 +400,7 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		capabilities = appendImpliedSMSCapabilities(capabilities)
 		capabilities = appendImpliedDomainCapabilities(capabilities)
 		capabilities = appendImpliedPayCapabilities(capabilities)
+		capabilities = appendImpliedCloudCapabilities(capabilities)
 		capabilities = a.appendPayAssignmentCapabilities(ctx, snap.AccountID, capabilities)
 		scopeRows, scopeErr := a.queries.ListEffectiveDomainScopeRows(ctx, snap.AccountID)
 		if scopeErr != nil {
@@ -784,6 +785,43 @@ func appendImpliedPayCapabilities(capabilities []CapabilityDTO) []CapabilityDTO 
 			held[slug] = dto
 		}
 	}
+	return capabilities
+}
+
+// appendImpliedCloudCapabilities publishes cloud:read when the account holds
+// cloud:operate. The backend ordering (moduleCapabilitySatisfied) already lets
+// cloud:operate pass cloud:read gates, but the console's can(x) is exact-match;
+// without this entry a stored cloud:operate grant would hide the /cloud page.
+func appendImpliedCloudCapabilities(capabilities []CapabilityDTO) []CapabilityDTO {
+	held := make(map[string]CapabilityDTO, len(capabilities))
+	for _, cap := range capabilities {
+		held[cap.Slug] = cap
+	}
+	grant, ok := held[capCloudOperate]
+	if !ok {
+		return capabilities
+	}
+	if _, exists := held[capCloudRead]; exists {
+		return capabilities
+	}
+	dto := CapabilityDTO{
+		Capability:  capCloudRead,
+		Slug:        capCloudRead,
+		Name:        "查看云资源",
+		Description: "只读盘点云主机（UCloud ULightHost / UHost）跨地域列表、规格与 IP",
+		Group:       "cloud",
+		Source:      grant.Source,
+		SourceLabel: grant.SourceLabel,
+		ExpiresAt:   grant.ExpiresAt,
+		Inherited:   grant.Inherited,
+		Technical: CapabilityTechnical{
+			Slug:      capCloudRead,
+			Group:     "cloud",
+			Source:    grant.Source,
+			Inherited: grant.Inherited,
+		},
+	}
+	capabilities = append(capabilities, dto)
 	return capabilities
 }
 
