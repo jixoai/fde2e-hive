@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jixoai/fde2e-hive/server/internal/attachmenttoken"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
@@ -57,7 +58,7 @@ func TestAttachmentTokenDerivation(t *testing.T) {
 	// Independent expected-prefix assertion: the first 12 chars are "hive_" + the
 	// first 7 base64url chars of the MAC, computed separately here.
 	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(attachmentTokenDeriveLabel))
+	mac.Write([]byte(attachmenttoken.DeriveLabel))
 	mac.Write([]byte(idA))
 	wantPrefix := tokenPlaintextPrefix + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))[:tokenPrefixLength-len(tokenPlaintextPrefix)]
 	if got := a1[:tokenPrefixLength]; got != wantPrefix {

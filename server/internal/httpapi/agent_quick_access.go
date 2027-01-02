@@ -8,7 +8,7 @@
 //   - 默认挂靠解析（defaultMentorID）：HIVE_ADMIN_USERNAME 指定且命中 active
 //     internal human admin 时用它，否则回退最早创建的 active internal human admin，
 //     都没有则返回空（调用方跳过默认挂靠）；
-//   - 可推导挂靠令牌（attachmentTokenPlaintext）：明文由令牌行 id + AUTH_SECRET
+//   - 可推导挂靠令牌（attachmenttoken.Plaintext）：明文由令牌行 id + AUTH_SECRET
 //     经 HKDF 隔离标签 + HMAC-SHA256 确定性推导，数据库仍只存 token_hash。因此
 //     受托方浏览器会话随时可以重新取得可用的快速登录链接（无需落库明文）。
 //
@@ -19,10 +19,7 @@ package httpapi
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -34,16 +31,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/attachmenttoken"
 	"github.com/jixoai/fde2e-hive/server/internal/audit"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
-
-// attachmentTokenDeriveLabel binds the derived plaintext to the attachment-token
-// namespace only: a MAC over any other input (or under another label) can never
-// equal a token plaintext.
-const attachmentTokenDeriveLabel = "attachment-token\x00"
 
 // errAttachmentTokenRace marks a unique-violation on the attachment token
 // partial index (a concurrent writer slipped past the row lock); the handler
@@ -131,14 +124,11 @@ func (a *api) agentQuickTokenKey() ([]byte, *apierr.Error) {
 	return key, nil
 }
 
-// attachmentTokenPlaintext deterministically derives the attachment token
-// plaintext from the token row id: "hive_" + base64url(HMAC-SHA256(key,
-// "attachment-token\x00"+tokenID)) (32-byte MAC -> 43 chars, 48 total).
+// attachmentTokenPlaintext delegates to the shared derivation package so the
+// production quick-access path and the test-fixture harness derive through the
+// exact same implementation (issue #76).
 func attachmentTokenPlaintext(key []byte, tokenID string) string {
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(attachmentTokenDeriveLabel))
-	mac.Write([]byte(tokenID))
-	return tokenPlaintextPrefix + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return attachmenttoken.Plaintext(key, tokenID)
 }
 
 // newUUIDv4 returns a random UUIDv4 string (token ids are generated app-side so
