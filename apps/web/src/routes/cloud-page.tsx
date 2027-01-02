@@ -5,7 +5,7 @@
 // 五态：加载骨架 / 空（账号已连通，暂无云主机）/ 错误可重试 / 权限不足 / 成功；未配置 UCloud 时
 // 显示 env 键名配置指引（不显示值）。动作退回 start/stop/reboot 三类：start 轻确认，
 // stop/reboot 对话框明示「会中断服务」并要求确认；成功后乐观更新 + 局部刷新。
-// 移动端（<1024）：轻量主机与云主机分组卡片单列，操作按钮 44px 热区。
+// 移动端（<1024）：轻量云主机与云主机分组卡片单列，操作按钮 44px 热区。
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -70,11 +70,13 @@ import {
 } from "@/components/ui/table";
 import { ApiError } from "@/lib/api";
 import { CapabilityDenied, useCapabilities } from "@/lib/capability-gate";
+import { capabilityLabel } from "@/lib/capability-labels";
 import type {
   CloudAction,
   CloudInstance,
   CloudInstanceKind,
   CloudInstanceState,
+  CloudRegionError,
   CloudSpecs,
 } from "@/lib/cloud-api";
 import {
@@ -92,12 +94,12 @@ const PAGE_TITLE = "云资源";
 const TOUCH_BUTTON = "max-md:h-11 pointer-coarse:h-11";
 
 const KIND_LABEL: Record<CloudInstanceKind, string> = {
-  ulighthost: "轻量主机",
+  ulighthost: "轻量云主机",
   uhost: "云主机",
 };
 
 const KIND_GROUPS: ReadonlyArray<{ kind: CloudInstanceKind; label: string; icon: LucideIcon }> = [
-  { kind: "ulighthost", label: "轻量主机", icon: ZapIcon },
+  { kind: "ulighthost", label: "轻量云主机", icon: ZapIcon },
   { kind: "uhost", label: "云主机", icon: ServerIcon },
 ];
 
@@ -160,9 +162,70 @@ const STATE_FILTER_OPTIONS = [
 
 const KIND_FILTER_OPTIONS = [
   { value: "all", label: "全部类型" },
-  { value: "ulighthost", label: "轻量主机" },
+  { value: "ulighthost", label: "轻量云主机" },
   { value: "uhost", label: "云主机" },
 ] as const;
+
+/**
+ * `errors[].code` 稳定错误码 → 可读中文（与 backend `ucloudrpc.ErrorText` 同口径）。
+ * 绝不透出上游 Message；未知码回退通用人话。
+ */
+export function cloudRegionErrorText(code: string): string {
+  const raw = code.trim().toLowerCase();
+  switch (raw) {
+    case "invalid_response":
+      return "UCloud 服务响应异常";
+    case "transport_error":
+    case "network":
+      return "无法连接 UCloud 服务";
+    case "timeout":
+      return "UCloud 请求超时";
+    case "response_too_large":
+      return "UCloud 服务响应过大";
+    case "missing_credentials":
+      return "UCloud 凭证未配置";
+    case "invalid_request":
+      return "请求构造失败";
+    case "provider_error":
+      return "云服务拒绝请求";
+    case "region_discovery_failed":
+      return "无法获取 UCloud 地域列表";
+  }
+  const retCode = /^retcode_(-?\d+)$/.exec(raw);
+  if (retCode) {
+    const n = Number(retCode[1]);
+    if ([170, 171, 172].includes(n)) return "UCloud 凭证校验失败";
+    if ([150, 173, 178, 240].includes(n)) return "UCloud 账号权限不足";
+    if ([162, 163].includes(n)) return "UCloud 地域不存在";
+    if ([140, 154, 229, 230].includes(n)) return "UCloud 请求参数不合法";
+    if (n === 160) return "UCloud 账户余额不足";
+    if (n === 161) return "UCloud 配额不足";
+    if (n === 164) return "UCloud 禁止操作该资源";
+    if (n === 165) return "UCloud 请求过于频繁";
+    if ([-1, 100, 110, 130, 151, 152, 153].includes(n)) return "UCloud 服务暂时不可用";
+    if (n === 301) return "UCloud 登录 IP 受限";
+    return "UCloud 拒绝请求";
+  }
+  if (raw === "http_429") return "UCloud 请求过于频繁";
+  if (/^http_5\d\d$/.test(raw)) return "UCloud 服务暂时不可用";
+  if (/^http_\d+$/.test(raw)) return "UCloud 拒绝请求";
+  return "云服务拒绝请求";
+}
+
+/**
+ * 扫描失败地域的展示文案：`<地域>：<稳定码人话>`（不出现上游原文）。
+ * 按地域去重并稳定排序，保证多地域输出可预期。
+ */
+export function formatRegionErrors(errors: readonly CloudRegionError[]): string {
+  const unique = new Map<string, string>();
+  for (const entry of errors) {
+    unique.set(entry.region, cloudRegionErrorText(entry.code));
+  }
+  return [...unique.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([region, text]) => `${region}（${[...errors].find((e) => e.region === region)?.code ?? "unknown"}）：${text}`)
+    .join("；");
+}
 
 type ActionTarget = { instance: CloudInstance; action: CloudAction };
 
@@ -192,14 +255,16 @@ function regionZoneText(item: CloudInstance): string {
   return item.zone ? `${item.region} / ${item.zone}` : item.region;
 }
 
-function actionDescription(action: CloudAction, name: string): string {
+function actionDescription(action: CloudAction, instance: CloudInstance): string {
+  const name = instance.name;
+  const place = regionZoneText(instance);
   switch (action) {
     case "start":
-      return `启动「${name}」；启动完成后实例恢复对外服务。`;
+      return `启动「${name}」（${place}）；启动完成后实例恢复对外服务。`;
     case "stop":
-      return `停止「${name}」会中断服务，实例上的业务将不可用。`;
+      return `停止「${name}」（${place}）会中断服务，实例上的业务将不可用。`;
     case "reboot":
-      return `重启「${name}」会中断服务，重启期间实例上的业务将不可用。`;
+      return `重启「${name}」（${place}）会中断服务，重启期间实例上的业务将不可用。`;
   }
 }
 
@@ -244,6 +309,7 @@ function InstanceActionButtons({
   item,
   actions,
   pendingAction,
+  canOperate,
   onAction,
   className,
 }: {
@@ -251,9 +317,22 @@ function InstanceActionButtons({
   actions: CloudAction[];
   /** 该实例当前正在执行的动作（无则 null）。 */
   pendingAction: CloudAction | null;
+  /** 是否有 cloud:operate：无能力时按钮禁用并带说明，不静默消失。 */
+  canOperate: boolean;
   onAction: (item: CloudInstance, action: CloudAction) => void;
   className?: string;
 }) {
+  if (!canOperate) {
+    return (
+      <span
+        data-slot="cloud-operate-denied"
+        title="操作需要 cloud:operate 能力"
+        className={cn("text-xs text-muted-foreground", className)}
+      >
+        仅可查看
+      </span>
+    );
+  }
   return (
     <div className={cn("flex flex-nowrap items-center justify-end gap-1.5", className)}>
       {actions.map((action) => {
@@ -286,6 +365,7 @@ export function CloudPage() {
   const queryClient = useQueryClient();
   const isMobile = useIsMobile(1024);
   const { can, isLoading: capabilitiesLoading } = useCapabilities();
+  // 页面直接读 /me 的 capabilities（后端对 cloud:operate 蕴含 cloud:read，/me 下发 implied 项）。
   const canRead = can("cloud:read");
   const canOperate = can("cloud:operate");
 
@@ -451,7 +531,7 @@ export function CloudPage() {
     <CapabilityDenied
       need="cloud:read"
       title="无法查看云资源"
-      description="查看云资源需要「查看云资源」（cloud:read）能力；请联系管理员为你的账号开通。"
+      description={`查看云资源需要「${capabilityLabel("cloud:read")}」（cloud:read）能力；请联系管理员为你的账号开通。`}
     />
   );
 
@@ -469,7 +549,7 @@ export function CloudPage() {
         <AlertDialogHeader>
           <AlertDialogTitle>{ACTION_DIALOG_META[target.action].title}</AlertDialogTitle>
           <AlertDialogDescription>
-            {actionDescription(target.action, target.instance.name)}
+            {actionDescription(target.action, target.instance)}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {actionError ? (
@@ -636,8 +716,18 @@ export function CloudPage() {
           <TriangleAlertIcon />
           <AlertTitle>部分地域扫描失败</AlertTitle>
           <AlertDescription>
-            {inventory.errors.length} 个地域未能完成扫描：
-            {inventory.errors.map((entry) => entry.region).join("、")}。其余地域结果不受影响。
+            {inventory.errors.length} 个地域未能完成扫描：{formatRegionErrors(inventory.errors)}。
+            其余地域结果不受影响。
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {items.length > 0 && !canOperate ? (
+        <Alert>
+          <TriangleAlertIcon />
+          <AlertTitle>仅查看权限</AlertTitle>
+          <AlertDescription>
+            当前账号只有查看权限；启动/停止/重启需要「操作云资源」（cloud:operate）能力，请联系管理员开通。
           </AlertDescription>
         </Alert>
       ) : null}
@@ -751,7 +841,7 @@ export function CloudPage() {
                     <MobileCardList>
                       {group.items.map((item) => {
                         const stateMeta = toneFor("cloud-instance", item.state);
-                        const actions = canOperate ? (STATE_ACTIONS[item.state] ?? []) : [];
+                        const actions = STATE_ACTIONS[item.state] ?? [];
                         const pendingAction =
                           pendingTarget &&
                           pendingTarget.kind === item.kind &&
@@ -801,6 +891,7 @@ export function CloudPage() {
                                   item={item}
                                   actions={actions}
                                   pendingAction={pendingAction}
+                                  canOperate={canOperate}
                                   onAction={openAction}
                                 />
                               </ItemActions>
@@ -830,9 +921,7 @@ export function CloudPage() {
                         <TableBody>
                           {group.items.map((item) => {
                             const stateMeta = toneFor("cloud-instance", item.state);
-                            const actions = canOperate
-                              ? (STATE_ACTIONS[item.state] ?? [])
-                              : [];
+                            const actions = STATE_ACTIONS[item.state] ?? [];
                             const pendingAction =
                               pendingTarget &&
                               pendingTarget.kind === item.kind &&
@@ -906,11 +995,10 @@ export function CloudPage() {
                                       item={item}
                                       actions={actions}
                                       pendingAction={pendingAction}
+                                      canOperate={canOperate}
                                       onAction={openAction}
                                     />
-                                  ) : (
-                                    <span className="text-xs text-muted-foreground">—</span>
-                                  )}
+                                  ) : null}
                                 </TableCell>
                               </TableRow>
                             );

@@ -1,7 +1,7 @@
 // FDE2E Hive web —— 能力目录单源（change hive-console-ux-v2 W2.7；Owner 需求 2026-11-11「一个选择器，三处共用」）
 //
 // 原始需求：/capabilities 的整套分配、/tokens 的作用域、/invite-registrations 的预置能力共用同一个
-// 能力选择器；目录固定为 41 项 / 15 个资源组，风险分 read|write|danger。
+// 能力选择器；目录固定为 43 项 / 16 个资源组，风险分 read|write|danger。
 //
 // 正交意图（≤5）：
 //   1. 后端 `GET /api/capabilities/catalog` 落地前的 UI 单源——切换时只换数据源；
@@ -57,7 +57,7 @@ export const CAPABILITY_STATE_LABEL: Readonly<Record<CapabilityState, string>> =
 };
 
 /**
- * 15 个资源组，顺序即目录展示顺序。
+ * 16 个资源组，顺序即目录展示顺序。
  * 新增能力时先归组；新增组时同时补这里与 `CAPABILITY_GROUP_NAME`。
  */
 export const CAPABILITY_GROUPS: readonly CapabilityGroup[] = [
@@ -90,7 +90,7 @@ export const CAPABILITY_GROUP_NAME: Readonly<Record<string, string>> = Object.fr
 );
 
 /**
- * 41 项能力目录（设计稿 22 项 + contact-hub 3 项 + 短信 4 项 + 导航能力 7 项 + 交易 5 项）。
+ * 43 项能力目录（设计稿 22 项 + contact-hub 3 项 + 短信 4 项 + 导航能力 7 项 + 交易 5 项 + 云资源 2 项）。
  * 修改时保持只读族说明的语义：read 安全、write 敏感、danger 不可逆。
  */
 export const CAPABILITY_CATALOG: readonly CapabilityCatalogItem[] = [

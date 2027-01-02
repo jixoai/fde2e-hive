@@ -53,6 +53,7 @@ describe("errorInfo：业务码全集（title / action / code 透传）", () => 
     { code: "E_FORBIDDEN", title: "权限不足", action: "back" },
     { code: "E_UNAUTHENTICATED", title: "登录状态已失效", action: "login" },
     { code: "E_NOT_FOUND", title: "内容不存在或已被删除", action: "back" },
+    { code: "E_CLOUD_PROVIDER", title: "云服务暂时不可用", action: "retry" },
   ];
 
   it.each(CASES)("$code → $title / $action", ({ code, title, action }) => {

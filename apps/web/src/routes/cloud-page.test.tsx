@@ -176,7 +176,7 @@ describe("CloudPage · 五态", () => {
     mountCloudApi();
     renderPage(<CloudPage />);
 
-    const ulhSection = await screen.findByRole("region", { name: "轻量主机" });
+    const ulhSection = await screen.findByRole("region", { name: "轻量云主机" });
     expect(within(ulhSection).getByText("轻量应用主机 A")).toBeInTheDocument();
     expect(within(ulhSection).getByText("轻量应用主机 B")).toBeInTheDocument();
     expect(within(ulhSection).getByText("运行中")).toBeInTheDocument();
@@ -215,16 +215,24 @@ describe("CloudPage · 五态", () => {
     );
   });
 
-  it("部分地域扫描失败：显示告警且不阻断列表", async () => {
+  it("部分地域扫描失败：显示地域+稳定码人话（不出现上游原文），不阻断列表", async () => {
     mountCloudApi({
       inventory: {
         ...INVENTORY,
-        errors: [{ region: "cn-bj2", code: "timeout" }],
+        errors: [
+          { region: "cn-bj2", code: "timeout" },
+          { region: "us-ca", code: "retcode_240" },
+          { region: "ge-fra", code: "invalid_response" },
+          { region: "sg", code: "http_429" },
+        ],
       },
     });
     renderPage(<CloudPage />);
     expect(await screen.findByText("部分地域扫描失败")).toBeInTheDocument();
-    expect(screen.getByText(/cn-bj2/)).toBeInTheDocument();
+    expect(screen.getByText(/cn-bj2（timeout）：UCloud 请求超时/)).toBeInTheDocument();
+    expect(screen.getByText(/us-ca（retcode_240）：UCloud 账号权限不足/)).toBeInTheDocument();
+    expect(screen.getByText(/ge-fra（invalid_response）：UCloud 服务响应异常/)).toBeInTheDocument();
+    expect(screen.getByText(/sg（http_429）：UCloud 请求过于频繁/)).toBeInTheDocument();
     expect(screen.getByText("轻量应用主机 A")).toBeInTheDocument();
   });
 });
@@ -244,9 +252,9 @@ describe("CloudPage · 过滤", () => {
   it("按类型过滤：只显示云主机分组", async () => {
     mountCloudApi({ inventory: { ...INVENTORY, items: [LIGHTHOST_RUNNING, UHOST_RUNNING] } });
     renderPage(<CloudPage />);
-    await screen.findByRole("region", { name: "轻量主机" });
+    await screen.findByRole("region", { name: "轻量云主机" });
     await chooseOption("筛选类型", "云主机");
-    await waitFor(() => expect(screen.queryByRole("region", { name: "轻量主机" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "轻量云主机" })).toBeNull());
     const uhSection = screen.getByRole("region", { name: "云主机" });
     expect(within(uhSection).getByText("标准云主机 C")).toBeInTheDocument();
   });
@@ -254,7 +262,7 @@ describe("CloudPage · 过滤", () => {
   it("按状态过滤：只显示运行中实例；无结果时给清除筛选", async () => {
     mountCloudApi();
     renderPage(<CloudPage />);
-    await screen.findByRole("region", { name: "轻量主机" });
+    await screen.findByRole("region", { name: "轻量云主机" });
     await chooseOption("筛选状态", "已停止");
     await waitFor(() => expect(screen.queryByText("轻量应用主机 A")).toBeNull());
     expect(screen.getByText("轻量应用主机 B")).toBeInTheDocument();
@@ -282,13 +290,24 @@ describe("CloudPage · 过滤", () => {
 });
 
 describe("CloudPage · 动作与能力门", () => {
-  it("无 cloud:operate：操作按钮隐藏（不出现启动/停止/重启）", async () => {
+  it("无 cloud:operate：不显示操作按钮，但有可见「仅查看权限」说明与每行「仅可查看」提示", async () => {
     mountCloudApi({ me: makeMeWithCaps(["cloud:read"], "admin") });
     renderPage(<CloudPage />);
     await screen.findByText("轻量应用主机 A");
     expect(screen.queryByRole("button", { name: /停止 / })).toBeNull();
     expect(screen.queryByRole("button", { name: /重启 / })).toBeNull();
     expect(screen.queryByRole("button", { name: /启动 / })).toBeNull();
+    expect(screen.getByText("仅查看权限")).toBeInTheDocument();
+    expect(screen.getByText(/需要「操作云资源」（cloud:operate）能力/)).toBeInTheDocument();
+    expect(screen.getAllByText("仅可查看").length).toBe(2);
+  });
+
+  it("cloud:operate 蕴含 cloud:read（/me 下发 implied read）：操作与查看同时可用", async () => {
+    mountCloudApi({ me: makeMeWithCaps(["cloud:read", "cloud:operate"], "admin") });
+    renderPage(<CloudPage />);
+    await screen.findByText("轻量应用主机 A");
+    expect(screen.queryByText("仅查看权限")).toBeNull();
+    expect(screen.getByRole("button", { name: "停止 轻量应用主机 A" })).toBeInTheDocument();
   });
 
   it("start 轻确认：对话框无「中断服务」；确认后 POST 携带 provider/region/action/confirm", async () => {
@@ -328,7 +347,7 @@ describe("CloudPage · 动作与能力门", () => {
     fireEvent.click(screen.getByRole("button", { name: "停止 轻量应用主机 A" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText("停止云主机")).toBeInTheDocument();
-    expect(within(dialog).getByText(/会中断服务/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/轻量应用主机 A.*hk \/ hk-02.*会中断服务/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(api.calls.some((url) => url.includes("/actions"))).toBe(false);
@@ -374,11 +393,14 @@ describe("CloudPage · 动作与能力门", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 
-  it("失败：对话框保留并显示错误详情 + toast.error，不直接显示上游原文", async () => {
+  it("失败：502 E_CLOUD_PROVIDER 展示固定可读文案 + toast.error，不显示上游原文", async () => {
     mountCloudApi({
       onAction: () =>
         json(
-          { code: "E_INTERNAL", message: "upstream raw: UCloud 500 InternalError trace=abc" },
+          {
+            code: "E_CLOUD_PROVIDER",
+            message: "upstream raw: UCloud 500 InternalError trace=abc",
+          },
           502,
         ),
     });
@@ -388,8 +410,11 @@ describe("CloudPage · 动作与能力门", () => {
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "停止实例" }));
     expect(await within(dialog).findByText("操作失败")).toBeInTheDocument();
-    expect(within(dialog).getByText("操作失败，请稍后重试。")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("云服务暂时不可用，请稍后重试。"),
+    ).toBeInTheDocument();
     expect(document.body.textContent ?? "").not.toContain("upstream raw");
+    expect(document.body.textContent ?? "").not.toContain("InternalError");
     const { toast } = await import("sonner");
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
@@ -415,7 +440,7 @@ describe("CloudPage · 动作与能力门", () => {
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "停止实例" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    const section = screen.getByRole("region", { name: "轻量主机" });
+    const section = screen.getByRole("region", { name: "轻量云主机" });
     expect(await within(section).findByText("停止中")).toBeInTheDocument();
     expect(within(section).queryByText("运行中")).toBeNull();
     refreshHolder.release?.(json(INVENTORY));
@@ -435,5 +460,32 @@ describe("CloudPage · 移动端 390", () => {
     const button = screen.getByRole("button", { name: "停止 轻量应用主机 A" });
     expect(button.className).toContain("max-md:h-11");
     expect(button.className).toContain("pointer-coarse:h-11");
+  });
+});
+
+describe("CloudPage · 稳定码与能力门补充", () => {
+  it("cloud:operate 但缺 cloud:read 的 /me（不应发生）：仍显示权限不足且不请求接口", async () => {
+    const calls = mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithCaps(["cloud:operate"], "admin"));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<CloudPage />);
+    expect(await screen.findByText("无法查看云资源")).toBeInTheDocument();
+    expect(calls.calls.some((url) => url.startsWith("/api/cloud/"))).toBe(false);
+  });
+
+  it("cloudRegionErrorText 映射稳定码；未知码回退通用人话，不回显上游原文", async () => {
+    const { cloudRegionErrorText, formatRegionErrors } = await import("@/routes/cloud-page");
+    expect(cloudRegionErrorText("retcode_240")).toBe("UCloud 账号权限不足");
+    expect(cloudRegionErrorText("retcode_170")).toBe("UCloud 凭证校验失败");
+    expect(cloudRegionErrorText("invalid_response")).toBe("UCloud 服务响应异常");
+    expect(cloudRegionErrorText("timeout")).toBe("UCloud 请求超时");
+    expect(cloudRegionErrorText("network")).toBe("无法连接 UCloud 服务");
+    expect(cloudRegionErrorText("http_429")).toBe("UCloud 请求过于频繁");
+    expect(cloudRegionErrorText("provider_error")).toBe("云服务拒绝请求");
+    expect(cloudRegionErrorText("weird_upstream")).toBe("云服务拒绝请求");
+    expect(formatRegionErrors([{ region: "hk", code: "timeout" }, { region: "hk", code: "timeout" }])).toBe(
+      "hk（timeout）：UCloud 请求超时",
+    );
   });
 });
