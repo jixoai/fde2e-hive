@@ -527,3 +527,43 @@ describe("AdminAccountsPage", () => {
     expect(screen.queryByText("普通员工")).not.toBeInTheDocument();
   });
 });
+
+
+describe("AdminAccountsPage 标准分页页脚（feat-hive-pagination-footer）", () => {
+  it("列表有数据：分页为 PaginationFooter（范围计数 + 每页 Select + 页码链接），内容区无手写「第 x / y 页」条", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.startsWith("/api/admin/accounts?")) {
+        return Promise.resolve(json({ ...PAGE, total: 45, items: PAGE.items }));
+      }
+      return Promise.resolve(json(PAGE));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    await screen.findByText("alice");
+    /* 失败条件：若仍保留内联手写分页（第 x / y 页 + 图标按钮）→ pagination-footer 不存在 / 断言失败。 */
+    const pagination = document.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 1–20 条，共 45 条")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("每页条数")).toBeInTheDocument();
+    // 仅窄屏 compact 页数在 pagination-footer 内（非旧内联手写分页条）
+    expect(pagination!.querySelector('[data-slot="pagination-compact"]')).not.toBeNull();
+    expect(within(pagination!).getByLabelText("第 2 页")).toHaveAttribute(
+      "href",
+      expect.stringContaining("page=2"),
+    );
+    fireEvent.click(within(pagination!).getByRole("button", { name: "下一页" }));
+    await waitFor(() =>
+      expect(calledUrls().some((url) => url.startsWith("/api/admin/accounts?") && url.includes("page=2"))).toBe(true),
+    );
+  });
+
+  it("空态（total=0）：不渲染分页页脚", async () => {
+    fetchMock.mockResolvedValue(json({ total: 0, page: 1, pageSize: 20, items: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    await waitFor(() => expect(screen.getByText("还没有员工")).toBeInTheDocument());
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
+  });
+});

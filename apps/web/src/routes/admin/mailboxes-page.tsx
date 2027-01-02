@@ -23,7 +23,7 @@ import {
 import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
-import { DataPagination } from "@/components/blocks/data-pagination";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
@@ -384,25 +384,9 @@ export function AdminMailboxesPage() {
     />
   );
 
-  const pagination = (
-    <DataPagination
-      page={page}
-      pageSize={pageSize}
-      total={total}
-      hrefFor={(nextPage, nextPageSize) => {
-        const next = new URLSearchParams(searchParams);
-        next.set("page", String(nextPage));
-        next.set("pageSize", String(nextPageSize));
-        return `/mailboxes?${next.toString()}`;
-      }}
-      onPageChange={(nextPage) => updateParams({ page: String(nextPage) }, true)}
-      onPageSizeChange={(nextPageSize) => updateParams({ pageSize: String(nextPageSize), page: "1" }, true)}
-    />
-  );
-
   return (
     <>
-      <ListPageLayout header={header} toolbar={toolbar} isEmpty={total === 0} footer={pagination}>
+      <ListPageLayout header={header} toolbar={toolbar} isEmpty={total === 0}>
         <MailHealthBar health={health} />
         {query.isError ? (
           <ErrorState
@@ -513,6 +497,20 @@ export function AdminMailboxesPage() {
           </div>
         )}
       </ListPageLayout>
+
+      <PaginationFooter
+        page={page}
+        pageSize={pageSize}
+        total={total}
+        hrefFor={(nextPage, nextPageSize) => {
+          const next = new URLSearchParams(searchParams);
+          next.set("page", String(nextPage));
+          next.set("pageSize", String(nextPageSize));
+          return `/mailboxes?${next.toString()}`;
+        }}
+        onPageChange={(nextPage) => updateParams({ page: String(nextPage) }, true)}
+        onPageSizeChange={(nextPageSize) => updateParams({ pageSize: String(nextPageSize), page: "1" }, true)}
+      />
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="sm:max-w-lg">

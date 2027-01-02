@@ -16,10 +16,6 @@ import { useNavigate, useSearchParams } from "react-router";
 import {
   BanIcon,
   ChevronDownIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  ChevronsLeftIcon,
-  ChevronsRightIcon,
   Columns3Icon,
   EllipsisIcon,
   EyeIcon,
@@ -43,6 +39,7 @@ import {
 import { z } from "zod";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { ErrorState } from "@/components/blocks/error-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
@@ -87,7 +84,6 @@ import {
   ItemDescription,
   ItemTitle,
 } from "@/components/ui/item";
-import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -287,7 +283,6 @@ export function AdminAccountsPage() {
   });
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   const total = query.data?.total ?? 0;
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const filteredItems = items;
   const filtersActive = statusFilter !== "all" || actorKindFilter !== "all";
 
@@ -544,91 +539,6 @@ export function AdminAccountsPage() {
     </Toolbar>
   );
 
-  /* 分页（footer 槽位；空列表由 ListPageLayout 统一隐藏分页）。 */
-  const pagination = (
-    <div className="flex items-center justify-between px-1">
-      <div className="hidden flex-1 text-sm text-muted-foreground lg:flex" aria-live="polite">
-        {query.isFetching && items.length > 0 ? (
-          <span className="inline-flex items-center gap-1">
-            <Spinner className="size-3" /> 刷新中
-          </span>
-        ) : filtersActive ? (
-          `筛选结果共 ${total} 条`
-        ) : (
-          `第 ${total === 0 ? 0 : (page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} 条，共 ${total} 条`
-        )}
-      </div>
-      <div className="flex w-full items-center gap-8 lg:w-fit">
-        <div className="hidden items-center gap-2 lg:flex">
-          <Label htmlFor="rows-per-page" className="text-sm font-medium">
-            每页
-          </Label>
-          <Select
-            value={`${pageSize}`}
-            onValueChange={(value) => setPageSize(Number(value))}
-            items={[10, 20, 50].map((size) => ({ label: `${size}`, value: `${size}` }))}
-          >
-            <SelectTrigger size="sm" className="max-md:min-h-11 pointer-coarse:min-h-11 w-20" id="rows-per-page">
-              <SelectValue placeholder={pageSize} />
-            </SelectTrigger>
-            <SelectContent side="top">
-              <SelectGroup>
-                {[10, 20, 50].map((size) => (
-                  <SelectItem key={size} value={`${size}`}>
-                    {size}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </div>
-        <div
-          className="flex w-fit items-center justify-center text-sm font-medium"
-          aria-live="polite"
-        >
-          第 {page} / {pageCount} 页
-        </div>
-        <div className="ml-auto flex items-center gap-2 lg:ml-0">
-          <Button
-            variant="outline"
-            size="icon"
-            className="max-md:size-11 pointer-coarse:size-11 hidden lg:flex"
-            onClick={() => setPage(1)}
-            disabled={page <= 1}
-          >
-            <span className="sr-only">首页</span>
-            <ChevronsLeftIcon />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={() => setPage((current) => Math.max(1, current - 1))}
-            disabled={page <= 1} className="max-md:size-11 pointer-coarse:size-11" >
-            <span className="sr-only">上一页</span>
-            <ChevronLeftIcon />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
-            disabled={page >= pageCount} className="max-md:size-11 pointer-coarse:size-11" >
-            <span className="sr-only">下一页</span>
-            <ChevronRightIcon />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            className="max-md:size-11 pointer-coarse:size-11 hidden lg:flex"
-            onClick={() => setPage(pageCount)}
-            disabled={page >= pageCount}
-          >
-            <span className="sr-only">末页</span>
-            <ChevronsRightIcon />
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
 
   return (
     <>
@@ -636,7 +546,6 @@ export function AdminAccountsPage() {
         header={<PageHeader title="员工列表" />}
         toolbar={toolbar}
         isEmpty={total === 0}
-        footer={pagination}
       >
         {query.isError ? (
           <ErrorState
@@ -738,6 +647,23 @@ export function AdminAccountsPage() {
         )}
 
       </ListPageLayout>
+      <PaginationFooter
+        page={page}
+        pageSize={pageSize}
+        total={total}
+        hrefFor={(nextPage, nextPageSize) =>
+          `/users?${new URLSearchParams({
+            ...(debouncedSearch ? { search: debouncedSearch } : {}),
+            page: String(nextPage),
+            pageSize: String(nextPageSize),
+          }).toString()}`
+        }
+        rangeLabel={
+          filtersActive ? `筛选结果共 ${total} 条` : undefined
+        }
+        onPageChange={(next) => setPage(next)}
+        onPageSizeChange={(size) => setPageSize(size)}
+      />
 
       <CreateAccountDialog
         open={createOpen}

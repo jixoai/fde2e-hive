@@ -212,6 +212,36 @@ describe("交易系统 /pay/system", () => {
     expect(api.requests.some((r) => r.path === "/api/pay/jobs/job-1")).toBe(true);
   });
 
+  it("pay:admin 交易审计分页：壳层页脚显示范围与总数，翻到第 2 页请求 page=2", async () => {
+    const auditItems = Array.from({ length: 10 }, (_, index) => ({
+      id: `ev-${index + 1}`,
+      type: "pay.app.created",
+      actor: { id: "u-self", username: "alice" },
+      ip: null,
+      meta: { summary: `创建交易应用 ${index + 1}` },
+      createdAt: "2026-12-21T09:00:00.000Z",
+    }));
+    const api = mountPayApi({
+      capabilities: ["pay:read", "pay:operate", "pay:admin"],
+      fixtures: {
+        audit: { total: 25, items: auditItems } as never,
+      },
+    });
+    renderPay("/pay/system");
+    expect(await screen.findByText("创建交易应用 1")).toBeInTheDocument();
+    /* 失败条件：若交易审计仍用手写「第 x / y 页」内联条 → pagination-footer 不存在 / 断言失败。 */
+    const pagination = document.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 1–10 条，共 25 条")).toBeInTheDocument();
+    expect(within(pagination!).getByRole("button", { name: "下一页" })).toBeEnabled();
+    fireEvent.click(within(pagination!).getByRole("button", { name: "下一页" }));
+    await waitFor(() =>
+      expect(
+        api.requests.some((r) => r.path === "/api/pay/audit" && r.search.includes("page=2")),
+      ).toBe(true),
+    );
+  });
+
   it("pay:admin 但无渠道：手动查账区给空态引导，不显示选择器", async () => {
     mountPayApi({
       capabilities: ["pay:read", "pay:operate", "pay:admin"],

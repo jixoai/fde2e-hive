@@ -4,14 +4,14 @@
 // 403 重试按当前作用域分流：全站 → 切回我的资产再拉；我的资产 → 只重试并说明无权限。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 
 import { AuditPage } from "@/routes/audit-page";
 import { getActiveUrlToken, resetUrlTokenForTests, setActiveUrlToken } from "@/lib/url-token";
 import { ScopeProvider, useScope, type Scope } from "@/lib/scope";
 import { PageChromeProvider } from "@/components/blocks/page-chrome";
-import { ChromeTitleProbe } from "@/test/list-harness";
+import { ChromeFooterProbe, ChromeTitleProbe } from "@/test/list-harness";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -89,6 +89,7 @@ function renderPage({ isAdmin = false, scope }: { isAdmin?: boolean; scope?: Sco
         <ScopeProvider isAdmin={isAdmin}>
           <PageChromeProvider>
             <ChromeTitleProbe />
+            <ChromeFooterProbe />
             <ScopeProbe />
             <LocationProbe />
             <AuditPage />
@@ -364,5 +365,32 @@ describe("AuditPage", () => {
 
     unmount();
     expect(clearIntervalSpy).toHaveBeenCalled();
+  });
+});
+
+
+describe("AuditPage 标准分页页脚", () => {
+  it("有数据：分页控件进壳层 app-footer 的 pagination-footer（共 3 条、下一页禁用），内容区无内联分页条", async () => {
+    stubFetch(() => jsonResponse({ total: 3, items: [event(), event({ id: "102" }), event({ id: "103" })] }));
+    renderPage();
+    await waitFor(() => expect(screen.getByText("共 3 条")).toBeInTheDocument());
+    /* 失败条件：若仍内联手写分页（页面 Card 内 上一页/下一页 按钮组 + 「第 1 / 1 页」），下方断言失败。 */
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 1–3 条，共 3 条")).toBeInTheDocument();
+    expect(within(pagination!).getByRole("button", { name: "下一页" })).toBeDisabled();
+    expect(within(pagination!).getByLabelText("每页条数")).toBeInTheDocument();
+    /* 内容区不再有内联「上一页/下一页」分页条（仅壳层页脚一份）。 */
+    expect(screen.getAllByRole("button", { name: "上一页" })).toHaveLength(1);
+  });
+
+  it("空态：total=0 不渲染页脚（无 app-footer、无 pagination-footer）", async () => {
+    stubFetch(() => jsonResponse({ total: 0, items: [] }));
+    renderPage();
+    await screen.findByText("暂无审计记录");
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
   });
 });

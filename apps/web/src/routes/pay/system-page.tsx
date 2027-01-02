@@ -10,6 +10,7 @@ import { Link } from "react-router";
 import { ActivityIcon, ScrollTextIcon, ServerCogIcon, RefreshCcwIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
@@ -95,7 +96,6 @@ export function SystemPage() {
   const activeJob = jobQuery.data?.job ?? job;
   const audit = auditQuery.data;
   const auditTotal = audit?.total ?? 0;
-  const auditPageCount = Math.max(1, Math.ceil(auditTotal / AUDIT_PAGE_SIZE));
 
   if (forbidden) {
     return (
@@ -371,24 +371,25 @@ export function SystemPage() {
                   </Table>
                 </div>
               )}
-              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                <p className="text-sm text-muted-foreground" aria-live="polite">
-                  第 {(auditPage - 1) * AUDIT_PAGE_SIZE + 1}–{(auditPage - 1) * AUDIT_PAGE_SIZE + (audit?.items.length ?? 0)} 条，共 {auditTotal} 条
-                </p>
-                <div className="flex items-center gap-2">
-                  <Button variant="outline" size="sm" className={PAY_TOUCH_BUTTON} disabled={auditPage <= 1} onClick={() => setAuditPage((p) => Math.max(1, p - 1))}>
-                    上一页
-                  </Button>
-                  <span className="text-sm tabular-nums text-muted-foreground">第 {auditPage} / {auditPageCount} 页</span>
-                  <Button variant="outline" size="sm" className={PAY_TOUCH_BUTTON} disabled={auditPage >= auditPageCount} onClick={() => setAuditPage((p) => Math.min(auditPageCount, p + 1))}>
-                    下一页
-                  </Button>
-                </div>
-              </div>
             </>
           )}
         </CardContent>
       </Card>
+
+      {canAdmin && auditTotal > 0 ? (
+        <PaginationFooter
+          page={auditPage}
+          pageSize={AUDIT_PAGE_SIZE}
+          total={auditTotal}
+          hrefFor={(nextPage, nextPageSize) =>
+            `/pay/system?${new URLSearchParams({
+              page: String(nextPage),
+              pageSize: String(nextPageSize),
+            }).toString()}`
+          }
+          onPageChange={setAuditPage}
+        />
+      ) : null}
     </div>
   );
 }

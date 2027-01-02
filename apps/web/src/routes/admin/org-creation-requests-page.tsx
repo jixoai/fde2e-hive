@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { DataPagination } from "@/components/blocks/data-pagination";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
@@ -352,35 +352,6 @@ export function AdminOrgCreationRequestsPage() {
     );
   };
 
-  const pagination = (
-    <DataPagination
-      page={page}
-      pageSize={pageSize}
-      total={total}
-      hrefFor={(nextPage, nextPageSize) => {
-        const next = new URLSearchParams(searchParams);
-        if (nextPage <= 1) next.delete("page");
-        else next.set("page", String(nextPage));
-        if (nextPageSize === DEFAULT_PAGE_SIZE) next.delete("pageSize");
-        else next.set("pageSize", String(nextPageSize));
-        const suffix = next.toString();
-        return suffix ? `/org-requests?${suffix}` : "/org-requests";
-      }}
-      onPageChange={(nextPage) =>
-        updateParams({ page: nextPage <= 1 ? undefined : String(nextPage) }, true)
-      }
-      onPageSizeChange={(nextPageSize) =>
-        updateParams(
-          {
-            pageSize: nextPageSize === DEFAULT_PAGE_SIZE ? undefined : String(nextPageSize),
-            page: undefined,
-          },
-          true,
-        )
-      }
-    />
-  );
-
   return (
     <>
       <ListPageLayout
@@ -413,7 +384,6 @@ export function AdminOrgCreationRequestsPage() {
           </>
         }
         isEmpty={items.length === 0}
-        footer={pagination}
       >
         {query.isPending ? (
           isMobile ? (
@@ -539,6 +509,33 @@ export function AdminOrgCreationRequestsPage() {
           </div>
         )}
       </ListPageLayout>
+
+      <PaginationFooter
+        page={page}
+        pageSize={pageSize}
+        total={total}
+        hrefFor={(nextPage, nextPageSize) => {
+          const next = new URLSearchParams(searchParams);
+          if (nextPage <= 1) next.delete("page");
+          else next.set("page", String(nextPage));
+          if (nextPageSize === DEFAULT_PAGE_SIZE) next.delete("pageSize");
+          else next.set("pageSize", String(nextPageSize));
+          const suffix = next.toString();
+          return suffix ? `/org-requests?${suffix}` : "/org-requests";
+        }}
+        onPageChange={(nextPage) =>
+          updateParams({ page: nextPage <= 1 ? undefined : String(nextPage) }, true)
+        }
+        onPageSizeChange={(nextPageSize) =>
+          updateParams(
+            {
+              pageSize: nextPageSize === DEFAULT_PAGE_SIZE ? undefined : String(nextPageSize),
+              page: undefined,
+            },
+            true,
+          )
+        }
+      />
 
       <Dialog
         open={approveTarget !== null}

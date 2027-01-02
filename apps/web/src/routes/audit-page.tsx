@@ -12,8 +12,6 @@
 // `ScopeSwitcher` 经 `useScope()` 决定，页面内不再提供第二个「全站」开关。
 import { useEffect, useMemo, useState } from "react";
 import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
   EyeIcon,
   LogOutIcon,
   RefreshCcwIcon,
@@ -22,6 +20,7 @@ import {
 } from "lucide-react";
 import { useNavigate } from "react-router";
 
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { ErrorBlock } from "@/components/blocks/error-block";
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
@@ -39,7 +38,6 @@ import {
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -80,8 +78,6 @@ import {
 import { useAudit, useLogout } from "@/lib/hooks";
 import { clearActiveUrlToken } from "@/lib/url-token";
 import { useScope } from "@/lib/scope";
-
-const PAGE_SIZES = [10, 20, 50] as const;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -420,7 +416,11 @@ export function AuditPage() {
   const filtered = type !== "" || range !== "all";
   const total = query.data?.total ?? 0;
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const hrefFor = (nextPage: number, nextPageSize: number) =>
+    `/audit?${new URLSearchParams({
+      page: String(nextPage),
+      pageSize: String(nextPageSize),
+    }).toString()}`;
   const showFactColumn = items.some((event) => auditSummaryFact(event) !== null);
   const scopeLabel = allEvents
     ? "全站事件（含所有账号）"
@@ -649,64 +649,23 @@ export function AuditPage() {
               })}
             </ItemGroup>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <span className="tabular-nums">
-                  第 {total === 0 ? 0 : (page - 1) * pageSize + 1}-{Math.min(page * pageSize, total)} 条
-                </span>
-                <span aria-hidden>·</span>
-                <span className="tabular-nums" aria-live="polite">
-                  第 {page} / {pageCount} 页
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Label htmlFor="audit-page-size" className="text-xs text-muted-foreground">
-                  每页
-                </Label>
-                <Select
-                  value={String(pageSize)}
-                  onValueChange={(value) => {
-                    setPageSize(Number(value ?? "20"));
-                    setPage(1);
-                  }}
-                  items={PAGE_SIZES.map((size) => ({ label: String(size), value: String(size) }))}
-                >
-                  <SelectTrigger id="audit-page-size" size="sm" className="w-20">
-                    <SelectValue placeholder={String(pageSize)} />
-                  </SelectTrigger>
-                  <SelectContent side="top">
-                    <SelectGroup>
-                      {PAGE_SIZES.map((size) => (
-                        <SelectItem key={size} value={String(size)}>
-                          {size}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label="上一页"
-                  onClick={() => setPage((current) => Math.max(1, current - 1))}
-                  disabled={page <= 1}
-                >
-                  <ChevronLeftIcon />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label="下一页"
-                  onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
-                  disabled={page >= pageCount}
-                >
-                  <ChevronRightIcon />
-                </Button>
-              </div>
-            </div>
           </CardContent>
         </Card>
       )}
+
+      {total > 0 ? (
+        <PaginationFooter
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          hrefFor={hrefFor}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+        />
+      ) : null}
 
       <EventDetailSheet
         event={selected}

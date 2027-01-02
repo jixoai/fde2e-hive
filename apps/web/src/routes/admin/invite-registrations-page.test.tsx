@@ -280,3 +280,24 @@ describe("AdminInviteRegistrationsPage · 创建对话框三段标准布局", ()
 });
 
 });
+
+
+describe("AdminInviteRegistrationsPage 标准分页页脚（feat-hive-pagination-footer）", () => {
+  it("有数据：分页为 PaginationFooter（范围计数 + 每页 Select + 真实页码链接）", async () => {
+    fetchMock.mockResolvedValue(json({ ...PAGE, total: 45 }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    await screen.findByText("HIVE-••••-0001");
+    /* 失败条件：若仍保留内联「第 x / y 页」手写分页条 → pagination-footer 不存在 / 断言失败。 */
+    const pagination = document.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(pagination!.textContent?.replace(/\s+/g, "")).toContain("第1-20条，共45条");
+    expect(within(pagination!).getByLabelText("每页条数")).toBeInTheDocument();
+    // 仅窄屏 compact 页数在 pagination-footer 内（非旧内联手写分页条）
+    expect(pagination!.querySelector('[data-slot="pagination-compact"]')).not.toBeNull();
+    expect(within(pagination!).getByLabelText("第 2 页")).toHaveAttribute(
+      "href",
+      expect.stringContaining("page=2"),
+    );
+  });
+});

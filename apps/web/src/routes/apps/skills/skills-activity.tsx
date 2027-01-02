@@ -21,7 +21,7 @@ import {
   TrendingUpIcon,
 } from "lucide-react";
 
-import { DataPagination } from "@/components/blocks/data-pagination";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows, TableStateRow } from "@/components/blocks/table-states";
@@ -404,7 +404,7 @@ export function ActivityPanel() {
       ) : (
         <>
           <EventTable rows={items} />
-          <DataPagination
+          <PaginationFooter
             page={state.page}
             pageSize={state.pageSize}
             total={total}

@@ -22,7 +22,7 @@ import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { CopyButton } from "@/components/blocks/copy-button";
-import { DataPagination } from "@/components/blocks/data-pagination";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { ErrorState } from "@/components/blocks/error-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
@@ -273,6 +273,7 @@ export function OIDCClientsPage() {
   };
 
   return (
+    <>
     <ListPageLayout
       header={
         <PageHeader
@@ -337,25 +338,10 @@ export function OIDCClientsPage() {
         </div>
       }
       isEmpty={(clients.data?.items.length ?? 0) === 0}
-      footer={
-        <div className="flex flex-col gap-3">
-          <DataPagination
-            page={currentPage}
-            pageSize={pageSize}
-            total={items.length}
-            hrefFor={(target, size) => `/oauth-clients?page=${target}&pageSize=${size}`}
-            onPageChange={setPage}
-            onPageSizeChange={(size) => {
-              setPageSize(size);
-              setPage(1);
-            }}
-          />
-          <p className="text-xs text-muted-foreground">
-            共 {clients.data?.total ?? 0} 个应用；secret 只在创建/轮换响应出现一次。
-          </p>
-        </div>
-      }
     >
+      <p className="text-xs text-muted-foreground">
+        共 {clients.data?.total ?? 0} 个应用；secret 只在创建/轮换响应出现一次。
+      </p>
       {clients.isPending ? (
         isMobile ? (
           <MobileCardSkeleton rows={4} />
@@ -789,5 +775,17 @@ export function OIDCClientsPage() {
         note="关闭后无法再次查看；只能通过轮换 secret 重新生成。请通过安全渠道交给应用。"
       />
     </ListPageLayout>
+    <PaginationFooter
+      page={currentPage}
+      pageSize={pageSize}
+      total={items.length}
+      hrefFor={(target, size) => `/oauth-clients?page=${target}&pageSize=${size}`}
+      onPageChange={setPage}
+      onPageSizeChange={(size) => {
+        setPageSize(size);
+        setPage(1);
+      }}
+    />
+    </>
   );
 }

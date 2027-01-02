@@ -7,7 +7,7 @@
 // 搜索 / 类型筛选 chips / 表格或移动卡片 / 新建 / 编辑 / 删除）。
 // 五态：加载骨架 / 引导式空态 / 错误可重试 / 权限不足 / 成功 toast。
 import { withUrlTokenQuery } from "@/lib/url-token";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
@@ -26,7 +26,7 @@ import {
 import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
-import { DataPagination } from "@/components/blocks/data-pagination";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
@@ -785,11 +785,16 @@ function RecordsPanel({
   domainName,
   canWrite,
   isMobile,
+  paginationActive,
+  onActivate,
 }: {
   channelId: string;
   domainName: string;
   canWrite: boolean;
   isMobile: boolean;
+  /** 活动列表＝解析记录（同页双列表只挂一个 PaginationFooter，指针/焦点进入本面板即切换）。 */
+  paginationActive: boolean;
+  onActivate: () => void;
 }) {
   const [rrInput, setRrInput] = useState("");
   const [valueInput, setValueInput] = useState("");
@@ -851,8 +856,31 @@ function RecordsPanel({
     return `/domains?${params.toString()}`;
   };
 
+  const pagination = (
+    <PaginationFooter
+      page={page}
+      pageSize={pageSize}
+      total={total}
+      hrefFor={hrefFor}
+      onPageChange={setPage}
+      onPageSizeChange={(next) => {
+        setPageSize(next);
+        setPage(1);
+      }}
+    />
+  );
+
   return (
-    <Card role="region" aria-label="解析记录" data-domain-name={domainName} className="min-w-0">
+    <>
+    <Card
+      role="region"
+      aria-label="解析记录"
+      data-domain-name={domainName}
+      className="min-w-0"
+      onPointerEnter={onActivate}
+      onPointerDown={onActivate}
+      onFocusCapture={onActivate}
+    >
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <CardTitle className="min-w-0 truncate font-mono">{domainName}</CardTitle>
@@ -1090,18 +1118,6 @@ function RecordsPanel({
           </Table>
         )}
 
-        <DataPagination
-          page={page}
-          pageSize={pageSize}
-          total={total}
-          hrefFor={hrefFor}
-          onPageChange={setPage}
-          onPageSizeChange={(next) => {
-            setPageSize(next);
-            setPage(1);
-          }}
-        />
-
         <RecordDialog
           open={dialogOpen}
           domainName={domainName}
@@ -1138,6 +1154,8 @@ function RecordsPanel({
         />
       </CardContent>
     </Card>
+    {paginationActive ? pagination : null}
+    </>
   );
 }
 
@@ -1228,6 +1246,10 @@ export function DomainsPage() {
   const [domainPageSize, setDomainPageSize] = useState(DEFAULT_PAGE_SIZE);
   const domainKeyword = useDebouncedValue(domainSearchInput.trim(), 400);
   const [selectedDomain, setSelectedDomain] = useState<string | null>(null);
+  /* 同页双列表只挂一个 PaginationFooter：指针/焦点进入哪个列表卡片即切换活动列表（默认域名列表）。 */
+  const [activeList, setActiveList] = useState<"domains" | "records">("domains");
+  const activateDomains = useCallback(() => setActiveList("domains"), []);
+  const activateRecords = useCallback(() => setActiveList("records"), []);
 
   useEffect(() => {
     setDomainSearchInput("");
@@ -1410,6 +1432,9 @@ export function DomainsPage() {
       }
     : null;
 
+  const footerTarget: "domains" | "records" =
+    activeList === "records" && activeSelectedDomain !== null ? "records" : "domains";
+
   return (
     <div className="@container flex flex-col gap-4" data-app="domains">
       <PageHeader
@@ -1469,7 +1494,14 @@ export function DomainsPage() {
       ) : null}
 
       <div className="flex flex-col gap-4 @min-[844px]:grid @min-[844px]:grid-cols-[336px_minmax(0,1fr)]">
-        <Card role="region" aria-label="域名" className="min-w-0">
+        <Card
+          role="region"
+          aria-label="域名"
+          className="min-w-0"
+          onPointerEnter={activateDomains}
+          onPointerDown={activateDomains}
+          onFocusCapture={activateDomains}
+        >
           <CardHeader className="flex flex-row items-center justify-between gap-3">
             <CardTitle>域名</CardTitle>
             <Badge variant="secondary" className="tabular-nums">
@@ -1558,7 +1590,10 @@ export function DomainsPage() {
                           className={TOUCH_BUTTON}
                           aria-label={`查看记录 ${domain.domainName}`}
                           aria-current={active ? "true" : undefined}
-                          onClick={() => setSelectedDomain(domain.domainName)}
+                          onClick={() => {
+                            setSelectedDomain(domain.domainName);
+                            activateRecords();
+                          }}
                         >
                           查看记录
                         </Button>
@@ -1577,7 +1612,10 @@ export function DomainsPage() {
                         variant={active ? "secondary" : "ghost"}
                         className="w-full justify-between"
                         aria-current={active ? "true" : undefined}
-                        onClick={() => setSelectedDomain(domain.domainName)}
+                        onClick={() => {
+                          setSelectedDomain(domain.domainName);
+                          activateRecords();
+                        }}
                       >
                         <span className="min-w-0 flex-1 truncate text-left font-mono text-xs">
                           {domain.domainName}
@@ -1590,17 +1628,6 @@ export function DomainsPage() {
               </div>
             )}
 
-            <DataPagination
-              page={domainPage}
-              pageSize={domainPageSize}
-              total={domainsTotal}
-              hrefFor={domainHrefFor}
-              onPageChange={setDomainPage}
-              onPageSizeChange={(next) => {
-                setDomainPageSize(next);
-                setDomainPage(1);
-              }}
-            />
           </CardContent>
         </Card>
 
@@ -1612,6 +1639,8 @@ export function DomainsPage() {
               domainName={activeSelectedDomain}
               canWrite={canWrite}
               isMobile={isMobile}
+              paginationActive={footerTarget === "records"}
+              onActivate={activateRecords}
             />
           ) : domainsQuery.isPending ? (
             <Card role="region" aria-label="解析记录" className="min-w-0">
@@ -1633,6 +1662,20 @@ export function DomainsPage() {
           ) : null
         ) : null}
       </div>
+
+      {footerTarget === "domains" ? (
+        <PaginationFooter
+          page={domainPage}
+          pageSize={domainPageSize}
+          total={domainsTotal}
+          hrefFor={domainHrefFor}
+          onPageChange={setDomainPage}
+          onPageSizeChange={(next) => {
+            setDomainPageSize(next);
+            setDomainPage(1);
+          }}
+        />
+      ) : null}
 
       <DomainChannelDialog
         open={channelDialogOpen}

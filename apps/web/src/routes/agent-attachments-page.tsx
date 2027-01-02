@@ -9,6 +9,7 @@ import { useState } from "react";
 import { RefreshCwIcon, UserRoundCheckIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { ErrorState } from "@/components/blocks/error-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
@@ -110,6 +111,7 @@ export function AgentAttachmentsPage() {
   }
 
   return (
+    <>
     <ListPageLayout
       isEmpty={items.length === 0 && !query.isPending && !query.isError}
       header={<PageHeader title="挂靠的 AI 员工" />}
@@ -128,33 +130,6 @@ export function AgentAttachmentsPage() {
             刷新
           </Button>
         </Toolbar>
-      }
-      footer={
-        total > PAGE_SIZE ? (
-          <div className="flex items-center justify-end gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className={TOUCH}
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
-              上一页
-            </Button>
-            <span className="text-sm text-muted-foreground">
-              第 {page} / {Math.max(1, Math.ceil(total / PAGE_SIZE))} 页
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              className={TOUCH}
-              disabled={page >= Math.ceil(total / PAGE_SIZE)}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              下一页
-            </Button>
-          </div>
-        ) : undefined
       }
     >
       {query.isPending ? (
@@ -374,6 +349,14 @@ export function AgentAttachmentsPage() {
         }}
       />
     </ListPageLayout>
+      <PaginationFooter
+        page={page}
+        pageSize={PAGE_SIZE}
+        total={total}
+        hrefFor={(next, size) => `/agent-attachments?page=${next}&pageSize=${size}`}
+        onPageChange={setPage}
+      />
+    </>
   );
 }
 

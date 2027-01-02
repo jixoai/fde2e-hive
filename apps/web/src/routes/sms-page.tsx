@@ -28,7 +28,7 @@ import {
 import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
-import { DataPagination } from "@/components/blocks/data-pagination";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
@@ -3063,7 +3063,7 @@ export function SmsPage() {
                             </TableBody>
                           </Table>
                         )}
-                        <DataPagination
+                        <PaginationFooter
                           page={messagesPage}
                           pageSize={messagesPageSize}
                           total={messagesQuery.data?.total ?? 0}

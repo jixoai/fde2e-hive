@@ -294,3 +294,56 @@ describe("AgentAttachmentsPage（受托人自助）", () => {
     expect(await screen.findByText("还没有挂靠的 AI 员工")).toBeInTheDocument();
   });
 });
+
+
+describe("AgentAttachments 标准分页页脚（feat-hive-pagination-footer）", () => {
+  function manyAttachments(count: number): AgentAttachment[] {
+    return Array.from({ length: count }, (_, index) => ({
+      ...ATTACHMENT,
+      id: `att-${index + 1}`,
+      agentUsername: `agent-${index + 1}`,
+      agentDisplayName: `Agent ${index + 1}`,
+    }));
+  }
+
+  it("管理面 11 条（1 页）：壳层页脚显示范围计数「第 1–11 条，共 11 条」，上下页禁用", async () => {
+    mountApi(adminHandler({ items: manyAttachments(11) }));
+    renderPage(<AdminAgentAttachmentsPage />, { route: "/agent-attachments", isAdmin: true });
+    expect(await screen.findByText("Agent 1")).toBeInTheDocument();
+    /* 失败条件：若旧分支 total > PAGE_SIZE 才渲染，11 条时页脚不存在/无范围计数 → 断言失败。 */
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 1–11 条，共 11 条")).toBeInTheDocument();
+    expect(within(pagination!).getByRole("button", { name: "上一页" })).toBeDisabled();
+    expect(within(pagination!).getByRole("button", { name: "下一页" })).toBeDisabled();
+    /* 无手写分页按钮残留（只有一处上一页/下一页，来自 PaginationFooter）。 */
+    expect(screen.getAllByRole("button", { name: "上一页" })).toHaveLength(1);
+  });
+
+  it("管理面 0 条：不渲染页脚、无范围计数", async () => {
+    mountApi(adminHandler({ items: [] }));
+    renderPage(<AdminAgentAttachmentsPage />, { route: "/agent-attachments", isAdmin: true });
+    expect(await screen.findByText("还没有挂靠的 AI 员工")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
+    expect(screen.queryByText(/第 \d+–\d+ 条，共 0 条/)).toBeNull();
+  });
+
+  it("自助面 11 条：同样显示范围计数并进壳层页脚", async () => {
+    const items = manyAttachments(11);
+    mountApi((url) => {
+      if (url.startsWith("/api/agent-attachments?")) {
+        return json({ total: items.length, page: 1, pageSize: 20, items });
+      }
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ realm: "internal" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<AgentAttachmentsPage />, { route: "/agent-attachments" });
+    expect(await screen.findByText("Agent 1")).toBeInTheDocument();
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer?.querySelector('[data-slot="pagination-footer"]')).not.toBeNull();
+    expect(within(footer!).getByText("第 1–11 条，共 11 条")).toBeInTheDocument();
+  });
+});

@@ -869,16 +869,23 @@ describe("DomainsPage", () => {
     renderPage(<DomainsPage />);
     await screen.findByText("203.0.113.10");
 
-    // 记录分页：翻到第 2 页
+    // 同页双列表只挂一个活动列表的 PaginationFooter（壳层页脚）：解析记录面板默认活动？
+    // 进入域名卡片即切回域名列表。
+    const footer = () => screen.getByRole("navigation", { name: "分页" }).closest('[data-slot="pagination-footer"]') as HTMLElement;
     const recordsPanel = screen.getByRole("region", { name: "解析记录" });
-    fireEvent.click(within(recordsPanel).getByRole("button", { name: "下一页" }));
+    // 记录分页：进入记录面板激活其页脚 → 翻到第 2 页
+    fireEvent.pointerEnter(recordsPanel);
+    await waitFor(() => expect(footer().getAttribute("data-slot")).toBe("pagination-footer"));
+    fireEvent.click(within(footer()).getByRole("button", { name: "下一页" }));
     await waitFor(() =>
       expect(calls.some((url) => url.includes("/example.com/records") && url.includes("page=2"))).toBe(true),
     );
 
-    // 域名分页：翻到第 2 页
+    // 域名分页：进入域名卡片激活域名列表页脚 → 翻到第 2 页
     const domainPanel = screen.getByRole("region", { name: "域名" });
-    fireEvent.click(within(domainPanel).getByRole("button", { name: "下一页" }));
+    fireEvent.pointerEnter(domainPanel);
+    await waitFor(() => expect(within(footer()).getByText(/共 25 条/)).toBeInTheDocument());
+    fireEvent.click(within(footer()).getByRole("button", { name: "下一页" }));
     await waitFor(() =>
       expect(calls.some((url) => /\/api\/domains\?.*page=2/.test(url))).toBe(true),
     );

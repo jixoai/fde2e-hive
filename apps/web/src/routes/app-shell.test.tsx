@@ -10,6 +10,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { Link, MemoryRouter, Route, Routes } from "react-router";
 
 import { AppShell } from "@/routes/app-shell";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { PageFooter, SaveBar } from "@/components/blocks/page-footer";
 import { PageHeader } from "@/components/blocks/page-header";
 import { EntryProvider } from "@/lib/entry-context";
@@ -1129,5 +1130,117 @@ describe("AppShell 沉浸式壳层与按需页脚（feat-hive-mobile-header-auto
     expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
     const wrap = main.querySelector('[data-testid="mail-workspace"]')?.parentElement;
     expect(wrap?.className).toContain("h-[calc(100dvh-var(--header-height))]");
+  });
+});
+
+
+describe("PaginationFooter 经壳层页脚渲染（feat-hive-pagination-footer）", () => {
+  it("挂载 PaginationFooter：壳层渲染 app-footer（sticky bottom-0 + glass-panel + footer-panel-height）、data-has-footer=true、翻页可用", async () => {
+    function PageWithPagination() {
+      const [page, setPage] = useState(1);
+      return (
+        <PaginationFooter
+          page={page}
+          pageSize={20}
+          total={45}
+          hrefFor={(next, size) => `/users?page=${next}&pageSize=${size}`}
+          onPageChange={setPage}
+          onPageSizeChange={() => undefined}
+        />
+      );
+    }
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/users"]}>
+          <EntryProvider entry="hive">
+            <Routes>
+              <Route path="/" element={<AppShell />}>
+                <Route path="users" element={<PageWithPagination />} />
+              </Route>
+            </Routes>
+          </EntryProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const main = await screen.findByRole("main");
+    await waitFor(() => expect(main).toHaveAttribute("data-has-footer", "true"));
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    expect(footer?.className).toContain("glass-panel");
+    expect(footer?.className).toContain("sticky");
+    expect(footer?.className).toContain("bottom-0");
+    expect(footer?.className).toContain("h-(--footer-panel-height)");
+    const slot = footer?.querySelector('[data-slot="page-footer-slot"]');
+    const inner = slot?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(inner).not.toBeNull();
+    // 失败条件：若 PaginationFooter 未 portal 进壳层页脚 → inner 为 null / footer 不存在。
+    expect(within(inner!).getByText("第 1–20 条，共 45 条")).toBeInTheDocument();
+    expect(within(inner!).getByRole("button", { name: "下一页" })).toBeEnabled();
+    fireEvent.click(within(inner!).getByRole("button", { name: "下一页" }));
+    await waitFor(() => expect(within(inner!).getByText("第 21–40 条，共 45 条")).toBeInTheDocument());
+    // 内容区安全区由 .app-content-safe 单源（含 --footer-height）
+    expect(main.querySelector(".app-content-safe")).not.toBeNull();
+  });
+
+  it("390 窄屏：PaginationFooter 紧凑单行（隐藏 Select/数字页码、44px 上下页），壳层页脚仍在底部", async () => {
+    stubMedia({ narrow: true });
+    setScrollY(0);
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/users"]}>
+          <EntryProvider entry="hive">
+            <Routes>
+              <Route path="/" element={<AppShell />}>
+                <Route
+                  path="users"
+                  element={
+                    <PaginationFooter
+                      page={1}
+                      pageSize={20}
+                      total={45}
+                      hrefFor={(next, size) => `/users?page=${next}&pageSize=${size}`}
+                      onPageChange={() => undefined}
+                      onPageSizeChange={() => undefined}
+                    />
+                  }
+                />
+              </Route>
+            </Routes>
+          </EntryProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const footer = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    const inner = footer.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(inner).not.toBeNull();
+    const selectWrap = inner?.querySelector<HTMLElement>('[data-slot="pagination-page-size"]');
+    expect(selectWrap?.className).toContain("hidden");
+    expect(selectWrap?.className).toContain("md:flex");
+    const pageItem = within(inner!).getByLabelText("第 2 页").closest("li");
+    expect(pageItem?.className).toContain("hidden");
+    const prev = within(inner!).getByRole("button", { name: "上一页" });
+    const next = within(inner!).getByRole("button", { name: "下一页" });
+    expect(prev.className).toContain("max-md:size-11");
+    expect(next.className).toContain("max-md:size-11");
+    // 单层 footer：只有一处 app-footer
+    expect(document.querySelectorAll('[data-slot="app-footer"]')).toHaveLength(1);
   });
 });

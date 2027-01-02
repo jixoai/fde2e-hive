@@ -11,10 +11,9 @@ import { useSearchParams } from "react-router";
 import {
   ArchiveIcon,
   Building2Icon,
+  ChevronLeftIcon,
   CheckCircle2Icon,
   ChevronDownIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   ClockIcon,
   DownloadIcon,
   InboxIcon,
@@ -31,6 +30,7 @@ import {
 import { toast } from "sonner";
 
 import { EmptyState } from "@/components/blocks/empty-state";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { ErrorState } from "@/components/blocks/error-state";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import {
@@ -63,7 +63,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Item } from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -72,6 +71,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import {
   Sheet,
@@ -121,7 +121,7 @@ const TOUCH_ITEM = "max-md:min-h-11 pointer-coarse:min-h-11";
 /** 工作区高度：扣掉 AppShell 顶栏与内容安全区 `--content-inset`（<1024 16px / ≥1024 24px）；
    底部以 `-mb-(--content-inset)` 贴边（与壳层 `.app-content-safe` 的 padding 同源）。 */
 const WORKSPACE_FRAME =
-  "@container -mb-(--content-inset) flex h-[calc(100dvh-var(--header-height)-var(--content-inset))] min-h-0 overflow-hidden border-t";
+  "@container -mb-(--content-inset) flex h-[calc(100dvh-var(--header-height)-var(--content-inset)-var(--footer-height))] min-h-0 overflow-hidden border-t";
 
 const STATUS_ITEMS = [
   { value: "all", label: "全部" },
@@ -517,88 +517,6 @@ function ContactListSkeleton() {
   );
 }
 
-function ContactListPagination({
-  page,
-  pageSize,
-  total,
-  onPageChange,
-  onPageSizeChange,
-}: {
-  page: number;
-  pageSize: number;
-  total: number;
-  onPageChange: (page: number) => void;
-  onPageSizeChange: (pageSize: number) => void;
-}) {
-  if (total <= 0) return null;
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
-  const current = Math.min(page, pageCount);
-  const from = (current - 1) * pageSize + 1;
-  const to = Math.min(current * pageSize, total);
-
-  return (
-    <footer className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2">
-      <p className="text-xs text-muted-foreground tabular-nums">
-        第 {from}–{to} / 共 {total}
-      </p>
-      <div className="flex items-center gap-1">
-        <Select
-          value={String(pageSize)}
-          onValueChange={(value) => onPageSizeChange(Number(value))}
-          items={PAGE_SIZE_OPTIONS.map((size) => ({
-            label: `${size}/页`,
-            value: String(size),
-          }))}
-        >
-          <SelectTrigger
-            size="sm"
-            className={cn("w-20", TOUCH_BUTTON)}
-            aria-label="每页条数"
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              {PAGE_SIZE_OPTIONS.map((size) => (
-                <SelectItem
-                  key={size}
-                  value={String(size)}
-                  className={TOUCH_ITEM}
-                >
-                  {size} 条/页
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className={TOUCH_ICON}
-          aria-label="上一页"
-          disabled={current <= 1}
-          onClick={() => onPageChange(current - 1)}
-        >
-          <ChevronLeftIcon />
-        </Button>
-        <span className="min-w-10 text-center text-xs text-muted-foreground tabular-nums">
-          {current} / {pageCount}
-        </span>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className={TOUCH_ICON}
-          aria-label="下一页"
-          disabled={current >= pageCount}
-          onClick={() => onPageChange(current + 1)}
-        >
-          <ChevronRightIcon />
-        </Button>
-      </div>
-    </footer>
-  );
-}
-
 /** 导出格式菜单：官方 DropdownMenu 承载 5 种格式（csv/xlsx/html/pdf/png），
  *  触发器沿用原来的导出按钮文案与无障碍名，执行中禁用并显示「导出中…」。 */
 function ContactExportMenu({
@@ -685,6 +603,7 @@ function ContactListPane({
   onClearFilters,
   onPageChange,
   onPageSizeChange,
+  hrefFor,
   onOpenNav,
 }: {
   items: ContactSubmission[];
@@ -718,6 +637,8 @@ function ContactListPane({
   onClearFilters: () => void;
   onPageChange: (page: number) => void;
   onPageSizeChange: (pageSize: number) => void;
+  /** 页码 → 可分享 URL（真实链接） */
+  hrefFor: (page: number, pageSize: number) => string;
   onOpenNav: () => void;
 }) {
   const selectedCount = selectedIds.size;
@@ -931,10 +852,11 @@ function ContactListPane({
         </ScrollArea>
       </div>
 
-      <ContactListPagination
+      <PaginationFooter
         page={page}
         pageSize={pageSize}
         total={total}
+        hrefFor={hrefFor}
         onPageChange={onPageChange}
         onPageSizeChange={onPageSizeChange}
       />
@@ -1852,6 +1774,15 @@ export function ContactPage() {
               true,
             )
           }
+          hrefFor={(nextPage, nextPageSize) => {
+            const next = new URLSearchParams(searchParams);
+            if (nextPage <= 1) next.delete("page");
+            else next.set("page", String(nextPage));
+            if (nextPageSize === DEFAULT_PAGE_SIZE) next.delete("pageSize");
+            else next.set("pageSize", String(nextPageSize));
+            const query = next.toString();
+            return query ? `/contact?${query}` : "/contact";
+          }}
           onOpenNav={() => setMobileNavOpen(true)}
         />
       </div>

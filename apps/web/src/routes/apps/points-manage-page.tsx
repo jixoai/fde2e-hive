@@ -13,7 +13,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 
-import { DataPagination } from "@/components/blocks/data-pagination";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
@@ -354,7 +354,7 @@ function AccountsPanel() {
         </CardContent>
       </Card>
 
-      <DataPagination
+      <PaginationFooter
         page={page}
         pageSize={pageSize}
         total={total}
@@ -573,7 +573,7 @@ function TransactionsPanel() {
         </CardContent>
       </Card>
 
-      <DataPagination
+      <PaginationFooter
         page={page}
         pageSize={pageSize}
         total={total}
