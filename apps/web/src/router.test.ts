@@ -111,6 +111,22 @@ describe("hive 管理端路由", () => {
     expect(paths).toContain("/admin/settings");
     expect(paths).toContain("/admin/accounts");
   });
+
+  it("hive `/apps`（外部应用目录）与 `/apps/manage`（应用管理）均为 AdminOnly 路由", () => {
+    const shell = shellChildPaths("hive");
+    expect(shell).toContain("apps");
+    expect(shell).toContain("apps/manage");
+    for (const path of ["apps", "apps/manage"]) {
+      const element = shellRouteElement("hive", path);
+      expect(element).toBeDefined();
+      /* AdminOnly 包装（RequireAdmin variant=inline 单测在 guards.test）；两路由类型一致。 */
+      expect(element?.type).toBeInstanceOf(Function);
+      const children = (element?.props as { children?: unknown } | undefined)?.children;
+      expect(children).toBeDefined();
+    }
+    /* /apps/manage 是独立路由，不被 `/apps/center` 或 `/apps/manage` 的懒加载页面名混淆。 */
+    expect(shell).not.toContain("apps/manage/manage");
+  });
 });
 
 describe("accounts 用户端路由", () => {

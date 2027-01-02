@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 管理端新页面（客户/组织/应用目录/权限模板）边界单测
+// FDE2E Hive web —— 管理端新页面（客户/组织/应用管理/权限模板）边界单测
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router";
 
 import { AdminCustomersPage } from "@/routes/admin/customers-page";
 import { AdminOrgsPage } from "@/routes/admin/orgs-page";
-import { AdminAppsPage } from "@/routes/admin/apps-catalog-page";
+import { AdminAppsManagePage } from "@/routes/admin/apps-manage-page";
 import { AdminPermissionTemplatesPage } from "@/routes/admin/permission-templates-page";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -96,7 +96,7 @@ describe("管理端新页面（后端未就绪边界）", () => {
     expect(manage).toHaveAttribute("href", "/orgs/o1");
   });
 
-  it("应用目录：发布状态与分类枚举中文映射", async () => {
+  it("应用管理（/apps/manage）：发布状态与分类枚举中文映射", async () => {
     fetchMock.mockResolvedValueOnce(
       json({
         items: [
@@ -106,7 +106,7 @@ describe("管理端新页面（后端未就绪边界）", () => {
       }),
     );
     vi.stubGlobal("fetch", fetchMock);
-    renderWith(<AdminAppsPage />);
+    renderWith(<AdminAppsManagePage />);
     expect(await screen.findByText("Chat")).toBeInTheDocument();
     expect(screen.getByText("公开")).toBeInTheDocument();
     expect(screen.getByText("内部可用")).toBeInTheDocument();

@@ -754,6 +754,113 @@ const requireAppNavIcon = defineRule({
   },
 });
 
+const requireExternalAppLinks = defineRule({
+  meta: {
+    messages: {
+      origin:
+        '外部应用目录 origin MUST 是 https 外部绝对地址（不得 http/相对路径/hive.*/account.* 内部域）——在 lib/app-directory.ts 的 EXTERNAL_APP_DIRECTORY 中声明，由 externalUrl() 统一校验。',
+      catalogApi:
+        '/apps 应用目录是外部应用链接目录——MUST NOT 引用 adminApps / AppManageDialog / 「管理应用」（发布状态/灰度/授权管理已迁 /apps/manage）。',
+    },
+  },
+  create(context) {
+    const filename = context.filename.replaceAll('\\', '/');
+    const isDirectoryFile = filename.endsWith('/lib/app-directory.ts');
+    const isCatalogPage = filename.endsWith('/routes/admin/apps-catalog-page.tsx');
+    if (!isDirectoryFile && !isCatalogPage) return {};
+    const literalUrls = (n, out) => {
+      if (n === null || n === undefined || typeof n !== 'object') return;
+      if (n.type === 'Literal' && typeof n.value === 'string') out.push(n.value);
+      for (const key of Object.keys(n)) {
+        if (key === 'parent') continue;
+        const v = n[key];
+        if (Array.isArray(v)) v.forEach((x) => literalUrls(x, out));
+        else if (v && typeof v === 'object') literalUrls(v, out);
+      }
+    };
+    const INTERNAL_HOST_RE = /(^|[/@]|:)((?:[a-z0-9-]+[-.])*)(hive|account)\.fde2e\.com([/?#:]|$)/;
+    return {
+      Identifier(node) {
+        if (!isCatalogPage) return;
+        if (node.name === 'adminApps' || node.name === 'AppManageDialog') {
+          context.report({ node, messageId: 'catalogApi' });
+        }
+      },
+      JSXText(node) {
+        if (!isCatalogPage) return;
+        if (/管理应用/.test(node.value ?? '')) {
+          context.report({ node, messageId: 'catalogApi' });
+        }
+      },
+      Property(node) {
+        if (!isDirectoryFile) return;
+        if (propName(node) !== 'origin') return;
+        if (node.value === null || node.value === undefined) return;
+        const urls = [];
+        literalUrls(node.value, urls);
+        for (const lit of urls) {
+          /* 只校验「像 URL/路径/主机」的字面量（跳过 VITE_* 环境变量名）；这些必须是 https 外部绝对地址。 */
+          const isUrlLike =
+            /^[a-z][a-z0-9+.-]*:/i.test(lit) ||
+            lit.startsWith('/') ||
+            /^[a-z0-9-]+(\.[a-z0-9-]+)+([/:]|$)/i.test(lit);
+          if (!isUrlLike) continue;
+          if (!lit.startsWith('https://') || INTERNAL_HOST_RE.test(lit)) {
+            context.report({ node, messageId: 'origin' });
+            return;
+          }
+        }
+      },
+    };
+  },
+});
+
+const externalLinkRel = defineRule({
+  meta: {
+    messages: {
+      rel: '新标签外链 `<a target="_blank">` MUST 带 rel 含 noopener 或 noreferrer（或改用标准件 ExternalAppLink / AppDirectoryCard）；否则目标站点可通过 window.opener 控制本页。',
+    },
+  },
+  create(context) {
+    const filename = context.filename.replaceAll('\\', '/');
+    if (filename.includes('/components/blocks/external-app-link.tsx')) return {};
+    if (filename.includes('/components/ui/')) return {};
+    let consts = new Map();
+    return {
+      Program(node) {
+        consts = collectConstStrings(node);
+      },
+      JSXOpeningElement(node) {
+        if (jsxName(node) !== 'a') return;
+        const attrs = node.attributes ?? [];
+        const target = attrs.find((a) => attrName(a) === 'target');
+        if (target === undefined || staticString(target) !== '_blank') return;
+        const rel = attrs.find((a) => attrName(a) === 'rel');
+        if (rel === undefined) {
+          context.report({ node, messageId: 'rel' });
+          return;
+        }
+        const parts = [];
+        const lit = staticString(rel);
+        if (lit !== null) parts.push(lit);
+        if (rel.value?.type === 'JSXExpressionContainer') {
+          const e = rel.value.expression;
+          if (e.type === 'Literal' && typeof e.value === 'string') parts.push(e.value);
+          else if (e.type === 'TemplateLiteral') {
+            for (const q of e.quasis ?? []) parts.push(q.value?.cooked ?? q.value?.raw ?? '');
+          } else if (e.type === 'Identifier') {
+            const found = consts.get(e.name);
+            if (found !== undefined) parts.push(found);
+          }
+        }
+        if (!/noopener|noreferrer/.test(parts.join(' '))) {
+          context.report({ node, messageId: 'rel' });
+        }
+      },
+    };
+  },
+});
+
 export default definePlugin({
   meta: { name: 'agent-ui' },
   rules: {
@@ -770,5 +877,7 @@ export default definePlugin({
     'no-app-icon-crop': noAppIconCrop,
     'no-tabs-geometry-override': noTabsGeometryOverride,
     'require-app-nav-icon': requireAppNavIcon,
+    'require-external-app-links': requireExternalAppLinks,
+    'external-link-rel': externalLinkRel,
   },
 });

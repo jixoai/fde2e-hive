@@ -45,6 +45,8 @@ export default defineConfig({
       'agent-ui/no-app-icon-crop': 'error',
       'agent-ui/no-tabs-geometry-override': 'error',
       'agent-ui/require-app-nav-icon': 'error',
+      'agent-ui/require-external-app-links': 'error',
+      'agent-ui/external-link-rel': 'error',
     },
   },
 });
