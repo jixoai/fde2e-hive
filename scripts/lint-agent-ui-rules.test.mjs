@@ -361,6 +361,35 @@ test("require-external-app-links：/apps 目录引用 adminApps / AppManageDialo
       assert.equal(ruleCount(output, "require-external-app-links"), 1, output);
     },
   );
+  for (const bad of ['"/relative"', '"javascript:alert(1)"', '"https://alpha-hive.fde2e.com"', '"chat.fde2e.com"']) {
+    withFixture(
+      {
+        "src/lib/app-directory.ts": `export const EXTERNAL_APP_DIRECTORY = [
+  { key: "bad", origin: () => ${bad} },
+];
+`,
+      },
+      (dir, paths) => {
+        const { status, output } = runOxlint(dir, paths);
+        assert.ok(status !== 0, `坏样例 ${bad} 应报 error：${output}`);
+        assert.equal(ruleCount(output, "require-external-app-links"), 1, output);
+      },
+    );
+  }
+  withFixture(
+    {
+      "src/lib/app-directory.ts": `export const EXTERNAL_APP_DIRECTORY = [
+  { key: "tokenapi", origin: () => envOrigin("VITE_TOKENAPI_ORIGIN", "https://token-api.fde2e.com") },
+  { key: "chat", origin: () => chatOrigin() },
+];
+`,
+    },
+    (dir, paths) => {
+      const { status, output } = runOxlint(dir, paths);
+      assert.equal(status, 0, output);
+      assert.equal(ruleCount(output, "require-external-app-links"), 0, output);
+    },
+  );
 });
 
 test("external-link-rel：target=_blank 缺 rel / rel 不含 noopener|noreferrer → error；rel 合法 / 经 ExternalAppLink → 0 error", () => {

@@ -363,7 +363,16 @@ describe("ROUTE_META 与最长前缀匹配", () => {
     expect(ROUTE_META["/customers"]).toEqual({ title: "客户列表", group: "客户管理" });
     expect(ROUTE_META["/orgs"]).toEqual({ title: "组织列表", group: "企业管理" });
     expect(ROUTE_META["/apps"]).toEqual({ title: "应用目录", group: "应用" });
+    expect(ROUTE_META["/apps/manage"]).toEqual({ title: "应用管理", group: "应用" });
     expect(ROUTE_META["/apps/center"]).toEqual({ title: "应用中心", group: "应用" });
+    /* 应用组含「应用管理」入口（/apps/manage）：adminOnly、独立条目、面包屑按路由命中「应用」分组。 */
+    const appGroup = visibleNavGroups({ isAdmin: true }).find((g) => g.label === "应用");
+    const manageItem = appGroup?.items.find((item) => item.url === "/apps/manage");
+    expect(manageItem?.title).toBe("应用管理");
+    expect(manageItem?.adminOnly).toBe(true);
+    expect(manageItem?.end).toBe(true);
+    expect(routeMetaFor("/apps/manage", "hive")).toEqual({ title: "应用管理", group: "应用" });
+    expect(routeMetaFor("/apps", "hive")).toEqual({ title: "应用目录", group: "应用" });
     expect(ROUTE_META["/permission-templates"]).toEqual({ title: "权限模板", group: "权限模板" });
     expect(ROUTE_META["/oauth-clients"]).toEqual({ title: "OIDC 应用", group: "系统" });
     expect(ROUTE_META["/contact"]).toEqual({ title: "联系线索", group: "应用" });

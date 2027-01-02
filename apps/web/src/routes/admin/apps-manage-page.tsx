@@ -7,7 +7,7 @@
 //   GET/POST/DELETE /api/admin/apps/{key}/beta-subjects、GET/POST/DELETE
 //   /api/admin/apps/{key}/authorizations。发布状态枚举与分类枚举一律中文映射。
 // 五态：加载骨架 / 空态 / 可重试错误 / 权限不足由路由 AdminOnly 兜底 / 成功 Toast。
-// 分类筛选使用页面级标准件 `PageTabs`（桌面 h-8 / <md h-12、line 下划线静止可见、390 触控 44px）。
+// 分类筛选使用页面级标准件 `PageTabs`（桌面 h-8 / <md h-12、外层滚动容器、390 触控 44px）。
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LayoutGridIcon, PlusIcon, PowerIcon, RefreshCcwIcon, UsersIcon } from "lucide-react";

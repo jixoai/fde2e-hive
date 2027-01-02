@@ -770,7 +770,7 @@ const requireExternalAppLinks = defineRule({
     if (!isDirectoryFile && !isCatalogPage) return {};
     const literalUrls = (n, out) => {
       if (n === null || n === undefined || typeof n !== 'object') return;
-      if (n.type === 'Literal' && typeof n.value === 'string' && n.value.startsWith('http')) out.push(n.value);
+      if (n.type === 'Literal' && typeof n.value === 'string') out.push(n.value);
       for (const key of Object.keys(n)) {
         if (key === 'parent') continue;
         const v = n[key];
@@ -778,6 +778,7 @@ const requireExternalAppLinks = defineRule({
         else if (v && typeof v === 'object') literalUrls(v, out);
       }
     };
+    const INTERNAL_HOST_RE = /(^|[/@]|:)((?:[a-z0-9-]+[-.])*)(hive|account)\.fde2e\.com([/?#:]|$)/;
     return {
       Identifier(node) {
         if (!isCatalogPage) return;
@@ -798,7 +799,13 @@ const requireExternalAppLinks = defineRule({
         const urls = [];
         literalUrls(node.value, urls);
         for (const lit of urls) {
-          if (!lit.startsWith('https://') || /(^|\/\/)([a-z0-9-]+\.)?(hive|account)\.fde2e\.com(\/|$)/.test(lit)) {
+          /* 只校验「像 URL/路径/主机」的字面量（跳过 VITE_* 环境变量名）；这些必须是 https 外部绝对地址。 */
+          const isUrlLike =
+            /^[a-z][a-z0-9+.-]*:/i.test(lit) ||
+            lit.startsWith('/') ||
+            /^[a-z0-9-]+(\.[a-z0-9-]+)+([/:]|$)/i.test(lit);
+          if (!isUrlLike) continue;
+          if (!lit.startsWith('https://') || INTERNAL_HOST_RE.test(lit)) {
             context.report({ node, messageId: 'origin' });
             return;
           }
