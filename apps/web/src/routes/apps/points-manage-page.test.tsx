@@ -13,7 +13,7 @@ import type {
 } from "@/lib/api";
 import { PointsManagePage } from "@/routes/apps/points-manage-page";
 import { PageChromeProvider } from "@/components/blocks/page-chrome";
-import { ChromeTitleProbe } from "@/test/list-harness";
+import { ChromeFooterProbe, ChromeTitleProbe } from "@/test/list-harness";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -111,15 +111,16 @@ const TRANSACTIONS: PointsTransaction[] = [
 
 const fetchMock = vi.fn<typeof fetch>();
 
-function renderPage() {
+function renderPage(route = "/apps/points") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/apps/points"]}>
+      <MemoryRouter initialEntries={[route]}>
         <PageChromeProvider>
           <ChromeTitleProbe />
+          <ChromeFooterProbe />
           <PointsManagePage />
         </PageChromeProvider>
       </MemoryRouter>
@@ -360,13 +361,66 @@ describe("PointsManagePage", () => {
     expect(screen.queryByRole("tab", { name: "账户积分" })).toBeNull();
   });
 
-  it("账户子面板错误可重试", async () => {
+  it("账户子面板错误可重试；错误态不渲染分页页脚", async () => {
     mountApi({ accountsStatus: 500 });
     renderPage();
 
     expect(await screen.findByText("积分账户暂时无法加载")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
     const before = calls().length;
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     await waitFor(() => expect(calls().length).toBeGreaterThan(before));
+  });
+
+  it("标准分页页脚：账户页签进入壳层 app-footer（范围 + 每页 Select + 页码链接），翻页写 URL 并请求 page=2", async () => {
+    mountApi({
+      accounts: { items: ACCOUNTS, total: 45, page: 1, pageSize: 20 },
+    });
+    renderPage();
+    await screen.findByText("alice");
+    /* 失败条件：若仍把 DataPagination 内联在卡片里（list-page-footer）或漏挂壳层页脚 → 断言失败。 */
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
+    expect(within(pagination!).getByText("第 1–20 条，共 45 条")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("每页条数")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("第 2 页")).toHaveAttribute("href", "/apps/points?page=2");
+    fireEvent.click(within(pagination!).getByRole("button", { name: "下一页" }));
+    await waitFor(() =>
+      expect(calls().some((url) => url.includes("/api/apps/points/accounts?") && url.includes("page=2"))).toBe(true),
+    );
+    expect(screen.getAllByRole("button", { name: "下一页" })).toHaveLength(1);
+  });
+
+  it("积分流水页签：URL 直达 ?tab=transactions&page=2 直接落到流水第 2 页，页脚真实链接保留 tab", async () => {
+    mountApi({
+      transactions: { items: TRANSACTIONS, total: 45, page: 2, pageSize: 20 },
+    });
+    renderPage("/apps/points?tab=transactions&page=2");
+    /* 直达流水页签：不点 tab 即看到流水表 */
+    expect(await screen.findByText("测试转入")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        calls().some(
+          (url) => url.includes("/api/apps/points/transactions?") && url.includes("page=2"),
+        ),
+      ).toBe(true),
+    );
+    expect(calls().some((url) => url.includes("/api/apps/points/accounts?"))).toBe(false);
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 21–40 条，共 45 条")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("第 1 页")).toHaveAttribute(
+      "href",
+      "/apps/points?tab=transactions",
+    );
+    expect(within(pagination!).getByLabelText("第 3 页")).toHaveAttribute(
+      "href",
+      "/apps/points?tab=transactions&page=3",
+    );
   });
 });

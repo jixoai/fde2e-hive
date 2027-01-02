@@ -329,6 +329,98 @@ describe("AdminMailboxesPage · AI 员工邮箱归属", () => {
     expect(api.calls.some((url) => url.includes("ownerType="))).toBe(false);
   });
 
+  it("标准分页页脚：进壳层 app-footer（范围 + Select + 真实链接），翻页写 URL 并请求 page=2；无内联 list-page-footer", async () => {
+    const calls: string[] = [];
+    mountApi((url) => {
+      calls.push(url);
+      if (url === "/api/auth/me") return json(adminMe());
+      if (url.startsWith("/api/admin/mailboxes?")) {
+        const parsed = new URL(url, "http://localhost");
+        const page = Number(parsed.searchParams.get("page") ?? "1");
+        return json({
+          total: 45,
+          page,
+          pageSize: 20,
+          items: [makeMailbox()],
+        });
+      }
+      if (url === "/api/admin/mail/health") return json(health);
+      if (url.startsWith("/api/admin/accounts?")) {
+        return json({ total: 0, page: 1, pageSize: 100, items: [] });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPage(<AdminMailboxesPage />, { route: "/mailboxes", isAdmin: true });
+    expect(await screen.findByText("alice@fde2e.com")).toBeInTheDocument();
+    /* 失败条件：若仍把 DataPagination 放 ListPageLayout footer 或漏挂壳层页脚 → 断言失败。 */
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
+    expect(within(pagination!).getByText("第 1–20 条，共 45 条")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("每页条数")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("第 2 页")).toHaveAttribute(
+      "href",
+      "/mailboxes?page=2",
+    );
+    fireEvent.click(within(pagination!).getByRole("button", { name: "下一页" }));
+    await waitFor(() =>
+      expect(calls.some((url) => url.startsWith("/api/admin/mailboxes?") && url.includes("page=2"))).toBe(true),
+    );
+  });
+
+  it("URL 直达：?page=2&pageSize=10 请求同页参数；筛选变化回第 1 页；错误态无页脚", async () => {
+    const calls: string[] = [];
+    mountApi((url) => {
+      calls.push(url);
+      if (url === "/api/auth/me") return json(adminMe());
+      if (url.startsWith("/api/admin/mailboxes?")) {
+        return json({ total: 45, page: 2, pageSize: 10, items: [makeMailbox()] });
+      }
+      if (url === "/api/admin/mail/health") return json(health);
+      if (url.startsWith("/api/admin/accounts?")) {
+        return json({ total: 0, page: 1, pageSize: 100, items: [] });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    const view = renderPage(<AdminMailboxesPage />, {
+      route: "/mailboxes?page=2&pageSize=10",
+      isAdmin: true,
+    });
+    expect(await screen.findByText("alice@fde2e.com")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (url) =>
+            url.startsWith("/api/admin/mailboxes?") && url.includes("page=2") && url.includes("pageSize=10"),
+        ),
+      ).toBe(true),
+    );
+    const pagination = document.querySelector<HTMLElement>(
+      '[data-slot="app-footer"] [data-slot="pagination-footer"]',
+    );
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 11–20 条，共 45 条")).toBeInTheDocument();
+    view.unmount();
+
+    mountApi((url) => {
+      if (url === "/api/auth/me") return json(adminMe());
+      if (url.startsWith("/api/admin/mailboxes?")) {
+        return json({ code: "E_INTERNAL", message: "服务异常" }, 500);
+      }
+      if (url === "/api/admin/mail/health") return json(health);
+      if (url.startsWith("/api/admin/accounts?")) {
+        return json({ total: 0, page: 1, pageSize: 100, items: [] });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPage(<AdminMailboxesPage />, { route: "/mailboxes", isAdmin: true });
+    expect(await screen.findByText("邮箱列表加载失败")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
+  });
+
   it("打开邮箱跳到 /mail?mailbox=<id>", async () => {
     mountAgentPage();
     renderPage(

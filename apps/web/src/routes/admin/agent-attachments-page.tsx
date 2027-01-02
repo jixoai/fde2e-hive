@@ -7,10 +7,13 @@
 // 合法主体：AI 员工必须 internal、actor_kind=agent、active；受托方必须 internal、active（human 或 agent）。
 // 令牌明文只出现一次（OneTimeSecretDialog），列表只显示前缀/作用域/到期/最近使用。
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
+import { parsePage } from "@/lib/list-params";
 import { useQuery } from "@tanstack/react-query";
 import { PlusIcon, RefreshCwIcon, SearchIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { ErrorState } from "@/components/blocks/error-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
@@ -111,7 +114,20 @@ function useAccountOptions(need: "agent" | "mentor", search: string) {
 }
 
 export function AdminAgentAttachmentsPage() {
-  const [page, setPage] = useState(1);
+  /* 分页以 URL 为单一真相（page；每页固定 20 不写 pageSize）：PaginationFooter 真实链接可分享/直开。 */
+  const [searchParams, setSearchParams] = useSearchParams();
+  const page = parsePage(searchParams.get("page"));
+  const setPage = (next: number) => {
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (next <= 1) params.delete("page");
+        else params.set("page", String(next));
+        return params;
+      },
+      { replace: true },
+    );
+  };
   const [createOpen, setCreateOpen] = useState(false);
   const [tokenDialog, setTokenDialog] = useState<{ token: string; attachment: AgentAttachment } | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<AgentAttachment | null>(null);
@@ -152,6 +168,7 @@ export function AdminAgentAttachmentsPage() {
   }
 
   return (
+    <>
     <ListPageLayout
       isEmpty={items.length === 0 && !query.isPending && !query.isError}
       header={<PageHeader title="AI 员工挂靠" />}
@@ -176,27 +193,6 @@ export function AdminAgentAttachmentsPage() {
             </Button>
           </div>
         </Toolbar>
-      }
-      footer={
-        total > PAGE_SIZE ? (
-          <div className="flex items-center justify-end gap-2">
-            <Button variant="outline" size="sm" className={TOUCH} disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
-              上一页
-            </Button>
-            <span className="text-sm text-muted-foreground">
-              第 {page} / {Math.max(1, Math.ceil(total / PAGE_SIZE))} 页
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              className={TOUCH}
-              disabled={page >= Math.ceil(total / PAGE_SIZE)}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              下一页
-            </Button>
-          </div>
-        ) : undefined
       }
     >
       {query.isPending ? (
@@ -458,6 +454,16 @@ export function AdminAgentAttachmentsPage() {
         }}
       />
     </ListPageLayout>
+      {!query.isError ? (
+        <PaginationFooter
+          page={page}
+          pageSize={PAGE_SIZE}
+          total={total}
+          hrefFor={(next) => (next <= 1 ? "/agent-attachments" : `/agent-attachments?page=${next}`)}
+          onPageChange={setPage}
+        />
+      ) : null}
+    </>
   );
 }
 

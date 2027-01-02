@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { EraserIcon, PackageIcon, PackageSearchIcon, SearchIcon } from "lucide-react";
 
-import { DataPagination } from "@/components/blocks/data-pagination";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { Toolbar } from "@/components/blocks/toolbar";
 import { Badge } from "@/components/ui/badge";
@@ -443,7 +443,7 @@ export function CatalogPanel() {
             ))}
           </div>
 
-          <DataPagination
+          <PaginationFooter
             page={state.page}
             pageSize={state.pageSize}
             total={total}

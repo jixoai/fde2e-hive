@@ -1,9 +1,9 @@
 // FDE2E Hive web —— 列表页骨架（design §6 `ListPageLayout`，tasks B6 的布局部分）
 //
-// 统一 6 张列表页的外层节奏：PageHeader → Toolbar → 内容 → Footer（分页）。
+// 统一列表页外层节奏：PageHeader → Toolbar → 内容（页脚由页面经 `PageFooter` 注册进壳层；
+// change feat-hive-pagination-footer 后分页统一为 `PaginationFooter`，不再放本组件的 footer 插槽）。
 // **不内建表格/卡片/分页逻辑**：桌面表格 / 390 卡片分支由调用方作为 children 传入，
-// 分页组件（DataPagination）也由调用方放 footer——这样各页的数据形态差异不会把骨架
-// 变成第二套表格实现。
+// 可选 footer 插槽仅保留给未迁移页面——这样各页的数据形态差异不会把骨架变成第二套表格实现。
 //
 // 空态规则：`isEmpty` 时不渲染 footer——0 行时页码是纯噪声（现有 invite-registrations 页同口径）。
 //
@@ -19,7 +19,7 @@ export type ListPageLayoutProps = {
   toolbar?: React.ReactNode;
   /** 内容区：表格/卡片/空态/错误态；桌面与移动分支由调用方给。 */
   children: React.ReactNode;
-  /** 页脚（通常 `<DataPagination />`）；`isEmpty` 时连同本节点一起不渲染。 */
+  /** 可选页脚插槽（未迁移页面用；现分页页脚走 `PaginationFooter` 壳层）；`isEmpty` 时连同本节点一起不渲染。 */
   footer?: React.ReactNode;
   /** 空列表：隐藏 footer（分页），由 children 呈现 EmptyState。 */
   isEmpty?: boolean;

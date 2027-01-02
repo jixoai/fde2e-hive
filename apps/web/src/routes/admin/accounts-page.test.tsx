@@ -2,10 +2,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 
 import { AdminAccountsPage } from "@/routes/admin/accounts-page";
 import type { AdminAccount, AccountsPage } from "@/lib/api";
+import { PageChromeProvider } from "@/components/blocks/page-chrome";
+import { ChromeFooterProbe, ChromeTitleProbe } from "@/test/list-harness";
 
 function account(over: Partial<AdminAccount>): AdminAccount {
   return {
@@ -57,14 +59,24 @@ function json(body: unknown, status = 200): Response {
 
 const fetchMock = vi.fn<typeof fetch>();
 
-function renderPage() {
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location">{location.pathname + location.search}</div>;
+}
+
+function renderPage(route = "/users") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/users"]}>
-        <AdminAccountsPage />
+      <MemoryRouter initialEntries={[route]}>
+        <PageChromeProvider>
+          <ChromeTitleProbe />
+          <ChromeFooterProbe />
+          <AdminAccountsPage />
+          <LocationProbe />
+        </PageChromeProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -525,5 +537,82 @@ describe("AdminAccountsPage", () => {
     expect(screen.getAllByText("基础对话").length).toBeGreaterThan(0);
     expect(screen.queryByText("个人账号")).not.toBeInTheDocument();
     expect(screen.queryByText("普通员工")).not.toBeInTheDocument();
+  });
+});
+
+
+describe("AdminAccountsPage 标准分页页脚（feat-hive-pagination-footer）", () => {
+  it("列表有数据：分页为 PaginationFooter（范围计数 + 每页 Select + 页码链接），内容区无手写「第 x / y 页」条", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.startsWith("/api/admin/accounts?")) {
+        return Promise.resolve(json({ ...PAGE, total: 45, items: PAGE.items }));
+      }
+      return Promise.resolve(json(PAGE));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    await screen.findByText("alice");
+    /* 失败条件：若仍保留内联手写分页（第 x / y 页 + 图标按钮）→ pagination-footer 不存在 / 断言失败。 */
+    /* 失败条件：若仍内联手写分页（第 x / y 页 + 图标按钮）或漏挂壳层页脚 → app-footer/pagination-footer 不存在。 */
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
+    expect(within(pagination!).getByText("第 1–20 条，共 45 条")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("每页条数")).toBeInTheDocument();
+    // 仅窄屏 compact 页数在 pagination-footer 内（非旧内联手写分页条）
+    expect(pagination!.querySelector('[data-slot="pagination-compact"]')).not.toBeNull();
+    expect(within(pagination!).getByLabelText("第 2 页")).toHaveAttribute(
+      "href",
+      "/users?page=2",
+    );
+    fireEvent.click(within(pagination!).getByRole("button", { name: "下一页" }));
+    await waitFor(() =>
+      expect(calledUrls().some((url) => url.startsWith("/api/admin/accounts?") && url.includes("page=2"))).toBe(true),
+    );
+    expect(screen.getByTestId("location")).toHaveTextContent("/users?page=2");
+  });
+
+  it("URL 直达：?page=2&pageSize=10 首屏请求同页参数，筛选/搜索变化清 page 回第 1 页", async () => {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(json({ ...PAGE, total: 45, items: PAGE.items, page: 2, pageSize: 10 })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage("/users?page=2&pageSize=10");
+    await screen.findByText("alice");
+    await waitFor(() =>
+      expect(calledUrls().some((url) => url.startsWith("/api/admin/accounts?") && url.includes("page=2") && url.includes("pageSize=10"))).toBe(true),
+    );
+    /* 直开不重置页码：仍有 page=2。 */
+    expect(screen.getByTestId("location")).toHaveTextContent("page=2");
+
+    /* 搜索输入立即清 page（并保留 search）。 */
+    fireEvent.change(screen.getByLabelText("搜索员工"), { target: { value: "ali" } });
+    await waitFor(() => expect(screen.getByTestId("location")).not.toHaveTextContent("page=2"));
+    expect(screen.getByTestId("location")).toHaveTextContent("search=ali");
+    await waitFor(() =>
+      expect(calledUrls().some((url) => url.startsWith("/api/admin/accounts?") && url.includes("search=ali") && url.includes("page=1"))).toBe(true),
+    );
+  });
+
+  it("空态（total=0）：不渲染分页页脚", async () => {
+    fetchMock.mockResolvedValue(json({ total: 0, page: 1, pageSize: 20, items: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    await waitFor(() => expect(screen.getByText("还没有员工")).toBeInTheDocument());
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
+  });
+
+  it("错误态：列表失败时卸载页脚（不渲染 app-footer / pagination-footer）", async () => {
+    fetchMock.mockResolvedValue(json({ code: "E_INTERNAL", message: "服务异常" }, 500));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    expect(await screen.findByText("员工列表暂时无法加载")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
   });
 });

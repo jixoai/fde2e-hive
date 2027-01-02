@@ -673,3 +673,55 @@ describe("TunnelsPage", () => {
     expect(screen.getByText(/轮换一次令牌即可恢复回显能力/)).toBeInTheDocument();
   });
 });
+
+describe("TunnelsPage 标准分页页脚（feat-hive-pagination-footer）", () => {
+  it("有数据：分页进壳层 app-footer（范围 + 每页 Select + 真实页码链接），翻页请求 page=2；无 list-page-footer", async () => {
+    const calls: string[] = [];
+    mountApi((url) => {
+      calls.push(url);
+      if (url.startsWith("/api/tunnels/options")) return json(OPTIONS);
+      if (url.startsWith("/api/tunnels/bandwidth")) return json(BANDWIDTH);
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "user" }));
+      if (url.startsWith("/api/admin/accounts")) return json({ total: 0, page: 1, pageSize: 50, items: [] });
+      if (url.startsWith("/api/tunnels")) {
+        const parsed = new URL(url, "http://localhost");
+        const page = Number(parsed.searchParams.get("page") ?? "1");
+        return json({ total: 45, page, pageSize: 20, items: page === 1 ? [PROXY, TUNNEL] : [ELASTIC] });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<TunnelsPage />, { route: "/tunnels" });
+    expect(await screen.findByText("shop")).toBeInTheDocument();
+    /* 失败条件：若仍把 DataPagination 放 ListPageLayout footer（list-page-footer）或漏挂壳层页脚 → 断言失败。 */
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
+    expect(within(pagination!).getByText("第 1–20 条，共 45 条")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("每页条数")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("第 2 页")).toHaveAttribute("href", "/tunnels?page=2");
+    fireEvent.click(within(pagination!).getByRole("button", { name: "下一页" }));
+    await waitFor(() => expect(calls.some((url) => url.startsWith("/api/tunnels?") && url.includes("page=2"))).toBe(true));
+    expect(screen.getAllByRole("button", { name: "下一页" })).toHaveLength(1);
+  });
+
+  it("URL 直达：?page=2 首屏请求 page=2；错误态卸载页脚、空态无页脚", async () => {
+    const calls: string[] = [];
+    mountApi((url, init) => {
+      calls.push(url);
+      return handler({ list: () => json({ total: 45, page: 2, pageSize: 20, items: [ELASTIC] }) })(url, init);
+    });
+    const first = renderPage(<TunnelsPage />, { route: "/tunnels?page=2" });
+    expect(await screen.findByText("edge")).toBeInTheDocument();
+    await waitFor(() => expect(calls.some((url) => url.startsWith("/api/tunnels?") && url.includes("page=2"))).toBe(true));
+    expect(document.querySelector('[data-slot="app-footer"] [data-slot="pagination-footer"]')).not.toBeNull();
+    first.unmount();
+
+    mountApi(handler({ list: () => json({ code: "E_UNAVAILABLE", message: "服务暂时不可用" }, 503) }));
+    renderPage(<TunnelsPage />, { route: "/tunnels" });
+    expect(await screen.findByText("隧道暂时无法加载")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
+  });
+});

@@ -9,10 +9,6 @@ import { formatDistanceStrict } from "date-fns";
 import { zhCN } from "date-fns/locale";
 import {
   ChevronDownIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  ChevronsLeftIcon,
-  ChevronsRightIcon,
   Columns3Icon,
   MoreHorizontalIcon,
   PlusIcon,
@@ -34,6 +30,7 @@ import { z } from "zod";
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { CopyButton } from "@/components/blocks/copy-button";
 import { ErrorState } from "@/components/blocks/error-state";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog";
@@ -212,7 +209,6 @@ export function AdminInviteRegistrationsPage() {
   const query = useAdminInviteRegistrations({ page: list.page, pageSize: list.pageSize });
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   const total = query.data?.total ?? 0;
-  const pageCount = Math.max(1, Math.ceil(total / list.pageSize));
   const revoke = useAdminRevokeInviteRegistration();
   const now = Date.now();
 
@@ -502,97 +498,7 @@ export function AdminInviteRegistrationsPage() {
           </Toolbar>
         }
         isEmpty={total === 0}
-        footer={
-          /* 空表由 isEmpty 隐藏分页（0 行时页码是纯噪声）；错误态也不显示页码。 */
-          query.isError ? null : (
-            <div className="flex items-center justify-between px-1">
-              <div className="hidden flex-1 text-sm text-muted-foreground lg:flex" aria-live="polite">
-                {query.isFetching && items.length > 0 ? (
-                  <span className="inline-flex items-center gap-1">
-                    <Spinner className="size-3" /> 刷新中
-                  </span>
-                ) : (
-                  <>
-                    第 {(list.page - 1) * list.pageSize + 1}-
-                    {Math.min(list.page * list.pageSize, total)} 条，共 {total} 条
-                    {isFiltered ? `（本页命中 ${filtered.length} 条）` : null}
-                  </>
-                )}
-              </div>
-              <div className="flex w-full items-center gap-8 lg:w-fit">
-                <div className="hidden items-center gap-2 lg:flex">
-                  <Label htmlFor="invite-registrations-rows-per-page" className="text-sm font-medium">
-                    每页
-                  </Label>
-                  <Select
-                    value={`${list.pageSize}`}
-                    onValueChange={(value) => list.setPageSize(Number(value))}
-                    items={[10, 20, 50].map((size) => ({ label: `${size}`, value: `${size}` }))}
-                  >
-                    <SelectTrigger size="sm" className="w-20" id="invite-registrations-rows-per-page">
-                      <SelectValue placeholder={list.pageSize} />
-                    </SelectTrigger>
-                    <SelectContent side="top">
-                      <SelectGroup>
-                        {[10, 20, 50].map((size) => (
-                          <SelectItem key={size} value={`${size}`}>
-                            {size}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div
-                  className="flex w-fit items-center justify-center text-sm font-medium"
-                  aria-live="polite"
-                >
-                  第 {list.page} / {pageCount} 页
-                </div>
-                <div className="ml-auto flex items-center gap-2 lg:ml-0">
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="hidden lg:flex"
-                    onClick={() => list.setPage(1)}
-                    disabled={list.page <= 1}
-                  >
-                    <span className="sr-only">首页</span>
-                    <ChevronsLeftIcon />
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={() => list.setPage(Math.max(1, list.page - 1))}
-                    disabled={list.page <= 1}
-                  >
-                    <span className="sr-only">上一页</span>
-                    <ChevronLeftIcon />
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={() => list.setPage(Math.min(pageCount, list.page + 1))}
-                    disabled={list.page >= pageCount}
-                  >
-                    <span className="sr-only">下一页</span>
-                    <ChevronRightIcon />
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="hidden lg:flex"
-                    onClick={() => list.setPage(pageCount)}
-                    disabled={list.page >= pageCount}
-                  >
-                    <span className="sr-only">末页</span>
-                    <ChevronsRightIcon />
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )
-        }
+
       >
 
         {query.isError ? (
@@ -726,6 +632,30 @@ export function AdminInviteRegistrationsPage() {
           </>
         )}
       </ListPageLayout>
+
+      {!query.isError ? (
+        <PaginationFooter
+          page={list.page}
+          pageSize={list.pageSize}
+          total={total}
+        hrefFor={list.hrefFor}
+        rangeLabel={
+          query.isFetching && items.length > 0 ? (
+            <span className="inline-flex items-center gap-1">
+              <Spinner className="size-3" /> 刷新中
+            </span>
+          ) : (
+            <>
+              第 {(list.page - 1) * list.pageSize + 1}-
+              {Math.min(list.page * list.pageSize, total)} 条，共 {total} 条
+              {isFiltered ? `（本页命中 ${filtered.length} 条）` : null}
+            </>
+          )
+        }
+          onPageChange={list.setPage}
+          onPageSizeChange={list.setPageSize}
+        />
+      ) : null}
 
       <CreateInviteRegistrationDialog
         open={createOpen}

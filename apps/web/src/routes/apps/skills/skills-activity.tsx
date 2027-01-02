@@ -21,7 +21,7 @@ import {
   TrendingUpIcon,
 } from "lucide-react";
 
-import { DataPagination } from "@/components/blocks/data-pagination";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows, TableStateRow } from "@/components/blocks/table-states";
@@ -133,12 +133,13 @@ function useActivityState() {
     },
     hrefFor: (nextPage: number, nextPageSize: number) => {
       const next = new URLSearchParams(params);
+      next.set("view", "activity");
       if (nextPage <= 1) next.delete("page");
       else next.set("page", String(nextPage));
       if (nextPageSize === DEFAULT_PAGE_SIZE) next.delete("pageSize");
       else next.set("pageSize", String(nextPageSize));
       const query = next.toString();
-      return query ? `/apps/skills?${query}` : "/apps/skills";
+      return query ? `/apps/skills?${query}` : "/apps/skills?view=activity";
     },
   };
 }
@@ -404,7 +405,7 @@ export function ActivityPanel() {
       ) : (
         <>
           <EventTable rows={items} />
-          <DataPagination
+          <PaginationFooter
             page={state.page}
             pageSize={state.pageSize}
             total={total}

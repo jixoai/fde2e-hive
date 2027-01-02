@@ -7,8 +7,9 @@
 // 搜索 / 类型筛选 chips / 表格或移动卡片 / 新建 / 编辑 / 删除）。
 // 五态：加载骨架 / 引导式空态 / 错误可重试 / 权限不足 / 成功 toast。
 import { withUrlTokenQuery } from "@/lib/url-token";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Link } from "react-router";
+import { useUrlPagination } from "@/lib/list-params";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   ChevronRightIcon,
@@ -26,7 +27,7 @@ import {
 import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
-import { DataPagination } from "@/components/blocks/data-pagination";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
@@ -97,7 +98,6 @@ import { isAdminAccount } from "@/lib/scope";
 
 const PAGE_TITLE = "域名管理";
 const DEFAULT_ENDPOINT_PLACEHOLDER = "https://alidns.aliyuncs.com/";
-const DEFAULT_PAGE_SIZE = 20;
 const DNS_TYPES = ["A", "AAAA", "CNAME", "TXT", "MX", "NS", "SRV", "CAA"] as const;
 const TOUCH_BUTTON = "max-md:h-11 pointer-coarse:h-11";
 const TTL_MIN = 600;
@@ -783,19 +783,37 @@ function ChannelContextBar({
 function RecordsPanel({
   channelId,
   domainName,
+  keyword,
   canWrite,
   isMobile,
+  paginationActive,
+  onActivate,
 }: {
   channelId: string;
   domainName: string;
+  keyword: string;
   canWrite: boolean;
   isMobile: boolean;
+  /** 活动列表＝解析记录（同页双列表只挂一个 PaginationFooter，指针/焦点进入本面板即切换）。 */
+  paginationActive: boolean;
+  onActivate: () => void;
 }) {
   const [rrInput, setRrInput] = useState("");
   const [valueInput, setValueInput] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  /* 记录分页以 URL 为单一真相（page/pageSize；默认值不写 URL）：PaginationFooter 真实链接可分享/直开。 */
+  const { page, pageSize, setPage, setPageSize, resetPage, hrefFor } = useUrlPagination({
+    basePath: "/domains",
+    /* 同路由双列表：记录分页用独立键，避免翻记录把域名列表也带到第 2 页。 */
+    pageKey: "recordsPage",
+    pageSizeKey: "recordsPageSize",
+    /* 直开链接须还原到同一通道与域名及域名搜索（默认通道不写 URL）。 */
+    extraParams: () => ({
+      channelId: channelId,
+      domain: domainName,
+      keyword: keyword || undefined,
+    }),
+  });
   const rrKeyword = useDebouncedValue(rrInput.trim(), 400);
   const valueKeyword = useDebouncedValue(valueInput.trim(), 400);
 
@@ -804,15 +822,23 @@ function RecordsPanel({
   const [deleteTarget, setDeleteTarget] = useState<DnsRecord | null>(null);
   const remove = useDeleteDnsRecord();
 
+  const initialRecordsKey = useRef(`${channelId}|${domainName}`);
   useEffect(() => {
+    const key = `${channelId}|${domainName}`;
+    if (initialRecordsKey.current === key) return;
+    initialRecordsKey.current = key;
     setRrInput("");
     setValueInput("");
     setTypeFilter("all");
-    setPage(1);
-  }, [domainName, channelId]);
+    resetPage();
+  }, [domainName, channelId, resetPage]);
+  const initialRecordFilter = useRef(`${rrKeyword}|${valueKeyword}|${typeFilter}`);
   useEffect(() => {
-    setPage(1);
-  }, [rrKeyword, valueKeyword, typeFilter]);
+    const key = `${rrKeyword}|${valueKeyword}|${typeFilter}`;
+    if (initialRecordFilter.current === key) return;
+    initialRecordFilter.current = key;
+    resetPage();
+  }, [rrKeyword, valueKeyword, typeFilter, resetPage]);
 
   const recordsQuery = useDnsRecords(domainName, {
     channelId,
@@ -830,7 +856,7 @@ function RecordsPanel({
     setRrInput("");
     setValueInput("");
     setTypeFilter("all");
-    setPage(1);
+    resetPage();
   };
 
   const openCreate = () => {
@@ -842,17 +868,29 @@ function RecordsPanel({
     setDialogOpen(true);
   };
 
-  const hrefFor = (nextPage: number, nextPageSize: number) => {
-    const params = new URLSearchParams();
-    params.set("channelId", channelId);
-    params.set("domain", domainName);
-    if (nextPage > 1) params.set("page", String(nextPage));
-    if (nextPageSize !== DEFAULT_PAGE_SIZE) params.set("pageSize", String(nextPageSize));
-    return `/domains?${params.toString()}`;
-  };
+
+  const pagination = !recordsQuery.isError ? (
+    <PaginationFooter
+      page={page}
+      pageSize={pageSize}
+      total={total}
+      hrefFor={hrefFor}
+      onPageChange={setPage}
+      onPageSizeChange={setPageSize}
+    />
+  ) : null;
 
   return (
-    <Card role="region" aria-label="解析记录" data-domain-name={domainName} className="min-w-0">
+    <>
+    <Card
+      role="region"
+      aria-label="解析记录"
+      data-domain-name={domainName}
+      className="min-w-0"
+      onPointerEnter={onActivate}
+      onPointerDown={onActivate}
+      onFocusCapture={onActivate}
+    >
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <CardTitle className="min-w-0 truncate font-mono">{domainName}</CardTitle>
@@ -1090,18 +1128,6 @@ function RecordsPanel({
           </Table>
         )}
 
-        <DataPagination
-          page={page}
-          pageSize={pageSize}
-          total={total}
-          hrefFor={hrefFor}
-          onPageChange={setPage}
-          onPageSizeChange={(next) => {
-            setPageSize(next);
-            setPage(1);
-          }}
-        />
-
         <RecordDialog
           open={dialogOpen}
           domainName={domainName}
@@ -1138,6 +1164,8 @@ function RecordsPanel({
         />
       </CardContent>
     </Card>
+    {paginationActive ? pagination : null}
+    </>
   );
 }
 
@@ -1213,30 +1241,92 @@ export function DomainsPage() {
 
   const channelsQuery = useDomainsChannels(readEnabled);
   const channels = channelsQuery.data?.items ?? [];
-  const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const updateParams = (patch: Record<string, string | undefined>, replace = true) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [key, value] of Object.entries(patch)) {
+          if (!value) next.delete(key);
+          else next.set(key, value);
+        }
+        return next;
+      },
+      { replace },
+    );
+  };
   const defaultChannel = defaultDomainChannel(channels);
+  const defaultChannelId = defaultChannel?.id ?? null;
+  const channelIdParam = searchParams.get("channelId");
   const activeChannel =
-    channels.find((channel) => channel.id === selectedChannelId) ?? defaultChannel;
+    channels.find((channel) => channel.id === channelIdParam) ?? defaultChannel;
   const activeChannelId = activeChannel?.id ?? null;
   const activeChannelUsable = activeChannel?.status === "active";
 
   const ramAccountsQuery = useDomainsRamAccounts(readEnabled && channels.length > 0);
   const ramAccounts = ramAccountsQuery.data?.items ?? [];
+  const keywordParam = searchParams.get("keyword") ?? "";
 
-  const [domainSearchInput, setDomainSearchInput] = useState("");
-  const [domainPage, setDomainPage] = useState(1);
-  const [domainPageSize, setDomainPageSize] = useState(DEFAULT_PAGE_SIZE);
+  /* 域名列表分页以 URL 为单一真相（page/pageSize；默认值不写 URL）：PaginationFooter 真实链接可分享/直开。 */
+  const {
+    page: domainPage,
+    pageSize: domainPageSize,
+    setPage: setDomainPageRaw,
+    setPageSize: setDomainPageSizeRaw,
+    hrefFor: domainHrefFor,
+  } = useUrlPagination({
+    basePath: "/domains",
+    /* 直开链接还原到同一通道与域名搜索（有效通道/默认值不写 URL）。 */
+    extraParams: () => ({
+      channelId: activeChannelId && activeChannelId !== defaultChannelId ? activeChannelId : undefined,
+      keyword: keywordParam || undefined,
+    }),
+    /* 翻页/改每页大小后旧选中的解析记录页码与域名不属于新一页，随 page 一次写入清掉（单次 replace）。 */
+    clearKeys: ["recordsPage", "recordsPageSize", "domain"],
+  });
+  const [domainSearchInput, setDomainSearchInput] = useState(keywordParam);
   const domainKeyword = useDebouncedValue(domainSearchInput.trim(), 400);
-  const [selectedDomain, setSelectedDomain] = useState<string | null>(null);
+  const lastWrittenKeyword = useRef(keywordParam);
+  /* 同页双列表只挂一个 PaginationFooter：指针/焦点进入哪个列表卡片即切换活动列表（默认域名列表）。 */
+  const [activeList, setActiveList] = useState<"domains" | "records">(() =>
+    searchParams.has("recordsPage") || searchParams.has("domain") ? "records" : "domains",
+  );
+  const activateDomains = useCallback(() => setActiveList("domains"), []);
+  const activateRecords = useCallback(() => setActiveList("records"), []);
 
+  /* 域名搜索以 URL 为单一真相（?keyword=）：外部导航回填输入框，防抖后回写并回第 1 页。 */
   useEffect(() => {
-    setDomainSearchInput("");
-    setDomainPage(1);
-    setSelectedDomain(null);
-  }, [activeChannelId]);
-  useEffect(() => {
-    setDomainPage(1);
-  }, [domainKeyword]);
+    if (keywordParam !== lastWrittenKeyword.current) {
+      lastWrittenKeyword.current = keywordParam;
+      setDomainSearchInput(keywordParam);
+      return;
+    }
+    if (domainKeyword !== keywordParam) {
+      lastWrittenKeyword.current = domainKeyword;
+      updateParams({ keyword: domainKeyword || undefined, page: undefined }, true);
+    }
+  }, [domainKeyword, keywordParam]);
+
+  /* 翻页/改每页大小由 hook 单次写入（clearKeys 清 recordsPage/domain，不产生两次 navigate 竞争）。 */
+  const setDomainPage = setDomainPageRaw;
+  const setDomainPageSize = setDomainPageSizeRaw;
+  const selectChannel = (channelId: string) => {
+    updateParams(
+      {
+        channelId: channelId === defaultChannelId ? undefined : channelId,
+        page: undefined,
+        recordsPage: undefined,
+        recordsPageSize: undefined,
+        domain: undefined,
+        keyword: undefined,
+      },
+      true,
+    );
+  };
+  const selectDomain = (domainName: string) => {
+    updateParams({ domain: domainName, recordsPage: undefined }, true);
+    activateRecords();
+  };
 
   const domainsQuery = useDnsDomains(
     {
@@ -1249,26 +1339,15 @@ export function DomainsPage() {
   );
   const domains = domainsQuery.data?.items ?? [];
   const domainsTotal = domainsQuery.data?.total ?? 0;
-  // 仅当选中域名属于当前通道已加载的列表时才渲染记录面板：切换通道的当帧
-  // selectedDomain 尚未被 effect 重置，派生守卫避免以「旧域名 + 新 channelId」发请求。
+  // 仅当 URL 选中域名属于当前通道已加载的列表时才渲染记录面板；否则回落到首个域名
+  //（默认选中列表里的第一个域名：进入即展示解析记录；空列表清空）。
+  const domainParam = searchParams.get("domain");
   const activeSelectedDomain =
-    selectedDomain && domains.some((domain) => domain.domainName === selectedDomain)
-      ? selectedDomain
+    domainParam && domains.some((domain) => domain.domainName === domainParam)
+      ? domainParam
       : domainsQuery.data
         ? (domains[0]?.domainName ?? null)
         : null;
-
-  // 默认选中列表里的第一个域名（设计稿：进入即展示解析记录）；刷新后若选中项
-  // 已不在当前页则回落到首个域名，空列表清空选中。
-  useEffect(() => {
-    const names = domains.map((domain) => domain.domainName);
-    if (names.length === 0) {
-      if (selectedDomain !== null) setSelectedDomain(null);
-      return;
-    }
-    if (selectedDomain && names.includes(selectedDomain)) return;
-    setSelectedDomain(names[0] ?? null);
-  }, [domains, selectedDomain]);
 
   const test = useTestDomainChannel();
   const removeChannel = useDeleteDomainChannel();
@@ -1285,19 +1364,10 @@ export function DomainsPage() {
     setChannelDialogOpen(true);
   };
 
-  const domainHrefFor = (nextPage: number, nextPageSize: number) => {
-    const params = new URLSearchParams();
-    if (activeChannelId) params.set("channelId", activeChannelId);
-    if (domainKeyword) params.set("keyword", domainKeyword);
-    if (nextPage > 1) params.set("page", String(nextPage));
-    if (nextPageSize !== DEFAULT_PAGE_SIZE) params.set("pageSize", String(nextPageSize));
-    const qs = params.toString();
-    return qs ? `/domains?${qs}` : "/domains";
-  };
-
   const clearDomainSearch = () => {
+    lastWrittenKeyword.current = "";
     setDomainSearchInput("");
-    setDomainPage(1);
+    updateParams({ keyword: undefined, page: undefined, recordsPage: undefined, domain: undefined }, true);
   };
 
   if (capabilitiesLoading) {
@@ -1410,6 +1480,9 @@ export function DomainsPage() {
       }
     : null;
 
+  const footerTarget: "domains" | "records" =
+    activeList === "records" && activeSelectedDomain !== null ? "records" : "domains";
+
   return (
     <div className="@container flex flex-col gap-4" data-app="domains">
       <PageHeader
@@ -1444,7 +1517,7 @@ export function DomainsPage() {
             canWrite={canWrite}
             isAdmin={isAdmin}
             testPending={test.isPending}
-            onSelectChannel={setSelectedChannelId}
+            onSelectChannel={selectChannel}
             onTest={() =>
               test.mutate(activeChannel.id, {
                 onSuccess: (result) =>
@@ -1469,7 +1542,14 @@ export function DomainsPage() {
       ) : null}
 
       <div className="flex flex-col gap-4 @min-[844px]:grid @min-[844px]:grid-cols-[336px_minmax(0,1fr)]">
-        <Card role="region" aria-label="域名" className="min-w-0">
+        <Card
+          role="region"
+          aria-label="域名"
+          className="min-w-0"
+          onPointerEnter={activateDomains}
+          onPointerDown={activateDomains}
+          onFocusCapture={activateDomains}
+        >
           <CardHeader className="flex flex-row items-center justify-between gap-3">
             <CardTitle>域名</CardTitle>
             <Badge variant="secondary" className="tabular-nums">
@@ -1540,7 +1620,7 @@ export function DomainsPage() {
             ) : isMobile ? (
               <MobileCardList>
                 {domains.map((domain) => {
-                  const active = domain.domainName === selectedDomain;
+                  const active = domain.domainName === activeSelectedDomain;
                   return (
                     <Item key={domain.domainId} variant="outline" role="listitem">
                       <ItemContent className="min-w-0">
@@ -1558,7 +1638,7 @@ export function DomainsPage() {
                           className={TOUCH_BUTTON}
                           aria-label={`查看记录 ${domain.domainName}`}
                           aria-current={active ? "true" : undefined}
-                          onClick={() => setSelectedDomain(domain.domainName)}
+                          onClick={() => selectDomain(domain.domainName)}
                         >
                           查看记录
                         </Button>
@@ -1570,14 +1650,14 @@ export function DomainsPage() {
             ) : (
               <div role="list" aria-label="域名列表" className="flex flex-col gap-1">
                 {domains.map((domain) => {
-                  const active = domain.domainName === selectedDomain;
+                  const active = domain.domainName === activeSelectedDomain;
                   return (
                     <div key={domain.domainId} role="listitem">
                       <Button
                         variant={active ? "secondary" : "ghost"}
                         className="w-full justify-between"
                         aria-current={active ? "true" : undefined}
-                        onClick={() => setSelectedDomain(domain.domainName)}
+                        onClick={() => selectDomain(domain.domainName)}
                       >
                         <span className="min-w-0 flex-1 truncate text-left font-mono text-xs">
                           {domain.domainName}
@@ -1590,17 +1670,6 @@ export function DomainsPage() {
               </div>
             )}
 
-            <DataPagination
-              page={domainPage}
-              pageSize={domainPageSize}
-              total={domainsTotal}
-              hrefFor={domainHrefFor}
-              onPageChange={setDomainPage}
-              onPageSizeChange={(next) => {
-                setDomainPageSize(next);
-                setDomainPage(1);
-              }}
-            />
           </CardContent>
         </Card>
 
@@ -1610,8 +1679,11 @@ export function DomainsPage() {
               key={`${activeChannelId}:${activeSelectedDomain}`}
               channelId={activeChannelId}
               domainName={activeSelectedDomain}
+              keyword={keywordParam}
               canWrite={canWrite}
               isMobile={isMobile}
+              paginationActive={footerTarget === "records"}
+              onActivate={activateRecords}
             />
           ) : domainsQuery.isPending ? (
             <Card role="region" aria-label="解析记录" className="min-w-0">
@@ -1633,6 +1705,17 @@ export function DomainsPage() {
           ) : null
         ) : null}
       </div>
+
+      {footerTarget === "domains" && !domainsQuery.isError ? (
+        <PaginationFooter
+          page={domainPage}
+          pageSize={domainPageSize}
+          total={domainsTotal}
+          hrefFor={domainHrefFor}
+          onPageChange={setDomainPage}
+          onPageSizeChange={setDomainPageSize}
+        />
+      ) : null}
 
       <DomainChannelDialog
         open={channelDialogOpen}

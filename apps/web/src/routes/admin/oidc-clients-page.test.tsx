@@ -3,13 +3,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 
 import { toast } from "sonner";
 
 import { OIDCClientsPage } from "@/routes/admin/oidc-clients-page";
 import type { OIDCClient } from "@/lib/api";
-import { mountMobileViewport, resetViewport } from "@/test/list-harness";
+import { PageChromeProvider } from "@/components/blocks/page-chrome";
+import { ChromeFooterProbe, ChromeTitleProbe, mountMobileViewport, resetViewport } from "@/test/list-harness";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -39,14 +40,24 @@ function json(body: unknown, status = 200): Response {
 
 const fetchMock = vi.fn<typeof fetch>();
 
-function renderPage() {
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location">{location.pathname + location.search}</div>;
+}
+
+function renderPage(route = "/oauth-clients") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/oauth-clients"]}>
-        <OIDCClientsPage />
+      <MemoryRouter initialEntries={[route]}>
+        <PageChromeProvider>
+          <ChromeTitleProbe />
+          <ChromeFooterProbe />
+          <OIDCClientsPage />
+          <LocationProbe />
+        </PageChromeProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -208,13 +219,68 @@ describe("OIDCClientsPage", () => {
     expect(screen.getAllByRole("button", { name: "注册应用" }).length).toBeGreaterThan(0);
   });
 
-  it("错误态：加载失败可重试", async () => {
+  it("错误态：加载失败可重试；错误态不渲染分页页脚", async () => {
     fetchMock.mockResolvedValue(json({ error: "boom" }, 500));
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
     expect(await screen.findByText("加载失败")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
+  });
+
+  it("标准分页页脚：分页为 PaginationFooter（进壳层 app-footer，范围 + Select + 真实页码链接），无内联分页", async () => {
+    const items = Array.from({ length: 25 }, (_, index) =>
+      client({ clientId: `app-${index + 1}`, name: `App ${index + 1}` }),
+    );
+    fetchMock.mockResolvedValue(json({ total: items.length, items }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    expect((await screen.findAllByText("App 1")).length).toBeGreaterThan(0);
+    /* 失败条件：若仍把手写/DataPagination 内联在列表容器内或漏挂壳层页脚 → app-footer/pagination-footer 不存在。 */
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
+    expect(within(pagination!).getByText("第 1–20 条，共 25 条")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("每页条数")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("第 2 页")).toHaveAttribute(
+      "href",
+      "/oauth-clients?page=2",
+    );
+    fireEvent.click(within(pagination!).getByRole("button", { name: "下一页" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent("page=2"),
+    );
+    /* 客户端切片：第 2 页显示 App 21–25，不再显示 App 1。 */
+    expect((await screen.findAllByText("App 21")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("App 1")).toBeNull();
+  });
+
+  it("URL 直达：?page=2&pageSize=10 首屏显示第 2 页切片与范围；筛选变化清 page 回第 1 页", async () => {
+    const items = Array.from({ length: 25 }, (_, index) =>
+      client({ clientId: `app-${index + 1}`, name: `App ${index + 1}` }),
+    );
+    fetchMock.mockResolvedValue(json({ total: items.length, items }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage("/oauth-clients?page=2&pageSize=10");
+
+    expect((await screen.findAllByText("App 11")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("App 1")).toBeNull();
+    const pagination = document.querySelector<HTMLElement>(
+      '[data-slot="app-footer"] [data-slot="pagination-footer"]',
+    );
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 11–20 条，共 25 条")).toBeInTheDocument();
+    /* 直开保留 page=2（筛选 effect 首次不重置）。 */
+    expect(screen.getByTestId("location")).toHaveTextContent("page=2");
+
+    fireEvent.change(screen.getByLabelText("搜索应用"), { target: { value: "App 1" } });
+    await waitFor(() => expect(screen.getByTestId("location")).not.toHaveTextContent("page=2"));
+    expect((await screen.findAllByText("App 15")).length).toBeGreaterThan(0);
   });
 });
 

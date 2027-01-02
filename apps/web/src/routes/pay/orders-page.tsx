@@ -9,6 +9,7 @@ import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router";
 import { DownloadIcon, ReceiptTextIcon, RefreshCcwIcon } from "lucide-react";
 
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
@@ -286,45 +287,6 @@ export function OrdersPage() {
         header={header}
         toolbar={toolbar}
         isEmpty={!ordersQuery.isPending && !ordersQuery.isError && items.length === 0}
-        footer={
-          items.length > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-              <p className="text-sm text-muted-foreground" aria-live="polite">
-                第 {(page - 1) * PAGE_SIZE + 1}–{(page - 1) * PAGE_SIZE + items.length} 条（本页）
-              </p>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className={PAY_TOUCH_BUTTON}
-                  disabled={page <= 1 || ordersQuery.isFetching}
-                  onClick={() => {
-                    const next = new URLSearchParams(params);
-                    if (page <= 2) next.delete("page");
-                    else next.set("page", String(page - 1));
-                    setParams(next, { replace: true });
-                  }}
-                >
-                  上一页
-                </Button>
-                <span className="text-sm tabular-nums text-muted-foreground">第 {page} 页</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className={PAY_TOUCH_BUTTON}
-                  disabled={!hasNext || ordersQuery.isFetching}
-                  onClick={() => {
-                    const next = new URLSearchParams(params);
-                    next.set("page", String(page + 1));
-                    setParams(next, { replace: true });
-                  }}
-                >
-                  下一页
-                </Button>
-              </div>
-            </div>
-          ) : undefined
-        }
       >
         {ordersQuery.isPending ? (
           isMobile ? (
@@ -455,6 +417,31 @@ export function OrdersPage() {
           </div>
         )}
       </ListPageLayout>
+
+      {!ordersQuery.isError && items.length > 0 ? (
+        <PaginationFooter
+          page={page}
+          pageSize={PAGE_SIZE}
+          total={items.length}
+          pageCount={hasNext ? page + 1 : page}
+          hasNext={hasNext}
+          busy={ordersQuery.isFetching}
+          rangeLabel={`第 ${(page - 1) * PAGE_SIZE + 1}–${(page - 1) * PAGE_SIZE + items.length} 条（本页）`}
+          hrefFor={(nextPage) => {
+            const next = new URLSearchParams(params);
+            if (nextPage <= 1) next.delete("page");
+            else next.set("page", String(nextPage));
+            const query = next.toString();
+            return query ? `/pay/orders?${query}` : "/pay/orders";
+          }}
+          onPageChange={(nextPage) => {
+            const next = new URLSearchParams(params);
+            if (nextPage <= 1) next.delete("page");
+            else next.set("page", String(nextPage));
+            setParams(next, { replace: true });
+          }}
+        />
+      ) : null}
     </div>
   );
 }

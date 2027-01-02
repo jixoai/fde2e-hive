@@ -212,6 +212,79 @@ describe("交易系统 /pay/system", () => {
     expect(api.requests.some((r) => r.path === "/api/pay/jobs/job-1")).toBe(true);
   });
 
+  it("pay:admin 交易审计分页：壳层页脚显示范围与总数，翻到第 2 页请求 page=2", async () => {
+    const auditItems = Array.from({ length: 10 }, (_, index) => ({
+      id: `ev-${index + 1}`,
+      type: "pay.app.created",
+      actor: { id: "u-self", username: "alice" },
+      ip: null,
+      meta: { summary: `创建交易应用 ${index + 1}` },
+      createdAt: "2026-12-21T09:00:00.000Z",
+    }));
+    const api = mountPayApi({
+      capabilities: ["pay:read", "pay:operate", "pay:admin"],
+      fixtures: {
+        audit: { total: 25, items: auditItems } as never,
+      },
+    });
+    renderPay("/pay/system");
+    expect(await screen.findByText("创建交易应用 1")).toBeInTheDocument();
+    /* 失败条件：若交易审计仍用手写「第 x / y 页」内联条或漏挂壳层页脚 → 断言失败。 */
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
+    expect(within(pagination!).getByText("第 1–10 条，共 25 条")).toBeInTheDocument();
+    expect(within(pagination!).getByRole("button", { name: "下一页" })).toBeEnabled();
+    expect(within(pagination!).getByLabelText("第 3 页")).toHaveAttribute("href", "/pay/system?page=3");
+    fireEvent.click(within(pagination!).getByRole("button", { name: "下一页" }));
+    await waitFor(() =>
+      expect(
+        api.requests.some((r) => r.path === "/api/pay/audit" && r.search.includes("page=2")),
+      ).toBe(true),
+    );
+    /* 直开 ?page=2 请求第 2 页并显示第 11–20 条。 */
+  });
+
+  it("pay:admin 交易审计 URL 直达：?page=2 请求 page=2，范围显示第 11–20 条", async () => {
+    const auditItems = Array.from({ length: 10 }, (_, index) => ({
+      id: `ev-p2-${index + 1}`,
+      type: "pay.app.created",
+      actor: { id: "u-self", username: "alice" },
+      ip: null,
+      meta: { summary: `第2页事件 ${index + 1}` },
+      createdAt: "2026-12-21T09:00:00.000Z",
+    }));
+    const api = mountPayApi({
+      capabilities: ["pay:read", "pay:operate", "pay:admin"],
+      fixtures: { audit: { total: 25, items: auditItems } as never },
+    });
+    renderPay("/pay/system?page=2");
+    expect(await screen.findByText("第2页事件 1")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        api.requests.some((r) => r.path === "/api/pay/audit" && r.search.includes("page=2")),
+      ).toBe(true),
+    );
+    const pagination = document.querySelector<HTMLElement>(
+      '[data-slot="app-footer"] [data-slot="pagination-footer"]',
+    );
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 11–20 条，共 25 条")).toBeInTheDocument();
+  });
+
+  it("pay:admin 交易审计错误态：列表失败时卸载页脚（无 app-footer / pagination-footer）", async () => {
+    mountPayApi({
+      capabilities: ["pay:read", "pay:operate", "pay:admin"],
+      errors: { "GET /api/pay/audit": { code: "E_INTERNAL", message: "服务异常", status: 500 } },
+    });
+    renderPay("/pay/system");
+    expect(await screen.findByText("交易审计暂时无法加载")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
+  });
+
   it("pay:admin 但无渠道：手动查账区给空态引导，不显示选择器", async () => {
     mountPayApi({
       capabilities: ["pay:read", "pay:operate", "pay:admin"],

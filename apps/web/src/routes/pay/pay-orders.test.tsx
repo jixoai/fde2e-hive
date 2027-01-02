@@ -131,6 +131,87 @@ describe("交易订单列表 /pay/orders", () => {
   });
 });
 
+describe("交易订单列表 /pay/orders 分页页脚（feat-hive-pagination-footer）", () => {
+  it("有本页数据：壳层页脚显示「第 1–1 条（本页）」，无全局总数契约（1 条时下一页禁用、无全局 total）", async () => {
+    mountPayApi({ capabilities: ["pay:read"] });
+    renderPay("/pay/orders");
+    expect(await screen.findByText("XM-2026-0001")).toBeInTheDocument();
+    /* 失败条件：若仍内联手写分页（旧「第 1 页」居中 span + 上一页/下一页按钮组）或未进 app-footer → 断言失败。 */
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
+    expect(within(pagination!).getByText("第 1–1 条（本页）")).toBeInTheDocument();
+    expect(within(pagination!).getByRole("button", { name: "上一页" })).toBeDisabled();
+    expect(within(pagination!).getByRole("button", { name: "下一页" })).toBeDisabled();
+    // 无每页选择器（limit 固定 20）
+    expect(within(pagination!).queryByLabelText("每页条数")).toBeNull();
+    // 页码链接真实 href
+    expect(within(pagination!).getByLabelText("第 1 页")).toHaveAttribute("href", "/pay/orders");
+  });
+
+  it("满页（20 条）：hasNext 真 → 下一页可用，点击写 URL page=2 并请求 offset=20", async () => {
+    const many = Array.from({ length: 20 }, (_, index) => ({
+      ...PAY_ORDER,
+      id: `33333333-3333-3333-3333-${String(index + 1).padStart(12, "0")}`,
+      merchantOrderNo: `XM-2026-${String(index + 1).padStart(4, "0")}`,
+    }));
+    const api = mountPayApi({ capabilities: ["pay:read"], fixtures: { orders: many } });
+    renderPay("/pay/orders");
+    expect(await screen.findByText("XM-2026-0001")).toBeInTheDocument();
+    const pagination = document.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 1–20 条（本页）")).toBeInTheDocument();
+    const next = within(pagination!).getByRole("button", { name: "下一页" });
+    expect(next).toBeEnabled();
+    expect(within(pagination!).getByLabelText("第 2 页")).toHaveAttribute("href", "/pay/orders?page=2");
+    fireEvent.click(next);
+    await waitFor(() =>
+      expect(
+        api.requests.some((r) => r.path === "/api/pay/orders" && r.search.includes("offset=20")),
+      ).toBe(true),
+    );
+  });
+
+  it("URL 直达：?page=2 首屏请求 offset=20，范围文案按本页第 21–40 条（10 条 fixture 仍按本页条数）", async () => {
+    const api = mountPayApi({ capabilities: ["pay:read"] });
+    renderPay("/pay/orders?page=2");
+    expect(await screen.findByText("XM-2026-0001")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        api.requests.some((r) => r.path === "/api/pay/orders" && r.search.includes("offset=20")),
+      ).toBe(true),
+    );
+    const pagination = document.querySelector<HTMLElement>(
+      '[data-slot="app-footer"] [data-slot="pagination-footer"]',
+    );
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 21–21 条（本页）")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("第 1 页")).toHaveAttribute("href", "/pay/orders");
+    expect(within(pagination!).getByRole("button", { name: "上一页" })).toBeEnabled();
+  });
+
+  it("错误态：列表失败时卸载页脚（无 app-footer / pagination-footer）", async () => {
+    mountPayApi({
+      capabilities: ["pay:read"],
+      errors: { "GET /api/pay/orders": { code: "E_INTERNAL", message: "服务异常", status: 500 } },
+    });
+    renderPay("/pay/orders");
+    expect(await screen.findByText("交易订单暂时无法加载")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
+  });
+
+  it("空态：无页脚（不渲染 app-footer / pagination-footer）", async () => {
+    mountPayApi({ capabilities: ["pay:read"], fixtures: { orders: [] } });
+    renderPay("/pay/orders");
+    expect(await screen.findByText("还没有交易订单")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
+  });
+});
+
 describe("交易订单详情 /pay/orders/:id", () => {
   it("展示订单字段与事件列表（含 api 失败的事件区错误）", async () => {
     mountPayApi({

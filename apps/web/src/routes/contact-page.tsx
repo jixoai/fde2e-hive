@@ -6,15 +6,14 @@
 // - <md：列表单栏，点选后阅读区全屏（带返回），左栏收进 Sheet。
 // 权限只认能力：进入 contact:read；状态流转 contact:write；订阅写 contact:manage。
 // 实时主通道是 `/api/admin/contact/events`（SSE），不支持时 queries 15s 轮询兜底。
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
 import {
   ArchiveIcon,
   Building2Icon,
+  ChevronLeftIcon,
   CheckCircle2Icon,
   ChevronDownIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   ClockIcon,
   DownloadIcon,
   InboxIcon,
@@ -31,6 +30,7 @@ import {
 import { toast } from "sonner";
 
 import { EmptyState } from "@/components/blocks/empty-state";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { ErrorState } from "@/components/blocks/error-state";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import {
@@ -63,7 +63,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Item } from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -72,6 +71,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import {
   Sheet,
@@ -121,7 +121,7 @@ const TOUCH_ITEM = "max-md:min-h-11 pointer-coarse:min-h-11";
 /** 工作区高度：扣掉 AppShell 顶栏与内容安全区 `--content-inset`（<1024 16px / ≥1024 24px）；
    底部以 `-mb-(--content-inset)` 贴边（与壳层 `.app-content-safe` 的 padding 同源）。 */
 const WORKSPACE_FRAME =
-  "@container -mb-(--content-inset) flex h-[calc(100dvh-var(--header-height)-var(--content-inset))] min-h-0 overflow-hidden border-t";
+  "@container -mb-(--content-inset) flex h-[calc(100dvh-var(--header-height)-var(--content-inset)-var(--footer-height))] min-h-0 overflow-hidden border-t";
 
 const STATUS_ITEMS = [
   { value: "all", label: "全部" },
@@ -517,88 +517,6 @@ function ContactListSkeleton() {
   );
 }
 
-function ContactListPagination({
-  page,
-  pageSize,
-  total,
-  onPageChange,
-  onPageSizeChange,
-}: {
-  page: number;
-  pageSize: number;
-  total: number;
-  onPageChange: (page: number) => void;
-  onPageSizeChange: (pageSize: number) => void;
-}) {
-  if (total <= 0) return null;
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
-  const current = Math.min(page, pageCount);
-  const from = (current - 1) * pageSize + 1;
-  const to = Math.min(current * pageSize, total);
-
-  return (
-    <footer className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2">
-      <p className="text-xs text-muted-foreground tabular-nums">
-        第 {from}–{to} / 共 {total}
-      </p>
-      <div className="flex items-center gap-1">
-        <Select
-          value={String(pageSize)}
-          onValueChange={(value) => onPageSizeChange(Number(value))}
-          items={PAGE_SIZE_OPTIONS.map((size) => ({
-            label: `${size}/页`,
-            value: String(size),
-          }))}
-        >
-          <SelectTrigger
-            size="sm"
-            className={cn("w-20", TOUCH_BUTTON)}
-            aria-label="每页条数"
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              {PAGE_SIZE_OPTIONS.map((size) => (
-                <SelectItem
-                  key={size}
-                  value={String(size)}
-                  className={TOUCH_ITEM}
-                >
-                  {size} 条/页
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className={TOUCH_ICON}
-          aria-label="上一页"
-          disabled={current <= 1}
-          onClick={() => onPageChange(current - 1)}
-        >
-          <ChevronLeftIcon />
-        </Button>
-        <span className="min-w-10 text-center text-xs text-muted-foreground tabular-nums">
-          {current} / {pageCount}
-        </span>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className={TOUCH_ICON}
-          aria-label="下一页"
-          disabled={current >= pageCount}
-          onClick={() => onPageChange(current + 1)}
-        >
-          <ChevronRightIcon />
-        </Button>
-      </div>
-    </footer>
-  );
-}
-
 /** 导出格式菜单：官方 DropdownMenu 承载 5 种格式（csv/xlsx/html/pdf/png），
  *  触发器沿用原来的导出按钮文案与无障碍名，执行中禁用并显示「导出中…」。 */
 function ContactExportMenu({
@@ -685,6 +603,8 @@ function ContactListPane({
   onClearFilters,
   onPageChange,
   onPageSizeChange,
+  hrefFor,
+  hidePagination = false,
   onOpenNav,
 }: {
   items: ContactSubmission[];
@@ -718,6 +638,10 @@ function ContactListPane({
   onClearFilters: () => void;
   onPageChange: (page: number) => void;
   onPageSizeChange: (pageSize: number) => void;
+  /** 页码 → 可分享 URL（真实链接） */
+  hrefFor: (page: number, pageSize: number) => string;
+  /** 窄屏（<640）阅读态：列表容器已隐藏，不渲染/不注册分页页脚（避免页脚外泄可点）。 */
+  hidePagination?: boolean;
   onOpenNav: () => void;
 }) {
   const selectedCount = selectedIds.size;
@@ -931,13 +855,16 @@ function ContactListPane({
         </ScrollArea>
       </div>
 
-      <ContactListPagination
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        onPageChange={onPageChange}
-        onPageSizeChange={onPageSizeChange}
-      />
+      {hidePagination || isError ? null : (
+        <PaginationFooter
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          hrefFor={hrefFor}
+          onPageChange={onPageChange}
+          onPageSizeChange={onPageSizeChange}
+        />
+      )}
     </section>
   );
 }
@@ -1483,6 +1410,35 @@ function ContactSubscriptionsSheet({
   );
 }
 
+/** 工作区容器宽度（ResizeObserver）：与 CSS 容器查询 `@min-[640px]` 同一判据，
+    用于决定窄容器阅读态是否整件卸载分页页脚（不依赖视口断点）。 */
+function useWorkspaceWidth<T extends HTMLElement>(dep: unknown) {
+  const ref = useRef<T | null>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const apply = (next: number) => {
+      const normalized = Number.isFinite(next) && next > 0 ? next : 0;
+      setWidth((prev) => (prev === normalized ? prev : normalized));
+    };
+    const measure = () => {
+      const rectWidth = node.getBoundingClientRect().width;
+      apply(rectWidth || node.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const next = entry?.contentRect?.width ?? node.getBoundingClientRect().width;
+      apply(next);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [dep]);
+  return { ref, width };
+}
+
 // —— 页面 ——
 
 function ContactPageSkeleton() {
@@ -1530,6 +1486,9 @@ export function ContactPage() {
   const lastWrittenSearch = useRef(qParam);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /* 列表栏显隐与页脚卸载共用同一判据：已选中 + 工作区容器 <640（与 CSS `@min-[640px]` 同源）。 */
+  const workspace = useWorkspaceWidth<HTMLDivElement>(selectedId);
+  const listPaneHidden = selectedId !== null && workspace.width < 640;
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -1747,7 +1706,7 @@ export function ContactPage() {
   }
 
   return (
-    <div className={WORKSPACE_FRAME}>
+    <div ref={workspace.ref} data-slot="contact-workspace" className={WORKSPACE_FRAME}>
       <aside className="hidden w-56 shrink-0 border-r bg-muted/35 p-3 @min-[900px]:block">
         <ContactSidebar
           stats={stats.data}
@@ -1803,10 +1762,12 @@ export function ContactPage() {
       </Sheet>
 
       <div
+        data-slot="contact-list-pane"
+        data-list-pane-hidden={listPaneHidden ? "true" : undefined}
         className={cn(
           "h-full min-w-0 flex-col bg-card",
-          selectedId
-            ? "hidden @min-[640px]:flex @min-[640px]:w-72 @min-[640px]:shrink-0 @min-[1100px]:w-96"
+          listPaneHidden
+            ? "hidden"
             : "flex w-full @min-[640px]:w-72 @min-[640px]:shrink-0 @min-[1100px]:w-96",
         )}
       >
@@ -1852,6 +1813,16 @@ export function ContactPage() {
               true,
             )
           }
+          hrefFor={(nextPage, nextPageSize) => {
+            const next = new URLSearchParams(searchParams);
+            if (nextPage <= 1) next.delete("page");
+            else next.set("page", String(nextPage));
+            if (nextPageSize === DEFAULT_PAGE_SIZE) next.delete("pageSize");
+            else next.set("pageSize", String(nextPageSize));
+            const query = next.toString();
+            return query ? `/contact?${query}` : "/contact";
+          }}
+          hidePagination={listPaneHidden}
           onOpenNav={() => setMobileNavOpen(true)}
         />
       </div>

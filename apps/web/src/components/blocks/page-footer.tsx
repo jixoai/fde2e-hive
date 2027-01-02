@@ -18,6 +18,10 @@
 //   「保存修改」（含 Spinner，dirty/invalid/pending 时禁用）；窄屏文案一行 + 按钮右对齐
 //   （按钮 `max-md:h-11 pointer-coarse:h-11` 触控 ≥44px），长文案 truncate 不换行不溢出；
 // - 复用 `PageFooter` 的 portal/宿主/降级机制，不重复第二套底部条样式。
+//
+// 与 `PaginationFooter`（data-pagination.tsx）不共存：同一页若同时挂 `SaveBar` 与
+// `PaginationFooter`，按本文件 `registerFooter` 的既有顺序「后注册者为准」，只渲染一个页脚
+// （当前无此页面；本轮不新增仲裁机制）。
 import { useId, useLayoutEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { RotateCcwIcon, SaveIcon } from "lucide-react";

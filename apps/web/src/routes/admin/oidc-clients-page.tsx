@@ -6,7 +6,8 @@
 // 注册向导（change feat-hive-oidc-clients-steps）：复用共享 `Steps`（variant="dialog" Dialog 内嵌形态：
 // 纵向紧凑步骤条 + 内容区独立滚动 + 页脚走 DialogFooter）；不再手写「注册 OIDC 应用 · {step}/2」
 // 与第一步/第二步说明文案。步骤状态机仍由本页持有（step 1/2 + 既有校验/提交逻辑不变）。
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useUrlPagination } from "@/lib/list-params";
 import { formatDistanceToNow } from "date-fns";
 import { zhCN } from "date-fns/locale";
 import {
@@ -22,7 +23,7 @@ import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { CopyButton } from "@/components/blocks/copy-button";
-import { DataPagination } from "@/components/blocks/data-pagination";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { ErrorState } from "@/components/blocks/error-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
@@ -146,11 +147,13 @@ export function OIDCClientsPage() {
   const update = useAdminUpdateOIDCClient();
   const rotate = useAdminRotateOIDCClientSecret();
 
+  /* 分页以 URL 为单一真相（page/pageSize；默认值不写 URL）：PaginationFooter 真实链接可分享/直开。 */
+  const { page, pageSize, setPage, setPageSize, resetPage, hrefFor } = useUrlPagination({
+    basePath: "/oauth-clients",
+  });
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
   const [createOpen, setCreateOpen] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
   const [form, setForm] = useState<CreateForm>(EMPTY_FORM);
@@ -175,6 +178,16 @@ export function OIDCClientsPage() {
   const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const pagedItems = items.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  /* 客户端筛选/搜索变化回第 1 页（清 URL page）；首次挂载不重置以保留直开 ?page=N。 */
+  const initialFilters = useRef({ search, kindFilter, statusFilter });
+  useEffect(() => {
+    const last = initialFilters.current;
+    if (last.search === search && last.kindFilter === kindFilter && last.statusFilter === statusFilter) {
+      return;
+    }
+    initialFilters.current = { search, kindFilter, statusFilter };
+    resetPage();
+  }, [search, kindFilter, statusFilter, resetPage]);
 
   const openCreate = () => {
     setForm(EMPTY_FORM);
@@ -273,6 +286,7 @@ export function OIDCClientsPage() {
   };
 
   return (
+    <>
     <ListPageLayout
       header={
         <PageHeader
@@ -337,25 +351,10 @@ export function OIDCClientsPage() {
         </div>
       }
       isEmpty={(clients.data?.items.length ?? 0) === 0}
-      footer={
-        <div className="flex flex-col gap-3">
-          <DataPagination
-            page={currentPage}
-            pageSize={pageSize}
-            total={items.length}
-            hrefFor={(target, size) => `/oauth-clients?page=${target}&pageSize=${size}`}
-            onPageChange={setPage}
-            onPageSizeChange={(size) => {
-              setPageSize(size);
-              setPage(1);
-            }}
-          />
-          <p className="text-xs text-muted-foreground">
-            共 {clients.data?.total ?? 0} 个应用；secret 只在创建/轮换响应出现一次。
-          </p>
-        </div>
-      }
     >
+      <p className="text-xs text-muted-foreground">
+        共 {clients.data?.total ?? 0} 个应用；secret 只在创建/轮换响应出现一次。
+      </p>
       {clients.isPending ? (
         isMobile ? (
           <MobileCardSkeleton rows={4} />
@@ -789,5 +788,16 @@ export function OIDCClientsPage() {
         note="关闭后无法再次查看；只能通过轮换 secret 重新生成。请通过安全渠道交给应用。"
       />
     </ListPageLayout>
+    {!clients.isError ? (
+      <PaginationFooter
+        page={currentPage}
+        pageSize={pageSize}
+        total={items.length}
+        hrefFor={hrefFor}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+      />
+    ) : null}
+    </>
   );
 }

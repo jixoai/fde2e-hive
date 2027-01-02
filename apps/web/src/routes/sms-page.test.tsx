@@ -967,6 +967,15 @@ describe("SmsPage", () => {
 
     expect(await screen.findByText("138****8000")).toBeInTheDocument();
     expect(screen.getByText("第 1–20 条，共 45 条")).toBeInTheDocument();
+    /* 失败条件：若仍把 DataPagination 内联在记录卡片内（list-page-footer）或漏挂壳层页脚 → 断言失败。 */
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
+    expect(within(pagination!).getByLabelText("第 2 页")).toHaveAttribute(
+      "href",
+      expect.stringContaining("tab=messages"),
+    );
 
     // 翻页：发出 page=2 请求
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
@@ -987,7 +996,8 @@ describe("SmsPage", () => {
       ).toBe(true),
     );
     // 表格行断言（区分筛选按钮「已送达」）：仅 failed + delivery_failed 两行，无已送达徽章
-    const messagesTable = screen.getByRole("table");
+    /* URL 状态更新后查询在途：等表格出现（而非同步 get）。 */
+    const messagesTable = await screen.findByRole("table");
     expect(await within(messagesTable).findByText("送达失败")).toBeInTheDocument();
     expect(within(messagesTable).getByText("发送失败")).toBeInTheDocument();
     expect(within(messagesTable).queryByText("已送达")).toBeNull();
@@ -1396,4 +1406,96 @@ describe("SmsPage · 对话框三段标准布局", () => {
   });
 });
 
+});
+
+describe("SmsPage 记录页签 URL 直达（feat-hive-pagination-footer）", () => {
+  it("?groupId=g-1&tab=messages&page=2 直开请求第 2 页、页脚范围与链接保留频道/页签", async () => {
+    const message = {
+      id: "m-url-1",
+      groupId: "g-1",
+      channelId: "c-1",
+      signatureId: null,
+      templateId: "t-1",
+      provider: "aliyun",
+      providerMessageId: "biz-9",
+      providerRequestId: "req-9",
+      toMasked: "139****9000",
+      bodyMasked: "【Hive】验证码••••••",
+      status: "delivered" as const,
+      errorCode: null,
+      errorMessage: null,
+      requestId: "req-9",
+      sentAt: null,
+      deliveredAt: null,
+      createdAt: "2026-12-28T00:00:00.000Z",
+      updatedAt: "2026-12-28T00:00:00.000Z",
+    };
+    const api = mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+      if (url.includes("/api/sms/messages")) {
+        const parsed = new URL(url, "http://localhost");
+        const page = Number(parsed.searchParams.get("page") ?? "1");
+        return json({ items: [message], total: 45, page, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />, { route: "/sms?groupId=g-1&tab=messages&page=2" });
+    expect(await screen.findByText("139****9000")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        api.calls.some(
+          (url) =>
+            url.includes("/api/sms/messages") &&
+            new URL(url, "http://localhost").searchParams.get("page") === "2",
+        ),
+      ).toBe(true),
+    );
+    const pagination = document.querySelector<HTMLElement>(
+      '[data-slot="app-footer"] [data-slot="pagination-footer"]',
+    );
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 21–40 条，共 45 条")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("第 1 页")).toHaveAttribute(
+      "href",
+      expect.stringContaining("tab=messages"),
+    );
+    expect(within(pagination!).getByLabelText("第 3 页")).toHaveAttribute(
+      "href",
+      expect.stringContaining("page=3"),
+    );
+  });
+
+  it("记录页签错误态：列表失败时卸载页脚（无 app-footer / pagination-footer）", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/sms/groups/g-1/signatures")) return json({ items: [] });
+      if (url.includes("/api/sms/messages")) {
+        return json({ code: "E_INTERNAL", message: "发送记录服务异常" }, 500);
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />, { route: "/sms?tab=messages" });
+    expect(await screen.findByText("发送记录暂时无法加载")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
+  });
 });

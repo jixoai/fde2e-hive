@@ -6,10 +6,12 @@
 // 交易审计（仅 pay:admin：GET /api/pay/audit，过滤 pay.* 事件；并提供跳转 /audit 的入口）。
 // 五态：骨架 / 空（无渠道时手动查账区给引导）/ 错 / 权限不足（pay:admin 区域）/ 成功。
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
+import { parsePage } from "@/lib/list-params";
 import { ActivityIcon, ScrollTextIcon, ServerCogIcon, RefreshCcwIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
@@ -87,7 +89,20 @@ export function SystemPage() {
   const [channelId, setChannelId] = useState("");
   const [job, setJob] = useState<PayJob | null>(null);
   const jobQuery = usePayJob(job?.id ?? null, Boolean(job));
-  const [auditPage, setAuditPage] = useState(1);
+  /* 交易审计分页以 URL 为单一真相（page；每页固定 10 不写 pageSize）：PaginationFooter 真实链接可分享/直开。 */
+  const [searchParams, setSearchParams] = useSearchParams();
+  const auditPage = parsePage(searchParams.get("page"));
+  const setAuditPage = (next: number) => {
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (next <= 1) params.delete("page");
+        else params.set("page", String(next));
+        return params;
+      },
+      { replace: true },
+    );
+  };
   const auditQuery = usePayAudit(auditPage, AUDIT_PAGE_SIZE, canAdmin);
 
   const channels = channelsQuery.data?.items ?? [];
@@ -95,7 +110,6 @@ export function SystemPage() {
   const activeJob = jobQuery.data?.job ?? job;
   const audit = auditQuery.data;
   const auditTotal = audit?.total ?? 0;
-  const auditPageCount = Math.max(1, Math.ceil(auditTotal / AUDIT_PAGE_SIZE));
 
   if (forbidden) {
     return (
@@ -371,24 +385,26 @@ export function SystemPage() {
                   </Table>
                 </div>
               )}
-              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                <p className="text-sm text-muted-foreground" aria-live="polite">
-                  第 {(auditPage - 1) * AUDIT_PAGE_SIZE + 1}–{(auditPage - 1) * AUDIT_PAGE_SIZE + (audit?.items.length ?? 0)} 条，共 {auditTotal} 条
-                </p>
-                <div className="flex items-center gap-2">
-                  <Button variant="outline" size="sm" className={PAY_TOUCH_BUTTON} disabled={auditPage <= 1} onClick={() => setAuditPage((p) => Math.max(1, p - 1))}>
-                    上一页
-                  </Button>
-                  <span className="text-sm tabular-nums text-muted-foreground">第 {auditPage} / {auditPageCount} 页</span>
-                  <Button variant="outline" size="sm" className={PAY_TOUCH_BUTTON} disabled={auditPage >= auditPageCount} onClick={() => setAuditPage((p) => Math.min(auditPageCount, p + 1))}>
-                    下一页
-                  </Button>
-                </div>
-              </div>
             </>
           )}
         </CardContent>
       </Card>
+
+      {canAdmin && auditTotal > 0 && !auditQuery.isError ? (
+        <PaginationFooter
+          page={auditPage}
+          pageSize={AUDIT_PAGE_SIZE}
+          total={auditTotal}
+          hrefFor={(nextPage) => {
+            const params = new URLSearchParams(searchParams);
+            if (nextPage <= 1) params.delete("page");
+            else params.set("page", String(nextPage));
+            const query = params.toString();
+            return query ? `/pay/system?${query}` : "/pay/system";
+          }}
+          onPageChange={setAuditPage}
+        />
+      ) : null}
     </div>
   );
 }

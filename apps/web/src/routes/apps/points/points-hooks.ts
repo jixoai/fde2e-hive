@@ -1,5 +1,5 @@
 // FDE2E Hive web —— 积分管理查询 hooks（/apps/points，管理员；零存储通讯契约 §2）
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import { api, type PointsStatsQuery, type PointsTransactionReason } from "@/lib/api";
 
@@ -38,6 +38,7 @@ export function usePointsAccounts(query: { q?: string; page?: number; pageSize?:
   return useQuery({
     queryKey: pointsQueryKeys.accounts(query),
     queryFn: () => api.pointsAccounts(query),
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -51,5 +52,6 @@ export function usePointsTransactions(query: {
   return useQuery({
     queryKey: pointsQueryKeys.transactions(query),
     queryFn: () => api.pointsTransactions(query),
+    placeholderData: keepPreviousData,
   });
 }

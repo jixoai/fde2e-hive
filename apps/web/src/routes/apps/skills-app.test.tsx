@@ -3,7 +3,7 @@
 // 覆盖：目录筛选/分页/五态、详情（正文/文件树/下载/元数据）、文件树凭据不足、
 // 治理面能力门、按块降级、账本口径（系统 actor / 基于账本聚合）、无 Agent/MCP/安装命令。
 import { afterEach, describe, expect, it } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 
 import type { Capability } from "@/lib/api";
 import type {
@@ -148,6 +148,15 @@ describe("目录 /apps/skills", () => {
 
     expect(await screen.findByText("第 11–20 条，共 45 条")).toBeInTheDocument();
     expect(calls.some((url) => url.includes("page=2") && url.includes("page_size=10"))).toBe(true);
+    /* 失败条件：若仍把 DataPagination 内联在目录列表底部（list-page-footer）或漏挂壳层页脚 → 断言失败。 */
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
+    expect(within(pagination!).getByLabelText("第 3 页")).toHaveAttribute(
+      "href",
+      "/apps/skills?page=3&pageSize=10",
+    );
   });
 
   it("空目录：引导式空态（不是「暂无数据」）", async () => {
@@ -392,6 +401,13 @@ describe("使用记录 /apps/skills?view=activity", () => {
     expect(screen.getByText(/下载量基于账本聚合/)).toBeInTheDocument();
     expect(screen.getAllByText("3").length).toBeGreaterThan(0);
     expect(screen.getAllByText("youtube.com").length).toBeGreaterThan(0);
+    /* 失败条件：若使用记录仍内联分页（DataPagination）或漏挂壳层页脚 → 断言失败。 */
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
+    expect(within(pagination!).getByText("第 1–2 条，共 2 条")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("每页条数")).toBeInTheDocument();
   });
 
   it("按技能过滤：filtered 标记与 Hive 侧过滤说明", async () => {
@@ -403,6 +419,42 @@ describe("使用记录 /apps/skills?view=activity", () => {
 
     expect(await screen.findByText(/已按技能/)).toBeInTheDocument();
     expect(screen.getByText(/该过滤在 Hive 侧执行/)).toBeInTheDocument();
+  });
+
+  it("活动分页 URL 直达：view=activity&page=2&pageSize=10 请求第 2 页，页脚链接保留 view", async () => {
+    const calls: string[] = [];
+    mountApi((raw) => {
+      const url = new URL(raw, "http://localhost");
+      calls.push(raw);
+      if (url.pathname === "/api/auth/me") {
+        return json({ ...makeMe(), capabilities: capabilities("skills:read", "skills:manage") });
+      }
+      return json({
+        ...activity,
+        total: 45,
+        page: Number(url.searchParams.get("page") ?? "1"),
+        pageSize: Number(url.searchParams.get("page_size") ?? "20"),
+      });
+    });
+    renderPage(<SkillsApp />, { route: "/apps/skills?view=activity&page=2&pageSize=10" });
+    expect((await screen.findAllByText("下载")).length).toBeGreaterThan(0);
+    await waitFor(() =>
+      expect(
+        calls.some((url) => {
+          const params = new URL(url, "http://localhost").searchParams;
+          return url.includes("/api/apps/skills/activity") && params.get("page") === "2" && params.get("page_size") === "10";
+        }),
+      ).toBe(true),
+    );
+    const pagination = document.querySelector<HTMLElement>(
+      '[data-slot="app-footer"] [data-slot="pagination-footer"]',
+    );
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 11–20 条，共 45 条")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("第 3 页")).toHaveAttribute(
+      "href",
+      "/apps/skills?view=activity&page=3&pageSize=10",
+    );
   });
 });
 

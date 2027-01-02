@@ -25,7 +25,7 @@ import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { CopyableId, copyToClipboard } from "@/components/blocks/copy-button";
-import { DataPagination } from "@/components/blocks/data-pagination";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorBlock } from "@/components/blocks/error-block";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
@@ -368,16 +368,6 @@ export function TunnelsPage() {
         }
         toolbar={forbidden ? undefined : toolbar}
         isEmpty={total === 0}
-        footer={
-          <DataPagination
-            page={list.page}
-            pageSize={list.pageSize}
-            total={total}
-            hrefFor={list.hrefFor}
-            onPageChange={list.setPage}
-            onPageSizeChange={list.setPageSize}
-          />
-        }
       >
         {forbidden ? (
           <ErrorBlock
@@ -586,6 +576,17 @@ export function TunnelsPage() {
           </div>
         )}
       </ListPageLayout>
+
+      {!forbidden && !query.isError ? (
+        <PaginationFooter
+          page={list.page}
+          pageSize={list.pageSize}
+          total={total}
+          hrefFor={list.hrefFor}
+          onPageChange={list.setPage}
+          onPageSizeChange={list.setPageSize}
+        />
+      ) : null}
 
       <TunnelCreateSheet
         open={createOpen}

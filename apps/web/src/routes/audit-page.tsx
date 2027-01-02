@@ -10,10 +10,8 @@
 //
 // 作用域真源唯一（spec console-ux「作用域切换器与真源唯一」）：数据来源只由顶栏
 // `ScopeSwitcher` 经 `useScope()` 决定，页面内不再提供第二个「全站」开关。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
   EyeIcon,
   LogOutIcon,
   RefreshCcwIcon,
@@ -22,6 +20,7 @@ import {
 } from "lucide-react";
 import { useNavigate } from "react-router";
 
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { ErrorBlock } from "@/components/blocks/error-block";
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
@@ -39,7 +38,6 @@ import {
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -78,10 +76,9 @@ import {
   formatAuditTime,
 } from "@/lib/audit-format";
 import { useAudit, useLogout } from "@/lib/hooks";
+import { useUrlPagination } from "@/lib/list-params";
 import { clearActiveUrlToken } from "@/lib/url-token";
 import { useScope } from "@/lib/scope";
-
-const PAGE_SIZES = [10, 20, 50] as const;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -388,8 +385,11 @@ export function AuditPage() {
   const allEvents = scope === "all";
   const now = useMinuteTick();
 
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  /* 分页以 URL 为单一真相（page/pageSize；默认值不写 URL）：PaginationFooter 真实链接可分享/直开。 */
+  const { page, pageSize, setPage, setPageSize, resetPage, hrefFor } = useUrlPagination({
+    basePath: "/audit",
+  });
+  const resetPageRef = { current: resetPage };
   const [type, setType] = useState("");
   const [range, setRange] = useState<TimeRange>("all");
   const [rangeAnchor, setRangeAnchor] = useState(() => Date.now());
@@ -397,9 +397,12 @@ export function AuditPage() {
   const [until, setUntil] = useState("");
   const [selected, setSelected] = useState<AuditEvent | null>(null);
 
-  // 作用域切换后回到第一页：旧页码属于旧作用域的浏览位置，直接沿用会落到空页。
+  // 作用域切换后回到第一页（仅切换时清 URL page；首次挂载保留直开 URL 的 page）。
+  const lastScope = useRef(scope);
   useEffect(() => {
-    setPage(1);
+    if (lastScope.current === scope) return;
+    lastScope.current = scope;
+    resetPageRef.current();
   }, [scope]);
 
   const sinceQuery = useMemo(() => {
@@ -420,7 +423,6 @@ export function AuditPage() {
   const filtered = type !== "" || range !== "all";
   const total = query.data?.total ?? 0;
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const showFactColumn = items.some((event) => auditSummaryFact(event) !== null);
   const scopeLabel = allEvents
     ? "全站事件（含所有账号）"
@@ -431,7 +433,7 @@ export function AuditPage() {
     setRange("all");
     setSince("");
     setUntil("");
-    setPage(1);
+    resetPage();
   };
 
   return (
@@ -445,7 +447,7 @@ export function AuditPage() {
               value={type}
               onValueChange={(value) => {
                 setType(value ?? "");
-                setPage(1);
+                resetPage();
               }}
               items={AUDIT_TYPE_FILTERS.map((entry) => ({
                 label: entry.label,
@@ -476,7 +478,7 @@ export function AuditPage() {
                   setSince("");
                   setUntil("");
                 }
-                setPage(1);
+                resetPage();
               }}
               items={TIME_RANGE_ITEMS.map((entry) => ({
                 label: entry.label,
@@ -520,7 +522,7 @@ export function AuditPage() {
                     value={since}
                     onChange={(event) => {
                       setSince(event.target.value);
-                      setPage(1);
+                      resetPage();
                     }}
                   />
                 </Field>
@@ -532,7 +534,7 @@ export function AuditPage() {
                     value={until}
                     onChange={(event) => {
                       setUntil(event.target.value);
-                      setPage(1);
+                      resetPage();
                     }}
                   />
                 </Field>
@@ -550,7 +552,7 @@ export function AuditPage() {
           scope={scope}
           onSwitchToMine={() => {
             setScope("mine");
-            setPage(1);
+            resetPage();
           }}
           onRetry={() => void query.refetch()}
         />
@@ -649,64 +651,20 @@ export function AuditPage() {
               })}
             </ItemGroup>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <span className="tabular-nums">
-                  第 {total === 0 ? 0 : (page - 1) * pageSize + 1}-{Math.min(page * pageSize, total)} 条
-                </span>
-                <span aria-hidden>·</span>
-                <span className="tabular-nums" aria-live="polite">
-                  第 {page} / {pageCount} 页
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Label htmlFor="audit-page-size" className="text-xs text-muted-foreground">
-                  每页
-                </Label>
-                <Select
-                  value={String(pageSize)}
-                  onValueChange={(value) => {
-                    setPageSize(Number(value ?? "20"));
-                    setPage(1);
-                  }}
-                  items={PAGE_SIZES.map((size) => ({ label: String(size), value: String(size) }))}
-                >
-                  <SelectTrigger id="audit-page-size" size="sm" className="w-20">
-                    <SelectValue placeholder={String(pageSize)} />
-                  </SelectTrigger>
-                  <SelectContent side="top">
-                    <SelectGroup>
-                      {PAGE_SIZES.map((size) => (
-                        <SelectItem key={size} value={String(size)}>
-                          {size}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label="上一页"
-                  onClick={() => setPage((current) => Math.max(1, current - 1))}
-                  disabled={page <= 1}
-                >
-                  <ChevronLeftIcon />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label="下一页"
-                  onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
-                  disabled={page >= pageCount}
-                >
-                  <ChevronRightIcon />
-                </Button>
-              </div>
-            </div>
           </CardContent>
         </Card>
       )}
+
+      {total > 0 && !query.isError ? (
+        <PaginationFooter
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          hrefFor={hrefFor}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
+      ) : null}
 
       <EventDetailSheet
         event={selected}

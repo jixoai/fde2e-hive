@@ -4,8 +4,8 @@
 // 显示；审核归阿里云（无本地审核通过/标记通过），服务端仍二次校验。
 // 五态：加载骨架 / 引导式空态 / 错误可重试 / 权限不足 / 成功 toast；<1024 卡片化。
 import { withUrlTokenQuery } from "@/lib/url-token";
-import { useEffect, useLayoutEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Link } from "react-router";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   ActivityIcon,
@@ -28,7 +28,7 @@ import {
 import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
-import { DataPagination } from "@/components/blocks/data-pagination";
+import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
@@ -105,6 +105,7 @@ import { hiveOrigin } from "@/lib/entry";
 import { useEntry } from "@/lib/entry-context";
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
+import { PAGE_SIZE_OPTIONS, parsePage } from "@/lib/list-params";
 import { useDebouncedValue, useMe } from "@/lib/hooks";
 import { isAdminAccount } from "@/lib/scope";
 import {
@@ -209,6 +210,19 @@ const MESSAGE_STATUS: Record<
 };
 
 type MessageStatusFilter = "all" | "delivered" | "failed";
+type SmsDetailTab = "templates" | "channels" | "signatures" | "messages" | "usage";
+const SMS_DETAIL_TABS: readonly SmsDetailTab[] = [
+  "templates",
+  "channels",
+  "signatures",
+  "messages",
+  "usage",
+];
+function parseSmsDetailTab(raw: string | null): SmsDetailTab {
+  return raw && (SMS_DETAIL_TABS as readonly string[]).includes(raw)
+    ? (raw as SmsDetailTab)
+    : "templates";
+}
 
 const MESSAGE_STATUS_FILTERS: Array<{ value: MessageStatusFilter; label: string }> = [
   { value: "all", label: "全部" },
@@ -2490,10 +2504,40 @@ export function SmsPage() {
   const deleteGroup = useDeleteSmsGroup();
   const groups = groupsQuery.data?.items ?? [];
 
-  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  /* 频道与页签写入 URL：记录页签分页真实链接直开落到同一频道/页签/页码。 */
+  const [messageParams, setMessageParams] = useSearchParams();
+  const selectedGroupId = messageParams.get("groupId");
   const selectedGroup =
     groups.find((group) => group.id === selectedGroupId) ?? groups[0] ?? null;
   const groupId = selectedGroup?.id ?? null;
+  const detailTab = parseSmsDetailTab(messageParams.get("tab"));
+  const updateSmsParams = (
+    patch: Record<string, string | undefined>,
+    replace = true,
+  ) => {
+    setMessageParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [key, value] of Object.entries(patch)) {
+          if (!value) next.delete(key);
+          else next.set(key, value);
+        }
+        return next;
+      },
+      { replace },
+    );
+  };
+  const selectGroup = (nextGroupId: string | null) => {
+    updateSmsParams({
+      groupId: nextGroupId && nextGroupId !== (groups[0]?.id ?? null) ? nextGroupId : undefined,
+      page: undefined,
+    });
+  };
+  const selectDetailTab = (nextTab: SmsDetailTab) => {
+    updateSmsParams({
+      tab: nextTab === "templates" ? undefined : nextTab,
+    });
+  };
 
   const templatesQuery = useSmsTemplates(groupId && canRead ? groupId : null);
   const templates = templatesQuery.data?.items ?? [];
@@ -2515,9 +2559,42 @@ export function SmsPage() {
       ? templatesPending + signaturesPending
       : null;
 
-  const [messagesPage, setMessagesPage] = useState(1);
-  const [messagesPageSize, setMessagesPageSize] = useState(20);
-  const [messagesStatus, setMessagesStatus] = useState<MessageStatusFilter>("all");
+  /* 记录页签分页以 URL 为单一真相（page/pageSize；默认值不写 URL）：PaginationFooter 真实链接可分享/直开。 */
+  const messagesPage = parsePage(messageParams.get("page"));
+  const messagesPageSize = (() => {
+    const value = Number(messageParams.get("pageSize") ?? "20");
+    return PAGE_SIZE_OPTIONS.includes(value as 10 | 20 | 50) ? value : 20;
+  })();
+  const setMessagesPage = (next: number) => {
+    setMessageParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (next <= 1) params.delete("page");
+        else params.set("page", String(next));
+        return params;
+      },
+      { replace: true },
+    );
+  };
+  const setMessagesPageSize = (next: number) => {
+    setMessageParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (next === 20) params.delete("pageSize");
+        else params.set("pageSize", String(next));
+        params.delete("page");
+        return params;
+      },
+      { replace: true },
+    );
+  };
+  const resetMessagesPage = () => setMessagesPage(1);
+  /* 记录筛选（状态/搜索/频道切换）回第 1 页并保留 URL 语义。 */
+  const setMessagesStatus = (next: MessageStatusFilter) => {
+    setMessagesStatusState(next);
+    resetMessagesPage();
+  };
+  const [messagesStatus, setMessagesStatusState] = useState<MessageStatusFilter>("all");
   const [messagesQueryText, setMessagesQueryText] = useState("");
   const debouncedMessagesQuery = useDebouncedValue(messagesQueryText.trim().toLowerCase(), 300);
   const messagesQuery = useSmsMessages(
@@ -2573,9 +2650,26 @@ export function SmsPage() {
   const send = useSmsSend();
   const syncMessage = useSyncSmsMessage();
 
+  /* 切换频道（含浏览器回退/URL 变化）回第 1 页；首次频道数据到达/直开保留 URL 的 page。 */
+  const initialMessageGroup = useRef<string | null>(null);
   useEffect(() => {
-    setMessagesPage(1);
-  }, [groupId, messagesStatus, messagesPageSize]);
+    if (groupId === null) return;
+    if (initialMessageGroup.current === null) {
+      initialMessageGroup.current = groupId;
+      return;
+    }
+    if (initialMessageGroup.current === groupId) return;
+    initialMessageGroup.current = groupId;
+    setMessageParams(
+      (prev) => {
+        if (!prev.has("page")) return prev;
+        const params = new URLSearchParams(prev);
+        params.delete("page");
+        return params;
+      },
+      { replace: true },
+    );
+  }, [groupId, setMessageParams]);
 
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
@@ -2713,7 +2807,7 @@ export function SmsPage() {
           className="gap-4"
           value={groupId ?? undefined}
           onValueChange={(value) => {
-            if (typeof value === "string") setSelectedGroupId(value);
+            if (typeof value === "string") selectGroup(value);
           }}
         >
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -2812,7 +2906,7 @@ export function SmsPage() {
                 )}
               </div>
 
-              <Tabs defaultValue="templates">
+              <Tabs value={detailTab} onValueChange={(value) => selectDetailTab(parseSmsDetailTab(value))}>
                 <TabsList className="h-auto max-w-full flex-wrap justify-start gap-1 data-[variant=default]:h-auto">
                   <TabsTrigger value="templates">
                     <FileTextIcon data-icon="inline-start" />
@@ -3063,13 +3157,19 @@ export function SmsPage() {
                             </TableBody>
                           </Table>
                         )}
-                        <DataPagination
+                        <PaginationFooter
                           page={messagesPage}
                           pageSize={messagesPageSize}
                           total={messagesQuery.data?.total ?? 0}
-                          hrefFor={(page, pageSize) =>
-                            `/sms?page=${page}&pageSize=${pageSize}`
-                          }
+                          hrefFor={(page, pageSize) => {
+                            const params = new URLSearchParams(messageParams);
+                            if (page <= 1) params.delete("page");
+                            else params.set("page", String(page));
+                            if (pageSize === 20) params.delete("pageSize");
+                            else params.set("pageSize", String(pageSize));
+                            const query = params.toString();
+                            return query ? `/sms?${query}` : "/sms";
+                          }}
                           onPageChange={setMessagesPage}
                           onPageSizeChange={setMessagesPageSize}
                         />
@@ -3202,7 +3302,7 @@ export function SmsPage() {
           createGroup.mutate(input, {
             onSuccess: (result) => {
               setCreateGroupOpen(false);
-              setSelectedGroupId(result.group.id);
+              selectGroup(result.group.id);
               toast.success(`已创建分组 ${result.group.name}`);
             },
           })
@@ -3284,7 +3384,7 @@ export function SmsPage() {
             onSuccess: () => {
               toast.success(`已删除分组 ${deleteGroupTarget.name}`);
               setDeleteGroupTarget(null);
-              setSelectedGroupId(null);
+              selectGroup(null);
             },
             onError: (err) => toast.error(errorMessage(err)),
           });
