@@ -1,17 +1,21 @@
 // before/after 全量截图 + DOM 断言 harness（feat-account-corporate-logo · 复核修复轮）
-// 用法: node harness.mjs <beforeBase> <afterBase> <head>
+// 用法: node harness.mjs <beforeBase> <afterBase> [head]（缺省 head 从 git rev-parse HEAD 注入）
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { execSync } from "node:child_process";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("/private/tmp/hive-audit-tools/node_modules/playwright-core");
 
+const worktreeRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const OUT = process.env.SHOT_OUT_DIR ?? ".agents/reports/hive/feat-account-corporate-logo";
 const ICONS = process.env.SHOT_ICONS_DIR ?? "/private/tmp/hive-account-logo/icons";
 const beforeBase = process.argv[2] ?? "http://127.0.0.1:13787";
 const afterBase = process.argv[3] ?? "http://127.0.0.1:13788";
-const HEAD = process.argv[4] ?? "unknown";
+const HEAD = process.argv[4] && /^[0-9a-f]{7,40}$/.test(process.argv[4])
+  ? process.argv[4]
+  : execSync("git rev-parse HEAD", { cwd: worktreeRoot }).toString().trim();
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 const EXT_ME = {

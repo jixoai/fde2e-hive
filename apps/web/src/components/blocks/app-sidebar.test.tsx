@@ -155,6 +155,27 @@ describe("AppSidebar AI 员工直达关系门", () => {
     expect(text).not.toBeNull();
   });
 
+  it("accounts 入口收起态：品牌链接保有人可读可访问名（FDE2E 账号）", async () => {
+    const account = makeMe({ realm: "external", role: "user" }).account;
+    renderSidebar("accounts", account, false, undefined, { collapsed: true });
+    await screen.findByRole("complementary", { name: "侧栏" });
+    /* 收起态品牌文字被 group-data-[collapsible=icon]:hidden 隐藏后，链接不得变成无名链接。 */
+    const brandLink = screen.getByRole("link", { name: "FDE2E 账号" });
+    expect(brandLink).toHaveAccessibleName("FDE2E 账号");
+    expect(brandLink).toHaveAttribute("href", "/");
+  });
+
+  it("accounts 入口展开态：品牌链接可访问名仍由品牌文案承担（不叠 aria-label）", async () => {
+    const account = makeMe({ realm: "external", role: "user" }).account;
+    const { container } = renderSidebar("accounts", account, false);
+    await screen.findByRole("complementary", { name: "侧栏" });
+    const brandLink = container.querySelector('a[data-slot="sidebar-menu-button"]');
+    expect(brandLink).not.toBeNull();
+    expect(brandLink).not.toHaveAttribute("aria-label");
+    expect(brandLink).toHaveAccessibleName(/FDE2E/);
+    expect(brandLink).toHaveAccessibleName(/account\.fde2e\.com/);
+  });
+
   it("hive 入口收起态：品牌位保持 SidebarMenuButton 原语 overflow-hidden（仅 accounts 覆盖）", async () => {
     const account = makeMe({ realm: "internal", role: "admin" }).account;
     const { container } = renderSidebar("hive", account, true, undefined, { collapsed: true });
