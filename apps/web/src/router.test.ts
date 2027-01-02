@@ -106,6 +106,15 @@ describe("hive 管理端路由", () => {
     expect(gate?.props?.need).toBe("tokens:read");
   });
 
+  it("hive `/cloud` 走 AdminOnly（仅 admin；页面内再按 cloud:read / cloud:operate 能力门判定）", () => {
+    const element = shellRouteElement("hive", "cloud");
+    expect(element).toBeDefined();
+    /* 路由元素是 AdminOnly（closing over CloudPage 懒加载）；accounts 域不提供 /cloud。 */
+    expect((element?.type as { name?: string } | undefined)?.name).toBe("AdminOnly");
+    expect(shellChildPaths("hive")).toContain("cloud");
+    expect(shellChildPaths("accounts")).not.toContain("cloud");
+  });
+
   it("hive 旧管理台路径对所有账号都存在（运行时 admin → canonical，非 admin → `/`）", () => {
     const paths = childPaths("hive");
     expect(paths).toContain("/admin/settings");

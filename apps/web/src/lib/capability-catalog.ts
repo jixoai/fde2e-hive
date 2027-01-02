@@ -80,6 +80,8 @@ export const CAPABILITY_GROUPS: readonly CapabilityGroup[] = [
   { id: "tokenapi", name: "Token API" },
   // 交易（migration 0047_pay.sql：pay 组，sort_order 17，紧随 chat 组 16）。
   { id: "pay", name: "交易" },
+  // 云资源（change feat-cloud-resource-ucloud，migration 0065：cloud 组，sort_order 18）。
+  { id: "cloud", name: "云资源" },
 ];
 
 /** 组 id → 中文组名（供选择器对远端目录做兜底命名）。 */
@@ -378,6 +380,20 @@ export const CAPABILITY_CATALOG: readonly CapabilityCatalogItem[] = [
     group: "pay",
     risk: "danger",
     description: "全局交易视图、系统任务、渠道停用恢复与管理员级操作",
+  },
+  {
+    slug: "cloud:read",
+    name: "查看云资源",
+    group: "cloud",
+    risk: "read",
+    description: "只读盘点云主机（UCloud ULightHost / UHost）跨地域列表、规格与 IP",
+  },
+  {
+    slug: "cloud:operate",
+    name: "操作云资源",
+    group: "cloud",
+    risk: "write",
+    description: "对云主机执行 start / stop / reboot 生命周期操作（需确认并写审计）",
   },
 ];
 
