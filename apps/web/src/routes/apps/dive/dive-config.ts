@@ -228,7 +228,7 @@ export function buildDiveProfilePayload(
   }
 
   /* 编辑时以原 config 为底，保留前端未知字段；已知字段按表单结果覆盖/删除。 */
-  const config: DiveProfileConfig = editing ? { ...(editing.config ?? {}) } : {};
+  const config: DiveProfileConfig = editing ? { ...editing.config } : {};
 
   for (const field of PROFILE_SCALAR_FIELDS) {
     const raw = values[field].trim();

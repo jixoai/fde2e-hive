@@ -28,6 +28,7 @@ import { AppIcon } from "@/components/blocks/app-icon";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
+import { PageTabsList } from "@/components/blocks/page-tabs";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -52,7 +53,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
   api,
@@ -343,14 +344,13 @@ export function AdminCenterPage() {
       ) : null}
 
       <Tabs value={tab} onValueChange={(value) => setTab(value as "apps" | "icons")}>
-        <TabsList aria-label="应用中心视图">
-          <TabsTrigger value="apps" className="max-md:min-h-11 pointer-coarse:min-h-11">
-            应用目录
-          </TabsTrigger>
-          <TabsTrigger value="icons" className="max-md:min-h-11 pointer-coarse:min-h-11">
-            图标库
-          </TabsTrigger>
-        </TabsList>
+        <PageTabsList
+          ariaLabel="应用中心视图"
+          items={[
+            { value: "apps", label: "应用目录" },
+            { value: "icons", label: "图标库" },
+          ]}
+        />
 
         <TabsContent value="apps" className="flex flex-col gap-3">
           {appsQuery.isPending ? (
@@ -398,25 +398,7 @@ export function AdminCenterPage() {
                   <Card key={app.key} size="sm" data-glass="flat">
                     <CardHeader>
                       <div className="flex items-center gap-3">
-                        {source ? (
-                          /* 图标库母图已是预成型瓦片（自带超椭圆/圆角轮廓）：不叠 rounded-* 或 overflow-hidden，
-                             形状交给资产自身，object-contain 保持完整轮廓。 */
-                          <span
-                            aria-hidden="true"
-                            className="flex size-10 shrink-0 items-center justify-center"
-                          >
-                            <img
-                              src={source}
-                              alt=""
-                              aria-hidden="true"
-                              loading="lazy"
-                              decoding="async"
-                              className="size-full object-contain"
-                            />
-                          </span>
-                        ) : (
-                          <AppIcon appKey={app.key} />
-                        )}
+                        <AppIcon appKey={app.key} src={source ?? undefined} />
                         <div className="flex min-w-0 flex-col gap-1">
                           <CardTitle className="truncate">{app.name || app.key}</CardTitle>
                           <span className="font-mono text-xs text-muted-foreground">{app.key}</span>
@@ -524,24 +506,7 @@ export function AdminCenterPage() {
                 <Card key={icon.key} size="sm" data-glass="flat">
                   <CardHeader>
                     <div className="flex items-center gap-3">
-                      {iconLibrarySource(icon) ? (
-                        /* 同上：有母图时不套裁剪壳，交给预成型资产自身轮廓。 */
-                        <span
-                          aria-hidden="true"
-                          className="flex size-10 shrink-0 items-center justify-center"
-                        >
-                          <img
-                            src={iconLibrarySource(icon) ?? undefined}
-                            alt=""
-                            aria-hidden="true"
-                            loading="lazy"
-                            decoding="async"
-                            className="size-full object-contain"
-                          />
-                        </span>
-                      ) : (
-                        <AppIcon appKey={icon.key} />
-                      )}
+                      <AppIcon appKey={icon.key} src={iconLibrarySource(icon) ?? undefined} />
                       <div className="flex min-w-0 flex-col gap-1">
                         <CardTitle className="truncate">{icon.name || icon.key}</CardTitle>
                         <span className="font-mono text-xs text-muted-foreground">{icon.key}</span>

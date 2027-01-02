@@ -242,12 +242,6 @@ async function sampleDialog(root) {
       if (buttons.length === 0) return null;
       return Math.min(...buttons.map((button) => button.getBoundingClientRect().height));
     };
-    const allButtons = Array.from(node.querySelectorAll("button")).filter(
-      (button) => !button.closest('[data-slot="steps-footer"]'),
-    );
-    const allButtonLabels = allButtons.map((button) =>
-      normalize(button.getAttribute("aria-label") || button.innerText || button.textContent),
-    );
     const visibleButtons = Array.from(node.querySelectorAll("button")).filter(visible);
     const topDialog = Array.from(document.querySelectorAll('[role="dialog"]')).find((item) =>
       item.contains(node),
@@ -374,7 +368,7 @@ async function sampleSecretDialog(page) {
     const compact = normalize(root.innerText);
     const inputs = Array.from(root.querySelectorAll("input, textarea"));
     const secretInput = inputs.find((input) =>
-      /^hive_/.test(input.value ?? "") || (input.getAttribute("readonly") !== null && input.value.length > 12),
+      (input.value ?? "").startsWith("hive_") || (input.getAttribute("readonly") !== null && input.value.length > 12),
     );
     const buttons = Array.from(root.querySelectorAll("button")).filter((button) => {
       const rect = button.getBoundingClientRect();

@@ -26,7 +26,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PageTabsList } from "@/components/blocks/page-tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { PAY_TOUCH_BUTTON } from "@/routes/pay/pay-shared";
 
 /** 绑定渠道 AI 提示词（浏览器操控 Agent 可直接复制执行）。 */
@@ -262,14 +263,14 @@ export function PayHelpDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         </DialogHeader>
         <DialogBody>
         <Tabs value={tab} onValueChange={(value) => setTab(value as "channel" | "app")} className="gap-3">
-          <TabsList variant="line" aria-label="PAY 帮助主题" className="w-full justify-start">
-            <TabsTrigger value="channel" className="max-md:h-11 pointer-coarse:h-11" data-testid="pay-help-tab-channel">
-              绑定渠道
-            </TabsTrigger>
-            <TabsTrigger value="app" className="max-md:h-11 pointer-coarse:h-11" data-testid="pay-help-tab-app">
-              创建应用后如何使用
-            </TabsTrigger>
-          </TabsList>
+          <PageTabsList
+            variant="line"
+            ariaLabel="PAY 帮助主题"
+            items={[
+              { value: "channel", label: "绑定渠道", testId: "pay-help-tab-channel" },
+              { value: "app", label: "创建应用后如何使用", testId: "pay-help-tab-app" },
+            ]}
+          />
 
           <TabsContent value="channel" className="flex flex-col gap-4 pt-1">
             <Alert>

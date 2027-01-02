@@ -31,6 +31,7 @@ import { CopyButton } from "@/components/blocks/copy-button";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorBlock } from "@/components/blocks/error-block";
 import { PageHeader } from "@/components/blocks/page-header";
+import { PageTabs } from "@/components/blocks/page-tabs";
 import { Steps, type StepItem } from "@/components/blocks/steps";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -43,7 +44,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TabsContent } from "@/components/ui/tabs";
 import { useBugsinkProjects, useBugsinkSetup } from "@/lib/bugsink-hooks";
 import { CapabilityDenied, CapabilityGate } from "@/lib/capability-gate";
 import { cn } from "@/lib/utils";
@@ -430,21 +431,13 @@ function BugsinkSetupView() {
               安装方式见各 SDK 官方文档；本页不提供安装命令。
             </p>
 
-            <Tabs
+            <PageTabs
+              variant="line"
+              ariaLabel="SDK 语言"
+              items={SDK_LANGUAGES.map((item) => ({ value: item.id, label: item.label }))}
               value={language}
               onValueChange={(value) => setLanguage(String(value) as SdkLanguage)}
             >
-              <TabsList
-                variant="line"
-                aria-label="SDK 语言"
-                className="max-md:h-12 max-md:w-full max-md:justify-start"
-              >
-                {SDK_LANGUAGES.map((item) => (
-                  <TabsTrigger key={item.id} value={item.id} className={TOUCH}>
-                    {item.label}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
               {snippets.map((item) => {
                 const Icon = item.icon;
                 return (
@@ -472,7 +465,7 @@ function BugsinkSetupView() {
                   </TabsContent>
                 );
               })}
-            </Tabs>
+            </PageTabs>
 
             <Alert>
               <ShieldAlertIcon />

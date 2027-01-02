@@ -32,6 +32,7 @@ import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
+import { PageTabs, PageTabsList } from "@/components/blocks/page-tabs";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import {
@@ -97,7 +98,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError } from "@/lib/api";
 import { CapabilityDenied, useCapabilities } from "@/lib/capability-gate";
@@ -2813,25 +2814,26 @@ export function SmsPage() {
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-xs text-muted-foreground">频道</span>
-              <TabsList
-                aria-label="短信频道"
-                className="h-auto max-w-full flex-wrap justify-start gap-1 data-[variant=default]:h-auto"
-              >
-                {groups.map((group) => {
+              <PageTabsList
+                ariaLabel="短信频道"
+                items={groups.map((group) => {
                   const meta = GROUP_STATUS_LABEL[group.status] ?? {
                     tone: "neutral" as const,
                     label: group.status,
                   };
-                  return (
-                    <TabsTrigger key={group.id} value={group.id}>
-                      {group.name}
-                      {group.status === "disabled" ? (
-                        <StatusBadge tone={meta.tone} label={meta.label} />
-                      ) : null}
-                    </TabsTrigger>
-                  );
+                  return {
+                    value: group.id,
+                    label: (
+                      <>
+                        {group.name}
+                        {group.status === "disabled" ? (
+                          <StatusBadge tone={meta.tone} label={meta.label} />
+                        ) : null}
+                      </>
+                    ),
+                  };
                 })}
-              </TabsList>
+              />
             </div>
             {selectedGroup ? (
               <ChannelFacts
@@ -2906,45 +2908,74 @@ export function SmsPage() {
                 )}
               </div>
 
-              <Tabs value={detailTab} onValueChange={(value) => selectDetailTab(parseSmsDetailTab(value))}>
-                <TabsList className="h-auto max-w-full flex-wrap justify-start gap-1 data-[variant=default]:h-auto">
-                  <TabsTrigger value="templates">
-                    <FileTextIcon data-icon="inline-start" />
-                    模板
-                    {templatesQuery.isSuccess ? (
-                      <span aria-hidden="true" className="text-xs text-muted-foreground tabular-nums">
-                        {templates.length}
-                      </span>
-                    ) : null}
-                  </TabsTrigger>
-                  <TabsTrigger value="channels">
-                    <ServerIcon data-icon="inline-start" />
-                    通道
-                    <span aria-hidden="true" className="text-xs text-muted-foreground tabular-nums">
-                      {selectedGroup.channelCount}
-                    </span>
-                  </TabsTrigger>
-                  <TabsTrigger value="signatures">
-                    <ShieldIcon data-icon="inline-start" />
-                    签名
-                    <span aria-hidden="true" className="text-xs text-muted-foreground tabular-nums">
-                      {selectedGroup.signatureCount}
-                    </span>
-                  </TabsTrigger>
-                  <TabsTrigger value="messages">
-                    <ActivityIcon data-icon="inline-start" />
-                    记录
-                    {messagesQuery.isSuccess ? (
-                      <span aria-hidden="true" className="text-xs text-muted-foreground tabular-nums">
-                        {messagesQuery.data.total}
-                      </span>
-                    ) : null}
-                  </TabsTrigger>
-                  <TabsTrigger value="usage">
-                    <RadioTowerIcon data-icon="inline-start" />
-                    用量
-                  </TabsTrigger>
-                </TabsList>
+              <PageTabs
+                ariaLabel="短信详情视图"
+                items={[
+                  {
+                    value: "templates",
+                    label: (
+                      <>
+                        <FileTextIcon data-icon="inline-start" />
+                        模板
+                        {templatesQuery.isSuccess ? (
+                          <span aria-hidden="true" className="text-xs text-muted-foreground tabular-nums">
+                            {templates.length}
+                          </span>
+                        ) : null}
+                      </>
+                    ),
+                  },
+                  {
+                    value: "channels",
+                    label: (
+                      <>
+                        <ServerIcon data-icon="inline-start" />
+                        通道
+                        <span aria-hidden="true" className="text-xs text-muted-foreground tabular-nums">
+                          {selectedGroup.channelCount}
+                        </span>
+                      </>
+                    ),
+                  },
+                  {
+                    value: "signatures",
+                    label: (
+                      <>
+                        <ShieldIcon data-icon="inline-start" />
+                        签名
+                        <span aria-hidden="true" className="text-xs text-muted-foreground tabular-nums">
+                          {selectedGroup.signatureCount}
+                        </span>
+                      </>
+                    ),
+                  },
+                  {
+                    value: "messages",
+                    label: (
+                      <>
+                        <ActivityIcon data-icon="inline-start" />
+                        记录
+                        {messagesQuery.isSuccess ? (
+                          <span aria-hidden="true" className="text-xs text-muted-foreground tabular-nums">
+                            {messagesQuery.data.total}
+                          </span>
+                        ) : null}
+                      </>
+                    ),
+                  },
+                  {
+                    value: "usage",
+                    label: (
+                      <>
+                        <RadioTowerIcon data-icon="inline-start" />
+                        用量
+                      </>
+                    ),
+                  },
+                ]}
+                value={detailTab}
+                onValueChange={(value) => selectDetailTab(parseSmsDetailTab(value))}
+              >
 
                 <TabsContent value="templates" className="pt-3" key={`templates-${selectedGroup.id}`}>
                   <TemplatePanel
@@ -3274,7 +3305,7 @@ export function SmsPage() {
                     )}
                   </div>
                 </TabsContent>
-              </Tabs>
+              </PageTabs>
             </>
           ) : null}
         </Tabs>

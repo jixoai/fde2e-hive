@@ -210,3 +210,78 @@ describe("AppSidebar AI 员工直达关系门", () => {
     expect(button?.className).not.toContain("overflow-visible");
   });
 });
+
+describe("AppSidebar 应用组标准应用图标（AppIcon）", () => {
+  it("应用组条目渲染 [data-slot=app-icon] 标准图标（母图或字形），不再渲染 lucide 图标", async () => {
+    const account = makeMe({ realm: "internal", role: "admin" }).account;
+    renderSidebar("hive", account, true, (url) => {
+      if (url.startsWith("/api/auth/me")) return json({ ...makeMe({ realm: "internal", role: "admin" }), capabilities: [] });
+      if (url.startsWith("/api/agent-quick-access")) return json({ items: [] });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const appsGroup = (await screen.findByRole("link", { name: "应用中心" })).closest("li");
+    const appGroupRoot = appsGroup?.parentElement ?? null;
+    /* 应用组里所有带 appKey 的条目：图标容器为 [data-slot=app-icon]，尺寸 16px（inline）。 */
+    for (const title of [
+      "应用中心",
+      "联系线索",
+      "交易",
+      "错误监控",
+      "技能库",
+      "Dive 远程配置",
+      "模型管理",
+      "Token API",
+      "域名管理",
+      "隧道",
+      "WebRTC",
+      "工作邮箱",
+      "Chat 应用",
+      "Magpie 服务",
+    ]) {
+      const link = await screen.findByRole("link", { name: title });
+      const icon = link.querySelector('[data-slot="app-icon"]');
+      expect(icon, `应用组条目「${title}」应渲染 AppIcon`).not.toBeNull();
+      expect(icon?.className).toContain("size-4");
+      expect(icon?.className).not.toMatch(/\brounded(-[a-z0-9]+)?\b/);
+      expect(icon?.className).not.toContain("glass-control");
+      const svg = icon?.querySelector("svg");
+      if (svg) {
+        expect(svg.getAttribute("class")).toContain("size-full");
+      }
+    }
+    /* 非应用组条目仍用 lucide 单色图标（不是 AppIcon）。 */
+    const usersLink = await screen.findByRole("link", { name: "员工列表" });
+    expect(usersLink.querySelector('[data-slot="app-icon"]')).toBeNull();
+    expect(usersLink.querySelector("svg")).not.toBeNull();
+    expect(appGroupRoot).not.toBeNull();
+  });
+
+  it("应用组：有母图的 key 走官方 img（32 档），无母图 key 走裸字形兜底", async () => {
+    const account = makeMe({ realm: "internal", role: "admin" }).account;
+    renderSidebar("hive", account, true, (url) => {
+      if (url.startsWith("/api/auth/me")) return json({ ...makeMe({ realm: "internal", role: "admin" }), capabilities: [] });
+      if (url.startsWith("/api/agent-quick-access")) return json({ items: [] });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const chatLink = await screen.findByRole("link", { name: "Chat 应用" });
+    const chatImg = chatLink.querySelector('[data-slot="app-icon"] img');
+    expect(chatImg?.getAttribute("src")).toBe("https://center.fde2e.com/icons/chat/32.png");
+    const bugsinkLink = await screen.findByRole("link", { name: "错误监控" });
+    expect(bugsinkLink.querySelector('[data-slot="app-icon"] img')).toBeNull();
+    expect(bugsinkLink.querySelector('[data-slot="app-icon"] svg')).not.toBeNull();
+  });
+
+  it("「系统」组 API 令牌带 appKey（标准图标），应用目录仍走 lucide 网格", async () => {
+    const account = makeMe({ realm: "internal", role: "admin" }).account;
+    renderSidebar("hive", account, true, (url) => {
+      if (url.startsWith("/api/auth/me")) return json({ ...makeMe({ realm: "internal", role: "admin" }), capabilities: [] });
+      if (url.startsWith("/api/agent-quick-access")) return json({ items: [] });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const tokensLink = await screen.findByRole("link", { name: "API 令牌" });
+    expect(tokensLink.querySelector('[data-slot="app-icon"]')).not.toBeNull();
+    const catalogLink = await screen.findByRole("link", { name: "应用目录" });
+    expect(catalogLink.querySelector('[data-slot="app-icon"]')).toBeNull();
+    expect(catalogLink.querySelector("svg")).not.toBeNull();
+  });
+});

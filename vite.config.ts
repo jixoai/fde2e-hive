@@ -42,6 +42,9 @@ export default defineConfig({
       'agent-ui/no-hardcoded-color': 'error',
       'agent-ui/require-disable-reason': 'error',
       'agent-ui/no-mixed-row-primitives': 'error',
+      'agent-ui/no-app-icon-crop': 'error',
+      'agent-ui/no-tabs-geometry-override': 'error',
+      'agent-ui/require-app-nav-icon': 'error',
     },
   },
 });

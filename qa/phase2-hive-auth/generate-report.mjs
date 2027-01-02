@@ -65,7 +65,7 @@ const html = `<!doctype html>
   <div class="card">
     <table>
       <thead><tr><th>契约项</th><th>验证方式</th><th>结果</th><th>状态</th></tr></thead>
-      <tbody>${rows(facts.contract.map(([a, b, c, d]) => [esc(a), `<code>${esc(b)}</code>`, esc(c), `<span class="${/^PASS/.test(d) ? "pass" : "fail"}">${esc(d)}</span>`]))}</tbody>
+      <tbody>${rows(facts.contract.map(([a, b, c, d]) => [esc(a), `<code>${esc(b)}</code>`, esc(c), `<span class="${d.startsWith("PASS") ? "pass" : "fail"}">${esc(d)}</span>`]))}</tbody>
     </table>
   </div>
 

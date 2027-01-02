@@ -317,17 +317,39 @@ describe("AdminAppsPage 应用图标", () => {
 });
 
 describe("AdminAppsPage 触控面（390）", () => {
-  it("页头刷新/分类页签/管理按钮带 44px 触控类", async () => {
+  it("页头刷新/分类页签/管理按钮带 44px 触控类；分类筛选走 PageTabs 标准几何", async () => {
     mockApi();
     renderPage();
     expect(await screen.findByText("Chat")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /刷新/ }).className).toContain("max-md:h-11");
     expect(screen.getByRole("button", { name: /刷新/ }).className).toContain("pointer-coarse:h-11");
+    /* 分类筛选使用 PageTabs：桌面 list h-8 / 移动 h-12 + overflow-x-auto，触发 h-full（47px ≥44），无 h-auto/flex-wrap。 */
+    const list = screen.getByRole("tablist", { name: "应用分类" });
+    expect(list.className).toContain("h-8");
+    expect(list.className).toContain("max-md:h-12");
+    expect(list.className).toContain("overflow-x-auto");
+    expect(list.className).not.toContain("h-auto");
+    expect(list.className).not.toContain("flex-wrap");
     const tab = screen.getByRole("tab", { name: "全部" });
-    expect(tab.className).toContain("max-md:min-h-11");
-    expect(tab.className).toContain("pointer-coarse:min-h-11");
+    expect(tab.className).toContain("h-full");
+    expect(tab.className).not.toContain("max-md:min-h-11");
+    expect(tab.className).toContain("shrink-0");
+    expect(tab.className).toContain("whitespace-nowrap");
     const manage = screen.getByRole("button", { name: "管理应用" });
     expect(manage.className).toContain("max-md:h-11");
+  });
+
+  it("分类页签切换：点击「产品应用」过滤卡片、点击「全部」恢复", async () => {
+    mockApi({ apps: CATALOG_APPS });
+    renderPage();
+    expect(await screen.findByText("TokenAPI")).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "产品应用" }));
+    fireEvent.click(screen.getByRole("tab", { name: "产品应用" }));
+    await waitFor(() => expect(screen.queryByText("Bugsink")).toBeNull());
+    expect(screen.getByText("TokenAPI")).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "全部" }));
+    fireEvent.click(screen.getByRole("tab", { name: "全部" }));
+    await waitFor(() => expect(screen.getByText("Bugsink")).toBeInTheDocument());
   });
 describe("AdminAppsPage · 管理应用对话框三段标准布局", () => {
   it("管理应用对话框为 split 三段：header 固定、DialogBody 唯一滚动、footer 固定", async () => {

@@ -15,7 +15,6 @@ import { parseArgs } from "node:util";
 import {
   cleanupExpired,
   cleanupRun,
-  createRun,
   formatHandles,
   listRuns,
   withFixtures,

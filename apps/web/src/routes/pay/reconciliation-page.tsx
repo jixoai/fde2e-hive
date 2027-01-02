@@ -15,6 +15,7 @@ import { EmptyState } from "@/components/blocks/empty-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
+import { PageTabsList } from "@/components/blocks/page-tabs";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
 import { Toolbar } from "@/components/blocks/toolbar";
 import { Button } from "@/components/ui/button";
@@ -36,7 +37,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { formatDateTime } from "@/lib/format";
 import type { PayChannelEntry, PayEntryState } from "@/lib/pay-api";
@@ -216,11 +217,14 @@ export function ReconciliationPage() {
       <ListPageLayout header={header} isEmpty={!activeQuery.isPending && !activeQuery.isError && items.length === 0}>
         <Tabs value={tab} onValueChange={(next) => setTab(next as ReconTab)}>
           <Toolbar>
-            <TabsList variant="line" aria-label="对账视图" className="max-w-full">
-              {(Object.keys(TAB_LABELS) as ReconTab[]).map((value) => (
-                <TabsTrigger key={value} value={value} className={PAY_TOUCH_BUTTON}>{TAB_LABELS[value]}</TabsTrigger>
-              ))}
-            </TabsList>
+            <PageTabsList
+              variant="line"
+              ariaLabel="对账视图"
+              items={(Object.keys(TAB_LABELS) as ReconTab[]).map((value) => ({
+                value,
+                label: TAB_LABELS[value],
+              }))}
+            />
             {refreshButton}
           </Toolbar>
 

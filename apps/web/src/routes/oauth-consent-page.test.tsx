@@ -157,10 +157,11 @@ describe("OAuthConsentPage 第三方授权", () => {
     const fallbackTile = document.querySelector('[data-slot="app-icon"]');
     expect(fallbackTile?.querySelector("img")).toBeNull();
     expect(fallbackTile?.querySelector("svg")).not.toBeNull();
-    /* 字形回退 tile 保留自身圆角与玻璃底（与有图路径相反）。 */
+    /* 超椭圆规范：字形回退也不画圆角底片（无圆角类、无玻璃底、无裁剪）。 */
     expect(fallbackTile?.getAttribute("data-image")).toBe("false");
-    expect(fallbackTile?.className).toContain("rounded-xl");
-    expect(fallbackTile?.className).toContain("glass-control");
+    expect(fallbackTile?.className).not.toMatch(/\brounded(-[a-z0-9]+)?\b/);
+    expect(fallbackTile?.className).not.toContain("glass-control");
+    expect(fallbackTile?.className).not.toContain("overflow-hidden");
     expect(screen.getByText("echo.example")).toBeInTheDocument();
   });
 

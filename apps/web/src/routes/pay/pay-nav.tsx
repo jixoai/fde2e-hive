@@ -5,11 +5,11 @@
 // 对账中心仅对 pay:reconcile 或 pay:admin 显示（与页面能力口径一致），无能力时直接访问仍由页面兜底。
 // 右侧「使用帮助」按钮打开帮助 Modal（feat-pay-help-dialog）：绑定渠道与创建应用后对接的提示词优先教程。
 import { useState } from "react";
-import { NavLink, useLocation } from "react-router";
+import { useLocation } from "react-router";
 import { CircleHelpIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PageTabs } from "@/components/blocks/page-tabs";
 import { useCapabilities } from "@/lib/capability-gate";
 import { PayHelpDialog } from "@/routes/pay/pay-help-dialog";
 import { PAY_TOUCH_BUTTON } from "@/routes/pay/pay-shared";
@@ -63,21 +63,18 @@ export function PayNav() {
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Tabs value={active} className="min-w-0 flex-1">
-        <TabsList variant="line" aria-label="交易模块视图" className="w-full max-w-full justify-start overflow-x-auto">
-          {tabs.map((tab) => (
-            <TabsTrigger
-              key={tab.key}
-              value={tab.key}
-              className="max-md:h-11 pointer-coarse:h-11"
-              nativeButton={false}
-              render={<NavLink to={tab.to} end={tab.key === "overview"} />}
-            >
-              {tab.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
+      <PageTabs
+        className="min-w-0 flex-1"
+        variant="line"
+        ariaLabel="交易模块视图"
+        items={tabs.map((tab) => ({
+          value: tab.key,
+          label: tab.label,
+          to: tab.to,
+          end: tab.key === "overview",
+        }))}
+        value={active}
+      />
       <Button
         variant="ghost"
         size="sm"

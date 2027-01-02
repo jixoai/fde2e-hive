@@ -91,7 +91,7 @@ if (minis.length !== 2) fail(`expected 2 mini svgs, got ${minis.length}`);
 function miniColumns(svg) {
   const rects = [...svg.matchAll(/<rect class="(delivered|failed)" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"\/>/g)];
   const cols = new Map();
-  for (const [, kind, x, y, w, h] of rects) {
+  for (const [, kind, x, _y, _w, h] of rects) {
     const key = Number(x);
     const c = cols.get(key) ?? { delivered: 0, failed: 0 };
     c[kind] += Number(h);

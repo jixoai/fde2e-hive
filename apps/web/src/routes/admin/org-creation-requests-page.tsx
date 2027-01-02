@@ -25,6 +25,7 @@ import { ErrorState } from "@/components/blocks/error-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
+import { PageTabs } from "@/components/blocks/page-tabs";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
 import { Toolbar } from "@/components/blocks/toolbar";
@@ -61,7 +62,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { api, type OrgCreationRequest } from "@/lib/api";
@@ -252,24 +252,17 @@ export function AdminOrgCreationRequestsPage() {
   const isFilteredEmpty = items.length === 0 && filtersActive;
 
   const tabs = (
-    <Tabs
+    <PageTabs
+      ariaLabel="申请状态"
+      items={(Object.keys(TAB_LABEL) as RequestTab[]).map((key) => ({
+        value: key,
+        label: `${TAB_LABEL[key]}（${counts[key]}）`,
+      }))}
       value={tab}
       onValueChange={(value) => {
         updateParams({ tab: value, page: undefined });
       }}
-    >
-      <TabsList aria-label="申请状态" className="max-md:h-12 max-md:w-full max-md:justify-start">
-        {(Object.keys(TAB_LABEL) as RequestTab[]).map((key) => (
-          <TabsTrigger
-            key={key}
-            value={key}
-            className="max-md:h-11 pointer-coarse:h-11"
-          >
-            {TAB_LABEL[key]}（{counts[key]}）
-          </TabsTrigger>
-        ))}
-      </TabsList>
-    </Tabs>
+    />
   );
 
   const openApprove = (request: OrgCreationRequest) => {

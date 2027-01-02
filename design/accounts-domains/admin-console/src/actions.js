@@ -48,7 +48,7 @@
       '<div class="cmd-foot"><span class="cmd-hint"><span class="kbd">↑</span><span class="kbd">↓</span> 移动</span><span class="cmd-hint"><span class="kbd">Enter</span> 打开</span><span class="cmd-hint"><span class="kbd">Esc</span> 关闭</span></div>' +
       '</dialog></div>';
     const input = layer.querySelector('#cmdInput');
-    if (input) { input.focus(); try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {} }
+    if (input) { input.focus(); try { input.setSelectionRange(input.value.length, input.value.length); } catch {} }
     const sel = layer.querySelector('.cmd-item[aria-selected="true"]');
     if (sel && sel.scrollIntoView) sel.scrollIntoView({ block: 'nearest' });
   };
@@ -236,7 +236,7 @@
     const pos = input.selectionStart;
     HC.render();
     const next = document.getElementById(id);
-    if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch (e) {} }
+    if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch {} }
   }
   document.addEventListener('input', function (ev) {
     const t = ev.target;

@@ -182,7 +182,7 @@ const ALIYUN_RAM = [
     usageCount: 3, lastCheckedAt: "2026-12-28T08:00:00.000Z", lastCheckOk: true,
     createdAt: "2026-12-20T08:00:00.000Z", updatedAt: "2026-12-28T08:00:00.000Z",
   },
-  { ...{ id: "ram-2", name: "备用账号", description: "灰度与灾备", accessKeyIdMask: "LTAI••••••••3K9P", secretsConfigured: true, status: "disabled", usedBy: [], usageCount: 0, lastCheckedAt: "2026-12-27T03:00:00.000Z", lastCheckOk: false, createdAt: "2026-12-21T08:00:00.000Z", updatedAt: "2026-12-27T03:00:00.000Z" } },
+  { id: "ram-2", name: "备用账号", description: "灰度与灾备", accessKeyIdMask: "LTAI••••••••3K9P", secretsConfigured: true, status: "disabled", usedBy: [], usageCount: 0, lastCheckedAt: "2026-12-27T03:00:00.000Z", lastCheckOk: false, createdAt: "2026-12-21T08:00:00.000Z", updatedAt: "2026-12-27T03:00:00.000Z" },
 ];
 
 const SMS_GROUP = {
@@ -871,7 +871,7 @@ const servedRef = process.env.SHOT_REF ? process.env.SHOT_REF.slice(0, 8) : (sho
 for (const entry of entries) entry.gitHead = servedRef;
 const sets = { ...previous.sets, [shotSet]: entries };
 const setBinding = {
-  ...(previous.setBinding ?? {}),
+  ...previous.setBinding,
   [shotSet]: { head: servedRef, base: baseShort, cleanWorktree: worktreeClean, generatedAt: new Date().toISOString() },
 };
 /* 顶层绑定以 after（本分支最终提交）为准；先跑 after 再复用/重跑 before 时保留 after 的 head。 */

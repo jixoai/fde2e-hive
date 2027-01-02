@@ -102,7 +102,7 @@ function json(route, body, status = 200) {
   return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 }
 
-async function installMock(context, { authed, me, meResponse, previewIcon }) {
+async function installMock(context, { authed, meResponse, previewIcon }) {
   await context.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -258,7 +258,7 @@ if (onlyCells.length === 0 || !prevReport?.beforeCommit || report.beforeCommit =
 await writeFile(path.join(OUT, "before-commit.txt"), `${report.beforeCommit}\n`);
 const failures = [];
 
-for (const [set, base] of [["before", beforeBase], ["after", afterBase]]) {
+for (const [set] of [["before", beforeBase], ["after", afterBase]]) {
   for (const theme of THEMES) {
     for (const vp of VIEWPORTS) {
       for (const state of STATES) {

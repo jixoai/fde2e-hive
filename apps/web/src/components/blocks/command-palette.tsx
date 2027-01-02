@@ -20,6 +20,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 
+import { AppIcon } from "@/components/blocks/app-icon";
 import { copyToClipboard } from "@/components/blocks/copy-button";
 import { visibleNavGroups } from "@/components/blocks/nav-items";
 import { Button } from "@/components/ui/button";
@@ -147,7 +148,11 @@ export function CommandPalette({
                     value={`${group.label} ${item.title} ${item.keywords ?? ""}`}
                     onSelect={() => run(() => navigate(item.url))}
                   >
-                    <item.icon />
+                    {item.appKey ? (
+                      <AppIcon appKey={item.appKey} inline className="size-4" />
+                    ) : item.icon ? (
+                      <item.icon />
+                    ) : null}
                     {item.title}
                   </CommandItem>
                 ))}

@@ -30,7 +30,7 @@
       if (window.location.hash && window.location.hash.length > 1) {
         new URLSearchParams(window.location.hash.slice(1)).forEach(function (v, k) { q[k] = v; });
       }
-    } catch (e) { q = {}; }
+    } catch { q = {}; }
     if (q.page && HC.PAGE_LABELS[q.page]) s.page = q.page;
     if (q.state && ['default', 'loading', 'empty', 'error', 'forbidden', 'success'].indexOf(q.state) >= 0) s.uiState = q.state;
     if (q.theme === 'dark' || q.theme === 'light') s.theme = q.theme;

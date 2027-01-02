@@ -205,8 +205,8 @@
       (o.details ? '<details class="tech"><summary>技术详情</summary><code>' + esc(o.details) + '</code></details>' : '') +
     '</div>';
   };
-  HC.skTable = function (rows, cols, opts) {
-    opts = opts || {};
+  HC.skTable = function (rows, cols, _opts) {
+    _opts = _opts || {};
     let out = '<div class="table-wrap desktop-table" aria-busy="true" aria-label="正在加载"><table><tbody>';
     for (let i = 0; i < rows; i++) {
       let tds = '';
@@ -261,12 +261,12 @@
     HC.renderDialog();
     const lf = HC.lastFocus;
     HC.lastFocus = null;
-    if (lf && document.contains(lf) && lf.focus) { try { lf.focus(); } catch (e) {} }
+    if (lf && document.contains(lf) && lf.focus) { try { lf.focus(); } catch {} }
   };
   HC.renderDialog = function () {
     const layer = document.getElementById('dialogLayer');
     if (!layer) return;
-    Array.prototype.forEach.call(layer.querySelectorAll('dialog'), function (el) { try { el.close(); } catch (e) {} });
+    Array.prototype.forEach.call(layer.querySelectorAll('dialog'), function (el) { try { el.close(); } catch {} });
     const appRoot = document.getElementById('appRoot');
     const demoBar = document.getElementById('demoBar');
     if (appRoot) { if (HC.state.dialog) appRoot.setAttribute('aria-hidden', 'true'); else appRoot.removeAttribute('aria-hidden'); }
@@ -281,14 +281,14 @@
       '<button type="button" class="icon-btn icon-btn-sm" data-action="dialog-cancel" aria-label="关闭对话框">' + icon('x') + '</button></div>' +
       def.body + '</dialog>';
     const dlg = layer.querySelector('dialog');
-    if (dlg.showModal) { try { dlg.showModal(); } catch (e) { dlg.setAttribute('open', ''); } } else dlg.setAttribute('open', '');
+    if (dlg.showModal) { try { dlg.showModal(); } catch { dlg.setAttribute('open', ''); } } else dlg.setAttribute('open', '');
     dlg.addEventListener('cancel', function (ev) { ev.preventDefault(); HC.closeDialog(); });
     document.body.style.overflow = 'hidden';
     const auto = dlg.querySelector('[data-autofocus]');
     if (auto && auto.focus) auto.focus();
     else {
       const first = dlg.querySelector('.dialog-body input:not([type="checkbox"]):not([type="radio"]), .dialog-body select, .dialog-body textarea');
-      if (first) { try { first.focus(); } catch (e) {} }
+      if (first) { try { first.focus(); } catch {} }
     }
   };
 
@@ -302,7 +302,7 @@
     const m = HC.state.menu;
     HC.state.menu = null;
     HC.renderMenu();
-    if (restoreFocus && m.anchorEl && document.contains(m.anchorEl)) { try { m.anchorEl.focus(); } catch (e) {} }
+    if (restoreFocus && m.anchorEl && document.contains(m.anchorEl)) { try { m.anchorEl.focus(); } catch {} }
     const button = document.querySelector('.glass-held[aria-expanded="true"]');
     if (!restoreFocus && button) button.setAttribute('aria-expanded', 'false');
   };
@@ -324,7 +324,7 @@
     el.style.top = Math.round(top) + 'px';
     el.style.animation = 'pop-in 0.12s ease-out';
     const first = el.querySelector('.menu-item:not(:disabled)');
-    if (first) { try { first.focus(); } catch (e) {} }
+    if (first) { try { first.focus(); } catch {} }
   };
   HC.menuItem = function (label, attrs, opts) {
     opts = opts || {};
@@ -414,7 +414,7 @@
   /* ---------- 壳层 ---------- */
   HC.topbar = function () {
     const s = HC.state;
-    const meta = HC.ROUTE_META[s.page] || { title: '' };
+    const _meta = HC.ROUTE_META[s.page] || { title: '' };
     const themeIcon = s.theme === 'dark' ? 'sun' : 'moon';
     const themeLabel = s.theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题';
     return '<header class="topbar glass-panel">' +
@@ -451,7 +451,7 @@
   };
   HC.shellHTML = function (inner) {
     const s = HC.state;
-    const tabWrap = inner && inner.__tabbable;
+    const _tabWrap = inner && inner.__tabbable;
     return '<a class="skip-link" href="#main">跳到主要内容</a>' +
       '<div class="shell' + (s.navOpen ? ' nav-open' : '') + '">' +
         '<button type="button" class="nav-scrim" data-action="close-nav" aria-label="关闭导航菜单" tabindex="-1"></button>' +

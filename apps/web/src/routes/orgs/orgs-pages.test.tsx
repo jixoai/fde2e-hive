@@ -543,8 +543,14 @@ describe("触控热区 class", () => {
     renderWithRouter(<OrgInvitationsPage />, "/orgs/org-1/invitations");
 
     expect(await screen.findByText("bob")).toBeInTheDocument();
+    /* 组织子页页签走 PageTabs：列表 h-8 + max-md:h-12，触发 h-full（47px ≥44）。 */
+    const orgTabs = screen.getByRole("tablist", { name: "组织页面" });
+    expect(orgTabs.className).toContain("h-8");
+    expect(orgTabs.className).toContain("max-md:h-12");
+    expect(orgTabs.className).toContain("overflow-x-auto");
     const tab = screen.getAllByRole("tab", { hidden: true })[0];
-    expect(tab?.className ?? "").toContain("max-md:h-11");
+    expect(tab?.className ?? "").toContain("h-full");
+    expect(tab?.className ?? "").toContain("shrink-0");
     expect(screen.getByRole("button", { name: "吊销邀请" }).className).toContain("max-md:h-11");
   });
 });
