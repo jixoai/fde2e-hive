@@ -236,9 +236,9 @@ describe("管理端 390 触控热区与卡片化（C P1-7）", () => {
     const requestTabs = screen.getByRole("tablist", { name: "申请状态" });
     expect(requestTabs.className).toContain("h-8");
     expect(requestTabs.className).toContain("max-md:h-12");
-    expect(requestTabs.className).toContain("overflow-x-auto");
     expect(requestTabs.className).not.toContain("h-auto");
     expect(requestTabs.className).not.toContain("flex-wrap");
+    expect(requestTabs.closest('[data-slot="page-tabs-scroll"]')?.className).toContain("overflow-x-auto");
     for (const tab of screen.getAllByRole("tab")) {
       expect(tab.className).toContain("h-full");
       expect(tab.className).toContain("shrink-0");
@@ -379,7 +379,7 @@ describe("管理端 390 触控热区与卡片化（C P1-7）", () => {
     const orgTabs = screen.getByRole("tablist", { name: "组织页面" });
     expect(orgTabs.className).toContain("h-8");
     expect(orgTabs.className).toContain("max-md:h-12");
-    expect(orgTabs.className).toContain("overflow-x-auto");
+    expect(orgTabs.closest('[data-slot="page-tabs-scroll"]')?.className).toContain("overflow-x-auto");
     for (const tab of screen.getAllByRole("tab")) {
       expect(tab.className).toContain("h-full");
       expect(tab.className).toContain("shrink-0");

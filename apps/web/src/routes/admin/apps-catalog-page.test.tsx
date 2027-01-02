@@ -323,13 +323,14 @@ describe("AdminAppsPage 触控面（390）", () => {
     expect(await screen.findByText("Chat")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /刷新/ }).className).toContain("max-md:h-11");
     expect(screen.getByRole("button", { name: /刷新/ }).className).toContain("pointer-coarse:h-11");
-    /* 分类筛选使用 PageTabs：桌面 list h-8 / 移动 h-12 + overflow-x-auto，触发 h-full（47px ≥44），无 h-auto/flex-wrap。 */
+    /* 分类筛选使用 PageTabs：桌面 list h-8 / 移动 h-12，外层滚动容器 overflow-x-auto；触发 h-full（47px ≥44），无 h-auto/flex-wrap。 */
     const list = screen.getByRole("tablist", { name: "应用分类" });
+    const scroll = list.closest('[data-slot="page-tabs-scroll"]');
     expect(list.className).toContain("h-8");
     expect(list.className).toContain("max-md:h-12");
-    expect(list.className).toContain("overflow-x-auto");
     expect(list.className).not.toContain("h-auto");
     expect(list.className).not.toContain("flex-wrap");
+    expect(scroll?.className).toContain("overflow-x-auto");
     const tab = screen.getByRole("tab", { name: "全部" });
     expect(tab.className).toContain("h-full");
     expect(tab.className).not.toContain("max-md:min-h-11");

@@ -3,12 +3,14 @@
  * （change feat-hive-ui-app-icon-tabs-standard）
  *
  * 同一组页面 × {1440,390} × {dark,light}，mock API 确定性 fixture：
- *   before = origin/main 基线（1a8ff3ef，旧圆角字形兜底 + 列表 h-auto flex-wrap + 侧栏 lucide 图标）
- *   after  = 本分支（无圆角字形兜底 + PageTabs 桌面 h-8/移动 h-12 单行滚动 + 侧栏 AppIcon inline + 46px 触控）
+ *   before = origin/main 基线（a07965a2，旧圆角字形兜底 + 列表 h-auto flex-wrap + 侧栏 lucide 图标 + line 下划线被裁）
+ *   after  = 本分支（无圆角字形兜底 + PageTabs 桌面 h-8/移动 h-12 单行滚动 + 侧栏 AppIcon inline + 47px 触控 + line 下划线静止可见）
  *
  * 采样页面：
  *   - /apps（管理端 · 应用目录）：分类 Tabs 高度（list/trigger）、横向溢出、图标计算圆角（母图与字形）
- *   - /apps（侧栏）：应用组条目 [data-slot=app-icon]（展开 1440 + 收起 1440）/ 移动抽屉 390
+ *   - /apps（侧栏）：应用组条目 [data-slot=app-icon]（收起 1440 + 移动抽屉 390）
+ *   - /pay（line variant）：交易模块子导航下划线静止可见、外层滚动容器不裁、390 可横向滚动
+ * 每个 {1440,390} × {dark,light} 采 3 张（/apps、侧栏态、/pay）= 12 张/套，before/after 共 24 张。
  *
  * 用法（两棵 worktree 各自起 dev server，端口 13790/13791）：
  *   SHOT_SET=before SHOT_WORKTREE_DIR=/private/tmp/hive-icon-tabs-before SCREENSHOT_BASE_URL=http://127.0.0.1:13790 \
@@ -193,6 +195,28 @@ function mockHandler() {
     }
     if (p === "/api/oauth/consents") return json(route, { items: [] });
     if (p === "/api/admin/apps" && method === "GET") return json(route, { items: APPS });
+    /* /pay（line variant 下划线证据）：确定性空数据，页面仍展示 PageHeader + 交易模块子导航。 */
+    if (p === "/api/pay/system/status") {
+      return json(route, { status: "ok", db: "ok", summary: {}, time: "2027-01-02T00:00:00.000Z" });
+    }
+    if (p === "/api/pay/events/stream") {
+      return route.fulfill({ status: 200, contentType: "text/event-stream", body: ":\n\n" });
+    }
+    if (p === "/api/pay/stats/orders") {
+      return json(route, {
+        summary: { created: 0, confirmed: 0, unpaid: 0, disputed: 0 },
+        series: [],
+      });
+    }
+    if (p === "/api/pay/orders") {
+      return json(route, { items: [], total: 0, limit: 20, offset: 0 });
+    }
+    if (p === "/api/pay/notifications") return json(route, { items: [] });
+    if (p === "/api/pay/entries" || p.startsWith("/api/pay/reconciliation/")) {
+      return json(route, { items: [] });
+    }
+    if (p === "/api/pay/events") return json(route, { items: [] });
+    if (p === "/api/pay/apps" || p === "/api/pay/channels") return json(route, { items: [] });
     return json(route, { code: "E_NOT_FOUND", message: `mock 未覆盖 ${method} ${p}` }, 404);
   };
 }
@@ -306,6 +330,88 @@ async function sampleSidebar(page) {
   });
 }
 
+/** 采样 /pay（line variant）：列表/外层滚动容器几何 + 激活下划线（after:bottom-[-5px]）静止可见 + 390 可横向滚动。 */
+async function samplePayLine(page) {
+  await page.getByRole("heading", { name: "交易", level: 1 }).waitFor({ timeout: 15_000 }).catch(() => undefined);
+  await page.getByRole("tablist", { name: "交易模块视图" }).waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(300);
+  return page.evaluate(() => {
+    const normalize = (value) => (value ?? "").replace(/\s+/g, " ").trim();
+    const list = document.querySelector('[data-slot="tabs-list"]');
+    if (!list) return { missing: true };
+    const scroll = list.closest('[data-slot="page-tabs-scroll"]') ?? list.parentElement ?? list;
+    const triggers = Array.from(list.querySelectorAll('[data-slot="tabs-trigger"]'));
+    const active =
+      triggers.find((t) => t.hasAttribute("data-active")) ??
+      triggers.find((t) => t.getAttribute("aria-selected") === "true") ??
+      null;
+    const rect = (el) => {
+      const r = el.getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), width: Math.round(r.width), height: Math.round(r.height) };
+    };
+    const listRect = rect(list);
+    const scrollRect = rect(scroll);
+    const listCs = getComputedStyle(list);
+    const scrollCs = getComputedStyle(scroll);
+    let underline = null;
+    if (active) {
+      const ar = active.getBoundingClientRect();
+      const after = getComputedStyle(active, "::after");
+      const afterH = Number.parseFloat(after.height) || 0;
+      const afterBottom = Number.parseFloat(after.bottom) || 0;
+      /* bottom: -5px → 下划线底边在触发器底边下方 5px；顶边 = 触发器底边 + 5 - 2。 */
+      const top = ar.bottom + Math.abs(afterBottom) - afterH;
+      const bottom = ar.bottom + Math.abs(afterBottom);
+      underline = {
+        activeBottom: Math.round(ar.bottom),
+        top: Math.round(top),
+        bottom: Math.round(bottom),
+        opacity: after.opacity,
+        content: after.content,
+        cssBottom: after.bottom,
+        cssHeight: after.height,
+        /* 静止可见：下划线在滚动容器可视范围内（外层 pb-2 容纳），且列表自身不裁（overflow visible）。 */
+        withinScrollBox: top >= scrollRect.top && bottom <= scrollRect.bottom,
+        withinListBox: top >= listRect.top && bottom <= listRect.bottom,
+        listClips: listCs.overflowX !== "visible" || listCs.overflowY !== "visible",
+      };
+    }
+    return {
+      pageTitle: normalize(document.querySelector("h1")?.textContent),
+      tabCount: triggers.length,
+      activeLabel: normalize(active?.textContent),
+      list: {
+        className: list.className,
+        rect: listRect,
+        clientHeight: list.clientHeight,
+        scrollHeight: list.scrollHeight,
+        overflowX: listCs.overflowX,
+        overflowY: listCs.overflowY,
+        scrollTop: list.scrollTop,
+      },
+      scroll: {
+        slot: scroll.getAttribute("data-slot"),
+        className: scroll.className,
+        rect: scrollRect,
+        clientHeight: scroll.clientHeight,
+        scrollHeight: scroll.scrollHeight,
+        scrollWidth: scroll.scrollWidth,
+        clientWidth: scroll.clientWidth,
+        overflowX: scrollCs.overflowX,
+        overflowY: scrollCs.overflowY,
+        paddingBottom: scrollCs.paddingBottom,
+        scrollTop: scroll.scrollTop,
+        horizontallyScrollable: scroll.scrollWidth > scroll.clientWidth + 1,
+        verticalScrollNeeded: scroll.scrollHeight > scroll.clientHeight + 1,
+      },
+      underline,
+      docScrollWidth: document.documentElement.scrollWidth,
+      windowWidth: window.innerWidth,
+      overflowOk: document.documentElement.scrollWidth <= window.innerWidth + 1,
+    };
+  });
+}
+
 async function launchBrowser() {
   let lastError;
   for (const executablePath of chromeCandidates) {
@@ -348,89 +454,141 @@ const failures = [];
 try {
   for (const viewport of VIEWPORTS) {
     for (const theme of THEMES) {
-      const { context, page, pageErrors } = await openMockedPage(browser, viewport, theme);
-      try {
-        await page.goto(`${baseUrl}/apps`, { waitUntil: "domcontentloaded" });
-        await page.getByRole("heading", { name: "应用目录", level: 1 }).waitFor({ timeout: 15_000 }).catch(() => undefined);
-        await page.getByText("TokenAPI").first().waitFor({ timeout: 15_000 });
-        const sampled = await sampleCatalog(page);
-        const catalogFile = `${shotSet}/apps-catalog__${viewport.label}__${theme}.png`;
-        await page.screenshot({ path: path.join(outDir, path.basename(catalogFile)), fullPage: false });
+      /* —— 页面 A：/apps（分类 Tabs + 卡片图标）+ 侧栏（收起 1440 / 移动抽屉 390） —— */
+      {
+        const { context, page, pageErrors } = await openMockedPage(browser, viewport, theme);
+        try {
+          await page.goto(`${baseUrl}/apps`, { waitUntil: "domcontentloaded" });
+          await page.getByRole("heading", { name: "应用目录", level: 1 }).waitFor({ timeout: 15_000 }).catch(() => undefined);
+          await page.getByText("TokenAPI").first().waitFor({ timeout: 15_000 });
+          const sampled = await sampleCatalog(page);
+          const catalogFile = `${shotSet}/apps-catalog__${viewport.label}__${theme}.png`;
+          await page.screenshot({ path: path.join(outDir, path.basename(catalogFile)), fullPage: false });
 
-        /* 侧栏（hive 入口，桌面展开；移动抽屉通过键盘打开）。 */
-        let sidebarSampled = null;
-        if (viewport.label === "1440") {
-          sidebarSampled = await sampleSidebar(page);
-          const sidebarFile = `${shotSet}/apps-sidebar-expanded__${viewport.label}__${theme}.png`;
-          await page.screenshot({ path: path.join(outDir, path.basename(sidebarFile)), fullPage: false });
+          if (viewport.label === "1440") {
+            /* 桌面侧栏：真正切到收起态（icon-only），避免与 /apps 展开态截图重复。 */
+            await page.keyboard.press("Control+b");
+            await page.waitForTimeout(400);
+            const collapsedSampled = await sampleSidebar(page);
+            const collapsedFile = `${shotSet}/apps-sidebar-collapsed__${viewport.label}__${theme}.png`;
+            await page.screenshot({ path: path.join(outDir, path.basename(collapsedFile)), fullPage: false });
+            entries.push({
+              set: shotSet,
+              state: "sidebar-collapsed",
+              path: "/apps",
+              viewport: viewport.label,
+              theme,
+              file: collapsedFile,
+              pageErrors: [...pageErrors],
+              ...collapsedSampled,
+              note: "侧栏收起态（icon-only）：应用组条目标准应用图标（AppIcon）",
+            });
+          }
+
+          let mobileSidebar = null;
+          if (viewport.label === "390") {
+            await page.evaluate(() => {
+              window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true }));
+            });
+            await page.waitForTimeout(300);
+            mobileSidebar = await sampleSidebar(page);
+            const mobileFile = `${shotSet}/apps-sidebar-mobile__${viewport.label}__${theme}.png`;
+            await page.screenshot({ path: path.join(outDir, path.basename(mobileFile)), fullPage: false });
+            entries.push({
+              set: shotSet,
+              state: "sidebar-mobile",
+              path: "/apps",
+              viewport: viewport.label,
+              theme,
+              file: mobileFile,
+              pageErrors: [...pageErrors],
+              ...mobileSidebar,
+              note: "侧栏移动抽屉：应用组条目标准应用图标（AppIcon）",
+            });
+          }
+
+          /* before 基线如实记录缺陷（圆角字形 tile / 页签溢出底槽 / 43px 触控），不作为脚本失败。 */
+          if (shotSet === "after") {
+            if (!sampled.overflowOk) {
+              failures.push(`${viewport.label}/${theme} /apps 横向溢出 ${sampled.docScrollWidth}>${sampled.windowWidth}`);
+            }
+            if (sampled.tabs && sampled.tabs.triggerOverflowCount > 0) {
+              failures.push(`${viewport.label}/${theme} 分类页签溢出底槽 count=${sampled.tabs.triggerOverflowCount}`);
+            }
+          }
+          if (sampled.cardCount !== APPS.length) {
+            failures.push(`${viewport.label}/${theme} 卡片数 ${sampled.cardCount} !== ${APPS.length}`);
+          }
+          if (pageErrors.length > 0) failures.push(`${viewport.label}/${theme} pageerror: ${pageErrors[0]}`);
+
           entries.push({
             set: shotSet,
-            state: "sidebar-expanded",
+            state: "apps-catalog",
             path: "/apps",
             viewport: viewport.label,
             theme,
-            file: sidebarFile,
+            file: catalogFile,
             pageErrors: [...pageErrors],
-            ...sidebarSampled,
-            note: "侧栏展开态：应用组条目标准应用图标（AppIcon）",
+            ...sampled,
+            sidebar: viewport.label === "390" ? mobileSidebar : undefined,
+            note: "/apps 应用目录：12 张应用卡 + 分类页签（PageTabs 前后对比）",
           });
+          console.log(
+            `[shot] ${catalogFile} tabs list=${sampled.tabs?.listRect.height} trig=${sampled.tabs?.triggerRects[0]?.height} overflow=${sampled.overflowOk} icons=${sampled.icons.length}`,
+          );
+        } catch (error) {
+          failures.push(`${viewport.label}/${theme} /apps 截图失败: ${error instanceof Error ? error.message : error}`);
+          console.error(`[fail] ${viewport.label}/${theme} /apps`, error);
+        } finally {
+          await context.close();
         }
+      }
 
-        if (viewport.label === "390") {
-          await page.evaluate(() => {
-            window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true }));
-          });
-          await page.waitForTimeout(250);
-          sidebarSampled = await sampleSidebar(page);
-          const mobileFile = `${shotSet}/apps-sidebar-mobile__${viewport.label}__${theme}.png`;
-          await page.screenshot({ path: path.join(outDir, path.basename(mobileFile)), fullPage: false });
+      /* —— 页面 B：/pay（line variant 激活下划线静止可见 + 单行横向滚动） —— */
+      {
+        const { context, page, pageErrors } = await openMockedPage(browser, viewport, theme);
+        try {
+          await page.goto(`${baseUrl}/pay`, { waitUntil: "domcontentloaded" });
+          await page.getByRole("heading", { name: "交易", level: 1 }).waitFor({ timeout: 15_000 }).catch(() => undefined);
+          await page.getByRole("tablist", { name: "交易模块视图" }).waitFor({ timeout: 15_000 });
+          const paySampled = await samplePayLine(page);
+          const payFile = `${shotSet}/pay-line__${viewport.label}__${theme}.png`;
+          await page.screenshot({ path: path.join(outDir, path.basename(payFile)), fullPage: false });
+
+          if (shotSet === "after" && !paySampled.missing) {
+            if (!paySampled.overflowOk) failures.push(`${viewport.label}/${theme} /pay 横向溢出`);
+            if (!paySampled.underline?.withinScrollBox) {
+              failures.push(`${viewport.label}/${theme} /pay line 下划线静止被裁`);
+            }
+            if (paySampled.scroll.verticalScrollNeeded) {
+              failures.push(`${viewport.label}/${theme} /pay 外层滚动容器出现纵向滚动`);
+            }
+            if (viewport.label === "390" && !paySampled.scroll.horizontallyScrollable) {
+              failures.push(`${viewport.label}/${theme} /pay 390 不可横向滚动`);
+            }
+          }
+          if (pageErrors.length > 0) failures.push(`${viewport.label}/${theme} /pay pageerror: ${pageErrors[0]}`);
+
           entries.push({
             set: shotSet,
-            state: "sidebar-mobile",
-            path: "/apps",
+            state: "pay-line",
+            path: "/pay",
             viewport: viewport.label,
             theme,
-            file: mobileFile,
+            file: payFile,
             pageErrors: [...pageErrors],
-            ...sidebarSampled,
-            note: "侧栏移动抽屉：应用组条目标准应用图标（AppIcon）",
+            ...paySampled,
+            note: "/pay 交易模块子导航（line variant）：激活下划线静止可见 + 页签单行横向滚动",
           });
+          console.log(
+            `[shot] ${payFile} pay list=${paySampled.list?.rect.height} scroll=${paySampled.scroll?.rect.height} underlineVisible=${paySampled.underline?.withinScrollBox} horiz=${paySampled.scroll?.horizontallyScrollable}`,
+          );
+        } catch (error) {
+          failures.push(`${viewport.label}/${theme} /pay 截图失败: ${error instanceof Error ? error.message : error}`);
+          console.error(`[fail] ${viewport.label}/${theme} /pay`, error);
+        } finally {
+          await context.close();
         }
-
-        /* before 基线如实记录缺陷（圆角字形 tile / 页签溢出底槽 / 43px 触控），不作为脚本失败。 */
-        if (shotSet === "after") {
-          if (!sampled.overflowOk) {
-            failures.push(`${viewport.label}/${theme} /apps 横向溢出 ${sampled.docScrollWidth}>${sampled.windowWidth}`);
-          }
-          if (sampled.tabs && sampled.tabs.triggerOverflowCount > 0) {
-            failures.push(`${viewport.label}/${theme} 分类页签溢出底槽 count=${sampled.tabs.triggerOverflowCount}`);
-          }
-        }
-        if (sampled.cardCount !== APPS.length) {
-          failures.push(`${viewport.label}/${theme} 卡片数 ${sampled.cardCount} !== ${APPS.length}`);
-        }
-        if (pageErrors.length > 0) failures.push(`${viewport.label}/${theme} pageerror: ${pageErrors[0]}`);
-
-        entries.push({
-          set: shotSet,
-          state: "apps-catalog",
-          path: "/apps",
-          viewport: viewport.label,
-          theme,
-          file: catalogFile,
-          pageErrors: [...pageErrors],
-          ...sampled,
-          sidebar: viewport.label === "390" ? sidebarSampled : undefined,
-          note: "/apps 应用目录：12 张应用卡 + 分类页签（PageTabs 前后对比）",
-        });
-        console.log(
-          `[shot] ${catalogFile} tabs list=${sampled.tabs?.listRect.height} trig=${sampled.tabs?.triggerRects[0]?.height} overflow=${sampled.overflowOk} icons=${sampled.icons.length} radius0=${sampled.icons.slice(0, 6).map((i) => i.borderRadius).join(",")}`,
-        );
-      } catch (error) {
-        failures.push(`${viewport.label}/${theme} 截图失败: ${error instanceof Error ? error.message : error}`);
-        console.error(`[fail] ${viewport.label}/${theme}`, error);
-      } finally {
-        await context.close();
       }
     }
   }

@@ -661,7 +661,7 @@ describe("错误监控 · 接入向导", () => {
       const sdkTabs = screen.getByRole("tablist", { name: "SDK 语言" });
       expect(sdkTabs.className).toContain("h-8");
       expect(sdkTabs.className).toContain("max-md:h-12");
-      expect(sdkTabs.className).toContain("overflow-x-auto");
+      expect(sdkTabs.closest('[data-slot="page-tabs-scroll"]')?.className).toContain("overflow-x-auto");
       for (const tab of screen.getAllByRole("tab")) {
         expect(tab.className).toContain("h-full");
         expect(tab.className).toContain("shrink-0");

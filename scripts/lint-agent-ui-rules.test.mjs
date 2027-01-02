@@ -121,6 +121,42 @@ export function BadRaw({ key }: { key: string }) {
   );
 });
 
+test("no-app-icon-crop：经变量/模板/表达式 className 与 iconSource 间接 img src 也报错", () => {
+  withFixture(
+    {
+      "src/BadIndirect.tsx": `import { appIconUrl } from "@/lib/app-icon";
+import { iconSource } from "@/routes/admin/center-page";
+const source = iconSource(app, icon);
+const taintedImg = \`/icons/\${key}/64.png\`;
+export function BadIndirect({ cls, key }: { cls: string; key: string }) {
+  const conditional = cls ? "rounded-xl" : "";
+  const templated = \`size-8 \${cls} rounded-xl\`;
+  const arr = ["size-8", cls ? "rounded-xl" : ""];
+  const obj = { "overflow-hidden": Boolean(cls), "size-8": true };
+  return (
+    <div>
+      <img src={source} alt="" />
+      <img src={taintedImg} alt="" />
+      <img src={appIconUrl("chat", 64)} alt="" />
+      <AppIcon appKey="chat" className={conditional} />
+      <AppIcon appKey="chat" className={templated} />
+      <AppIcon appKey="chat" className={cn("size-8", cls ? "rounded-xl" : "")} />
+      <AppIcon appKey="chat" className={clsx(obj)} />
+      <AppIcon appKey="chat" className={arr.includes(cls) ? "object-cover" : "size-8"} />
+    </div>
+  );
+}
+`,
+    },
+    (dir, paths) => {
+      const { status, output } = runOxlint(dir, paths);
+      assert.ok(status !== 0, output);
+      /* 3 个 img + 5 个 AppIcon 裁剪类各一条 error。 */
+      assert.equal(ruleCount(output, "no-app-icon-crop"), 8, output);
+    },
+  );
+});
+
 test("no-app-icon-crop：AppIcon 合法用法、app-icon.tsx 自身 img 与标准件定义不报错", () => {
   withFixture(
     {

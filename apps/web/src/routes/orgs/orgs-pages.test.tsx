@@ -547,7 +547,7 @@ describe("触控热区 class", () => {
     const orgTabs = screen.getByRole("tablist", { name: "组织页面" });
     expect(orgTabs.className).toContain("h-8");
     expect(orgTabs.className).toContain("max-md:h-12");
-    expect(orgTabs.className).toContain("overflow-x-auto");
+    expect(orgTabs.closest('[data-slot="page-tabs-scroll"]')?.className).toContain("overflow-x-auto");
     const tab = screen.getAllByRole("tab", { hidden: true })[0];
     expect(tab?.className ?? "").toContain("h-full");
     expect(tab?.className ?? "").toContain("shrink-0");

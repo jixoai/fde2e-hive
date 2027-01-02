@@ -3,9 +3,12 @@
 // 页面级筛选/视图切换的唯一 Tabs 入口：内部只用 shadcn 官方 Tabs / TabsList / TabsTrigger，
 // 统一几何与移动触控标准：
 // - 桌面 TabsList h-8（32px，触发 h-full + 1px 透明底边 = 31px）；<md 列表 h-12（48px），
-//   触发 h-full（47px ≥ 44 触控）。
-// - 列表 `p-0` + 1px 透明底边：让触发 h-full 精确落在 31/47，同时保持官方高度语义；
-//   横向溢出交给 overflow-x-auto 单行滚动（禁 flex-wrap / h-auto 折行压缩）。
+//   触发 h-full（47px ≥ 44 触控）；触屏 coarse（含 1024 横屏）列表 pointer-coarse:h-12（48px）、
+//   触发 pointer-coarse:h-11（44px ≥44）。
+// - 列表 `p-0` + 1px 透明底边：让触发 h-full 精确落在 31/47；横向溢出交给外层滚动容器
+//   （`[data-slot="page-tabs-scroll"]` overflow-x-auto）单行滚动（禁 flex-wrap / h-auto 折行压缩）。
+// - `variant="line"` 的官方激活下划线为触发器 `after:bottom-[-5px]`（伸出列表底部）：列表自身
+//   MUST NOT 设 overflow（否则下划线被裁），滚动容器补底部内距 `pb-2` 容纳下划线，静止即可见。
 // - 触发 `h-full flex-none shrink-0 whitespace-nowrap`：窄屏不压缩文字，改为整条横向滚动。
 // - 支持 `variant`（default / line）与 `to/end`（深链页签渲染为 NavLink）；`children`
 //   可选承载 TabsContent。`PageTabsList` 供外层已有 Tabs 根（如 Toolbar 同行/频道切换行）
@@ -28,11 +31,14 @@ export type PageTabItem = {
   testId?: string;
 };
 
-/** 列表标准几何：桌面 h-8 / <md h-12；p-0 + 1px 透明底边使 h-full 触发精确 31/47。 */
+/** 列表标准几何：桌面 h-8 / <md h-12（coarse 48）；p-0 + 1px 透明底边使 h-full 触发精确 31/47；不设 overflow。 */
 const PAGE_TABS_LIST_CLASS =
-  "h-8 max-md:h-12 p-0 border-b border-transparent w-fit max-w-full min-w-0 justify-start overflow-x-auto";
-/** 触发标准几何：填满列表（h-full）且单行不压缩（flex-none 覆盖官方 flex-1）。 */
-const PAGE_TABS_TRIGGER_CLASS = "h-full flex-none shrink-0 whitespace-nowrap";
+  "h-8 max-md:h-12 pointer-coarse:h-12 p-0 border-b border-transparent w-fit max-w-full min-w-0 justify-start";
+/** 触发标准几何：填满列表（h-full）且单行不压缩（flex-none 覆盖官方 flex-1）；coarse 触屏 44px。 */
+const PAGE_TABS_TRIGGER_CLASS =
+  "h-full flex-none shrink-0 whitespace-nowrap pointer-coarse:h-11";
+/** 外层滚动容器：横向单行滚动；line variant 底部 pb-2 容纳官方 `after:bottom-[-5px]` 下划线。 */
+const PAGE_TABS_SCROLL_CLASS = "min-w-0 max-w-full overflow-x-auto";
 
 function PageTabTrigger({ item }: { item: PageTabItem }) {
   return item.to ? (
@@ -67,11 +73,16 @@ export function PageTabsList({
   variant?: "default" | "line";
 }) {
   return (
-    <TabsList variant={variant} aria-label={ariaLabel} className={PAGE_TABS_LIST_CLASS}>
-      {items.map((item) => (
-        <PageTabTrigger key={item.value} item={item} />
-      ))}
-    </TabsList>
+    <div
+      data-slot="page-tabs-scroll"
+      className={cn(PAGE_TABS_SCROLL_CLASS, variant === "line" && "pb-2")}
+    >
+      <TabsList variant={variant} aria-label={ariaLabel} className={PAGE_TABS_LIST_CLASS}>
+        {items.map((item) => (
+          <PageTabTrigger key={item.value} item={item} />
+        ))}
+      </TabsList>
+    </div>
   );
 }
 

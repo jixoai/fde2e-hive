@@ -142,6 +142,19 @@ function reportClassMatch(context, node, src, regex, messageId) {
 
 /* —— 共享 AST 工具（新规则：AppIcon 无裁剪 / PageTabs 几何 / nav.items appKey） —— */
 
+/** 返回调用表达式的被调用名（Identifier 或 obj.method 的末段）。 */
+function calleeName(expr) {
+  const callee = expr?.callee;
+  if (callee?.type === 'Identifier') return callee.name;
+  if (callee?.type === 'MemberExpression' && callee.property?.type === 'Identifier') {
+    return callee.property.name;
+  }
+  return '';
+}
+
+/** 官方应用图标来源函数（其返回值是图标库母图 URL，裸 img 直发即绕过 AppIcon 无裁剪路径）。 */
+const ICON_SOURCE_CALLEES = new Set(['appIconUrl', 'iconSource', 'iconLibrarySource']);
+
 /** 文件内 const 字符串常量表（解析 className={TOUCH} / cn(TOUCH, ...) 这类本文件引用）。 */
 function collectConstStrings(programNode) {
   const map = new Map();
@@ -175,24 +188,70 @@ function collectConstStrings(programNode) {
   return map;
 }
 
-/** 把 className 的表达式解析为可静态识别的类串（literal/template/const 引用/cn/clsx/拼接/条件）。 */
+/**
+ * 图标库来源污点变量表：`const source = iconSource(...)` / `const u = appIconUrl(...)` /
+ * `const t = \`/icons/${key}/64.png\`` / 传递复制（`const s2 = source`）的标识符集合。
+ * 用于捕获裸 `<img src={source}>`（间接引用，不只是一眼可见的 `/icons/` 字面量）。
+ */
+function collectIconSourceTainted(programNode, consts) {
+  const declarators = [];
+  const visit = (node) => {
+    if (node === null || node === undefined || typeof node !== 'object') return;
+    if (
+      node.type === 'VariableDeclarator' &&
+      node.id?.type === 'Identifier' &&
+      node.init !== null &&
+      node.init !== undefined
+    ) {
+      declarators.push(node);
+    }
+    for (const key of Object.keys(node)) {
+      if (key === 'parent') continue;
+      const child = node[key];
+      if (Array.isArray(child)) {
+        for (const item of child) visit(item);
+      } else if (child !== null && typeof child === 'object' && typeof child.type === 'string') {
+        visit(child);
+      }
+    }
+  };
+  visit(programNode);
+  const tainted = new Set();
+  /* 迭代到不动点（变量按声明顺序解析，也覆盖前向传递）。 */
+  for (let round = 0; round < 6; round += 1) {
+    let changed = false;
+    for (const decl of declarators) {
+      const name = decl.id.name;
+      if (tainted.has(name)) continue;
+      if (exprUsesIconLibrary(decl.init, consts, tainted, 0)) {
+        tainted.add(name);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  return tainted;
+}
+
+/**
+ * 把 className 的表达式解析为可静态识别的类串：
+ * literal / 静态与含插值模板（取静态片段 + 递归表达式）/ const 引用 / cn/clsx/twMerge /
+ * 拼接 / 条件 / 逻辑 / 数组 / 对象键（clsx({ "rounded-xl": cond })）/ TS 断言。
+ */
 function resolveExprStrings(expr, consts, depth = 0) {
-  if (expr === null || expr === undefined || depth > 4) return [];
+  if (expr === null || expr === undefined || depth > 5) return [];
   if (expr.type === 'Literal' && typeof expr.value === 'string') return [expr.value];
-  if (expr.type === 'TemplateLiteral' && expr.expressions.length === 0) {
-    return [expr.quasis.map((q) => q.value.cooked ?? q.value.raw).join('')];
+  if (expr.type === 'TemplateLiteral') {
+    /* 静态片段照常解析（`size-8 ${cls} rounded-xl` 里的 rounded-xl 必须被识别）；插值递归。 */
+    const quasis = expr.quasis.map((q) => q.value.cooked ?? q.value.raw);
+    const exprs = (expr.expressions ?? []).flatMap((e) => resolveExprStrings(e, consts, depth + 1));
+    return [...quasis, ...exprs].filter((part) => part !== '');
   }
   if (expr.type === 'Identifier') return consts.get(expr.name) ? [consts.get(expr.name)] : [];
   if (expr.type === 'CallExpression') {
-    const callee = expr.callee;
-    const calleeName =
-      callee?.type === 'Identifier'
-        ? callee.name
-        : callee?.type === 'MemberExpression' && callee.property?.type === 'Identifier'
-          ? callee.property.name
-          : '';
-    if (calleeName === 'cn' || calleeName === 'clsx' || calleeName === 'twMerge') {
-      return expr.arguments.flatMap((arg) => resolveExprStrings(arg, consts, depth + 1));
+    const name = calleeName(expr);
+    if (name === 'cn' || name === 'clsx' || name === 'twMerge') {
+      return (expr.arguments ?? []).flatMap((arg) => resolveExprStrings(arg, consts, depth + 1));
     }
     return [];
   }
@@ -213,6 +272,14 @@ function resolveExprStrings(expr, consts, depth = 0) {
   }
   if (expr.type === 'ArrayExpression') {
     return (expr.elements ?? []).flatMap((el) => resolveExprStrings(el, consts, depth + 1));
+  }
+  if (expr.type === 'ObjectExpression') {
+    return (expr.properties ?? []).flatMap((prop) => {
+      if (prop?.type !== 'Property') return [];
+      if (prop.key?.type === 'Identifier') return [prop.key.name];
+      if (prop.key?.type === 'Literal' && typeof prop.key.value === 'string') return [prop.key.value];
+      return [];
+    });
   }
   return [];
 }
@@ -235,37 +302,53 @@ function resolvedClassStrings(node, consts) {
   return out;
 }
 
-/** 表达式里是否引用官方图标库来源（`/icons/` 字符串或 `appIconUrl(...)`）。 */
-function exprUsesIconLibrary(expr, consts, depth = 0) {
-  if (expr === null || expr === undefined || depth > 6) return false;
+/**
+ * 表达式里是否引用官方图标库来源：`/icons/` 字面量或模板（含静态片段/插值递归）、
+ * `appIconUrl`/`iconSource`/`iconLibrarySource` 调用、污点变量、以及 `cn(...)` 等组合。
+ */
+function exprUsesIconLibrary(expr, consts, tainted = new Set(), depth = 0) {
+  if (expr === null || expr === undefined || depth > 7) return false;
   if (expr.type === 'Literal' && typeof expr.value === 'string') return expr.value.includes('/icons/');
   if (expr.type === 'TemplateLiteral') {
     return (
       expr.quasis.some((q) => (q.value.cooked ?? q.value.raw).includes('/icons/')) ||
-      (expr.expressions ?? []).some((e) => exprUsesIconLibrary(e, consts, depth + 1))
+      (expr.expressions ?? []).some((e) => exprUsesIconLibrary(e, consts, tainted, depth + 1))
     );
   }
   if (expr.type === 'Identifier') {
     if (expr.name === 'appIconUrl') return true;
+    if (tainted.has(expr.name)) return true;
     const value = consts.get(expr.name);
     return typeof value === 'string' && value.includes('/icons/');
   }
   if (expr.type === 'CallExpression') {
-    if (expr.callee?.type === 'Identifier' && expr.callee.name === 'appIconUrl') return true;
-    if (expr.callee?.type === 'Identifier' && expr.callee.name === 'cn') {
-      return (expr.arguments ?? []).some((arg) => exprUsesIconLibrary(arg, consts, depth + 1));
+    const name = calleeName(expr);
+    if (ICON_SOURCE_CALLEES.has(name)) return true;
+    if (name === 'cn' || name === 'clsx' || name === 'twMerge' || name === 'String') {
+      return (expr.arguments ?? []).some((arg) => exprUsesIconLibrary(arg, consts, tainted, depth + 1));
     }
     return false;
+  }
+  if (expr.type === 'MemberExpression') {
+    if (expr.property?.type === 'Identifier' && ICON_SOURCE_CALLEES.has(expr.property.name)) return true;
+    return exprUsesIconLibrary(expr.object, consts, tainted, depth + 1);
   }
   for (const key of Object.keys(expr)) {
     if (key === 'parent') continue;
     const child = expr[key];
     if (Array.isArray(child)) {
-      if (child.some((item) => item !== null && typeof item === 'object' && exprUsesIconLibrary(item, consts, depth + 1))) {
+      if (
+        child.some(
+          (item) =>
+            item !== null &&
+            typeof item === 'object' &&
+            exprUsesIconLibrary(item, consts, tainted, depth + 1),
+        )
+      ) {
         return true;
       }
     } else if (child !== null && typeof child === 'object' && typeof child.type === 'string') {
-      if (exprUsesIconLibrary(child, consts, depth + 1)) return true;
+      if (exprUsesIconLibrary(child, consts, tainted, depth + 1)) return true;
     }
   }
   return false;
@@ -305,7 +388,6 @@ function propName(prop) {
 function findProp(obj, name) {
   return (obj?.properties ?? []).find((prop) => propName(prop) === name) ?? null;
 }
-
 
 const noHandrolledSelectableRow = defineRule({
   meta: {
@@ -546,12 +628,14 @@ const noAppIconCrop = defineRule({
   },
   create(context) {
     const filename = context.filename.replaceAll('\\', '/');
-    if (filename.includes('/components/ui/') || filename.includes('/agent-react/')) return {};
+    if (filename.includes('/components/ui/') || filename.includes('/agent-ui-react/')) return {};
     const isAppIconFile = filename.includes('/components/blocks/app-icon.tsx');
     let consts = new Map();
+    let tainted = new Set();
     return {
       Program(node) {
         consts = collectConstStrings(node);
+        tainted = collectIconSourceTainted(node, consts);
       },
       JSXOpeningElement(node) {
         const name = jsxName(node);
@@ -570,7 +654,7 @@ const noAppIconCrop = defineRule({
           if (srcAttr !== null && srcAttr !== undefined) {
             const expr = attrExpr(srcAttr);
             const lit = staticString(srcAttr);
-            if ((lit !== null && lit.includes('/icons/')) || exprUsesIconLibrary(expr, consts, 0)) {
+            if ((lit !== null && lit.includes('/icons/')) || exprUsesIconLibrary(expr, consts, tainted, 0)) {
               context.report({ node, messageId: 'rawImg' });
             }
           }
