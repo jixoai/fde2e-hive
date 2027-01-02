@@ -828,3 +828,73 @@ func TestTestFixturesConfig(t *testing.T) {
 		t.Errorf("production fixtures disabled rejected: %v", err)
 	}
 }
+
+// TestLoadUCloudConfig pins the UCloud provider switches: both halves enable
+// the provider, neither keeps it disabled, a half-configured pair fails load,
+// and UCLOUD_API_BASE_URL is development-only.
+func TestLoadUCloudConfig(t *testing.T) {
+	cfg := mustLoad(t, minimalEnv())
+	if cfg.UCloud.Configured() {
+		t.Fatal("UCloud default should be unconfigured")
+	}
+	if cfg.UCloud.AccessKeyID != "" || cfg.UCloud.AccessKeySecret != "" || len(cfg.UCloud.Regions) != 0 {
+		t.Fatalf("UCloud defaults = %+v", cfg.UCloud)
+	}
+
+	env := minimalEnv()
+	env["UCLOUD_ACCESS_KEY_ID"] = "  fake-ak  "
+	env["UCLOUD_ACCESS_KEY_SECRET"] = "fake-sk"
+	env["UCLOUD_PROJECT_ID"] = "proj-1"
+	env["UCLOUD_REGIONS"] = "hk, cn-bj2 , hk"
+	cfg = mustLoad(t, env)
+	if !cfg.UCloud.Configured() {
+		t.Fatal("UCloud with both keys should be configured")
+	}
+	if cfg.UCloud.AccessKeyID != "fake-ak" || cfg.UCloud.AccessKeySecret != "fake-sk" || cfg.UCloud.ProjectID != "proj-1" {
+		t.Errorf("UCloud values = %+v", cfg.UCloud)
+	}
+	if len(cfg.UCloud.Regions) != 3 || cfg.UCloud.Regions[0] != "hk" || cfg.UCloud.Regions[1] != "cn-bj2" || cfg.UCloud.Regions[2] != "hk" {
+		t.Errorf("UCloud.Regions = %v (csv order preserved; dedupe happens at scan)", cfg.UCloud.Regions)
+	}
+
+	// Half-configured pairs fail loudly at load.
+	for _, key := range []string{"UCLOUD_ACCESS_KEY_ID", "UCLOUD_ACCESS_KEY_SECRET"} {
+		half := minimalEnv()
+		half[key] = "only-one"
+		if _, err := load(t, half); err == nil || !strings.Contains(err.Error(), "UCLOUD_ACCESS_KEY_ID") {
+			t.Errorf("half-configured %s load error = %v, want pair error", key, err)
+		}
+	}
+}
+
+// TestValidateForServeUCloudEndpoint pins the fixed-endpoint gate: the test
+// base URL override is accepted in development only; production refuses it so
+// the UCloud endpoint stays https://api.ucloud.cn.
+func TestValidateForServeUCloudEndpoint(t *testing.T) {
+	env := minimalEnv()
+	env["HIVE_ENV"] = "production"
+	env["OIDC_SIGNING_KEY"] = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"
+	env["UCLOUD_API_BASE_URL"] = "http://127.0.0.1:15499/"
+	cfg := mustLoad(t, env)
+	if cfg.UCloud.Endpoint != "http://127.0.0.1:15499" {
+		t.Fatalf("UCloud.Endpoint = %q, want trailing slash trimmed stub override", cfg.UCloud.Endpoint)
+	}
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "UCLOUD_API_BASE_URL") {
+		t.Fatalf("production ValidateForServe error = %v, want UCLOUD_API_BASE_URL error", err)
+	}
+
+	devEnv := minimalEnv()
+	devEnv["HIVE_ENV"] = "development"
+	devEnv["UCLOUD_API_BASE_URL"] = "http://127.0.0.1:15499"
+	dev := mustLoad(t, devEnv)
+	if err := dev.ValidateForServe(); err != nil {
+		t.Fatalf("development ValidateForServe error = %v", err)
+	}
+	// A production config without the override validates normally.
+	prodEnv := minimalEnv()
+	prodEnv["HIVE_ENV"] = "production"
+	prodEnv["OIDC_SIGNING_KEY"] = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"
+	if err := mustLoad(t, prodEnv).ValidateForServe(); err != nil {
+		t.Fatalf("production ValidateForServe without UCloud error = %v", err)
+	}
+}

@@ -7265,6 +7265,281 @@
         },
         "type": "object"
       },
+      "CloudInstanceActionInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "生命周期动作：start / stop / reboot（枚举与长度在处理器校验；V1 不含破坏性操作）",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "管理员确认；必须为 true，否则 400",
+            "type": "boolean"
+          },
+          "provider": {
+            "description": "provider 标识（仅 ucloud）",
+            "type": "string"
+          },
+          "region": {
+            "description": "实例所在地域",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "region",
+          "action"
+        ],
+        "type": "object"
+      },
+      "CloudInstanceActionOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "执行的动作",
+            "enum": [
+              "start",
+              "stop",
+              "reboot"
+            ],
+            "type": "string"
+          },
+          "ok": {
+            "description": "是否已提交上游并成功",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "action"
+        ],
+        "type": "object"
+      },
+      "CloudInstanceDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "description": "创建时间（UTC；上游缺省为零值）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "云主机实例 ID",
+            "type": "string"
+          },
+          "kind": {
+            "description": "资源类型：ulighthost（轻量应用云主机）/ uhost（标准云主机）",
+            "enum": [
+              "ulighthost",
+              "uhost"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "实例名称",
+            "type": "string"
+          },
+          "privateIps": {
+            "description": "私网 IP 列表（无为空数组）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "provider": {
+            "description": "provider 标识",
+            "type": "string"
+          },
+          "publicIps": {
+            "description": "公网 IP 列表（无为空数组）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "region": {
+            "description": "所在地域",
+            "type": "string"
+          },
+          "specs": {
+            "$ref": "#/components/schemas/CloudInstanceSpecsDTO",
+            "description": "规格（CPU/内存/磁盘）"
+          },
+          "state": {
+            "description": "归一化实例状态",
+            "enum": [
+              "running",
+              "stopped",
+              "starting",
+              "stopping",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "zone": {
+            "description": "可用区",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "provider",
+          "kind",
+          "region",
+          "zone",
+          "state",
+          "privateIps",
+          "publicIps",
+          "specs",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "CloudInstanceListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "errors": {
+            "description": "单地域失败汇总（不拖垮整体；无为空数组）",
+            "items": {
+              "$ref": "#/components/schemas/CloudRegionErrorDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "items": {
+            "description": "跨地域聚合的实例列表",
+            "items": {
+              "$ref": "#/components/schemas/CloudInstanceDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "scannedRegions": {
+            "description": "本次盘点覆盖的地域数量",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "scannedRegions",
+          "errors"
+        ],
+        "type": "object"
+      },
+      "CloudInstanceSpecsDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "cpu": {
+            "description": "vCPU 核数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "diskGb": {
+            "description": "系统盘容量（GB）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "diskType": {
+            "description": "系统盘类型（如 CLOUD_RSSD）",
+            "type": "string"
+          },
+          "memoryGb": {
+            "description": "内存（GiB）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cpu",
+          "memoryGb",
+          "diskGb",
+          "diskType"
+        ],
+        "type": "object"
+      },
+      "CloudProviderDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "configured": {
+            "description": "是否已配置可用凭据；false 时页面显示配置指引",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "provider 标识（ucloud）",
+            "type": "string"
+          },
+          "name": {
+            "description": "provider 显示名",
+            "type": "string"
+          },
+          "regions": {
+            "description": "可扫描地域列表（未配置或发现失败为空数组）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "configured",
+          "regions"
+        ],
+        "type": "object"
+      },
+      "CloudProviderListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "providers": {
+            "description": "已注册的云服务提供方",
+            "items": {
+              "$ref": "#/components/schemas/CloudProviderDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "providers"
+        ],
+        "type": "object"
+      },
+      "CloudRegionErrorDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "稳定错误码（如 retcode_240 / timeout / http_429）；不含上游 Message",
+            "type": "string"
+          },
+          "region": {
+            "description": "扫描失败的地域",
+            "type": "string"
+          }
+        },
+        "required": [
+          "region",
+          "code"
+        ],
+        "type": "object"
+      },
       "Contact": {
         "additionalProperties": false,
         "properties": {
@@ -9379,6 +9654,7 @@
               "E_INSUFFICIENT_POINTS",
               "E_CHANNEL_SIGNATURE_INVALID",
               "E_ALIYUN_PROVIDER",
+              "E_CLOUD_PROVIDER",
               "pay_not_configured",
               "pay_invalid",
               "pay_not_found",
@@ -41219,6 +41495,336 @@
         "x-hive-audience": "public",
         "x-hive-destructive": false,
         "x-hive-name": "hive auth login"
+      }
+    },
+    "/api/cloud/instances": {
+      "get": {
+        "description": "仅管理员控制台浏览器会话可用（能力 cloud:read）。跨地域聚合 ULightHost / UHost，有界并发；单地域失败汇总到 errors[] 不拖垮整体；服务端 60s 内存缓存，refresh=1 绕过；错误码稳定且不回显上游 Message。响应 no-store。",
+        "operationId": "cloud-instances-list",
+        "parameters": [
+          {
+            "description": "provider 标识（缺省 ucloud）",
+            "explode": false,
+            "in": "query",
+            "name": "provider",
+            "schema": {
+              "description": "provider 标识（缺省 ucloud）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1/true 绕过 60s 服务端缓存",
+            "explode": false,
+            "in": "query",
+            "name": "refresh",
+            "schema": {
+              "description": "1/true 绕过 60s 服务端缓存",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudInstanceListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "跨地域盘点云主机实例",
+        "tags": [
+          "cloud"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "云资源（UCloud）盘点与 start/stop/reboot 是管理员控制台的交互式云主机操作，需管理员在页面显式确认并写审计；CLI 机器令牌不得代持云主机生命周期操作"
+      }
+    },
+    "/api/cloud/instances/{kind}/{id}/actions": {
+      "post": {
+        "description": "仅管理员控制台浏览器会话可用（能力 cloud:operate，蕴含 cloud:read）。仅允许 start/stop/reboot；confirm 必须为 true，否则 400。V1 不提供 create/delete/reinstall/reset/Resize/EIP/防火墙写入。成功后写审计 cloud.instance.\u003caction\u003e（meta: provider/kind/region/instanceId/action）；失败写 failed 审计。响应 no-store。",
+        "operationId": "cloud-instance-action",
+        "parameters": [
+          {
+            "description": "资源类型：ulighthost / uhost",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "资源类型：ulighthost / uhost",
+              "type": "string"
+            }
+          },
+          {
+            "description": "云主机实例 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "云主机实例 ID",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloudInstanceActionInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudInstanceActionOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "执行云主机生命周期动作（start/stop/reboot）",
+        "tags": [
+          "cloud"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "云资源（UCloud）盘点与 start/stop/reboot 是管理员控制台的交互式云主机操作，需管理员在页面显式确认并写审计；CLI 机器令牌不得代持云主机生命周期操作"
+      }
+    },
+    "/api/cloud/providers": {
+      "get": {
+        "description": "仅管理员控制台浏览器会话可用（能力 cloud:read）。返回已注册 provider 及其 configured 状态与可扫描地域；未配置时 configured=false（页面显示配置指引），regions 为空数组。响应 no-store。",
+        "operationId": "cloud-providers-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudProviderListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出云服务提供方与配置状态",
+        "tags": [
+          "cloud"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "云资源（UCloud）盘点与 start/stop/reboot 是管理员控制台的交互式云主机操作，需管理员在页面显式确认并写审计；CLI 机器令牌不得代持云主机生命周期操作"
       }
     },
     "/api/contact": {

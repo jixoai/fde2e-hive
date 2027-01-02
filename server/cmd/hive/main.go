@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jixoai/fde2e-hive/server/internal/bootstrap"
+	"github.com/jixoai/fde2e-hive/server/internal/cloud"
 	"github.com/jixoai/fde2e-hive/server/internal/config"
 	"github.com/jixoai/fde2e-hive/server/internal/contact"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
@@ -228,11 +229,24 @@ func newServeCmd() *cobra.Command {
 				WebAuthNRPID:        cfg.WebAuthN.RPID,
 				WebAuthNRPOrigins:   cfg.WebAuthN.RPOrigins,
 				WebAuthNDisplayName: cfg.WebAuthN.DisplayName,
+				UCloud: cloud.UCloudConfig{
+					AccessKeyID:     cfg.UCloud.AccessKeyID,
+					AccessKeySecret: cfg.UCloud.AccessKeySecret,
+					ProjectID:       cfg.UCloud.ProjectID,
+					Regions:         cfg.UCloud.Regions,
+					BaseURL:         cfg.UCloud.Endpoint,
+				},
 				TestFixtures: httpapi.TestFixturesConfig{
 					Enabled:    cfg.TestFixtures.Enabled,
 					TTLMinutes: cfg.TestFixtures.TTLMinutes,
 				},
 			}, pool, logger)
+
+			if cfg.UCloud.Configured() {
+				logger.Info("cloud resource UCloud provider configured", "regions_override", len(cfg.UCloud.Regions) > 0)
+			} else {
+				logger.Info("cloud resource UCloud provider not configured; /api/cloud answers configuration guidance")
+			}
 
 			// 测试夹具 TTL janitor（change feat-test-fixture-harness）：仅夹具启用
 			// 且 pool 非空时启动，与邮件 reconciler 并行；到期 run 自动两阶段清理，
