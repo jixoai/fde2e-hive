@@ -110,6 +110,33 @@ func TestAuditReadAllowlistAvatarKeys(t *testing.T) {
 	}
 }
 
+// Cloud resource lifecycle facts (no credentials, no public IPs):
+// provider/kind/region/instanceId/action must survive read-side sanitization
+// while credential-looking keys stay dropped.
+func TestAuditReadAllowlistCloudKeys(t *testing.T) {
+	for _, key := range []string{"provider", "kind", "region", "instanceId", "action"} {
+		if !auditMetaReadAllowlist[key] {
+			t.Errorf("audit read allowlist missing cloud key %q", key)
+		}
+	}
+	for _, sensitive := range []string{"accessKey", "secretKey", "privateKey", "publicKey", "signature", "password"} {
+		if auditMetaReadAllowlist[sensitive] {
+			t.Errorf("audit read allowlist must not admit credential key %q", sensitive)
+		}
+	}
+	meta := sanitizeAuditMeta(json.RawMessage(`{"provider":"ucloud","kind":"ulighthost","region":"hk","instanceId":"ulhost-1","action":"restart","publicIps":["203.0.113.9"],"secret":"leak","signature":"leak","accessKey":"leak"}`))
+	for _, key := range []string{"provider", "kind", "region", "instanceId", "action"} {
+		if _, ok := meta[key]; !ok {
+			t.Errorf("sanitizeAuditMeta dropped cloud key %q: %v", key, meta)
+		}
+	}
+	for _, key := range []string{"secret", "signature", "accessKey", "publicIps"} {
+		if _, ok := meta[key]; ok {
+			t.Errorf("sanitizeAuditMeta leaked/dropped-too-little key %q: %v", key, meta)
+		}
+	}
+}
+
 // Chat recharge config/audit facts (no secrets): enabled flag + pay app id
 // written by chat.recharge.config.update must survive read-side sanitization.
 func TestAuditReadAllowlistChatRechargeKeys(t *testing.T) {

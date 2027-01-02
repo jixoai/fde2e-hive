@@ -183,6 +183,12 @@ func Summary(eventType, reason string) string {
 		return "上传应用中心图标"
 	case "center.icon.publish":
 		return "发布应用中心图标"
+	case "cloud.instance.start":
+		return "启动云主机"
+	case "cloud.instance.stop":
+		return "停止云主机"
+	case "cloud.instance.reboot":
+		return "重启云主机"
 	default:
 		return humanize.EventTypeLabel(eventType)
 	}

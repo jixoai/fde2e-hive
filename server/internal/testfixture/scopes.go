@@ -89,6 +89,8 @@ func ModuleCapabilitySatisfied(held map[string]bool, required string) bool {
 		return held["domains:write"] || held["domains:release"]
 	case "domains:write":
 		return held["domains:release"]
+	case "cloud:read":
+		return held["cloud:operate"]
 	default:
 		return false
 	}

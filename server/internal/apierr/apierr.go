@@ -90,6 +90,10 @@ const (
 	// (AliDNS) failures with fixed user-facing text (never the upstream
 	// Message).
 	CodeAliyunProvider Code = "E_ALIYUN_PROVIDER"
+	// Generic cloud-resource provider code (UCloud V1 inventory scan and
+	// lifecycle actions): fixed user-facing text with a stable provider code;
+	// the upstream Message is never echoed.
+	CodeCloudProvider Code = "E_CLOUD_PROVIDER"
 	// PAY (交易) control-plane codes. They use the pay_* spelling of the
 	// domain layer's pay.Error codes so clients can match the PAY contract
 	// (spec pay-platform) without translation.
@@ -179,6 +183,7 @@ var AllCodes = []Code{
 	CodeInsufficientPoints,
 	CodeChannelSignatureInvalid,
 	CodeAliyunProvider,
+	CodeCloudProvider,
 	CodePayNotConfigured,
 	CodePayInvalid,
 	CodePayNotFound,

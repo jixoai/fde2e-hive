@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/cloud"
 	"github.com/jixoai/fde2e-hive/server/internal/contact"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
@@ -201,6 +202,17 @@ type Config struct {
 	// (change feat-test-fixture-harness). Zero value keeps every
 	// /api/admin/test-fixtures/* endpoint at 404 E_NOT_FOUND.
 	TestFixtures TestFixturesConfig
+
+	// UCloud configures the UCloud cloud-resource provider (change
+	// feat-cloud-resource-ucloud). Empty credentials keep the provider
+	// disabled: /api/cloud/providers reports configured=false and the
+	// instances endpoint answers 503 with configuration guidance.
+	UCloud cloud.UCloudConfig
+
+	// CloudProviders overrides the provider registry (tests inject fakes or
+	// an httptest-backed UCloud provider). Empty builds the UCloud provider
+	// from UCloud.
+	CloudProviders []cloud.Provider
 }
 
 // Server owns the net/http server and its handler graph.
@@ -371,6 +383,11 @@ type api struct {
 	// payEvents is the shared LISTEN hub for /api/pay/events/stream (one DB
 	// connection per API process, fanned out to all browser streams).
 	payEvents *payEventHub
+
+	// clouds is the cloud-resource provider registry (V1: UCloud) and
+	// cloudCache the 60s per-provider inventory cache.
+	clouds     *cloudProviders
+	cloudCache *cloudCache
 }
 
 // New builds the HTTP server. A nil pool is only acceptable for OpenAPI
@@ -461,6 +478,8 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	a.commHub = newCommHub()
 	a.pointsIntents = newPointsIntentStore()
 	a.pointsAuditHook = cfg.PointsAuditTestHook
+	a.clouds = buildCloudProviders(cfg)
+	a.cloudCache = &cloudCache{entries: map[string]cloudCacheEntry{}, ttl: cloudDefaultCacheTTL}
 	relayPerMinute, relayBurst := cfg.CommRelayRateLimitPerMinute, cfg.CommRelayRateLimitBurst
 	a.recharge = newRechargeWSHub()
 	if relayPerMinute <= 0 {

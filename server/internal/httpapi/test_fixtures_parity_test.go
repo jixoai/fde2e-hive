@@ -33,6 +33,7 @@ func TestTestFixtureScopeRulesParity(t *testing.T) {
 		"models:read", "models:write",
 		"tokenapi:read", "tokenapi:write", "tokenapi:reveal",
 		"domains:read", "domains:write", "domains:release",
+		"cloud:read", "cloud:operate",
 		"mail.basic", "chat.basic",
 	}
 	// Test single-holder and a few multi-holder sets (covers every write/read
@@ -49,6 +50,7 @@ func TestTestFixtureScopeRulesParity(t *testing.T) {
 		{"tokenapi:write": true, "tokenapi:reveal": true},
 		{"domains:write": true},
 		{"domains:release": true},
+		{"cloud:operate": true},
 		{"mail.basic": true},
 		{"chat.basic": true},
 	}

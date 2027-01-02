@@ -370,6 +370,9 @@ var auditMetaReadAllowlist = map[string]bool{
 	"mailboxesDeleted": true, "auditRowsRemoved": true, "attachments": true,
 	"mailboxes": true, "tokens": true, "autoCleanup": true, "ttlMinutes": true,
 	"accounts": true, "state": true, "error": true, "revoked": true,
+	// 云资源（UCloud）生命周期事实（无凭据、无公网 IP）：provider/kind/region/
+	// instanceId/action 与失败原因稳定码。
+	"provider": true, "region": true, "instanceId": true, "action": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {

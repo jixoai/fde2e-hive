@@ -112,6 +112,35 @@ type Config struct {
 	// additionally requires TEST_FIXTURES_ALLOW_PRODUCTION=true so a stray env
 	// cannot open the admin fixture surface on hive.fde2e.com.
 	TestFixtures TestFixtures
+
+	// UCloud configures the read-only UCloud cloud-resource inventory and its
+	// non-destructive lifecycle actions (change feat-cloud-resource-ucloud).
+	// Both UCLOUD_ACCESS_KEY_ID and UCLOUD_ACCESS_KEY_SECRET are required to
+	// enable the provider; neither configured keeps the provider disabled
+	// (the console shows configuration guidance). A half-configured pair is a
+	// startup error.
+	UCloud UCloud
+}
+
+// UCloud is the UCloud provider configuration (UCLOUD_*).
+type UCloud struct {
+	// AccessKeyID is UCLOUD_ACCESS_KEY_ID (the API PublicKey).
+	AccessKeyID string
+	// AccessKeySecret is UCLOUD_ACCESS_KEY_SECRET (the API PrivateKey).
+	AccessKeySecret string
+	// ProjectID is UCLOUD_PROJECT_ID (optional; sub-accounts may require it).
+	ProjectID string
+	// Regions is UCLOUD_REGIONS (csv, optional): an explicit scan allowlist.
+	// Empty discovers regions through GetRegion.
+	Regions []string
+	// Endpoint is UCLOUD_API_BASE_URL (test/local stub only). Production
+	// rejects any value so the endpoint stays fixed at https://api.ucloud.cn.
+	Endpoint string
+}
+
+// Configured reports whether both UCloud credential halves are present.
+func (u UCloud) Configured() bool {
+	return u.AccessKeyID != "" && u.AccessKeySecret != ""
 }
 
 // TestFixtures is the test-fixture harness configuration (TEST_FIXTURES_*).
@@ -481,6 +510,19 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			TTLMinutes:      r.intRange("TEST_FIXTURES_TTL_MINUTES", 60, 5, 1440),
 			JanitorInterval: time.Duration(r.intRange("TEST_FIXTURES_JANITOR_INTERVAL_SECONDS", 60, 5, 86400)) * time.Second,
 		},
+		UCloud: UCloud{
+			AccessKeyID:     r.str("UCLOUD_ACCESS_KEY_ID", ""),
+			AccessKeySecret: r.str("UCLOUD_ACCESS_KEY_SECRET", ""),
+			ProjectID:       r.str("UCLOUD_PROJECT_ID", ""),
+			Regions:         r.csv("UCLOUD_REGIONS"),
+			Endpoint:        strings.TrimRight(r.str("UCLOUD_API_BASE_URL", ""), "/"),
+		},
+	}
+
+	// UCloud credentials must be configured as a pair: a half-configured pair
+	// fails loudly at startup instead of silently disabling the provider.
+	if (cfg.UCloud.AccessKeyID == "") != (cfg.UCloud.AccessKeySecret == "") {
+		r.failf("UCLOUD_ACCESS_KEY_ID", "UCLOUD_ACCESS_KEY_ID and UCLOUD_ACCESS_KEY_SECRET must be configured together")
 	}
 
 	if cfg.DatabaseURL != "" && !isPostgresURL(cfg.DatabaseURL) {
@@ -605,6 +647,9 @@ func (c *Config) ValidateForServe() error {
 	}
 	if c.AliyunSTSEndpoint != "" && c.Env != "development" {
 		errs = append(errs, errors.New("ALIYUN_STS_ENDPOINT is only allowed when HIVE_ENV=development"))
+	}
+	if c.UCloud.Endpoint != "" && c.Env != "development" {
+		errs = append(errs, errors.New("UCLOUD_API_BASE_URL is only allowed when HIVE_ENV=development"))
 	}
 	// Fail-closed test fixtures (change feat-test-fixture-harness): enabling
 	// the admin fixture surface on a production deployment requires the

@@ -362,6 +362,9 @@ var eventTypeLabels = map[string]string{
 	"pay.job.failed":                    "手动查账失败",
 	"avatar.update":                     "更新头像",
 	"avatar.remove":                     "移除头像",
+	"cloud.instance.start":              "启动云主机",
+	"cloud.instance.stop":               "停止云主机",
+	"cloud.instance.reboot":             "重启云主机",
 }
 
 // reasonLabels maps login/other audit reasons to Chinese.

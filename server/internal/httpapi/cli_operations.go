@@ -109,6 +109,9 @@ const (
 	reasonAgentAttachmentSelfMutate = "受托人挂靠自助的签发/轮换/撤销/放弃挂靠仅限受托方浏览器会话并一次性回显 AI 员工明文令牌，CLI 机器凭据不得代持"
 	// AI 员工直达返回可推导的挂靠令牌明文（快速登录链接），仅限受托方浏览器会话。
 	reasonAgentQuickAccess = "AI 员工直达返回可推导的挂靠令牌明文（快速登录链接），仅限受托方浏览器会话（令牌会话与机器凭据 403）；CLI 不得打印 AI 员工明文令牌，管理面用 hive accounts agent-attachments"
+	// 云资源（UCloud）盘点与生命周期动作是管理员控制台的交互式云主机操作：
+	// 盘点跨地域有界并发、动作需管理员显式 confirm 并写审计；机器凭据不得代持。
+	reasonCloudConsole = "云资源（UCloud）盘点与 start/stop/reboot 是管理员控制台的交互式云主机操作，需管理员在页面显式确认并写审计；CLI 机器令牌不得代持云主机生命周期操作"
 )
 
 func browser(reason string) cliOperation {
@@ -613,6 +616,11 @@ var cliOperations = map[string]cliOperation{
 	"webmail-identities-list":    {Name: "hive mail identities list", Audience: cliAudienceUser},
 	"webmail-recipients-list":    {Name: "hive mail recipients", Audience: cliAudienceUser},
 	"webmail-identity-update":    {Name: "hive mail identities update", Audience: cliAudienceUser},
+
+	// 云资源（UCloud V1；change feat-cloud-resource-ucloud）：控制台交互面，CLI 不暴露
+	"cloud-providers-list":  browser(reasonCloudConsole),
+	"cloud-instances-list":  browser(reasonCloudConsole),
+	"cloud-instance-action": browser(reasonCloudConsole),
 
 	// 测试夹具管理面（/api/admin/test-fixtures/*；change feat-test-fixture-harness）
 	"admin-test-fixtures-run-create":      browser(reasonTestFixturesCreate),
