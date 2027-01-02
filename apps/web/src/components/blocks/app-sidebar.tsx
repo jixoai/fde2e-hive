@@ -22,6 +22,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import type { Account } from "@/lib/api";
 import { useCapabilities } from "@/lib/capability-gate";
@@ -54,7 +55,9 @@ export function AppSidebar({
     hasAgentAttachments,
     can,
   });
+  const { state } = useSidebar();
   const brand = entry === "accounts" ? "FDE2E" : "Hive 管理端";
+  const collapsed = state === "collapsed";
 
   return (
     <Sidebar collapsible="icon" variant="sidebar" role="complementary" aria-label="侧栏">
@@ -68,6 +71,7 @@ export function AppSidebar({
             <SidebarMenuButton
               size="lg"
               className={entry === "accounts" ? "overflow-visible" : undefined}
+              aria-label={entry === "accounts" && collapsed ? "FDE2E 账号" : undefined}
               render={<Link to="/" />}
             >
               {entry === "accounts" ? <AccountBrandMark /> : <BrandMark />}

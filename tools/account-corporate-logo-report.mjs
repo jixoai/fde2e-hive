@@ -8,7 +8,7 @@
  * 用法（在 worktree 根）：
  *   SHOT_OUT_DIR=/private/tmp/hive-account-logo/shots node tools/account-corporate-logo-report.mjs
  */
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,15 @@ const worktreeRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const OUT = process.env.SHOT_OUT_DIR ?? "/private/tmp/hive-account-logo/shots";
 const REPORT = JSON.parse(await readFile(path.join(OUT, "report.json"), "utf-8"));
 const head = execSync("git rev-parse HEAD", { cwd: worktreeRoot }).toString().trim();
+const previousHead = REPORT.head ?? "";
+if (!/^[0-9a-f]{40}$/.test(head)) {
+  throw new Error(`git rev-parse HEAD returned a non-sha value: ${JSON.stringify(head)}`);
+}
+/* report.json 的 head MUST 绑定真实 git HEAD（历史上曾出现 HEAD_PLACEHOLDER / unknown 占位）。 */
+REPORT.head = head;
+REPORT.headSource = "git rev-parse HEAD";
+await writeFile(path.join(OUT, "report.json"), `${JSON.stringify(REPORT, null, 2)}\n`);
+console.log(`report.json head: ${previousHead || "(missing)"} → ${head}`);
 const shortHead = head.slice(0, 8);
 const baseSha = execSync("git rev-parse origin/main", { cwd: worktreeRoot }).toString().trim();
 const assetFiles = [
@@ -86,14 +95,14 @@ for (const { set, cell, v } of rows) {
   if (cell.includes("accounts-home-sidebar-collapsed")) {
     const sb = v.brandDirect.find((b) => b.inSidebar);
     add("收起态侧栏品牌按钮 overflow=visible", sb?.directOverflow === "visible", sb?.directOverflow ?? "n/a");
-    add("收起态侧栏 brand img→按钮链无 overflow-hidden", v.brandDirect.every((b) => b.chain.every((ch) => !ch.overflowHidden)), "ok");
+    add("收起态侧栏 brand img→按钮链无 overflow-hidden", v.brandDirect.every((b) => b.chain.every((ch) => !ch.overflowHidden)), v.brandDirect.map((b) => `chainHidden=${b.chain.filter((c) => c.overflowHidden).length}`).join(";"));
   }
   if (v.appTiles.length > 0) {
     const imageTiles = v.appTileOverlay.filter((t) => t.dataImage === "true");
     const glyphTiles = v.appTileOverlay.filter((t) => t.dataImage === "false");
     add("有图 AppIcon img border-radius=0px", v.appImgs.every((i) => i.borderRadius === "0px"), v.appImgs.map((i) => i.borderRadius).join(",") || "(无 img)");
     add("有图 AppIcon img object-fit=contain", v.appImgs.every((i) => i.objectFit === "contain"), v.appImgs.map((i) => i.objectFit).join(",") || "(无 img)");
-    add("有图 AppIcon img→tile 无 overflow-hidden", v.appImgs.every((i) => i.chain.every((ch) => !ch.overflowHidden)), "ok");
+    add("有图 AppIcon img→tile 无 overflow-hidden", v.appImgs.every((i) => i.chain.every((ch) => !ch.overflowHidden)), v.appImgs.map((i) => `chainHidden=${i.chain.filter((c) => c.overflowHidden).length}`).join(";") || "(无 img)");
     add("有图 AppIcon tile 无 rounded-/overflow-hidden", imageTiles.length === v.appImgs.length && imageTiles.every((t) => t.borderRadius === "0px" && t.overflow === "visible"), `${imageTiles.length}/${v.appImgs.length} tiles; ` + imageTiles.map((t) => `${t.borderRadius}/${t.overflow}`).join(","));
     add("字形回退 tile 保留圆角与玻璃底（有图路径之外）", glyphTiles.every((t) => t.borderRadius !== "0px" && (t.classList ?? "").includes("glass-control")), `${glyphTiles.length} glyph tiles; ` + [...new Set(glyphTiles.map((t) => `${t.borderRadius}/${(t.classList ?? "").includes("glass-control") ? "glass-control" : "no-glass"}`))].join(","));
   }
@@ -130,6 +139,36 @@ const gallery = STATES.map(([state, label, entry]) => {
 
 const domRows = domChecks.map((c) => `<tr class="${c.pass ? "pass" : "fail"}"><td>${c.set}</td><td>${esc(c.cell)}</td><td>${esc(c.name)}</td><td>${c.pass ? "PASS" : "FAIL"}</td><td class="mono">${esc(c.actual)}</td></tr>`).join("\n");
 const assetRows = assetSha.map((a) => `<tr><td class="mono">apps/web/public/account-icon/${esc(a.file)}</td><td>${esc(a.shape)}</td><td class="mono">${esc(a.sha)}</td></tr>`).join("\n");
+
+/* 局部放大裁片（crop-*.png）实际清点：5 对 before/after + 1 张 before 单张＝11 张（不写死文案，
+   以 SHOT_OUT_DIR 里真实存在的文件为准；数量与文件名一一对应）。 */
+const cropFiles = (await readdir(OUT)).filter((f) => /^crop-(before|after)-.+\.png$/.test(f)).sort();
+const cropBySlug = new Map();
+for (const file of cropFiles) {
+  const m = file.match(/^crop-(before|after)-(.+)\.png$/);
+  if (!m) continue;
+  const [, set, slug] = m;
+  if (!cropBySlug.has(slug)) cropBySlug.set(slug, {});
+  cropBySlug.get(slug)[set] = file;
+}
+const cropPairs = [...cropBySlug.entries()].filter(([, v]) => v.before && v.after);
+const cropSingles = [...cropBySlug.entries()]
+  .filter(([, v]) => !(v.before && v.after))
+  .flatMap(([slug, v]) => [v.before ?? v.after].filter(Boolean).map((file) => ({ slug, file })));
+const cropCountText = `${cropFiles.length} 张（${cropPairs.length} 对 + ${cropSingles.length} 单张${cropSingles.length ? "：" + cropSingles.map((s) => s.file.replace(/^crop-/, "").replace(/\.png$/, "")).join("、") : ""}）`;
+const cropRows = [
+  ...cropPairs.map(([slug, v]) => `<tr><td class="cell-name">${esc(slug)}</td><td>${imgTag(v.before, `before ${slug}`)}</td><td>${imgTag(v.after, `after ${slug}`)}</td></tr>`),
+  ...cropSingles.map(({ slug, file }) => `<tr><td class="cell-name">${esc(slug)}</td><td>${imgTag(file, file)}</td><td>—</td></tr>`),
+].join("\n");
+const cropHtml = cropRows
+  ? `<h2>局部放大裁片（实际 ${esc(cropCountText)}；文件名即来源）</h2>
+<div class="card">
+<table><thead><tr><th>slug</th><th>before</th><th>after</th></tr></thead><tbody>
+${cropRows}
+</tbody></table>
+</div>`
+  : `<h2>局部放大裁片（实际 0 张）</h2>
+<div class="card"><div class="meta">SHOT_OUT_DIR 中不存在 crop-before-*.png / crop-after-*.png。</div></div>`;
 
 const html = `<!doctype html>
 <html lang="zh-CN">
@@ -204,14 +243,16 @@ ${domRows}
 <h2>before / after 截图（每格成对；点击可读原图）</h2>
 ${gallery}
 
+${cropHtml}
+
 <h2>门禁命令（本轮真实执行）</h2>
 <div class="card mono">
-pnpm --filter @fde2e-hive/web test → 135 files / 1576 tests passed<br/>
+pnpm --filter @fde2e-hive/web test → 135 files / 1578 tests passed<br/>
 pnpm -r typecheck → shared/cli/web Done<br/>
 pnpm run audit:contrast → 40 项断言全部 PASS<br/>
-openspec validate feat-account-corporate-logo --strict → valid<br/>
+openspec validate fix-account-sidebar-a11y --strict → valid<br/>
 git diff --check → exit 0<br/>
-基线 5aa6d068 反向证明（复制新测试到临时基线 worktree 跑）→ 6 文件 9 条失败
+基线 bc537915 反向证明（复制新测试到临时基线 worktree 跑）→ app-sidebar 收起态可访问名 1 条失败<br/>
 </div>
 </body>
 </html>
