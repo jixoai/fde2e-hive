@@ -122,13 +122,39 @@ describe("OAuthConsentPage 第三方授权", () => {
     expect(screen.queryByText(/客户端/)).toBeNull();
   });
 
+  it("有图路径不叠圆角裁剪：应用图标外层无 overflow-hidden/rounded-*、img 无 rounded-*，账号品牌位同理", async () => {
+    renderPage();
+    expect(await screen.findByText(/FDE2E Chat/)).toBeInTheDocument();
+    const tile = document.querySelector('[data-slot="app-icon"]');
+    const appIconImg = tile?.querySelector("img");
+    expect(tile).not.toBeNull();
+    expect(appIconImg).not.toBeNull();
+    /* 图标库母图是预成型瓦片：外层不裁剪、img 不圆角（旧代码 tile 有 overflow-hidden rounded-xl、img rounded-xl）。 */
+    expect(tile?.className).not.toContain("overflow-hidden");
+    expect(tile?.className).not.toMatch(/\brounded(-[a-z0-9]+)?\b/);
+    expect(tile?.getAttribute("data-image")).toBe("true");
+    expect(appIconImg?.className).not.toMatch(/\brounded(-[a-z0-9]+)?\b/);
+    expect(appIconImg?.className).toContain("object-contain");
+    expect(tile?.querySelector(".overflow-hidden")).toBeNull();
+    /* 账号品牌位（header 内 AccountBrandMark）同样无圆角裁剪。 */
+    const brandImg = document.querySelector('img[data-slot="account-brand-mark"]');
+    expect(brandImg).not.toBeNull();
+    expect(brandImg?.className).not.toMatch(/\brounded(-[a-z0-9]+)?\b/);
+    expect(brandImg?.closest(".overflow-hidden")).toBeNull();
+  });
+
   it("未知 client（echo-web）：图标回退 lucide 字形 tile（无 img），应用名仍显示", async () => {
     renderPage({
       view: { ...VIEW, clientId: "echo-web", clientName: "Echo", redirectUri: "https://echo.example/cb" },
     });
     expect(await screen.findByText(/Echo/)).toBeInTheDocument();
-    expect(document.querySelector('[data-slot="app-icon"] img')).toBeNull();
-    expect(document.querySelector('[data-slot="app-icon"] svg')).not.toBeNull();
+    const fallbackTile = document.querySelector('[data-slot="app-icon"]');
+    expect(fallbackTile?.querySelector("img")).toBeNull();
+    expect(fallbackTile?.querySelector("svg")).not.toBeNull();
+    /* 字形回退 tile 保留自身圆角与玻璃底（与有图路径相反）。 */
+    expect(fallbackTile?.getAttribute("data-image")).toBe("false");
+    expect(fallbackTile?.className).toContain("rounded-xl");
+    expect(fallbackTile?.className).toContain("glass-control");
     expect(screen.getByText("echo.example")).toBeInTheDocument();
   });
 

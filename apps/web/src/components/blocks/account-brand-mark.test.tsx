@@ -23,6 +23,23 @@ describe("AccountBrandMark", () => {
     expect(img?.getAttribute("sizes")).toBe("32px");
   });
 
+  it("img 不叠圆角裁剪：无 rounded-*、object-contain、显式宽高（资产自带超椭圆）", () => {
+    const { container } = render(<AccountBrandMark className="size-9" />);
+    const img = container.querySelector('img[data-slot="account-brand-mark"]');
+    expect(img).not.toBeNull();
+    /* 预成型超椭圆资产：不得 rounded-* / overflow-hidden 二次裁剪，形状交给资产自身透明角。 */
+    expect(img?.className).not.toMatch(/\brounded(-[a-z0-9]+)?\b/);
+    expect(img?.className).toContain("object-contain");
+    expect(img?.className).not.toContain("object-cover");
+    expect(img?.className).toContain("size-9");
+    expect(img?.getAttribute("width")).toBe("256");
+    expect(img?.getAttribute("height")).toBe("256");
+    /* 无祖先 overflow-hidden 裁剪容器（品牌位不得包 overflow-hidden 壳）。 */
+    expect(img?.closest(".overflow-hidden")).toBeNull();
+    /* 类名不含任何裁剪 token，computed border-radius 为 0（jsdom 不解析 Tailwind，直接查类）。 */
+    expect(img?.getAttribute("class")).not.toContain("overflow-hidden");
+  });
+
   it("传入 alt 时透传给 img", () => {
     const { container } = render(<AccountBrandMark alt="FDE2E 账号" />);
     expect(container.querySelector('img[data-slot="account-brand-mark"]')?.getAttribute("alt")).toBe(

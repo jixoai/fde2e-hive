@@ -477,6 +477,10 @@ describe("守卫壳品牌标识按入口分流", () => {
     const img = header?.querySelector('img[data-slot="account-brand-mark"]');
     expect(img).not.toBeNull();
     expect(img?.getAttribute("src")).toBe("/account-icon/icon-256.png");
+    /* 预成型超椭圆资产不叠圆角裁剪：img 无 rounded-*、object-contain、无 overflow-hidden 祖先。 */
+    expect(img?.className).not.toMatch(/\brounded(-[a-z0-9]+)?\b/);
+    expect(img?.className).toContain("object-contain");
+    expect(img?.closest(".overflow-hidden")).toBeNull();
     expect(header?.querySelector('[data-slot="brand-mark"]')).toBeNull();
   });
 

@@ -399,9 +399,11 @@ export function AdminCenterPage() {
                     <CardHeader>
                       <div className="flex items-center gap-3">
                         {source ? (
+                          /* 图标库母图已是预成型瓦片（自带超椭圆/圆角轮廓）：不叠 rounded-* 或 overflow-hidden，
+                             形状交给资产自身，object-contain 保持完整轮廓。 */
                           <span
                             aria-hidden="true"
-                            className="glass-control flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-(--glass-control)"
+                            className="flex size-10 shrink-0 items-center justify-center"
                           >
                             <img
                               src={source}
@@ -409,7 +411,7 @@ export function AdminCenterPage() {
                               aria-hidden="true"
                               loading="lazy"
                               decoding="async"
-                              className="size-full rounded-xl object-cover"
+                              className="size-full object-contain"
                             />
                           </span>
                         ) : (
@@ -522,23 +524,24 @@ export function AdminCenterPage() {
                 <Card key={icon.key} size="sm" data-glass="flat">
                   <CardHeader>
                     <div className="flex items-center gap-3">
-                      <span
-                        aria-hidden="true"
-                        className="glass-control flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-(--glass-control)"
-                      >
-                        {iconLibrarySource(icon) ? (
+                      {iconLibrarySource(icon) ? (
+                        /* 同上：有母图时不套裁剪壳，交给预成型资产自身轮廓。 */
+                        <span
+                          aria-hidden="true"
+                          className="flex size-10 shrink-0 items-center justify-center"
+                        >
                           <img
                             src={iconLibrarySource(icon) ?? undefined}
                             alt=""
                             aria-hidden="true"
                             loading="lazy"
                             decoding="async"
-                            className="size-full rounded-xl object-cover"
+                            className="size-full object-contain"
                           />
-                        ) : (
-                          <AppIcon appKey={icon.key} />
-                        )}
-                      </span>
+                        </span>
+                      ) : (
+                        <AppIcon appKey={icon.key} />
+                      )}
                       <div className="flex min-w-0 flex-col gap-1">
                         <CardTitle className="truncate">{icon.name || icon.key}</CardTitle>
                         <span className="font-mono text-xs text-muted-foreground">{icon.key}</span>
