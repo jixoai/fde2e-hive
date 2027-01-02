@@ -11,7 +11,6 @@
 
 两入口各自使用同一导航表单源（`nav-items.ts`）：管理端（hive）侧栏与命令面板为 6 分组（员工管理/客户管理/企业管理/应用/权限模板/系统）：管理组与管理性条目（应用目录、短信服务、阿里云 RAM 等）仅 internal admin 可见；「应用」组的自助条目（域名管理、隧道、WebRTC、工作邮箱、交易等，能力门 `tunnels:read`/`webrtc:read`/`domains:read`/`mail.basic`/`pay:read`，admin 直通）对任意 internal 账号按能力显示；用户端（accounts）扁平导航仅消费级条目，MUST NOT 出现隧道/WebRTC/域名管理/工作邮箱/访问令牌/交易等控制台导航项，accounts 域不再保留 `/pay`、`/tunnels`、`/webrtc`、`/domains`、`/mail`、`/tokens` 等控制台路由（统一由 hive 管理端按能力承载）。每个非公开模块条目 MUST 声明 `capability`，非 admin 缺能力时 MUST 隐藏。
 
-
 #### Scenario: 无能力时隐藏模块入口
 
 - GIVEN 非 admin 账号无任何能力
@@ -94,3 +93,29 @@ SHALL 在令牌 scope 之外校验账号能力（admin 直通，`write` 蕴含 `
 - THEN capabilities 同时含被蕴含的条目（`sms:admin` ⇒ `sms:write`+`sms:send`+`sms:read`；
   `sms:write`/`sms:send` ⇒ `sms:read`，不发布 `sms:send` 给 `sms:write`），且派生条目继承原授予
   的 `expiresAt`，使控制台 `can(x)` 与服务端排序一致。
+
+### Requirement: 云资源导航条目按 cloud:read 显示
+
+hive 管理端侧栏与命令面板 SHALL 在「应用」组提供「云资源」条目（路由 `/cloud`，图标 lucide 单色），
+能力门为 `cloud:read`（admin 直通；`cloud:operate` 蕴含 `cloud:read` 故可见）。非 admin 账号未授予任何
+`cloud:*` 能力时 MUST 隐藏该条目；accounts 用户端扁平导航 MUST NOT 出现「云资源」控制台条目。
+动作按钮（启动/停止/重启）SHALL 以 `can("cloud:operate")` 为能力门显隐，缺能力时 MUST NOT 渲染可触发动作
+或调用动作端点。
+
+#### Scenario: admin 直通可见
+
+- GIVEN internal admin 账号
+- WHEN 渲染 hive 管理端侧栏与命令面板
+- THEN 「应用」组出现「云资源」条目，点击进入 `/cloud`；动作按钮可见
+
+#### Scenario: 无能力隐藏且 API 同源
+
+- GIVEN 非 admin internal 账号未被授予 `cloud:read`
+- WHEN 渲染 hive 管理端侧栏或直接访问 `/cloud`
+- THEN 侧栏不出现「云资源」条目，直接访问显示缺少 `cloud:read` 的权限不足态；调用 `/api/cloud/instances` 返回 403
+
+#### Scenario: 用户端不出现
+
+- GIVEN 任意账号打开 `account.fde2e.com` 用户端
+- WHEN 渲染用户端扁平导航
+- THEN 不出现「云资源」等控制台条目
