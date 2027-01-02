@@ -9,7 +9,7 @@ Owner 2027-01-02 两条指令：
 
 裁定：**要**——列表分页统一为沉浸式标准 Footer（壳层按需 footer），并覆盖 AI 员工挂靠页。
 
-现状（`origin/main` `5aa6d068` 核对；分支基点）：
+现状（`origin/main` `ab7aa2a8` 核对；分支基点）：
 
 - `components/blocks/data-pagination.tsx` 的 `DataPagination` 已是标准分页件（范围计数 + 每页大小官方 `Select` +
   官方 `Pagination` 页码窗口 + 真实 `hrefFor` 链接），但**内联在页面内容底部**（`ListPageLayout` 的 `footer` 或卡片内），
@@ -57,7 +57,7 @@ Owner 2027-01-02 两条指令：
    - `app-shell.test.tsx`：`PaginationFooter` 经壳层页脚渲染（sticky bottom-0 + glass-panel + `data-has-footer` +
      `--footer-panel-height`）与 <1024 场景；
    - 受影响页面测试（9 个 DataPagination 页面 + 8 个手写分页页面）适配与断言补充，每条断言写明失败条件。
-6. **证据**：`tools/screenshot-pagination-footer.mjs`（before=`origin/main` @ `5aa6d068` / after=本分支；mock API
+6. **证据**：`tools/screenshot-pagination-footer.mjs`（before=`origin/main` @ `ab7aa2a8` / after=本分支 `868d213e`；before/after 均按各自提交重采；mock API
    确定性 fixture；1440/390 × dark/light；代表页面：`tunnels`、`domains`、`audit`、`/users`（admin/accounts）、
    `/agent-attachments`（admin）、`/pay/orders`；采样 footer sticky/位置/高度、页脚内按钮 44px、无横向溢出、
    pageErrors、页码链接）→ 主仓 `.agents/reports/hive/hive-pagination-footer/`（before/after、manifest 含
