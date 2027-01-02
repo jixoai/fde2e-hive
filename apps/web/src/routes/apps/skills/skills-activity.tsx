@@ -117,14 +117,14 @@ function useActivityState() {
       const search = new URLSearchParams(params);
       if (next <= 1) search.delete("page");
       else search.set("page", String(next));
-      setParams(search);
+      setParams(search, { replace: true });
     },
     setPageSize: (next: number) => {
       const search = new URLSearchParams(params);
       if (next === DEFAULT_PAGE_SIZE) search.delete("pageSize");
       else search.set("pageSize", String(next));
       search.delete("page");
-      setParams(search);
+      setParams(search, { replace: true });
     },
     resetFilters: () => {
       setSkillInput("");
@@ -133,12 +133,13 @@ function useActivityState() {
     },
     hrefFor: (nextPage: number, nextPageSize: number) => {
       const next = new URLSearchParams(params);
+      next.set("view", "activity");
       if (nextPage <= 1) next.delete("page");
       else next.set("page", String(nextPage));
       if (nextPageSize === DEFAULT_PAGE_SIZE) next.delete("pageSize");
       else next.set("pageSize", String(nextPageSize));
       const query = next.toString();
-      return query ? `/apps/skills?${query}` : "/apps/skills";
+      return query ? `/apps/skills?${query}` : "/apps/skills?view=activity";
     },
   };
 }

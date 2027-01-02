@@ -11,7 +11,7 @@
 //   成为无可见后果的空操作。
 // 危险操作分级（§3.1）：禁用员工＝可逆确认（含影响面，无需键入）；重置密码＝type-to-confirm 用户名
 //   （半可逆·吊销全部会话），结果一次性明文（仅显示一次）。
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
   BanIcon,
@@ -128,6 +128,7 @@ import {
 } from "@/lib/hooks";
 import { toneFor } from "@/lib/status";
 import { AccountEmailIdentitySection } from "@/routes/admin/account-email-identities";
+import { useUrlPagination } from "@/lib/list-params";
 
 const features = tableFeatures({ columnVisibilityFeature });
 
@@ -252,8 +253,10 @@ export function AdminAccountsPage() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  /* 分页以 URL 为单一真相（page/pageSize；默认值不写 URL）：PaginationFooter 真实链接可分享/直开。 */
+  const { page, pageSize, setPage, setPageSize, resetPage, hrefFor } = useUrlPagination({
+    basePath: "/users",
+  });
   const [search, setSearch] = useState(searchParams.get("search") ?? "");
   const debouncedSearch = useDebouncedValue(search, 400);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -270,9 +273,6 @@ export function AdminAccountsPage() {
   const [banTarget, setBanTarget] = useState<AdminAccount | null>(null);
   const [unbanTarget, setUnbanTarget] = useState<AdminAccount | null>(null);
 
-  useEffect(() => {
-    setPage(1);
-  }, [debouncedSearch, pageSize, statusFilter, actorKindFilter]);
 
   const query = useAdminAccounts({
     page,
@@ -285,6 +285,14 @@ export function AdminAccountsPage() {
   const total = query.data?.total ?? 0;
   const filteredItems = items;
   const filtersActive = statusFilter !== "all" || actorKindFilter !== "all";
+  /* 搜索防抖值变化时回第 1 页（首次挂载不重置：直开 ?search=&page=N 保留页码）；筛选选择器在各自的
+     onValueChange 里已 resetPage。 */
+  const initialDebouncedSearch = useRef(debouncedSearch);
+  useEffect(() => {
+    if (initialDebouncedSearch.current === debouncedSearch) return;
+    initialDebouncedSearch.current = debouncedSearch;
+    resetPage();
+  }, [debouncedSearch, resetPage]);
 
   const unban = useAdminUnbanAccount();
   const ban = useAdminBanAccount();
@@ -455,16 +463,22 @@ export function AdminAccountsPage() {
           aria-label="搜索员工"
           value={search}
           onChange={(event) => {
-            setSearch(event.target.value);
-            setSearchParams(event.target.value ? { search: event.target.value } : {}, {
-              replace: true,
-            });
+            const value = event.target.value;
+            setSearch(value);
+            const next = new URLSearchParams(searchParams);
+            if (value) next.set("search", value);
+            else next.delete("search");
+            next.delete("page");
+            setSearchParams(next, { replace: true });
           }}
         />
       </InputGroup>
       <Select
         value={statusFilter}
-        onValueChange={(value) => setStatusFilter(value as StatusFilter)}
+        onValueChange={(value) => {
+          setStatusFilter(value as StatusFilter);
+          resetPage();
+        }}
         items={STATUS_OPTIONS}
       >
         <SelectTrigger
@@ -486,7 +500,10 @@ export function AdminAccountsPage() {
       </Select>
       <Select
         value={actorKindFilter}
-        onValueChange={(value) => setActorKindFilter(value as ActorKindFilter)}
+        onValueChange={(value) => {
+          setActorKindFilter(value as ActorKindFilter);
+          resetPage();
+        }}
         items={ACTOR_KIND_OPTIONS}
       >
         <SelectTrigger
@@ -647,23 +664,17 @@ export function AdminAccountsPage() {
         )}
 
       </ListPageLayout>
-      <PaginationFooter
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        hrefFor={(nextPage, nextPageSize) =>
-          `/users?${new URLSearchParams({
-            ...(debouncedSearch ? { search: debouncedSearch } : {}),
-            page: String(nextPage),
-            pageSize: String(nextPageSize),
-          }).toString()}`
-        }
-        rangeLabel={
-          filtersActive ? `筛选结果共 ${total} 条` : undefined
-        }
-        onPageChange={(next) => setPage(next)}
-        onPageSizeChange={(size) => setPageSize(size)}
-      />
+      {!query.isError ? (
+        <PaginationFooter
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          hrefFor={hrefFor}
+          rangeLabel={filtersActive ? `筛选结果共 ${total} 条` : undefined}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
+      ) : null}
 
       <CreateAccountDialog
         open={createOpen}

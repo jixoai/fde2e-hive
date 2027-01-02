@@ -10,7 +10,7 @@
 //
 // 作用域真源唯一（spec console-ux「作用域切换器与真源唯一」）：数据来源只由顶栏
 // `ScopeSwitcher` 经 `useScope()` 决定，页面内不再提供第二个「全站」开关。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   EyeIcon,
   LogOutIcon,
@@ -76,6 +76,7 @@ import {
   formatAuditTime,
 } from "@/lib/audit-format";
 import { useAudit, useLogout } from "@/lib/hooks";
+import { useUrlPagination } from "@/lib/list-params";
 import { clearActiveUrlToken } from "@/lib/url-token";
 import { useScope } from "@/lib/scope";
 
@@ -384,8 +385,11 @@ export function AuditPage() {
   const allEvents = scope === "all";
   const now = useMinuteTick();
 
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  /* 分页以 URL 为单一真相（page/pageSize；默认值不写 URL）：PaginationFooter 真实链接可分享/直开。 */
+  const { page, pageSize, setPage, setPageSize, resetPage, hrefFor } = useUrlPagination({
+    basePath: "/audit",
+  });
+  const resetPageRef = { current: resetPage };
   const [type, setType] = useState("");
   const [range, setRange] = useState<TimeRange>("all");
   const [rangeAnchor, setRangeAnchor] = useState(() => Date.now());
@@ -393,9 +397,12 @@ export function AuditPage() {
   const [until, setUntil] = useState("");
   const [selected, setSelected] = useState<AuditEvent | null>(null);
 
-  // 作用域切换后回到第一页：旧页码属于旧作用域的浏览位置，直接沿用会落到空页。
+  // 作用域切换后回到第一页（仅切换时清 URL page；首次挂载保留直开 URL 的 page）。
+  const lastScope = useRef(scope);
   useEffect(() => {
-    setPage(1);
+    if (lastScope.current === scope) return;
+    lastScope.current = scope;
+    resetPageRef.current();
   }, [scope]);
 
   const sinceQuery = useMemo(() => {
@@ -416,11 +423,6 @@ export function AuditPage() {
   const filtered = type !== "" || range !== "all";
   const total = query.data?.total ?? 0;
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
-  const hrefFor = (nextPage: number, nextPageSize: number) =>
-    `/audit?${new URLSearchParams({
-      page: String(nextPage),
-      pageSize: String(nextPageSize),
-    }).toString()}`;
   const showFactColumn = items.some((event) => auditSummaryFact(event) !== null);
   const scopeLabel = allEvents
     ? "全站事件（含所有账号）"
@@ -431,7 +433,7 @@ export function AuditPage() {
     setRange("all");
     setSince("");
     setUntil("");
-    setPage(1);
+    resetPage();
   };
 
   return (
@@ -445,7 +447,7 @@ export function AuditPage() {
               value={type}
               onValueChange={(value) => {
                 setType(value ?? "");
-                setPage(1);
+                resetPage();
               }}
               items={AUDIT_TYPE_FILTERS.map((entry) => ({
                 label: entry.label,
@@ -476,7 +478,7 @@ export function AuditPage() {
                   setSince("");
                   setUntil("");
                 }
-                setPage(1);
+                resetPage();
               }}
               items={TIME_RANGE_ITEMS.map((entry) => ({
                 label: entry.label,
@@ -520,7 +522,7 @@ export function AuditPage() {
                     value={since}
                     onChange={(event) => {
                       setSince(event.target.value);
-                      setPage(1);
+                      resetPage();
                     }}
                   />
                 </Field>
@@ -532,7 +534,7 @@ export function AuditPage() {
                     value={until}
                     onChange={(event) => {
                       setUntil(event.target.value);
-                      setPage(1);
+                      resetPage();
                     }}
                   />
                 </Field>
@@ -550,7 +552,7 @@ export function AuditPage() {
           scope={scope}
           onSwitchToMine={() => {
             setScope("mine");
-            setPage(1);
+            resetPage();
           }}
           onRetry={() => void query.refetch()}
         />
@@ -653,17 +655,14 @@ export function AuditPage() {
         </Card>
       )}
 
-      {total > 0 ? (
+      {total > 0 && !query.isError ? (
         <PaginationFooter
           page={page}
           pageSize={pageSize}
           total={total}
           hrefFor={hrefFor}
           onPageChange={setPage}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            setPage(1);
-          }}
+          onPageSizeChange={setPageSize}
         />
       ) : null}
 

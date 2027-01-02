@@ -173,6 +173,35 @@ describe("交易订单列表 /pay/orders 分页页脚（feat-hive-pagination-foo
     );
   });
 
+  it("URL 直达：?page=2 首屏请求 offset=20，范围文案按本页第 21–40 条（10 条 fixture 仍按本页条数）", async () => {
+    const api = mountPayApi({ capabilities: ["pay:read"] });
+    renderPay("/pay/orders?page=2");
+    expect(await screen.findByText("XM-2026-0001")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        api.requests.some((r) => r.path === "/api/pay/orders" && r.search.includes("offset=20")),
+      ).toBe(true),
+    );
+    const pagination = document.querySelector<HTMLElement>(
+      '[data-slot="app-footer"] [data-slot="pagination-footer"]',
+    );
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 21–21 条（本页）")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("第 1 页")).toHaveAttribute("href", "/pay/orders");
+    expect(within(pagination!).getByRole("button", { name: "上一页" })).toBeEnabled();
+  });
+
+  it("错误态：列表失败时卸载页脚（无 app-footer / pagination-footer）", async () => {
+    mountPayApi({
+      capabilities: ["pay:read"],
+      errors: { "GET /api/pay/orders": { code: "E_INTERNAL", message: "服务异常", status: 500 } },
+    });
+    renderPay("/pay/orders");
+    expect(await screen.findByText("交易订单暂时无法加载")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
+  });
+
   it("空态：无页脚（不渲染 app-footer / pagination-footer）", async () => {
     mountPayApi({ capabilities: ["pay:read"], fixtures: { orders: [] } });
     renderPay("/pay/orders");

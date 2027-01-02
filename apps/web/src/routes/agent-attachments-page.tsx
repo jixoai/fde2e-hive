@@ -6,6 +6,7 @@
 // accounts 账户菜单也可进入（非 admin 侧栏/账户菜单入口）。
 // 五态：加载骨架 / 空态 / 可重试错误 / 权限不足（403）/ 成功。
 import { useState } from "react";
+import { useSearchParams } from "react-router";
 import { RefreshCwIcon, UserRoundCheckIcon } from "lucide-react";
 import { toast } from "sonner";
 
@@ -60,7 +61,20 @@ import {
 const PAGE_SIZE = 20;
 
 export function AgentAttachmentsPage() {
-  const [page, setPage] = useState(1);
+  /* 分页以 URL 为单一真相（page；每页固定 20 不写 pageSize）：PaginationFooter 真实链接可分享/直开。 */
+  const [searchParams, setSearchParams] = useSearchParams();
+  const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
+  const setPage = (next: number) => {
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (next <= 1) params.delete("page");
+        else params.set("page", String(next));
+        return params;
+      },
+      { replace: true },
+    );
+  };
   const [tokenDialog, setTokenDialog] = useState<{ token: string; attachment: AgentAttachment } | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<AgentAttachment | null>(null);
   const [rotateTarget, setRotateTarget] = useState<AgentAttachment | null>(null);
@@ -349,13 +363,15 @@ export function AgentAttachmentsPage() {
         }}
       />
     </ListPageLayout>
-      <PaginationFooter
-        page={page}
-        pageSize={PAGE_SIZE}
-        total={total}
-        hrefFor={(next, size) => `/agent-attachments?page=${next}&pageSize=${size}`}
-        onPageChange={setPage}
-      />
+      {!query.isError ? (
+        <PaginationFooter
+          page={page}
+          pageSize={PAGE_SIZE}
+          total={total}
+          hrefFor={(next) => (next <= 1 ? "/agent-attachments" : `/agent-attachments?page=${next}`)}
+          onPageChange={setPage}
+        />
+      ) : null}
     </>
   );
 }

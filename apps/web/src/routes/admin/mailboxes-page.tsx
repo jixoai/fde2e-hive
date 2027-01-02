@@ -101,6 +101,7 @@ import {
   useDebouncedValue,
 } from "@/lib/hooks";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { DEFAULT_PAGE_SIZE } from "@/lib/list-params";
 import { toneFor } from "@/lib/status";
 
 const STATUS_OPTIONS = [
@@ -138,7 +139,7 @@ export function AdminMailboxesPage() {
 
   useEffect(() => {
     if (debouncedSearch !== qParam) {
-      updateParams({ q: debouncedSearch || undefined, page: "1" }, true);
+      updateParams({ q: debouncedSearch || undefined, page: undefined }, true);
     }
   }, [debouncedSearch]);
 
@@ -305,7 +306,7 @@ export function AdminMailboxesPage() {
       <Select
         value={statusFilter}
         onValueChange={(value) =>
-          updateParams({ status: value && value !== "all" ? value : undefined, page: "1" })
+          updateParams({ status: value && value !== "all" ? value : undefined, page: undefined })
         }
         items={STATUS_OPTIONS}
       >
@@ -357,7 +358,7 @@ export function AdminMailboxesPage() {
 
   const clearFilters = () => {
     setSearch("");
-    updateParams({ status: undefined, q: undefined, page: "1" }, true);
+    updateParams({ status: undefined, q: undefined, page: undefined }, true);
   };
 
   const emptyView = (
@@ -498,19 +499,37 @@ export function AdminMailboxesPage() {
         )}
       </ListPageLayout>
 
-      <PaginationFooter
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        hrefFor={(nextPage, nextPageSize) => {
-          const next = new URLSearchParams(searchParams);
-          next.set("page", String(nextPage));
-          next.set("pageSize", String(nextPageSize));
-          return `/mailboxes?${next.toString()}`;
-        }}
-        onPageChange={(nextPage) => updateParams({ page: String(nextPage) }, true)}
-        onPageSizeChange={(nextPageSize) => updateParams({ pageSize: String(nextPageSize), page: "1" }, true)}
-      />
+      {!query.isError ? (
+        <PaginationFooter
+          page={page}
+          pageSize={pageSize}
+          total={total}
+            hrefFor={(nextPage, nextPageSize) => {
+            const next = new URLSearchParams(searchParams);
+            if (nextPage <= 1) next.delete("page");
+            else next.set("page", String(nextPage));
+            if (nextPageSize === DEFAULT_PAGE_SIZE) next.delete("pageSize");
+            else next.set("pageSize", String(nextPageSize));
+            const query = next.toString();
+            return query ? `/mailboxes?${query}` : "/mailboxes";
+          }}
+          onPageChange={(nextPage) =>
+            updateParams(
+              { page: nextPage <= 1 ? undefined : String(nextPage) },
+              true,
+            )
+          }
+          onPageSizeChange={(nextPageSize) =>
+            updateParams(
+              {
+                pageSize: nextPageSize === DEFAULT_PAGE_SIZE ? undefined : String(nextPageSize),
+                page: undefined,
+              },
+              true,
+            )
+          }
+        />
+      ) : null}
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="sm:max-w-lg">

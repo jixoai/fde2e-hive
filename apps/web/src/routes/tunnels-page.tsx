@@ -577,7 +577,7 @@ export function TunnelsPage() {
         )}
       </ListPageLayout>
 
-      {!forbidden ? (
+      {!forbidden && !query.isError ? (
         <PaginationFooter
           page={list.page}
           pageSize={list.pageSize}

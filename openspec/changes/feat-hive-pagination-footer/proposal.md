@@ -9,7 +9,7 @@ Owner 2027-01-02 两条指令：
 
 裁定：**要**——列表分页统一为沉浸式标准 Footer（壳层按需 footer），并覆盖 AI 员工挂靠页。
 
-现状（`origin/main` `1874e4ae` 核对）：
+现状（`origin/main` `5aa6d068` 核对；分支基点）：
 
 - `components/blocks/data-pagination.tsx` 的 `DataPagination` 已是标准分页件（范围计数 + 每页大小官方 `Select` +
   官方 `Pagination` 页码窗口 + 真实 `hrefFor` 链接），但**内联在页面内容底部**（`ListPageLayout` 的 `footer` 或卡片内），
@@ -57,12 +57,16 @@ Owner 2027-01-02 两条指令：
    - `app-shell.test.tsx`：`PaginationFooter` 经壳层页脚渲染（sticky bottom-0 + glass-panel + `data-has-footer` +
      `--footer-panel-height`）与 <1024 场景；
    - 受影响页面测试（9 个 DataPagination 页面 + 8 个手写分页页面）适配与断言补充，每条断言写明失败条件。
-6. **证据**：`tools/screenshot-pagination-footer.mjs`（before=`origin/main` @ `1874e4ae` / after=本分支；mock API
+6. **证据**：`tools/screenshot-pagination-footer.mjs`（before=`origin/main` @ `5aa6d068` / after=本分支；mock API
    确定性 fixture；1440/390 × dark/light；代表页面：`tunnels`、`domains`、`audit`、`/users`（admin/accounts）、
    `/agent-attachments`（admin）、`/pay/orders`；采样 footer sticky/位置/高度、页脚内按钮 44px、无横向溢出、
    pageErrors、页码链接）→ 主仓 `.agents/reports/hive/hive-pagination-footer/`（before/after、manifest 含
    head/base/setBinding/cleanWorktree 与 PNG mtime 对表、`gen-pagination-footer.mjs` 生成 `steps.json`/`report.html`，
    PASS 0 FAIL、UNCOVERED=0、证据绑定最终 head）。
+7. **URL 分页契约（审查修复补强）**：所有迁移页的 `page`/`pageSize` 以 URL 为单一真相（默认值不写 URL）；
+   页签/频道/域名/搜索等影响列表内容的维度同样可 URL 还原（`apps/points` 的 `tab`、`sms` 的 `groupId`/`tab`、
+   `domains` 的 `channelId`/`domain`/`keyword`）；`PaginationFooter` 缺省 `hrefFor` 时降级按钮形态（不渲染假链接）；
+   错误态卸载页脚；`busy` 时数字页码也禁用；窄屏阅读态（`/contact` <640 已选中）页脚整件不渲染/不注册。
 
 ## Capabilities
 
@@ -77,7 +81,8 @@ Owner 2027-01-02 两条指令：
 ## Impact
 
 - Web（实现）：`apps/web/src/components/blocks/data-pagination.tsx`、`components/blocks/page-footer.tsx`（注释说明
-  SaveBar 与分页后注册者为准）、9 个 `DataPagination` 页面（`tunnels-page.tsx`、`domains-page.tsx`、`sms-page.tsx`、
+  SaveBar 与分页后注册者为准）、`components/blocks/list-page-layout.tsx`（注释更新）、`apps/web/src/lib/list-params.ts`
+  （新增 `useUrlPagination`）、`apps/web/src/routes/apps/points/points-hooks.ts`（翻页保留上页数据）、9 个 `DataPagination` 页面（`tunnels-page.tsx`、`domains-page.tsx`、`sms-page.tsx`、
   `admin/mailboxes-page.tsx`、`admin/org-creation-requests-page.tsx`、`admin/oidc-clients-page.tsx`、
   `apps/points-manage-page.tsx`、`apps/skills/skills-catalog.tsx`、`apps/skills/skills-activity.tsx`）、8 个手写分页
   页面（`admin/accounts-page.tsx`、`admin/agent-attachments-page.tsx`、`agent-attachments-page.tsx`、`audit-page.tsx`、
@@ -85,7 +90,8 @@ Owner 2027-01-02 两条指令：
 - Web（测试）：新增 `components/blocks/pagination-footer.test.tsx`；更新 `app-shell.test.tsx` 与受影响页面测试
   （`tunnels`、`domains`、`sms`、`mailboxes`、`org-creation-requests`、`oidc-clients`、`points-manage`、`skills-app`、
   `accounts-page`、`agent-attachments-page`、`audit-page`、`contact-page`、`pay-orders`、`pay-notifications-system`、
-  `invite-registrations-page`）。
+  `invite-registrations-page`）；每个迁移页测试补壳层 `app-footer`/`pagination-footer` 结构断言、URL 直达/筛选重置/错误态断言；
+  `contact-page.test.tsx` 补 390 窄屏阅读态无页脚 / 列表态有页脚用例。
 - 工具/证据：`tools/screenshot-pagination-footer.mjs`（新）、主仓 `.agents/reports/hive/hive-pagination-footer/**`。
 - 规格：`openspec/changes/feat-hive-pagination-footer/specs/console-ux/spec.md`。
 - 后端/接口：无变更（不改总数字段/分页接口）。

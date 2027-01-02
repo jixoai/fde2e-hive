@@ -2,10 +2,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 
 import { AdminInviteRegistrationsPage } from "@/routes/admin/invite-registrations-page";
 import type { InviteRegistration, InviteRegistrationsPage } from "@/lib/api";
+import { PageChromeProvider } from "@/components/blocks/page-chrome";
+import { ChromeFooterProbe, ChromeTitleProbe } from "@/test/list-harness";
 import { splitDialogSummary } from "@/test/dialog-layout";
 
 function inviteRegistration(over: Partial<InviteRegistration>): InviteRegistration {
@@ -49,14 +51,24 @@ function json(body: unknown, status = 200): Response {
 
 const fetchMock = vi.fn<typeof fetch>();
 
-function renderPage() {
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location">{location.pathname + location.search}</div>;
+}
+
+function renderPage(route = "/invite-registrations") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/invite-registrations"]}>
-        <AdminInviteRegistrationsPage />
+      <MemoryRouter initialEntries={[route]}>
+        <PageChromeProvider>
+          <ChromeTitleProbe />
+          <ChromeFooterProbe />
+          <AdminInviteRegistrationsPage />
+          <LocationProbe />
+        </PageChromeProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -283,21 +295,60 @@ describe("AdminInviteRegistrationsPage · 创建对话框三段标准布局", ()
 
 
 describe("AdminInviteRegistrationsPage 标准分页页脚（feat-hive-pagination-footer）", () => {
-  it("有数据：分页为 PaginationFooter（范围计数 + 每页 Select + 真实页码链接）", async () => {
+  it("有数据：分页为 PaginationFooter（范围计数 + 每页 Select + 真实页码链接），进壳层 app-footer", async () => {
     fetchMock.mockResolvedValue(json({ ...PAGE, total: 45 }));
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
     await screen.findByText("HIVE-••••-0001");
-    /* 失败条件：若仍保留内联「第 x / y 页」手写分页条 → pagination-footer 不存在 / 断言失败。 */
-    const pagination = document.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    /* 失败条件：若仍保留内联「第 x / y 页 / 首页 / 末页」手写分页条或漏挂壳层页脚 → 断言失败。 */
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
     expect(pagination).not.toBeNull();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
     expect(pagination!.textContent?.replace(/\s+/g, "")).toContain("第1-20条，共45条");
     expect(within(pagination!).getByLabelText("每页条数")).toBeInTheDocument();
     // 仅窄屏 compact 页数在 pagination-footer 内（非旧内联手写分页条）
     expect(pagination!.querySelector('[data-slot="pagination-compact"]')).not.toBeNull();
     expect(within(pagination!).getByLabelText("第 2 页")).toHaveAttribute(
       "href",
-      expect.stringContaining("page=2"),
+      "/invite-registrations?page=2",
     );
+    /* 旧手写首页/末页按钮已移除；仅壳层一份上一页/下一页。 */
+    expect(screen.queryByRole("button", { name: /末页/ })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "下一页" })).toHaveLength(1);
+  });
+
+  it("URL 直达：?page=2 请求第 2 页；翻页回写 URL；搜索/筛选回第 1 页", async () => {
+    const listRequests: URL[] = [];
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/admin/invite-registrations") listRequests.push(url);
+      return Promise.resolve(json({ ...PAGE, total: 45 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage("/invite-registrations?page=2");
+    await screen.findByText("HIVE-••••-0001");
+    expect(listRequests.length).toBeGreaterThan(0);
+    expect(listRequests[0].searchParams.get("page")).toBe("2");
+    /* 直开保留 page=2；下一页写 page=3。 */
+    expect(screen.getByTestId("location")).toHaveTextContent("page=2");
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("page=3"));
+    await waitFor(() =>
+      expect(listRequests.some((url) => url.searchParams.get("page") === "3")).toBe(true),
+    );
+    /* 搜索清 page 回第 1 页。 */
+    fireEvent.change(screen.getByLabelText("搜索邀请码"), { target: { value: "AAAA" } });
+    await waitFor(() => expect(screen.getByTestId("location")).not.toHaveTextContent("page="));
+  });
+
+  it("错误态：列表失败时卸载页脚（无 app-footer / pagination-footer）", async () => {
+    fetchMock.mockResolvedValue(json({ code: "E_INTERNAL", message: "服务异常" }, 500));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    expect(await screen.findByText("邀请注册列表暂时无法加载")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
   });
 });

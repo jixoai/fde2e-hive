@@ -4,7 +4,9 @@
 // + 可溯源统计卡「近 7 天积分流水」（后端 bucket=day 时序）；账户积分表（搜索/分页）、
 // 积分流水表（类型/搜索/账号筛选/分页）。金额字段均为整数分，按整数积分展示（千分位 +「积分」）。
 // 五态：加载骨架 / 空态 / 错误（可重试）/ 无权限（403）/ 成功；只展示契约列出的公开摘要字段。
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
+import { useUrlPagination } from "@/lib/list-params";
 import {
   ArrowLeftRightIcon,
   RefreshCcwIcon,
@@ -64,7 +66,6 @@ import {
 import { errorInfo } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 import { useDebouncedValue } from "@/lib/hooks";
-import { DEFAULT_PAGE_SIZE } from "@/lib/list-params";
 import { toneFor } from "@/lib/status";
 import {
   usePointsAccounts,
@@ -188,9 +189,19 @@ const ACCOUNT_COLUMNS = 8;
 
 function AccountsPanel() {
   const [searchInput, setSearchInput] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const search = useDebouncedValue(searchInput.trim(), 400);
+  /* 分页以 URL 为单一真相（page/pageSize；默认值不写 URL）：PaginationFooter 真实链接可分享/直开。 */
+  const { page, pageSize, setPage, setPageSize, resetPage, hrefFor } = useUrlPagination({
+    basePath: "/apps/points",
+    /* 账户页签是默认视图：链接不保留 tab；页码/每页大小与 URL 一致。 */
+    extraParams: () => ({ tab: null }),
+  });
+  const initialSearch = useRef(search);
+  useEffect(() => {
+    if (initialSearch.current === search) return;
+    initialSearch.current = search;
+    resetPage();
+  }, [search, resetPage]);
   const query = usePointsAccounts({ q: search || undefined, page, pageSize });
   const items = query.data?.items ?? [];
   const total = query.data?.total ?? 0;
@@ -210,13 +221,6 @@ function AccountsPanel() {
   }
 
   const filtersActive = Boolean(search);
-  const hrefFor = (nextPage: number, nextPageSize: number) => {
-    const params = new URLSearchParams();
-    if (search) params.set("q", search);
-    params.set("page", String(nextPage));
-    params.set("pageSize", String(nextPageSize));
-    return `/apps/points?${params.toString()}`;
-  };
 
   return (
     <div className="flex flex-col gap-3">
@@ -231,7 +235,7 @@ function AccountsPanel() {
             value={searchInput}
             onChange={(event) => {
               setSearchInput(event.target.value);
-              setPage(1);
+              resetPage();
             }}
           />
         </InputGroup>
@@ -296,7 +300,7 @@ function AccountsPanel() {
                           variant="outline"
                           onClick={() => {
                             setSearchInput("");
-                            setPage(1);
+                            resetPage();
                           }}
                         >
                           清除搜索
@@ -354,17 +358,16 @@ function AccountsPanel() {
         </CardContent>
       </Card>
 
-      <PaginationFooter
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        hrefFor={hrefFor}
-        onPageChange={setPage}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPage(1);
-        }}
-      />
+      {!query.isError ? (
+        <PaginationFooter
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          hrefFor={hrefFor}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
+      ) : null}
     </div>
   );
 }
@@ -378,9 +381,19 @@ const TRANSACTION_COLUMNS = 8;
 function TransactionsPanel() {
   const [reasonFilter, setReasonFilter] = useState<ReasonFilter>("all");
   const [searchInput, setSearchInput] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const search = useDebouncedValue(searchInput.trim(), 400);
+  const { page, pageSize, setPage, setPageSize, resetPage, hrefFor } = useUrlPagination({
+    basePath: "/apps/points",
+    /* 交易流水页签不是默认视图：真实链接带 tab=transactions，直开即落到同一页签的同一页。 */
+    extraParams: () => ({ tab: "transactions" }),
+  });
+  const initialFilter = useRef({ reasonFilter, search });
+  useEffect(() => {
+    const last = initialFilter.current;
+    if (last.reasonFilter === reasonFilter && last.search === search) return;
+    initialFilter.current = { reasonFilter, search };
+    resetPage();
+  }, [reasonFilter, search, resetPage]);
   const query = usePointsTransactions({
     reason: reasonFilter === "all" ? undefined : reasonFilter,
     q: search || undefined,
@@ -408,15 +421,7 @@ function TransactionsPanel() {
   const clearFilters = () => {
     setReasonFilter("all");
     setSearchInput("");
-    setPage(1);
-  };
-  const hrefFor = (nextPage: number, nextPageSize: number) => {
-    const params = new URLSearchParams();
-    if (reasonFilter !== "all") params.set("reason", reasonFilter);
-    if (search) params.set("q", search);
-    params.set("page", String(nextPage));
-    params.set("pageSize", String(nextPageSize));
-    return `/apps/points?${params.toString()}`;
+    resetPage();
   };
 
   return (
@@ -432,7 +437,7 @@ function TransactionsPanel() {
             value={searchInput}
             onChange={(event) => {
               setSearchInput(event.target.value);
-              setPage(1);
+              resetPage();
             }}
           />
         </InputGroup>
@@ -440,7 +445,7 @@ function TransactionsPanel() {
           value={reasonFilter}
           onValueChange={(value) => {
             setReasonFilter((value ?? "all") as ReasonFilter);
-            setPage(1);
+            resetPage();
           }}
           items={REASON_OPTIONS}
         >
@@ -573,17 +578,16 @@ function TransactionsPanel() {
         </CardContent>
       </Card>
 
-      <PaginationFooter
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        hrefFor={hrefFor}
-        onPageChange={setPage}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPage(1);
-        }}
-      />
+      {!query.isError ? (
+        <PaginationFooter
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          hrefFor={hrefFor}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
+      ) : null}
     </div>
   );
 }
@@ -593,7 +597,23 @@ function TransactionsPanel() {
 // ---------------------------------------------------------------------------
 
 export function PointsManagePage() {
-  const [tab, setTab] = useState<"accounts" | "transactions">("accounts");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab: "accounts" | "transactions" =
+    searchParams.get("tab") === "transactions" ? "transactions" : "accounts";
+  /* 页签切换写入 URL（默认 accounts 省略 tab）并回到第 1 页，保证页脚真实链接直开落到同一页签/同一页。 */
+  const setTab = (next: "accounts" | "transactions") => {
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (next === "transactions") params.set("tab", "transactions");
+        else params.delete("tab");
+        params.delete("page");
+        params.delete("pageSize");
+        return params;
+      },
+      { replace: true },
+    );
+  };
   // 统计卡窗口与图表窗口同一边界（UTC 日）：同一个挂载时刻 now 同时派生
   // from（UTC 日零点 - 6 天）与 to（挂载时刻，不含边界），既拿基础汇总也拿 series/rangeSummary。
   const statsWindow = useMemo(() => {

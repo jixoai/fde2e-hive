@@ -6,6 +6,8 @@ import { MemoryRouter, useLocation } from "react-router";
 
 import { AdminOrgCreationRequestsPage } from "@/routes/admin/org-creation-requests-page";
 import type { OrgCreationRequest } from "@/lib/api";
+import { PageChromeProvider } from "@/components/blocks/page-chrome";
+import { ChromeFooterProbe, ChromeTitleProbe } from "@/test/list-harness";
 
 function request(over: Partial<OrgCreationRequest>): OrgCreationRequest {
   return {
@@ -40,8 +42,12 @@ function renderPage(route = "/org-requests") {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[route]}>
-        <AdminOrgCreationRequestsPage />
-        <LocationProbe />
+        <PageChromeProvider>
+          <ChromeTitleProbe />
+          <ChromeFooterProbe />
+          <AdminOrgCreationRequestsPage />
+          <LocationProbe />
+        </PageChromeProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -244,6 +250,18 @@ describe("AdminOrgCreationRequestsPage", () => {
     renderPage("/org-requests?page=1");
 
     await screen.findByText("远山设计");
+    /* 失败条件：若仍把分页放 ListPageLayout footer（list-page-footer）或手写分页 → 断言失败。 */
+    const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
+    expect(footer).not.toBeNull();
+    const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
+    expect(pagination).not.toBeNull();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
+    expect(within(pagination!).getByText("第 1–20 条，共 42 条")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("每页条数")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("第 2 页")).toHaveAttribute(
+      "href",
+      expect.stringContaining("page=2"),
+    );
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
 
     await waitFor(() => {
@@ -262,7 +280,7 @@ describe("AdminOrgCreationRequestsPage", () => {
     });
   });
 
-  it("加载失败 → 可重试错误态", async () => {
+  it("加载失败 → 可重试错误态；错误态不渲染分页页脚", async () => {
     fetchMock.mockImplementation((input) => {
       const url = String(input);
       if (url.startsWith("/api/admin/org-creation-requests?")) {
@@ -275,6 +293,8 @@ describe("AdminOrgCreationRequestsPage", () => {
 
     expect(await screen.findByText("创建申请加载失败")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
   });
 
   it("空态：无申请时给出前往组织列表入口", async () => {

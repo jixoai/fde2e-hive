@@ -2,8 +2,8 @@
 //
 // 0 行时整件返回 null（空表不渲染分页噪声）。
 // 左＝范围计数（弱化）；右＝每页大小（官方 Select）+ 页导航（官方 Pagination 容器）。
-// 页码是**真实链接**（可中键新开 / 复制），左键点击拦截为客户端切换；「首/末页」在 <lg
-// 隐藏（design：≤lg 隐藏首页/末页）。上一页 / 下一页用官方 Button（含真实 disabled 语义）。
+// 页码是**真实链接**（可中键新开 / 复制），左键点击拦截为客户端切换；上一页 / 下一页
+// 用官方 Button（含真实 disabled 语义）；页码窗口只含数字页码与省略号。
 //
 // `PaginationFooter`（change feat-hive-pagination-footer）：列表分页统一迁到沉浸式壳层页脚，
 // 底层复用 `PageFooter`（portal 进 `[data-slot="app-footer"]`，无 Provider 时原位降级，进场沿用
@@ -31,6 +31,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { PAGE_SIZE_OPTIONS } from "@/lib/list-params";
+import { cn } from "@/lib/utils";
 
 function pageWindow(page: number, pageCount: number): Array<number | "ellipsis"> {
   const out: Array<number | "ellipsis"> = [];
@@ -53,8 +54,11 @@ function paginationModel(
 ) {
   const pageCount = Math.max(1, pageCountOverride ?? Math.ceil(total / pageSize));
   const current = Math.min(Math.max(1, page), pageCount);
-  const from = (current - 1) * pageSize + 1;
-  const to = Math.min(current * pageSize, total);
+  const fromRaw = (current - 1) * pageSize + 1;
+  /* 仅传 pageCount（无全局总数）时 total 可能小于 from（如末页越界/每页大小变动），
+     范围防倒挂：from 不超过 total，to 不小于 from。 */
+  const from = Math.min(fromRaw, Math.max(1, total));
+  const to = Math.max(from, Math.min(current * pageSize, total));
   return { pageCount, current, from, to };
 }
 
@@ -112,16 +116,19 @@ function PaginationNav({
   onPageChange,
   prevDisabled,
   nextDisabled,
+  busy = false,
   hidePagesOnNarrow = false,
   compactLabel,
 }: {
   current: number;
   pageCount: number;
   pageSize: number;
-  hrefFor: (page: number, pageSize: number) => string;
+  hrefFor?: (page: number, pageSize: number) => string;
   onPageChange: (page: number) => void;
   prevDisabled: boolean;
   nextDisabled: boolean;
+  /** 翻页在途：数字页码同样不可点（去掉 href，真实禁用语义）。 */
+  busy?: boolean;
   /** 窄屏隐藏数字页码窗口（PaginationFooter 紧凑形态）；首尾导航按钮保留。 */
   hidePagesOnNarrow?: boolean;
   compactLabel?: ReactNode;
@@ -161,18 +168,51 @@ function PaginationNav({
             </PaginationItem>
           ) : (
             <PaginationItem key={entry} className={pageItemClass}>
-              <PaginationLink
-                href={hrefFor(entry, pageSize)}
-                isActive={entry === current}
-                className="max-md:size-11 pointer-coarse:size-11"
-                aria-label={`第 ${entry} 页`}
-                onClick={(event) => {
-                  event.preventDefault();
-                  go(entry);
-                }}
-              >
-                {entry}
-              </PaginationLink>
+              {busy ? (
+                <Button
+                  variant={entry === current ? "outline" : "ghost"}
+                  size="icon-sm"
+                  className={cn(
+                    "max-md:size-11 pointer-coarse:size-11",
+                    "pointer-events-none opacity-50",
+                  )}
+                  aria-label={`第 ${entry} 页`}
+                  aria-current={entry === current ? "page" : undefined}
+                  aria-disabled={true}
+                  tabIndex={-1}
+                  disabled
+                  onClick={() => undefined}
+                >
+                  {entry}
+                </Button>
+              ) : hrefFor ? (
+                <PaginationLink
+                  href={hrefFor(entry, pageSize)}
+                  isActive={entry === current}
+                  className="max-md:size-11 pointer-coarse:size-11"
+                  aria-label={`第 ${entry} 页`}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    go(entry);
+                  }}
+                >
+                  {entry}
+                </PaginationLink>
+              ) : (
+                <Button
+                  variant={entry === current ? "outline" : "ghost"}
+                  size="icon-sm"
+                  className={cn(
+                    "max-md:size-11 pointer-coarse:size-11",
+                    busy && "pointer-events-none opacity-50",
+                  )}
+                  aria-label={`第 ${entry} 页`}
+                  aria-current={entry === current ? "page" : undefined}
+                  onClick={() => go(entry)}
+                >
+                  {entry}
+                </Button>
+              )}
             </PaginationItem>
           ),
         )}
@@ -240,8 +280,9 @@ export type PaginationFooterProps = {
   page: number;
   pageSize: number;
   total: number;
-  /** 页码 → 可分享 URL（真实链接；左键点击拦截为客户端切换） */
-  hrefFor: (page: number, pageSize: number) => string;
+  /** 页码 → 可分享 URL（真实链接；左键点击拦截为客户端切换）。
+   * 缺省时退化为按钮形态（不渲染 href）；**不得**为不可 URL 化的页面提供假链接。 */
+  hrefFor?: (page: number, pageSize: number) => string;
   onPageChange: (page: number) => void;
   /** 每页大小选择；缺省时（固定每页大小的数据契约）不渲染每页 Select */
   onPageSizeChange?: (pageSize: number) => void;
@@ -324,6 +365,7 @@ export function PaginationFooter({
             onPageChange={onPageChange}
             prevDisabled={prevDisabled}
             nextDisabled={nextDisabled}
+            busy={busy}
             hidePagesOnNarrow
             compactLabel={compact}
           />

@@ -633,10 +633,11 @@ export function AdminInviteRegistrationsPage() {
         )}
       </ListPageLayout>
 
-      <PaginationFooter
-        page={list.page}
-        pageSize={list.pageSize}
-        total={query.isError ? 0 : total}
+      {!query.isError ? (
+        <PaginationFooter
+          page={list.page}
+          pageSize={list.pageSize}
+          total={total}
         hrefFor={list.hrefFor}
         rangeLabel={
           query.isFetching && items.length > 0 ? (
@@ -651,9 +652,10 @@ export function AdminInviteRegistrationsPage() {
             </>
           )
         }
-        onPageChange={list.setPage}
-        onPageSizeChange={list.setPageSize}
-      />
+          onPageChange={list.setPage}
+          onPageSizeChange={list.setPageSize}
+        />
+      ) : null}
 
       <CreateInviteRegistrationDialog
         open={createOpen}

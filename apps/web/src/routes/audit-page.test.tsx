@@ -78,14 +78,14 @@ function LocationProbe() {
  * `scope` 仅在显式传入时预置 localStorage（＝模拟用户此前的手动选择）；
  * 不传就是**真实首次访问**（无任何偏好），默认值必须由账号角色推导。
  */
-function renderPage({ isAdmin = false, scope }: { isAdmin?: boolean; scope?: Scope } = {}) {
+function renderPage({ isAdmin = false, scope, route = "/audit" }: { isAdmin?: boolean; scope?: Scope; route?: string } = {}) {
   if (scope) window.localStorage.setItem("hive.console.scope", scope);
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/audit"]}>
+      <MemoryRouter initialEntries={[route]}>
         <ScopeProvider isAdmin={isAdmin}>
           <PageChromeProvider>
             <ChromeTitleProbe />
@@ -370,26 +370,77 @@ describe("AuditPage", () => {
 
 
 describe("AuditPage 标准分页页脚", () => {
-  it("有数据：分页控件进壳层 app-footer 的 pagination-footer（共 3 条、下一页禁用），内容区无内联分页条", async () => {
-    stubFetch(() => jsonResponse({ total: 3, items: [event(), event({ id: "102" }), event({ id: "103" })] }));
+  it("有数据：分页控件进壳层 app-footer 的 pagination-footer（共 45 条、真实页码链接、翻页请求 page=2），内容区无内联分页条", async () => {
+    const calls: string[] = [];
+    stubFetch((url) => {
+      calls.push(url);
+      const page = Number(new URL(url, "http://localhost").searchParams.get("page") ?? "1");
+      return jsonResponse({
+        total: 45,
+        page,
+        pageSize: 20,
+        items: [event(), event({ id: "102" }), event({ id: "103" })],
+      });
+    });
     renderPage();
-    await waitFor(() => expect(screen.getByText("共 3 条")).toBeInTheDocument());
-    /* 失败条件：若仍内联手写分页（页面 Card 内 上一页/下一页 按钮组 + 「第 1 / 1 页」），下方断言失败。 */
+    await waitFor(() => expect(screen.getByText("共 45 条")).toBeInTheDocument());
+    /* 失败条件：若仍内联手写分页（页面 Card 内 上一页/下一页 按钮组 + 「第 1 / x 页」），下方断言失败。 */
     const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
     expect(footer).not.toBeNull();
     const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
     expect(pagination).not.toBeNull();
-    expect(within(pagination!).getByText("第 1–3 条，共 3 条")).toBeInTheDocument();
-    expect(within(pagination!).getByRole("button", { name: "下一页" })).toBeDisabled();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
+    expect(within(pagination!).getByText("第 1–20 条，共 45 条")).toBeInTheDocument();
+    expect(within(pagination!).getByRole("button", { name: "下一页" })).toBeEnabled();
     expect(within(pagination!).getByLabelText("每页条数")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("第 2 页")).toHaveAttribute("href", "/audit?page=2");
+    fireEvent.click(within(pagination!).getByRole("button", { name: "下一页" }));
+    await waitFor(() =>
+      expect(calls.some((url) => url.startsWith("/api/audit?") && url.includes("page=2"))).toBe(true),
+    );
     /* 内容区不再有内联「上一页/下一页」分页条（仅壳层页脚一份）。 */
     expect(screen.getAllByRole("button", { name: "上一页" })).toHaveLength(1);
+  });
+
+  it("URL 直达：?page=2&pageSize=10 首屏请求同页参数；作用域切换清 page 回第 1 页", async () => {
+    const calls: string[] = [];
+    stubFetch((url) => {
+      calls.push(url);
+      const params = new URL(url, "http://localhost").searchParams;
+      return jsonResponse({
+        total: 45,
+        page: Number(params.get("page") ?? "1"),
+        pageSize: Number(params.get("pageSize") ?? "20"),
+        items: [event()],
+      });
+    });
+    renderPage({ isAdmin: true, scope: "mine", route: "/audit?page=2&pageSize=10" });
+    await screen.findByText("共 45 条");
+    expect(calls.some((url) => url.startsWith("/api/audit?") && url.includes("page=2") && url.includes("pageSize=10"))).toBe(true);
+    /* 直开不重置：页脚仍为第 2 页（page=2 时范围 21–40）。 */
+    const pagination = document.querySelector<HTMLElement>(
+      '[data-slot="app-footer"] [data-slot="pagination-footer"]',
+    );
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 11–20 条，共 45 条")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "切到全站" }));
+    await waitFor(() =>
+      expect(calls.some((url) => url.startsWith("/api/audit?") && url.includes("all=1") && url.includes("page=1"))).toBe(true),
+    );
   });
 
   it("空态：total=0 不渲染页脚（无 app-footer、无 pagination-footer）", async () => {
     stubFetch(() => jsonResponse({ total: 0, items: [] }));
     renderPage();
     await screen.findByText("暂无审计记录");
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
+  });
+
+  it("错误态：列表失败时卸载页脚（无 app-footer / pagination-footer）", async () => {
+    stubFetch(() => jsonResponse({ code: "E_INTERNAL", message: "服务异常" }, 500));
+    renderPage();
+    expect(await screen.findByText("审计日志加载失败")).toBeInTheDocument();
     expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
     expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
   });

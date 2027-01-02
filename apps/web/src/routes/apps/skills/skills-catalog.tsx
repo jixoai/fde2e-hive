@@ -116,9 +116,10 @@ export function useCatalogState() {
     setCategory: (value: string) => commit({ category: value === "all" ? null : value }),
     setDelivery: (value: string) => commit({ delivery: value === "all" ? null : value }),
     setSort: (value: string) => commit({ sort: value === "updated" ? null : value }),
-    setPage: (value: number) => commit({ page: value <= 1 ? null : String(value) }),
+    setPage: (value: number) =>
+      commit({ page: value <= 1 ? null : String(value) }, { replace: true }),
     setPageSize: (value: number) =>
-      commit({ pageSize: value === DEFAULT_PAGE_SIZE ? null : String(value) }),
+      commit({ pageSize: value === DEFAULT_PAGE_SIZE ? null : String(value) }, { replace: true }),
     resetFilters: () => {
       setSearchInput("");
       lastDebounced.current = "";

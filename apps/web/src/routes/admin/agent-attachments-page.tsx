@@ -7,6 +7,7 @@
 // 合法主体：AI 员工必须 internal、actor_kind=agent、active；受托方必须 internal、active（human 或 agent）。
 // 令牌明文只出现一次（OneTimeSecretDialog），列表只显示前缀/作用域/到期/最近使用。
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { PlusIcon, RefreshCwIcon, SearchIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -112,7 +113,20 @@ function useAccountOptions(need: "agent" | "mentor", search: string) {
 }
 
 export function AdminAgentAttachmentsPage() {
-  const [page, setPage] = useState(1);
+  /* 分页以 URL 为单一真相（page；每页固定 20 不写 pageSize）：PaginationFooter 真实链接可分享/直开。 */
+  const [searchParams, setSearchParams] = useSearchParams();
+  const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
+  const setPage = (next: number) => {
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (next <= 1) params.delete("page");
+        else params.set("page", String(next));
+        return params;
+      },
+      { replace: true },
+    );
+  };
   const [createOpen, setCreateOpen] = useState(false);
   const [tokenDialog, setTokenDialog] = useState<{ token: string; attachment: AgentAttachment } | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<AgentAttachment | null>(null);
@@ -439,13 +453,15 @@ export function AdminAgentAttachmentsPage() {
         }}
       />
     </ListPageLayout>
-      <PaginationFooter
-        page={page}
-        pageSize={PAGE_SIZE}
-        total={total}
-        hrefFor={(next, size) => `/agent-attachments?page=${next}&pageSize=${size}`}
-        onPageChange={setPage}
-      />
+      {!query.isError ? (
+        <PaginationFooter
+          page={page}
+          pageSize={PAGE_SIZE}
+          total={total}
+          hrefFor={(next) => (next <= 1 ? "/agent-attachments" : `/agent-attachments?page=${next}`)}
+          onPageChange={setPage}
+        />
+      ) : null}
     </>
   );
 }

@@ -322,6 +322,41 @@ describe("AgentAttachments 标准分页页脚（feat-hive-pagination-footer）",
     expect(screen.getAllByRole("button", { name: "上一页" })).toHaveLength(1);
   });
 
+  it("URL 直达：管理面 ?page=2 请求 page=2 且页脚显示第 21–40 条；翻页写 URL", async () => {
+    const listUrls: string[] = [];
+    const items = manyAttachments(20);
+    mountApi((url, init) => {
+      if (url.startsWith("/api/admin/agent-attachments?")) {
+        listUrls.push(url);
+        const parsed = new URL(url, "http://localhost");
+        const page = Number(parsed.searchParams.get("page") ?? "1");
+        return json({ total: 45, page, pageSize: 20, items });
+      }
+      return adminHandler({ items })(url, init);
+    });
+    renderPage(<AdminAgentAttachmentsPage />, {
+      route: "/agent-attachments?page=2",
+      isAdmin: true,
+    });
+    expect(await screen.findByText("Agent 1")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(listUrls.some((url) => new URL(url, "http://localhost").searchParams.get("page") === "2")).toBe(true),
+    );
+    const pagination = document.querySelector<HTMLElement>(
+      '[data-slot="app-footer"] [data-slot="pagination-footer"]',
+    );
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 21–40 条，共 45 条")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("第 3 页")).toHaveAttribute(
+      "href",
+      "/agent-attachments?page=3",
+    );
+    fireEvent.click(within(pagination!).getByRole("button", { name: "下一页" }));
+    await waitFor(() =>
+      expect(listUrls.some((url) => new URL(url, "http://localhost").searchParams.get("page") === "3")).toBe(true),
+    );
+  });
+
   it("管理面 0 条：不渲染页脚、无范围计数", async () => {
     mountApi(adminHandler({ items: [] }));
     renderPage(<AdminAgentAttachmentsPage />, { route: "/agent-attachments", isAdmin: true });
@@ -329,6 +364,14 @@ describe("AgentAttachments 标准分页页脚（feat-hive-pagination-footer）",
     expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
     expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
     expect(screen.queryByText(/第 \d+–\d+ 条，共 0 条/)).toBeNull();
+  });
+
+  it("错误态：挂靠列表加载失败时卸载页脚（无 app-footer / pagination-footer）", async () => {
+    mountApi(adminHandler({ listStatus: 503 }));
+    renderPage(<AdminAgentAttachmentsPage />, { route: "/agent-attachments", isAdmin: true });
+    expect(await screen.findByText("挂靠列表加载失败")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
   });
 
   it("自助面 11 条：同样显示范围计数并进壳层页脚", async () => {
@@ -345,5 +388,46 @@ describe("AgentAttachments 标准分页页脚（feat-hive-pagination-footer）",
     const footer = document.querySelector<HTMLElement>('[data-slot="app-footer"]');
     expect(footer?.querySelector('[data-slot="pagination-footer"]')).not.toBeNull();
     expect(within(footer!).getByText("第 1–11 条，共 11 条")).toBeInTheDocument();
+  });
+
+  it("自助面 URL 直达 ?page=2：请求 page=2 且范围显示第 21–40 条；错误态无页脚", async () => {
+    const calls: string[] = [];
+    mountApi((url) => {
+      calls.push(url);
+      if (url.startsWith("/api/agent-attachments?")) {
+        const parsed = new URL(url, "http://localhost");
+        const page = Number(parsed.searchParams.get("page") ?? "1");
+        return json({ total: 45, page, pageSize: 20, items: [ATTACHMENT] });
+      }
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ realm: "internal" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const view = renderPage(<AgentAttachmentsPage />, { route: "/agent-attachments?page=2" });
+    expect(await screen.findByText("Apple")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(calls.some((url) => url.startsWith("/api/agent-attachments?") && url.includes("page=2"))).toBe(true),
+    );
+    const pagination = document.querySelector<HTMLElement>(
+      '[data-slot="app-footer"] [data-slot="pagination-footer"]',
+    );
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 21–40 条，共 45 条")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("第 1 页")).toHaveAttribute(
+      "href",
+      "/agent-attachments",
+    );
+    view.unmount();
+
+    mountApi((url) => {
+      if (url.startsWith("/api/agent-attachments?")) {
+        return json({ code: "E_INTERNAL", message: "服务异常" }, 500);
+      }
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ realm: "internal" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<AgentAttachmentsPage />, { route: "/agent-attachments" });
+    expect(await screen.findByText("挂靠列表加载失败")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+    expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
   });
 });

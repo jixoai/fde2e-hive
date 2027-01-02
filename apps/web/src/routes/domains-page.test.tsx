@@ -872,10 +872,18 @@ describe("DomainsPage", () => {
     // 同页双列表只挂一个活动列表的 PaginationFooter（壳层页脚）：解析记录面板默认活动？
     // 进入域名卡片即切回域名列表。
     const footer = () => screen.getByRole("navigation", { name: "分页" }).closest('[data-slot="pagination-footer"]') as HTMLElement;
+    /* 失败条件：若两张列表各挂内联 DataPagination（list-page-footer）或未进壳层 app-footer → 断言失败。 */
+    expect(document.querySelector('[data-slot="app-footer"] [data-slot="pagination-footer"]')).not.toBeNull();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
     const recordsPanel = screen.getByRole("region", { name: "解析记录" });
     // 记录分页：进入记录面板激活其页脚 → 翻到第 2 页
     fireEvent.pointerEnter(recordsPanel);
     await waitFor(() => expect(footer().getAttribute("data-slot")).toBe("pagination-footer"));
+    expect(footer().querySelector('[data-slot="pagination-page-size"]')).not.toBeNull();
+    expect(within(footer()).getByLabelText("第 2 页")).toHaveAttribute(
+      "href",
+      expect.stringContaining("recordsPage=2"),
+    );
     fireEvent.click(within(footer()).getByRole("button", { name: "下一页" }));
     await waitFor(() =>
       expect(calls.some((url) => url.includes("/example.com/records") && url.includes("page=2"))).toBe(true),
@@ -885,10 +893,127 @@ describe("DomainsPage", () => {
     const domainPanel = screen.getByRole("region", { name: "域名" });
     fireEvent.pointerEnter(domainPanel);
     await waitFor(() => expect(within(footer()).getByText(/共 25 条/)).toBeInTheDocument());
+    expect(within(footer()).getByLabelText("第 2 页")).toHaveAttribute(
+      "href",
+      expect.stringContaining("page=2"),
+    );
     fireEvent.click(within(footer()).getByRole("button", { name: "下一页" }));
     await waitFor(() =>
       expect(calls.some((url) => /\/api\/domains\?.*page=2/.test(url))).toBe(true),
     );
+    /* 单层 footer：页脚只经壳层注册，内容区无 list-page-footer（待 shell 探针专用断言）。 */
+    expect(document.querySelectorAll('[data-slot="pagination-footer"]').length).toBeLessThanOrEqual(1);
+  });
+
+  it("URL 直达与错误态：?channelId=ch-2&page=2 直开第 2 页；列表失败卸载页脚", async () => {
+    const secondChannel: DomainChannel = {
+      ...CHANNEL,
+      id: "ch-2",
+      name: "备用域名通道",
+      priority: 50,
+      createdAt: "2026-12-19T08:00:00.000Z",
+    };
+    const calls: string[] = [];
+    mountApi((url) => {
+      calls.push(url);
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithDomains(["domains:write"]));
+      if (url === "/api/domains/ram-accounts") return json({ items: RAM_ACCOUNTS });
+      if (url === "/api/domains/channels") return json({ items: [CHANNEL, secondChannel] });
+      if (url.startsWith("/api/domains?") || url === "/api/domains") {
+        const parsed = new URL(url, "http://localhost");
+        const page = Number(parsed.searchParams.get("page") ?? "1");
+        if (parsed.searchParams.get("channelId") === "ch-2") {
+          return json({ items: [{ ...DOMAIN, domainName: "second.example" }], total: 25, page, pageSize: 20 });
+        }
+        return json({ items: [DOMAIN], total: 25, page, pageSize: 20 });
+      }
+      if (url.startsWith("/api/domains/second.example/records")) {
+        return json({ items: [RECORD], total: 25, page: 2, pageSize: 20 });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const firstView = renderPage(<DomainsPage />, { route: "/domains?channelId=ch-2&page=2" });
+    expect(await screen.findAllByText("second.example")).toHaveLength(2);
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (url) =>
+            url.startsWith("/api/domains?") &&
+            url.includes("channelId=ch-2") &&
+            url.includes("page=2"),
+        ),
+      ).toBe(true),
+    );
+    const pagination = document.querySelector<HTMLElement>(
+      '[data-slot="app-footer"] [data-slot="pagination-footer"]',
+    );
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 21–25 条，共 25 条")).toBeInTheDocument();
+    expect(within(pagination!).getByRole("button", { name: "下一页" })).toBeDisabled();
+
+    /* 域名列表错误态：页脚卸载。 */
+    firstView.unmount();
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithDomains(["domains:write"]));
+      if (url === "/api/domains/ram-accounts") return json({ items: RAM_ACCOUNTS });
+      if (url === "/api/domains/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/domains?") || url === "/api/domains") {
+        return json({ code: "E_INTERNAL", message: "服务异常" }, 500);
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<DomainsPage />);
+    expect(await screen.findByText("域名列表暂时无法加载")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="app-footer"] [data-slot="pagination-footer"]')).toBeNull();
+  });
+
+  it("解析记录 URL 直达：?domain=other.example&recordsPage=2 激活记录页脚并请求第 2 页，链接保留域名", async () => {
+    const calls: string[] = [];
+    mountApi((url, init) => {
+      calls.push(url);
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithDomains(["domains:write"]));
+      if (url === "/api/domains/ram-accounts") return json({ items: RAM_ACCOUNTS });
+      if (url === "/api/domains/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/domains?") || url === "/api/domains") {
+        return json({ items: [DOMAIN, OTHER_DOMAIN], total: 2, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/domains/other.example/records")) {
+        const parsed = new URL(url, "http://localhost");
+        const page = Number(parsed.searchParams.get("page") ?? "1");
+        return json({ items: [{ ...RECORD, domainName: "other.example", rr: "api", recordId: "r-2" }], total: 45, page, pageSize: 20 });
+      }
+      if (url.startsWith("/api/domains/example.com/records")) {
+        return json({ items: [RECORD], total: 1, page: 1, pageSize: 20 });
+      }
+      throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
+    });
+    const view = renderPage(<DomainsPage />, {
+      route: "/domains?domain=other.example&recordsPage=2",
+    });
+    expect(await screen.findByText("203.0.113.10")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (url) =>
+            url.startsWith("/api/domains/other.example/records") &&
+            url.includes("page=2"),
+        ),
+      ).toBe(true),
+    );
+    const pagination = document.querySelector<HTMLElement>(
+      '[data-slot="app-footer"] [data-slot="pagination-footer"]',
+    );
+    expect(pagination).not.toBeNull();
+    expect(within(pagination!).getByText("第 21–40 条，共 45 条")).toBeInTheDocument();
+    expect(within(pagination!).getByLabelText("第 3 页")).toHaveAttribute(
+      "href",
+      expect.stringContaining("domain=other.example"),
+    );
+    expect(within(pagination!).getByLabelText("第 3 页")).toHaveAttribute(
+      "href",
+      expect.stringContaining("recordsPage=3"),
+    );
+    view.unmount();
   });
 
   it("停用通道点页头刷新：不请求 /api/domains", async () => {

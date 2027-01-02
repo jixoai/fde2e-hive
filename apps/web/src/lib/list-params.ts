@@ -11,12 +11,12 @@ import { useDebouncedValue } from "@/lib/hooks";
 export const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 export const DEFAULT_PAGE_SIZE = 20;
 
-function parsePage(raw: string | null): number {
+export function parsePage(raw: string | null): number {
   const value = Number(raw);
   return Number.isInteger(value) && value > 0 ? value : 1;
 }
 
-function parsePageSize(raw: string | null): number {
+export function parsePageSize(raw: string | null): number {
   const value = Number(raw);
   return (PAGE_SIZE_OPTIONS as readonly number[]).includes(value) ? value : DEFAULT_PAGE_SIZE;
 }
@@ -136,4 +136,102 @@ export function useResetPageOnChange(key: unknown, setPage: (page: number) => vo
     previous.current = key;
     setPage(1);
   }, [key, setPage]);
+}
+
+
+/**
+ * 通用 URL 分页（PaginationFooter 的真实链接契约）：`page` / `pageSize` 以 URL 为单一真相，
+ * 默认值（page=1 / pageSize=20）不写进 URL；翻页与改每页大小写回 URL（replace），
+ * `hrefFor` 生成与当前 URL 同语义的绝对路径（中键/复制/直开落到同一页）。
+ * `basePath` 可传函数以按当前路由生成（如域名工作台同一路由两张列表）。
+ * 注意：调用方若同时有本地筛选 state，筛选变化时应调用 `resetPage()` 并在同一 patch 清 page。
+ */
+export function useUrlPagination({
+  basePath,
+  extraParams,
+  pageKey = "page",
+  pageSizeKey = "pageSize",
+  clearKeys,
+}: {
+  basePath: string | (() => string);
+  /** 需要保留/并入链接的其它查询参数（如 status/search/q/type/skill/channelId）。 */
+  extraParams?: () => Record<string, string | undefined | null>;
+  /** 同一路由有多张独立列表时用独立键（如域名工作台：域名列表 page / 记录 recordsPage）。 */
+  pageKey?: string;
+  pageSizeKey?: string;
+  /** 翻页/改每页大小时一并清掉的关联查询键（如域名列表翻页清 recordsPage 与 domain）。 */
+  clearKeys?: string[];
+}): {
+  page: number;
+  pageSize: number;
+  setPage: (page: number) => void;
+  setPageSize: (pageSize: number) => void;
+  resetPage: () => void;
+  hrefFor: (page: number, pageSize: number) => string;
+} {
+  const [params, setParams] = useSearchParams();
+  const page = parsePage(params.get(pageKey));
+  const pageSize = parsePageSize(params.get(pageSizeKey));
+
+  /* 用函数式 setSearchParams，回调身份稳定（不随 params 变化），避免 effect 依赖 resetPage 时
+     在翻页后被再次触发把刚写入的 page 清掉。 */
+  const clearKeySignature = (clearKeys ?? []).join("|");
+  const write = useCallback(
+    (nextPage: number, nextPageSize: number) => {
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (nextPage <= 1) next.delete(pageKey);
+          else next.set(pageKey, String(nextPage));
+          if (nextPageSize === DEFAULT_PAGE_SIZE) next.delete(pageSizeKey);
+          else next.set(pageSizeKey, String(nextPageSize));
+          for (const key of clearKeySignature ? clearKeySignature.split("|") : []) next.delete(key);
+          /* 独立键与主 page 互不影响；其它键保留。 */
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setParams, pageKey, pageSizeKey, clearKeySignature],
+  );
+
+  const hrefFor = useCallback(
+    (nextPage: number, nextPageSize: number) => {
+      const next = new URLSearchParams(params);
+      if (nextPage <= 1) next.delete(pageKey);
+      else next.set(pageKey, String(nextPage));
+      if (nextPageSize === DEFAULT_PAGE_SIZE) next.delete(pageSizeKey);
+      else next.set(pageSizeKey, String(nextPageSize));
+      const extras = extraParams?.() ?? {};
+      for (const [key, value] of Object.entries(extras)) {
+        if (value === undefined || value === null || value === "") next.delete(key);
+        else next.set(key, value);
+      }
+      const path = typeof basePath === "function" ? basePath() : basePath;
+      const query = next.toString();
+      return query ? `${path}?${query}` : path;
+    },
+    [params, basePath, extraParams, pageKey, pageSizeKey],
+  );
+
+  const resetPage = useCallback(() => {
+    setParams(
+      (prev) => {
+        if (!prev.has(pageKey)) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete(pageKey);
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setParams, pageKey]);
+
+  return {
+    page,
+    pageSize,
+    setPage: (next: number) => write(next, parsePageSize(params.get(pageSizeKey))),
+    setPageSize: (next: number) => write(1, next),
+    resetPage,
+    hrefFor,
+  };
 }

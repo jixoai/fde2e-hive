@@ -29,14 +29,14 @@
   真实链接 href + 左键拦截；无总数契约覆盖；provider 下 portal 进 app-footer；`--footer-height` 安全区 CSS 单源
   （每条断言写明失败条件）
 - [x] T2 `app-shell.test.tsx`：`PaginationFooter` 经壳层 footer 渲染（sticky bottom-0 + glass-panel + `data-has-footer`）
-- [x] T3 受影响页面测试更新（9+8 页）：footer 进入 `[data-slot="app-footer"]`、范围计数/翻页/URL 同步/筛选重置保持；新增/改写断言均写明失败条件（如「若仍内联手写分页则 pagination-footer 不存在」「若 total>20 才出现则 11 条无范围计数」），另修 mobile-lists 卡片列表定位（分页 `<ul role=list>` 二义）与 contact 高度含 `--footer-height`
+- [x] T3 受影响页面测试更新（9+8 页 + 组件/壳层）：每个迁移页测试断言壳层 `[data-slot="app-footer"] [data-slot="pagination-footer"]` 存在、无 `[data-slot="list-page-footer"]` 残留、范围计数/每页 Select/真实页码链接、翻页请求与 URL 回写、筛选变化回第 1 页、URL 直达 `?page=N` 落到同页、错误态卸载页脚；`contact` 补 390 窄屏「阅读态无 app-footer / 列表态有 app-footer」用例；`pagination-footer` 单测补 Select `onPageSizeChange`、busy 数字页码禁用无 href、无 `hrefFor` 按钮形态、`from>to` 防倒挂；另修 mobile-lists 卡片列表定位（分页 `<ul role=list>` 二义）与 contact 高度含 `--footer-height`
 - [x] T4 `pnpm --filter @fde2e-hive/web test` 全量绿（记录文件/测试数）
 - [x] T5 `pnpm --filter @fde2e-hive/web typecheck` 0 错；改动文件 `vp lint --deny-warnings` 0 诊断；`pnpm audit:contrast` 40/40 PASS；`git diff --check` 干净
 - [x] T6 `openspec validate feat-hive-pagination-footer --type change --strict` valid
 
 ## E. 证据与交付
 
-- [x] E1 `tools/screenshot-pagination-footer.mjs`：before=`origin/main` 快照（base `1874e4ae`）/ after=本分支；mock API
+- [x] E1 `tools/screenshot-pagination-footer.mjs`：before=`origin/main` 快照（base `5aa6d068`）/ after=本分支；mock API
   确定性 fixture；1440×900 / 390×844 × dark/light；页面 `tunnels`、`domains`、`audit`（`/audit`）、`admin/accounts`
   （`/users`）、`agent-attachments`（`/agent-attachments`）、`pay/orders`；采样 footer sticky/位置/高度、页脚内按钮 44px、
   无横向溢出、pageErrors、页码链接；manifest 含 head/base/setBinding/cleanWorktree 与 PNG mtime 对表
@@ -47,6 +47,14 @@
   `🤖jixoai/fde2e-hive@tide73⌨️`）；不 amend 已推提交；回收 before/after dev server 与临时 before worktree
 
 
+## F. 审查修复轮（NO-MERGE → 同轮修复）
+
+- [x] F1 URL 分页契约：`lib/list-params.ts` 新增 `useUrlPagination`（page/pageSize/clearKeys/extraParams，默认值不写 URL，`hrefFor` 与 URL 同语义）；`audit`/`/users`/`pay/system`/`agent-attachments`（admin+自助）/`sms`/`oauth-clients`/`points`/`domains` 的 `page`/`pageSize` 改读 URL 并回写；`points` 的 `tab`、`sms` 的 `groupId`/`tab`、`domains` 的 `channelId`/`domain`/`keyword` 也 URL 化，真实链接直开落到同页签/同频道/同域名/同页；`fillters/search` 变化清 `page` 回第 1 页；`PaginationFooter` 缺 `hrefFor` 时按钮形态（不渲染假链接）
+- [x] F2 窄屏阅读态页脚卸载：`contact` <640 已选中时 `hidePagination` 整件不渲染/不注册 `PaginationFooter`；390 用例断言阅读态无 `app-footer`、返回列表恢复
+- [x] F3 真实断言补齐：每个迁移页测试（9+8）断言 `app-footer > pagination-footer`、无 `list-page-footer`、范围/Select/链接/URL/错误态；`contact` 补新页脚用例；`/contact`/`/audit`/`/pay/system`/`/users`/`/oauth-clients`/`/org-requests`/`/invite-registrations` 补错误态卸载页脚断言；`pagination-footer` 单测补 Select 回调、busy 页码禁用、无 `hrefFor` 按钮形态、from>to 防倒挂
+- [x] F4 P2 修复：错误态页脚卸载（audit/pay/system/contact/accounts/oidc/org/mailboxes/invite/tunnels/points/sms/agent-attachments/domains）；`busy` 时数字页码降级禁用按钮无 href；`paginationModel` `from≤total` 防倒挂；测试标题与导入清理；`list-page-layout`/`data-pagination` 过时注释更新；`points` 翻页保留上页数据（`keepPreviousData`）
+- [x] F5 文档/报告：proposal 基点回填 `5aa6d068`；本 tasks 补 D1/F 记录；`gen-pagination-footer.mjs` 覆盖映射改为「测试文件 + 实际断言描述」，报告重新生成绑定最终 head
+
 ## R. 审查门禁（由主代理另派独立子代理执行，实现方不兼任、不勾选）
 
 - [ ] **R-A 安全红队**：无新增接口/输入注入面（纯前端页脚迁移）；`PaginationFooter` 仅渲染既有 `hrefFor` 链接，无新请求路径；未改 `apps-catalog-page.tsx`、`ui/dialog.tsx`、`blocks/steps.tsx`、`routes/tokens-page.tsx`、`server/**`。
@@ -55,5 +63,5 @@
 
 ## D. 提交
 
-- [x] D1 显式路径 `git add` 提交并推送 `origin feat/hive-pagination-footer`（trailer `🤖jixoai/fde2e-hive@tide73⌨️`）：`015b60c8`（实现+测试+OpenSpec+截图工具）→ `eb37708f`（截图工具 before/after 绑定修正）
-- [x] D2 rebase 到最新 origin/main `5aa6d068`（工作区 stash → rebase → pop，无冲突）；证据重采绑定最终 HEAD `eb37708f`；dev server 按 pid 回收（13660/13662 无监听）；临时 before worktree 已 `git worktree remove`
+- [x] D1 显式路径 `git add` 提交并推送 `origin feat/hive-pagination-footer`（trailer `🤖jixoai/fde2e-hive@tide73⌨️`）：`015b60c8`（实现+测试+OpenSpec+截图工具）→ `eb37708f`（截图工具 before/after 绑定修正）→ `b6867fea`（OpenSpec tasks 审查门禁与提交记录回填）→ 审查修复轮提交（URL 分页/窄屏阅读态/真实断言/文档回填，见最终 head 记录）
+- [x] D2 rebase 到最新 origin/main `5aa6d068`（工作区 stash → rebase → pop，无冲突）；证据重采绑定最终 HEAD（before 保持 `5aa6d068`，after 在新 head 干净工作区重采）；dev server 按 pid 回收（13660/13662 无监听）；临时 before worktree 已 `git worktree remove`

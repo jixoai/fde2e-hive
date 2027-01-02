@@ -8,6 +8,7 @@
 // 实时主通道是 `/api/admin/contact/events`（SSE），不支持时 queries 15s 轮询兜底。
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
+import { useIsMobile } from "@/hooks/use-mobile";
 import {
   ArchiveIcon,
   Building2Icon,
@@ -604,6 +605,7 @@ function ContactListPane({
   onPageChange,
   onPageSizeChange,
   hrefFor,
+  hidePagination = false,
   onOpenNav,
 }: {
   items: ContactSubmission[];
@@ -639,6 +641,8 @@ function ContactListPane({
   onPageSizeChange: (pageSize: number) => void;
   /** 页码 → 可分享 URL（真实链接） */
   hrefFor: (page: number, pageSize: number) => string;
+  /** 窄屏（<640）阅读态：列表容器已隐藏，不渲染/不注册分页页脚（避免页脚外泄可点）。 */
+  hidePagination?: boolean;
   onOpenNav: () => void;
 }) {
   const selectedCount = selectedIds.size;
@@ -852,14 +856,16 @@ function ContactListPane({
         </ScrollArea>
       </div>
 
-      <PaginationFooter
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        hrefFor={hrefFor}
-        onPageChange={onPageChange}
-        onPageSizeChange={onPageSizeChange}
-      />
+      {hidePagination || isError ? null : (
+        <PaginationFooter
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          hrefFor={hrefFor}
+          onPageChange={onPageChange}
+          onPageSizeChange={onPageSizeChange}
+        />
+      )}
     </section>
   );
 }
@@ -1439,6 +1445,8 @@ function ContactPageSkeleton() {
 }
 
 export function ContactPage() {
+  /* 窄屏阅读态（<640 且已选中线索）：列表容器隐藏，分页页脚必须卸载（不渲染/不注册）。 */
+  const isNarrowViewport = useIsMobile(640);
   const [searchParams, setSearchParams] = useSearchParams();
   const page = parsePage(searchParams.get("page"));
   const pageSize = parsePageSize(searchParams.get("pageSize"));
@@ -1783,6 +1791,7 @@ export function ContactPage() {
             const query = next.toString();
             return query ? `/contact?${query}` : "/contact";
           }}
+          hidePagination={isNarrowViewport && selectedId !== null}
           onOpenNav={() => setMobileNavOpen(true)}
         />
       </div>

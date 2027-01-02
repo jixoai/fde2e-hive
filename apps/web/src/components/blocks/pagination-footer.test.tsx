@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { PaginationFooter } from "@/components/blocks/data-pagination";
 import { PageChromeProvider, useHasPageFooter, usePageChrome } from "@/components/blocks/page-chrome";
@@ -131,11 +131,35 @@ describe("PaginationFooter", () => {
     expect(props.onPageChange).toHaveBeenCalledWith(2);
   });
 
-  it("切换每页条数调用 onPageSizeChange；越界页码夹到末页", () => {
-    const onPageChange = vi.fn();
-    renderFooter({ page: 99, onPageChange });
+  it("越界页码夹到末页（page=99 落在最后一页）", () => {
+    renderFooter({ page: 99 });
     expect(screen.getByText("第 81–100 条，共 100 条")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "下一页" })).toBeDisabled();
+  });
+
+  it("切换每页条数：官方 Select 选择 50 调用 onPageSizeChange(50)", () => {
+    const onPageSizeChange = vi.fn();
+    renderFooter({ page: 1, onPageSizeChange });
+    const trigger = screen.getByLabelText("每页条数");
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    const option = screen.getByRole("option", { name: "50" });
+    fireEvent.pointerDown(option, { button: 0, ctrlKey: false });
+    fireEvent.pointerUp(option, { button: 0, ctrlKey: false });
+    fireEvent.click(option);
+    expect(onPageSizeChange).toHaveBeenCalledWith(50);
+  });
+
+  it("无总数契约且 total 小于起始序号：范围不倒挂（from ≤ total）", () => {
+    renderFooter({
+      page: 2,
+      pageSize: 20,
+      total: 5,
+      pageCount: 2,
+      rangeLabel: undefined,
+    });
+    expect(screen.getByText("第 5–5 条，共 5 条")).toBeInTheDocument();
+    expect(screen.queryByText(/第 21–/)).toBeNull();
   });
 
   it("无全局总数契约：pageCount/hasNext/rangeLabel 覆盖语义，缺 onPageSizeChange 不渲染 Select", () => {
@@ -169,13 +193,31 @@ describe("PaginationFooter", () => {
     expect(screen.getByRole("button", { name: "下一页" })).toBeDisabled();
   });
 
-  it("busy 时上下页禁用；reduced-motion 带 data-motion=reduced 且无 slide 动画类", () => {
+  it("busy 时上下页禁用，数字页码也降级为禁用按钮且无 href", () => {
     renderFooter({ page: 2, busy: true });
     expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "下一页" })).toBeDisabled();
+    for (const label of ["第 1 页", "第 2 页", "第 5 页"]) {
+      const pageButton = screen.getByRole("button", { name: label });
+      expect(pageButton.tagName).toBe("BUTTON");
+      expect(pageButton).toBeDisabled();
+      expect(pageButton).not.toHaveAttribute("href");
+      expect(pageButton).toHaveAttribute("aria-disabled", "true");
+    }
+    expect(screen.queryByRole("link", { name: "第 2 页" })).toBeNull();
   });
 
-  it("进场沿用 PageFooter slide-in 类；reduced-motion 禁用", () => {
+  it("未提供 hrefFor 时页码为按钮形态（无 href），点击调用 onPageChange", () => {
+    const onPageChange = vi.fn();
+    renderFooter({ page: 1, hrefFor: undefined, onPageChange });
+    const page2 = screen.getByRole("button", { name: "第 2 页" });
+    expect(page2.tagName).toBe("BUTTON");
+    expect(page2).not.toHaveAttribute("href");
+    fireEvent.click(page2);
+    expect(onPageChange).toHaveBeenCalledWith(2);
+  });
+
+  it("非 reduced-motion：进场沿用 PageFooter slide-in 类", () => {
     renderFooter();
     const bar = document.querySelector<HTMLElement>('[data-slot="page-footer"]');
     expect(bar?.className).toContain("animate-in");
@@ -213,11 +255,9 @@ describe("PaginationFooter", () => {
   });
 });
 
-import { cleanup, render as rtlRender } from "@testing-library/react";
-
 function cleanupAndRender(overrides: Partial<Parameters<typeof PaginationFooter>[0]>) {
   cleanup();
-  rtlRender(
+  render(
     <PaginationFooter
       page={overrides.page ?? 1}
       pageSize={overrides.pageSize ?? 20}

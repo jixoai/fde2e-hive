@@ -510,11 +510,12 @@ export function AdminOrgCreationRequestsPage() {
         )}
       </ListPageLayout>
 
-      <PaginationFooter
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        hrefFor={(nextPage, nextPageSize) => {
+      {!query.isError ? (
+        <PaginationFooter
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          hrefFor={(nextPage, nextPageSize) => {
           const next = new URLSearchParams(searchParams);
           if (nextPage <= 1) next.delete("page");
           else next.set("page", String(nextPage));
@@ -523,19 +524,20 @@ export function AdminOrgCreationRequestsPage() {
           const suffix = next.toString();
           return suffix ? `/org-requests?${suffix}` : "/org-requests";
         }}
-        onPageChange={(nextPage) =>
-          updateParams({ page: nextPage <= 1 ? undefined : String(nextPage) }, true)
-        }
-        onPageSizeChange={(nextPageSize) =>
-          updateParams(
-            {
-              pageSize: nextPageSize === DEFAULT_PAGE_SIZE ? undefined : String(nextPageSize),
-              page: undefined,
-            },
-            true,
-          )
-        }
-      />
+          onPageChange={(nextPage) =>
+            updateParams({ page: nextPage <= 1 ? undefined : String(nextPage) }, true)
+          }
+          onPageSizeChange={(nextPageSize) =>
+            updateParams(
+              {
+                pageSize: nextPageSize === DEFAULT_PAGE_SIZE ? undefined : String(nextPageSize),
+                page: undefined,
+              },
+              true,
+            )
+          }
+        />
+      ) : null}
 
       <Dialog
         open={approveTarget !== null}
