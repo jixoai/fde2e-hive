@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LayoutGridIcon, PlusIcon, PowerIcon, RefreshCcwIcon, UsersIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { AppIcon } from "@/components/blocks/app-icon";
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
@@ -223,17 +224,22 @@ export function AdminAppsPage() {
               {items.map((app) => (
                 <Card key={app.key} size="sm" data-glass="flat">
                   <CardHeader>
-                    <div className="flex items-center justify-between gap-2">
-                      <CardTitle>{app.name}</CardTitle>
-                      <StatusBadge
-                        tone={STATE_TONE[app.state]}
-                        label={stateLabel(app.state)}
-                        description={STATE_DESCRIPTION[app.state]}
-                      />
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                      <span>{categoryLabel(app.category)}</span>
-                      <span>可见范围：{realmsLabel(app.visibleRealms)}</span>
+                    <div className="flex items-start gap-3">
+                      <AppIcon appKey={app.key} />
+                      <div className="flex min-w-0 flex-1 flex-col gap-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <CardTitle className="min-w-0 flex-1 break-words">{app.name}</CardTitle>
+                          <StatusBadge
+                            tone={STATE_TONE[app.state]}
+                            label={stateLabel(app.state)}
+                            description={STATE_DESCRIPTION[app.state]}
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                          <span>{categoryLabel(app.category)}</span>
+                          <span>可见范围：{realmsLabel(app.visibleRealms)}</span>
+                        </div>
+                      </div>
                     </div>
                   </CardHeader>
                   <CardContent className="flex flex-col gap-2">
