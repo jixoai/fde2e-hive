@@ -20,8 +20,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/attachmenttoken"
 	"github.com/jixoai/fde2e-hive/server/internal/auth"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
+	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/testfixture"
 )
@@ -381,8 +383,10 @@ func TestApplyMultiAccountMultiStep(t *testing.T) {
 			{Op: testfixture.OpReconcileMail, TimeoutSeconds: 10},
 		},
 	}
+	attKey := fixtureAttachmentTokenKey(t)
 	run, handles, apiErr := testfixture.Apply(context.Background(), pool, svc, actor, scene, testfixture.Options{
 		TTLMinutes: 60, ReconcileTimeout: 10 * time.Second, ReconcilePoll: 50 * time.Millisecond,
+		AttachmentTokenKey: attKey,
 	})
 	if apiErr != nil {
 		t.Fatalf("Apply failed: %s (hint %s)", apiErr.Message, apiErr.Hint)
@@ -502,6 +506,15 @@ func TestApplyMultiAccountMultiStep(t *testing.T) {
 	if attTok.Kind != "attachment" || attTok.Plaintext == "" {
 		t.Errorf("att-token = %+v", attTok)
 	}
+	// issue #76: the fixture attachment token MUST be the shared deterministic
+	// derivation (key + token row id), identical to the production quick-access
+	// path, not a random plaintext that quick access would rotate as legacy.
+	if want := attachmenttoken.Plaintext(attKey, attTok.ID); attTok.Plaintext != want {
+		t.Errorf("att-token plaintext = %q, want derived %q", attTok.Plaintext, want)
+	}
+	if attTok.Prefix != attachmenttoken.Prefix(attTok.Plaintext) {
+		t.Errorf("att-token prefix = %q, want %q", attTok.Prefix, attachmenttoken.Prefix(attTok.Plaintext))
+	}
 	var attHash, attIssuedVia, attAttachmentID string
 	if err := pool.QueryRow(context.Background(), `SELECT token_hash, issued_via, attachment_id::text FROM api_tokens WHERE id = $1::uuid`, attTok.ID).Scan(&attHash, &attIssuedVia, &attAttachmentID); err != nil {
 		t.Fatalf("load attachment token: %v", err)
@@ -579,6 +592,95 @@ func TestApplyMultiAccountMultiStep(t *testing.T) {
 		t.Errorf("engine deleted accounts = %d, want >= 2", engine.deleted)
 	}
 	engine.mu.Unlock()
+}
+
+// fixtureAttachmentTokenKey derives the test attachment-token key exactly as
+// production does (AUTH_SECRET -> endpointcrypto.DeriveAgentQuickTokenKey).
+func fixtureAttachmentTokenKey(t *testing.T) []byte {
+	t.Helper()
+	key, err := endpointcrypto.DeriveAgentQuickTokenKey(strings.Repeat("fixture-attachment-secret-", 2))
+	if err != nil {
+		t.Fatalf("derive fixture attachment token key: %v", err)
+	}
+	return key
+}
+
+// TestIssueAttachmentTokenDerivedAndRequiresKey pins issue #76 at the fixture
+// engine level: issue_attachment_token derives its plaintext through the shared
+// attachmenttoken package (same key + token id => same plaintext, never a
+// random value), the audit/meta only carry prefix/tokenId (no plaintext), and
+// a missing key fails with the typed configuration error before any write
+// (never a silent random fallback).
+func TestIssueAttachmentTokenDerivedAndRequiresKey(t *testing.T) {
+	pool := requireDatabase(t)
+	actor := fixtureTestActor(t, pool)
+	key := fixtureAttachmentTokenKey(t)
+	scene := &testfixture.Scenario{
+		Name: "derived-att-token",
+		Accounts: []testfixture.AccountSpec{
+			{Key: "mentor"},
+			{Key: "agent", ActorKind: "agent", Capabilities: []string{"mail.basic"}},
+		},
+		Steps: []testfixture.Step{
+			{Op: testfixture.OpAttachAgent, Agent: "agent", Mentor: "mentor", Label: "att"},
+			{Op: testfixture.OpIssueAttachmentToken, Agent: "agent", Mentor: "mentor", Label: "att-token", Scopes: []string{"account:read"}, ExpiresInDays: intPtr(7)},
+		},
+	}
+
+	// Missing key: typed configuration error, no run/account rows written.
+	if _, _, apiErr := testfixture.Apply(context.Background(), pool, nil, actor, scene, testfixture.Options{}); apiErr == nil {
+		t.Fatal("Apply without AttachmentTokenKey succeeded, want typed configuration error")
+	} else if apiErr.Status() != http.StatusServiceUnavailable || apiErr.Code != apierr.CodeUnavailable {
+		t.Fatalf("missing key error = %d/%s, want 503 E_UNAVAILABLE", apiErr.Status(), apiErr.Code)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM test_fixture_runs WHERE name = 'derived-att-token'`); n != 0 {
+		t.Errorf("missing key wrote %d run rows, want 0", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM accounts WHERE username LIKE 'fxderived%'`); n != 0 {
+		t.Errorf("missing key wrote %d accounts, want 0", n)
+	}
+
+	// With key: plaintext == attachmenttoken.Plaintext(key, tokenId).
+	run, handles, apiErr := testfixture.Apply(context.Background(), pool, nil, actor, scene, testfixture.Options{
+		TTLMinutes: 60, AttachmentTokenKey: key,
+	})
+	if apiErr != nil {
+		t.Fatalf("Apply failed: %s (hint %s)", apiErr.Message, apiErr.Hint)
+	}
+	cleanupRuns(t, pool, run.ID)
+	tok := handles.Tokens["att-token"]
+	attTok := handles.Attachments["att"].Token
+	if tok.ID == "" || tok.Plaintext == "" || attTok == nil || attTok.ID != tok.ID {
+		t.Fatalf("attachment token handles incomplete: tok=%+v att=%+v", tok, attTok)
+	}
+	want := attachmenttoken.Plaintext(key, tok.ID)
+	if tok.Plaintext != want {
+		t.Errorf("plaintext = %q, want attachmenttoken.Plaintext(key, tokenId) = %q", tok.Plaintext, want)
+	}
+	// Same key + same token id always yields the same plaintext (repeated
+	// derivation consistent); a different key must not match.
+	if again := attachmenttoken.Plaintext(key, tok.ID); again != want {
+		t.Errorf("repeated derivation changed: %q vs %q", again, want)
+	}
+	if other := attachmenttoken.Plaintext([]byte(strings.Repeat("z", 32)), tok.ID); other == want {
+		t.Errorf("different key produced the same plaintext")
+	}
+	if len(tok.Plaintext) != attachmenttoken.PlaintextLength || tok.Prefix != attachmenttoken.Prefix(tok.Plaintext) {
+		t.Errorf("plaintext/prefix shape = %q/%q", tok.Plaintext, tok.Prefix)
+	}
+	// Stored row: hash is sha256(plaintext), prefix matches.
+	var storedHash, storedPrefix string
+	if err := pool.QueryRow(context.Background(), `SELECT token_hash, prefix FROM api_tokens WHERE id = $1::uuid`, tok.ID).Scan(&storedHash, &storedPrefix); err != nil {
+		t.Fatalf("load attachment token row: %v", err)
+	}
+	if storedHash != hashOf(tok.Plaintext) || storedPrefix != tok.Prefix {
+		t.Errorf("stored hash/prefix mismatch: hash=%q prefix=%q", storedHash, storedPrefix)
+	}
+	// Audit only carries prefix/tokenId (no plaintext); meta never carries it.
+	assertNoSecrets(t, pool, run.ID, []string{tok.Plaintext})
+	if n := count(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'agent.attachment.token.issue' AND meta->>'attachmentId' = $1 AND meta->>'tokenId' = $2 AND meta->>'tokenPrefix' = $3`, handles.Attachments["att"].ID, tok.ID, tok.Prefix); n != 1 {
+		t.Errorf("issue audit with tokenId/prefix = %d, want 1", n)
+	}
 }
 
 func hashOf(s string) string {

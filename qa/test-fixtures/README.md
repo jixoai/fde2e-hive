@@ -101,7 +101,7 @@ TEST_FIXTURES_TTL_MINUTES=30
 | `update_mailbox` | `mailbox`（label）, `displayName?`, `quotaBytes?` | 更新展示名/配额（配额变更入队 `update` 作业）。 |
 | `set_mailbox_status` | `mailbox`, `status`（`suspended`/`active`） | 停用/恢复（入队 `suspend`/`resume` 作业）。 |
 | `attach_agent` | `agent`（须 internal active agent）, `mentor`（internal active，可 human/agent，≠agent）, `expiresInDays?`, `label?` | 写 `agent_attachments`（重复 active 对→409）；写 `agent.attachment.create` 审计。 |
-| `issue_attachment_token` | `agent`, `mentor`, `scopes?`, `expiresInDays?`, `label?`（缺省＝挂靠 label） | 按既有挂靠令牌规则签发（排除 `tokens:*`、交集封顶、同一挂靠至多一枚有效）；明文只进 `handles.tokens[label]` 与 `handles.attachments[att].token`；写 `agent.attachment.token.issue` 审计。 |
+| `issue_attachment_token` | `agent`, `mentor`, `scopes?`, `expiresInDays?`, `label?`（缺省＝挂靠 label） | 按既有挂靠令牌规则签发（排除 `tokens:*`、交集封顶、同一挂靠至多一枚有效）；明文与生产快捷登录同路径确定性派生（`AUTH_SECRET` → HMAC key + tokenId，需管理员 API 注入密钥），只进 `handles.tokens[label]` 与 `handles.attachments[att].token`；写 `agent.attachment.token.issue` 审计。 |
 | `reconcile_mail` | `timeoutSeconds?`（默认 30） | 在**事务提交后**用定向接口 `ProcessMailboxJobs` 只驱动本 run 邮箱的 provision 完成（限时）；**不走全量 ReconcileOnce**，不会给无关账号或本 run 无邮箱账号自动开邮箱；需邮件服务启用（否则 Apply 早退 400）。 |
 | `revoke_api_token` | `account`, `token`（label） | 吊销本 run 签发的 API 令牌（删其 token-login 会话；写 `token.revoke`）。 |
 | `revoke_attachment` | `agent`, `mentor` | 撤销挂靠并吊销其挂靠令牌（写 `agent.attachment.revoke`）。 |

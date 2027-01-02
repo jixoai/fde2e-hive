@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/attachmenttoken"
 	"github.com/jixoai/fde2e-hive/server/internal/audit"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
@@ -120,15 +121,26 @@ func Apply(ctx context.Context, pool *pgxpool.Pool, mailSvc *mail.Service, actor
 	// A reconcile_mail step needs a working mail service; reject before any
 	// write so the caller gets a clear validation error instead of a half-run.
 	hasReconcile := false
+	// issue_attachment_token MUST derive through the same shared derivation as
+	// the production quick-access path (issue #76), so it needs the HMAC key
+	// derived from AUTH_SECRET. Missing key is a fixture configuration error,
+	// never a silent random-token fallback; reject before any write.
+	hasAttachmentToken := false
 	for i := range scene.Steps {
 		if scene.Steps[i].Op == OpReconcileMail {
 			hasReconcile = true
+		}
+		if scene.Steps[i].Op == OpIssueAttachmentToken {
+			hasAttachmentToken = true
 		}
 	}
 	if hasReconcile && (mailSvc == nil || !mailSvc.Enabled()) {
 		return nil, nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
 			"邮件服务未启用，无法执行 reconcile_mail 步骤").
 			WithHint("MAIL_ENGINE_URL 与 MAIL_ADMIN_PASSWORD 未配置时，reconcile_mail 不可用")
+	}
+	if hasAttachmentToken && len(opts.AttachmentTokenKey) == 0 {
+		return nil, nil, attachmentTokenKeyMissing()
 	}
 
 	runID, err := newUUIDv4()
@@ -1341,13 +1353,19 @@ func (st *applyState) issueAttachmentToken(ctx context.Context, tx pgx.Tx, q *sq
 	if _, revokeErr := q.RevokeAttachmentTokens(ctx, att.id); revokeErr != nil {
 		return databaseError(revokeErr)
 	}
-	plaintext, prefix, err := newTokenPlaintext()
-	if err != nil {
-		return apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "生成挂靠令牌失败，已回滚")
+	if len(st.opts.AttachmentTokenKey) == 0 {
+		return attachmentTokenKeyMissing()
 	}
-	// 挂靠令牌 id 由应用侧生成（与快捷登录派生令牌同一条写路径），sqlc 参数必需。
+	// 挂靠令牌 id 由应用侧生成，明文通过与生产一致的共享派生函数由
+	// key + tokenID 确定性推导（而非随机）：夹具令牌因此被
+	// GET /api/agent-quick-access 视为当前派生令牌，不会被当作 legacy 轮换。
 	tokenID, idErr := newUUIDv4()
 	if idErr != nil {
+		return apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "生成挂靠令牌失败，已回滚")
+	}
+	plaintext := attachmenttoken.Plaintext(st.opts.AttachmentTokenKey, tokenID)
+	prefix := attachmenttoken.Prefix(plaintext)
+	if len(plaintext) != attachmenttoken.PlaintextLength || len(prefix) != attachmenttoken.PrefixLength {
 		return apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "生成挂靠令牌失败，已回滚")
 	}
 	name := truncateRunes("挂靠令牌 · "+agent.username, tokenNameMaxLength)
@@ -1545,6 +1563,17 @@ func auditFailure() *apierr.Error {
 func attachmentGone() *apierr.Error {
 	return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "挂靠关系不存在或已失效").
 		WithHint("挂靠可能已撤销、已过期，或 AI 员工不可用")
+}
+
+// attachmentTokenKeyMissing is the typed fixture configuration error for a
+// scenario containing issue_attachment_token when Options.AttachmentTokenKey
+// was not injected. The caller (admin API) always derives the key from
+// AUTH_SECRET; direct engine callers must supply the same key. Never fall back
+// to a random plaintext.
+func attachmentTokenKeyMissing() *apierr.Error {
+	return apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable,
+		"夹具配置缺少挂靠令牌派生密钥，无法执行 issue_attachment_token").
+		WithHint("TEST_FIXTURES 启用时须通过 testfixture.Options.AttachmentTokenKey 注入由 AUTH_SECRET 派生的快捷令牌密钥")
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {

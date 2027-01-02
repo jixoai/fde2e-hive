@@ -29,6 +29,7 @@ import (
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/audit"
+	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 	"github.com/jixoai/fde2e-hive/server/internal/testfixture"
 )
@@ -167,13 +168,22 @@ type testFixtureCleanupExpiredOutput struct {
 // ---------------------------------------------------------------------------
 
 // testFixtureOptions resolves the engine options from the API config.
+// AttachmentTokenKey is derived from AUTH_SECRET through the same quick-token
+// key production uses, so fixture-minted attachment tokens share the
+// production derivation (issue #76). A missing/short AUTH_SECRET leaves the
+// key nil; a scenario containing issue_attachment_token then fails with the
+// engine's typed configuration error instead of minting a random plaintext.
 func (a *api) testFixtureOptions() testfixture.Options {
-	return testfixture.Options{
+	opts := testfixture.Options{
 		TTLMinutes:       a.cfg.TestFixtures.TTLMinutes,
 		MailDomain:       a.mailDomain,
 		ReconcileTimeout: a.cfg.TestFixtures.ReconcileTimeout,
 		ReconcilePoll:    a.cfg.TestFixtures.ReconcilePoll,
 	}
+	if key, err := endpointcrypto.DeriveAgentQuickTokenKey(a.cfg.AuthSecret); err == nil {
+		opts.AttachmentTokenKey = key
+	}
+	return opts
 }
 
 // testFixturesGateMiddleware answers 404 E_NOT_FOUND for every

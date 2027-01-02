@@ -56,6 +56,14 @@ type Options struct {
 	CleaningStaleAfter time.Duration
 	// Now is a test hook for the clock (nil = time.Now).
 	Now func() time.Time
+	// AttachmentTokenKey is the deterministic attachment-token HMAC key
+	// derived from AUTH_SECRET via endpointcrypto.DeriveAgentQuickTokenKey.
+	// issue_attachment_token MUST derive its plaintext through
+	// attachmenttoken.Plaintext with this key so a fixture-minted token is the
+	// same derivation the production quick-access path expects (issue #76).
+	// Required whenever a scenario contains issue_attachment_token (the admin
+	// API always injects it); cleanup/janitor paths may leave it nil.
+	AttachmentTokenKey []byte
 }
 
 func (o Options) now() time.Time {
