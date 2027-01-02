@@ -671,7 +671,8 @@ const headSha = git("rev-parse --short HEAD");
 const baseSha = git("merge-base HEAD origin/main").slice(0, 8);
 const setBinding = {
   ...(previous.setBinding ?? {}),
-  [shotSet]: { head: headSha, base: baseSha, at: new Date().toISOString() },
+  /* before 组绑定基点提交（origin/main 快照），after 组绑定本分支 HEAD（commit 时间晚于 PNG mtime 的检验用）。 */
+  [shotSet]: { head: shotSet === "before" ? baseSha : headSha, base: baseSha, at: new Date().toISOString() },
 };
 await writeFile(
   manifestPath,
