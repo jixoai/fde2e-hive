@@ -4,7 +4,9 @@
 // 图源＝`/account-icon/icon-256.png`（`srcset` 同时引用 `icon-64.png` 小档；assets 由
 // `apps/web/public/account-icon/` 提供：`icon-256.png` 主标、`icon-64.png`、`icon-32.png`
 // favicon、`apple-touch-icon.png`）。
-// 资源缺失或加载失败时回退既有 BrandMark（lucide ShapesIcon tile），不出现破图。
+// 资产本身已是 FDE2E 企业 LOGO 的预成型超椭圆瓦片（透明角）：img MUST NOT 叠 rounded-*/
+// overflow-hidden 二次裁剪，形状交给资产自身，object-contain 保持完整轮廓。
+// 资源缺失或加载失败时回退既有 BrandMark（lucide ShapesIcon tile，保留自身 tile 圆角），不出现破图。
 // hive 入口（hive.fde2e.com）继续使用 BrandMark（Hive 管理端品牌），不走本组件。
 import { useState } from "react";
 
@@ -42,7 +44,7 @@ export function AccountBrandMark({
       height={256}
       decoding="async"
       draggable={false}
-      className={cn("size-8 shrink-0 rounded-lg object-cover", className)}
+      className={cn("size-8 shrink-0 object-contain", className)}
       onError={() => setFailed(true)}
     />
   );

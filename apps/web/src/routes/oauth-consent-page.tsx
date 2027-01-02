@@ -328,9 +328,9 @@ function OAuthConsentInner() {
               <CardHeader>
                 <div className="flex items-start gap-4">
                   {appKey !== null ? (
-                    <AppIcon appKey={appKey} iconSize={128} className="size-12 rounded-xl" />
+                    <AppIcon appKey={appKey} iconSize={128} className="size-12" />
                   ) : (
-                    <AppIcon appKey="" glyph={AppWindowIcon} className="size-12 rounded-xl" />
+                    <AppIcon appKey="" glyph={AppWindowIcon} className="size-12" />
                   )}
                   <div className="flex min-w-0 flex-col gap-1">
                     <h1 className="cn-font-heading text-xl leading-snug font-semibold break-words">

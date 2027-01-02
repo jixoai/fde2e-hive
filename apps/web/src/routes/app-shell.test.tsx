@@ -551,6 +551,9 @@ describe("AppShell 侧栏品牌标识按入口分流", () => {
     expect(img).not.toBeNull();
     expect(img?.getAttribute("src")).toBe("/account-icon/icon-256.png");
     expect(img?.getAttribute("srcset")).toContain("/account-icon/icon-64.png");
+    /* 预成型超椭圆资产：img 自身不叠 rounded-* / object-cover（旧代码 rounded-lg object-cover）。 */
+    expect(img?.className).not.toMatch(/\brounded(-[a-z0-9]+)?\b/);
+    expect(img?.className).toContain("object-contain");
     expect(sidebar?.querySelector('[data-slot="brand-mark"]')).toBeNull();
   });
 

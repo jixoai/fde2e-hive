@@ -61,9 +61,25 @@ export function AppSidebar({
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" render={<Link to="/" />}>
+            {/* accounts 入口：侧栏品牌位是预成型超椭圆资产（透明角），SidebarMenuButton 原语的
+                overflow-hidden 会在收起态（size-8 与图标同盒）裁掉四角——只在 accounts 调用点
+                overlay `overflow-visible`（不改 sidebar.tsx 原语全局行为）；hive 的 BrandMark 是
+                独立 tile 圆角，保持原语默认。 */}
+            <SidebarMenuButton
+              size="lg"
+              className={entry === "accounts" ? "overflow-visible" : undefined}
+              render={<Link to="/" />}
+            >
               {entry === "accounts" ? <AccountBrandMark /> : <BrandMark />}
-              <span className="grid flex-1 text-left text-sm leading-tight">
+              {/* accounts 入口按钮已改 overflow-visible（避免裁超椭圆品牌图），收起态（data-collapsible=icon）
+                  必须显式隐藏品牌文字，防止文字溢出按钮；hive 保持原 overflow-hidden 行为。 */}
+              <span
+                className={
+                  entry === "accounts"
+                    ? "grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:hidden"
+                    : "grid flex-1 text-left text-sm leading-tight"
+                }
+              >
                 <span className="truncate font-medium">{brand}</span>
                 <span className="truncate text-xs text-muted-foreground">
                   {entry === "accounts" ? "account.fde2e.com" : "hive.fde2e.com"}
