@@ -651,3 +651,43 @@ func TestCloudAuditAllowlistKeys(t *testing.T) {
 		t.Errorf("reboot audit row for %s not readable via /api/audit: %s", instanceID, auditRes.body)
 	}
 }
+
+// TestCloudOperateImpliesReadInMe pins the /me capability derivation: an
+// account granted only cloud:operate must also see cloud:read so the console's
+// exact-match can("cloud:read") gate agrees with the backend ordering.
+func TestCloudOperateImpliesReadInMe(t *testing.T) {
+	pool := requireDatabase(t)
+	fake := newFakeUCloud(t)
+
+	operID, operName := cloudSeed(t, pool, "cloper", false)
+	grantCapability(t, pool, operID, "cloud:operate", nil)
+	env := cloudTestEnv(t, pool, fake, nil)
+	loginOK(t, env, operName, "cloud test password 123")
+	me := assertStatus(t, env.do(t, http.MethodGet, "/api/auth/me", "", nil), http.StatusOK)
+	slugs := map[string]bool{}
+	for _, raw := range me["capabilities"].([]any) {
+		slugs[raw.(map[string]any)["slug"].(string)] = true
+	}
+	if !slugs["cloud:operate"] || !slugs["cloud:read"] {
+		t.Fatalf("/me for cloud:operate grant missing implied cloud:read: %v", slugs)
+	}
+
+	// cloud:read alone must NOT derive cloud:operate.
+	readID, readName := cloudSeed(t, pool, "clread", false)
+	grantCapability(t, pool, readID, "cloud:read", nil)
+	readEnv := cloudTestEnv(t, pool, fake, nil)
+	loginOK(t, readEnv, readName, "cloud test password 123")
+	meRead := assertStatus(t, readEnv.do(t, http.MethodGet, "/api/auth/me", "", nil), http.StatusOK)
+	readSlugs := map[string]bool{}
+	for _, raw := range meRead["capabilities"].([]any) {
+		readSlugs[raw.(map[string]any)["slug"].(string)] = true
+	}
+	if !readSlugs["cloud:read"] || readSlugs["cloud:operate"] {
+		t.Fatalf("/me for cloud:read grant must not derive cloud:operate: %v", readSlugs)
+	}
+	// A read-only member still gets 403 on actions.
+	if res := readEnv.do(t, http.MethodPost, "/api/cloud/instances/ulighthost/ulhost-hk-01/actions",
+		mustJSON(t, map[string]any{"provider": "ucloud", "region": "hk", "action": "start", "confirm": true}), nil); res.status != http.StatusForbidden {
+		t.Errorf("cloud:read-only action status = %d, want 403 (body %s)", res.status, res.body)
+	}
+}
