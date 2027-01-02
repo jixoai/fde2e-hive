@@ -515,6 +515,8 @@ accounts 登录、注册、改密、找回密码与「登录与安全」密码�
 - **WHEN** 渲染任一密码字段
 - **THEN** 切换按钮为 `type=button`（不触发表单提交）、具可读 `aria-label`、`aria-controls` 指向输入框 id，且在 390 视口下热区 ≥44px
 
+### Requirement: 账号站点图标（AccountBrandMark）
+
 accounts 入口（account.fde2e.com）的登录/首页/守卫壳/账户壳品牌头 MUST 通过 `AccountBrandMark` 展示账号站点图标：`<img src="/account-icon/icon-256.png">`，`srcset` 引用 `icon-64.png` 与 `icon-256.png`；资产 MUST 为企业 LOGO 的预成型超椭圆瓦片，`img` MUST NOT 叠加 `rounded-*` 或 `overflow-hidden` 二次裁剪（`object-contain` + 显式宽高，形状由资产透明角决定）；失败 MUST 回退 `BrandMark`（tile 可带圆角）。hive 入口 MUST 继续用 `BrandMark`，MUST NOT 渲染 `AccountBrandMark` 或请求 `/account-icon/*`；标题保持 accounts「FDE2E 账号」、hive「Hive 管理端」。侧栏收起态品牌链接 MUST 保有可访问名（见场景）。
 
 #### Scenario: AccountBrandMark 渲染与回退
