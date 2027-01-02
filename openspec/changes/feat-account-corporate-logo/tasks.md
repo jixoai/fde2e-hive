@@ -46,4 +46,5 @@
 - [x] 7.3 P2 去裁剪边界：保持「有图不裁剪」全局口径；`app-catalog` 增「全出血方形上传母图按原图呈现」场景；report 含 tokenapi 真实方形母图实图（accounts 首页/我的应用）
 - [x] 7.4 P2 spec 措辞对齐真实 DOM：scenario 改为「img 到直接图标壳层/品牌位之间无 overflow-hidden（Card 等布局容器不计）」，测试断言同一语义
 - [x] 7.5 P2 mock 边界：`/oauth/authorize/consent?request=req-1` 为 Playwright mock（真实 OAuth 后端流未跑），report/tasks 显式标注
-- [x] 7.6 P3 反向证明真实数字：基线 6 文件 9 条失败（非 6 条）；README/proposal 校正主仓路径仍为旧五节点
+- [x] 7.6 P3 反向证明真实数字：基线 `5aa6d068` 6 文件 9 条失败（app-shell/guards/oauth-consent/account-brand-mark/app-icon×3/app-sidebar）；README/proposal 校正主仓路径仍为旧五节点
+- [x] 7.7 图文报告：`tools/account-corporate-logo-report.mjs` 脚本生成 `/private/tmp/hive-account-logo/shots/report.html`（head/资产 sha256 绑定；13 状态 × 1280/390 × light/dark 共 100 格，before/after 成对，DOM 实测表，UNCOVERED=0）
