@@ -28,6 +28,31 @@ await writeFile(path.join(OUT, "report.json"), `${JSON.stringify(REPORT, null, 2
 console.log(`report.json head: ${previousHead || "(missing)"} → ${head}`);
 const shortHead = head.slice(0, 8);
 const baseSha = execSync("git rev-parse origin/main", { cwd: worktreeRoot }).toString().trim();
+/* before 截图实际捕获 commit 必须来自证据工件（report.json 的 beforeCommit 或 before-commit.txt），
+   绝不以当前 base/head 冒充；缺失/非法时标 unknown 并在报告显式提示。 */
+let beforeCommitRaw = "";
+let beforeCommitSource = "";
+try {
+  beforeCommitRaw = (await readFile(path.join(OUT, "before-commit.txt"), "utf-8")).trim();
+  beforeCommitSource = "before-commit.txt";
+} catch {
+  /* 证据目录内无 before-commit.txt：退回 report.json 的 beforeCommit 字段。 */
+}
+if (!beforeCommitRaw && typeof REPORT.beforeCommit === "string") {
+  beforeCommitRaw = REPORT.beforeCommit.trim();
+  beforeCommitSource = "report.json beforeCommit";
+}
+const beforeCommit = /^[0-9a-f]{7,40}$/.test(beforeCommitRaw) ? beforeCommitRaw : "unknown";
+const beforeCommitSourceFinal = beforeCommit === "unknown" ? "证据缺失（未记录 before 捕获 commit）" : beforeCommitSource;
+const shortBefore = beforeCommit === "unknown" ? "unknown" : beforeCommit.slice(0, 8);
+REPORT.beforeCommit = beforeCommit;
+REPORT.beforeCommitSource = beforeCommitSourceFinal;
+await writeFile(path.join(OUT, "report.json"), `${JSON.stringify(REPORT, null, 2)}\n`);
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const beforeCommitNote = beforeCommit === "unknown"
+  ? `<div class="card note"><b>before 基线 commit 未知：</b>证据目录（<span class="mono">before-commit.txt</span> / <span class="mono">report.json.beforeCommit</span>）未记录 before 截图实际捕获 commit；报告不以当前 base（<span class="mono">${esc(baseSha.slice(0, 8))}</span>）冒充，请用捕获 before 的 harness 重新记录。</div>`
+  : "";
+console.log(`report.json beforeCommit: ${beforeCommit} (${beforeCommitSourceFinal})`);
 const assetFiles = [
   ["icon-256.png", "256×256 RGBA（macos-squircle 透明角）"],
   ["icon-64.png", "64×64 RGBA（macos-squircle 透明角）"],
@@ -112,7 +137,6 @@ for (const { set, cell, v } of rows) {
 }
 const domFailures = domChecks.filter((c) => !c.pass && c.set === "after");
 const beforeFailures = domChecks.filter((c) => !c.pass && c.set === "before");
-const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const imgTag = (rel, alt) => (rel ? `<img src="${esc(rel)}" alt="${esc(alt)}" loading="lazy" />` : `<div class="missing">缺图</div>`);
 
 const stateCoverage = STATES.map(([state, label, entry]) => {
@@ -134,7 +158,7 @@ const gallery = STATES.map(([state, label, entry]) => {
     </tr>`;
   }).join("\n");
   return `<section class="state"><h3>${esc(label)} <span class="pill">${esc(entry)}</span></h3>
-    <table class="gal"><thead><tr><th>格</th><th>before（基线 ${shortHead ? baseSha.slice(0, 8) : ""}）</th><th>after（head ${shortHead}）</th></tr></thead><tbody>${cellRows}</tbody></table></section>`;
+    <table class="gal"><thead><tr><th>格</th><th>before（捕获 commit ${esc(shortBefore)}）</th><th>after（head ${shortHead}）</th></tr></thead><tbody>${cellRows}</tbody></table></section>`;
 }).join("\n");
 
 const domRows = domChecks.map((c) => `<tr class="${c.pass ? "pass" : "fail"}"><td>${c.set}</td><td>${esc(c.cell)}</td><td>${esc(c.name)}</td><td>${c.pass ? "PASS" : "FAIL"}</td><td class="mono">${esc(c.actual)}</td></tr>`).join("\n");
@@ -199,7 +223,7 @@ const html = `<!doctype html>
 </head>
 <body>
 <h1>feat-account-corporate-logo · account 企业 LOGO 超椭圆 + 取消预成型图标圆角裁剪</h1>
-<div class="sub">head：<span class="mono">${esc(head)}</span>（${shortHead}）· base：<span class="mono">${esc(baseSha)}</span> · 生成时间：${esc(REPORT.generatedAt ?? "")} · 脚本：<span class="mono">tools/screenshot-account-corporate-logo.mjs</span> + <span class="mono">tools/account-corporate-logo-report.mjs</span></div>
+<div class="sub">head：<span class="mono">${esc(head)}</span>（${shortHead}）· before 捕获 commit：<span class="mono">${esc(beforeCommit)}</span>（${esc(shortBefore)}，来源：${esc(beforeCommitSourceFinal)}）· 当前 origin/main base：<span class="mono">${esc(baseSha)}</span> · 生成时间：${esc(REPORT.generatedAt ?? "")} · 脚本：<span class="mono">tools/screenshot-account-corporate-logo.mjs</span> + <span class="mono">tools/account-corporate-logo-report.mjs</span></div>
 
 <div class="kpi">
   <div><b>${uncovered === 0 ? "0" : uncovered}</b>UNCOVERED（缺格）</div>
@@ -208,6 +232,7 @@ const html = `<!doctype html>
   <div><b>${beforeFailures.length}</b>before DOM 断言 FAIL（负向证明）</div>
 </div>
 ${domFailures.length ? `<div class="card note"><b>after DOM 断言失败项：</b>${esc(domFailures.map((c) => `${c.cell} · ${c.name} · ${c.actual}`).join(" | "))}</div>` : ""}
+${beforeCommitNote}
 
 <div class="card note">
   <b>边界（明示）：</b>① 授权页 <span class="mono">/oauth/authorize/consent?request=req-1</span> 为 Playwright mock
@@ -245,14 +270,11 @@ ${gallery}
 
 ${cropHtml}
 
-<h2>门禁命令（本轮真实执行）</h2>
+<h2>门禁与证据绑定</h2>
 <div class="card mono">
-pnpm --filter @fde2e-hive/web test → 135 files / 1578 tests passed<br/>
-pnpm -r typecheck → shared/cli/web Done<br/>
-pnpm run audit:contrast → 40 项断言全部 PASS<br/>
-openspec validate fix-account-sidebar-a11y --strict → valid<br/>
-git diff --check → exit 0<br/>
-基线 bc537915 反向证明（复制新测试到临时基线 worktree 跑）→ app-sidebar 收起态可访问名 1 条失败<br/>
+门禁命令（web test / typecheck / diff --check / openspec --strict）由对应 change 的 tasks.md 记录真实输出；<br/>
+本报告只从证据工件绑定：after head=<span class="mono">${esc(head)}</span>（git rev-parse HEAD）· before 捕获 commit=<span class="mono">${esc(beforeCommit)}</span>（${esc(beforeCommitSourceFinal)}）· 当前 origin/main=<span class="mono">${esc(baseSha)}</span><br/>
+before 截图不标注为当前 base/head；缺失 before 捕获 commit 时标 unknown 并在报告顶部显式提示。<br/>
 </div>
 </body>
 </html>

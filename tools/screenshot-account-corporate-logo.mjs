@@ -1,5 +1,6 @@
 // before/after 全量截图 + DOM 断言 harness（feat-account-corporate-logo · 复核修复轮）
-// 用法: node harness.mjs <beforeBase> <afterBase> [head]（缺省 head 从 git rev-parse HEAD 注入）
+// 用法: node tools/screenshot-account-corporate-logo.mjs <beforeBase> <afterBase> [head] [beforeCommit]
+// beforeCommit 必须是 before 服务实际所跑的基线 commit（7~40 位 sha）；缺省写 unknown，绝不冒称当前 base/head。
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -16,6 +17,11 @@ const afterBase = process.argv[3] ?? "http://127.0.0.1:13788";
 const HEAD = process.argv[4] && /^[0-9a-f]{7,40}$/.test(process.argv[4])
   ? process.argv[4]
   : execSync("git rev-parse HEAD", { cwd: worktreeRoot }).toString().trim();
+/* before 截图捕获于独立的基线服务（通常为临时 worktree），不得用当前 base/head 冒充；
+   由调用方显式传入实际捕获 commit，缺失则如实记 unknown。 */
+const BEFORE_COMMIT_RAW = process.argv[5] ?? process.env.BEFORE_COMMIT ?? "";
+const BEFORE_COMMIT = /^[0-9a-f]{7,40}$/.test(BEFORE_COMMIT_RAW) ? BEFORE_COMMIT_RAW : "unknown";
+const BEFORE_COMMIT_SOURCE = BEFORE_COMMIT === "unknown" ? "unknown（未传 beforeCommit）" : "argv[5]/BEFORE_COMMIT";
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 const EXT_ME = {
@@ -244,6 +250,12 @@ const prevReport = onlyCells.length > 0 && existsSync(path.join(OUT, "report.jso
 const report = prevReport
   ? { ...prevReport, head: HEAD, generatedAt: new Date().toISOString(), before: { ...prevReport.before }, after: { ...prevReport.after } }
   : { head: HEAD, generatedAt: new Date().toISOString(), before: {}, after: {} };
+/* before 实际捕获 commit 绑定进 report.json 与 before-commit.txt（证据目录内可独立核对）。 */
+if (onlyCells.length === 0 || !prevReport?.beforeCommit || report.beforeCommit === "unknown") {
+  report.beforeCommit = BEFORE_COMMIT;
+  report.beforeCommitSource = BEFORE_COMMIT_SOURCE;
+}
+await writeFile(path.join(OUT, "before-commit.txt"), `${report.beforeCommit}\n`);
 const failures = [];
 
 for (const [set, base] of [["before", beforeBase], ["after", afterBase]]) {
