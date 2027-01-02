@@ -51,7 +51,10 @@ sips -z 180 180 <tmp>/out-touch/fde2e-account-touch-full.png --out apple-touch-i
   **不加** `rounded-*` / `overflow-hidden`，`object-contain` 由资产透明角呈现超椭圆。
 - `apple-touch-icon.png` 为满幅方形，不做圆角、不做透明；`icon-32.png` 供 accounts 入口 `link[rel=icon]`。
 - hive 入口继续用 `/favicon.svg`，与本目录无关。
-- 主仓 `apps-catalog/icons/account/master.png`（即 `https://center.fde2e.com/icons/account/*.png`）与
-  `design/accounts-domains/account-icon/` 仍是旧液态玻璃五节点设计（2027-01-02 实测 live
-  `https://center.fde2e.com/icons/account/64.png` 仍为五节点树；数据种子里 `icons/account/` 亦为旧母图）。
-  换成新超椭圆企业 LOGO 母图是后续主仓收编事项，**明确不在本分支范围**；`apps/web` 的 account 入口资产已全部替换。
+- 主仓 `apps-catalog/icons/account/master.png`（`assets/brand/app-icons/account/master.png` 原样副本，
+  sha256 `d6e8106a676f42bdf9c1b8fdfcae682da00b7a958b687864720ff40f4a013af2`）已换为同一企业 LOGO v2
+  超椭圆母图并随主仓 PR #142（rebase merge `449f436c`）发布：中心图标库
+  `icons/index.json` account `sha256=aa4ee0292a9fa5f50339a7a429e942974fc844822fabe470ba603eee5e29aca5`，
+  live `https://center.fde2e.com/icons/account/{16..1024}.png` 与主仓
+  `apps-catalog/icons/generated/aa4ee029…/` 逐字节一致（7/7）。旧设计
+  `design/accounts-domains/account-icon/`（液态玻璃五节点）已 superseded，仅作历史资产保留。

@@ -130,32 +130,31 @@ FDE2E 账号（`account`）SHALL 作为 catalog-only 条目收录进中心图标
 #### Scenario: 母图与未知路径
 
 - **WHEN** 请求 `/icons/account/master.png` 或 `/icons/account/目录/未知尺寸`
-- **THEN** 404（既有 nginx 契约）；母图 `apps-catalog/icons/account/master.png` 字节等于 `design/accounts-domains/account-icon/renders/1024.png`（1024×1024 RGBA 满幅 squircle，四角透明）
+- **THEN** 404（既有 nginx 契约）；母图 `apps-catalog/icons/account/master.png` 字节等于主仓 `assets/brand/app-icons/account/master.png`（sha256 `d6e8106a676f42bdf9c1b8fdfcae682da00b7a958b687864720ff40f4a013af2`，1024×1024 8-bit RGBA 满幅超椭圆、四角透明），由 appicon `macos-squircle` 从 `design/pages/brand.html` `#lg2-mark` 生成
 
-### Requirement: account 图标视觉规范（液态玻璃 / 分层 / 六态）
+### Requirement: account 图标视觉规范（FDE2E 企业 LOGO v2 超椭圆瓦片）
 
-account 图标 SHALL 以分层 Icon Composer 文档 `design/accounts-domains/account-icon/account.icon` 为唯一源（≤4 组、
-Liquid Glass 材质、default + dark + mono 注解、六态渲染证据），并继承官方 FDE2E 五节点树与 account 身份语义。
+account 图标 SHALL 以 FDE2E 企业 LOGO v2（方括号标，`design/pages/brand.html#lg2-mark` 路径逐字复用：白标 + 青角）为唯一内容源，经主仓 `appicon` 的 `macos-squircle` 容器生成超椭圆瓦片（墨底 `#040D19`、白标、青角 `#2FE8D9`、透明角）；1024 母版 `assets/brand/app-icons/account/master.png`（sha256 `d6e8106a…`）为唯一母图，catalog 副本 `apps-catalog/icons/account/master.png` 逐字节一致。图标 MUST NOT 再叠加圆角裁剪；旧液态玻璃五节点设计（`design/accounts-domains/account-icon/`）已 superseded。
 
 #### Scenario: 分层与材质
 
-- **WHEN** 用 `vitro info account.icon` 读取 `design/accounts-domains/account-icon/account.icon`
-- **THEN** 2 组（`Nodes` 6 层、`Branches` 1 层，≤4 组上限）、default/dark/mono 三套值齐全；`Nodes` 有 outside specular、色影与折射（12%/20%），`Branches` 有中性阴影且无折射
+- **WHEN** 检查 `assets/brand/app-icons/account/account-logo.svg`、`master.png` 与 `design/accounts-domains/account-icon/`
+- **THEN** 现行母图为单层 FDE2E 企业 LOGO v2 超椭圆瓦片（白标 + 青角 `#2FE8D9` + 墨底 `#040D19`，四角 alpha=0）；旧分层 Icon Composer 液态玻璃设计已 superseded，仅作历史资产保留且不得作为图标源
 
 #### Scenario: vitro 门禁
 
-- **WHEN** 运行 `vitro check account.icon --strict`
-- **THEN** 0 error / 0 warning（无缺图、无 SVG 描边/隐形形状、无 upscale、无平台残留、无 Vitro-only 效果）
+- **WHEN** 校验现行 1024 母图 `assets/brand/app-icons/account/master.png` 与主仓 `apps-catalog/icons/account/master.png`
+- **THEN** 两者逐字节一致且 sha256 为 `d6e8106a676f42bdf9c1b8fdfcae682da00b7a958b687864720ff40f4a013af2`（1024×1024 8-bit RGBA）；appicon `macos-squircle` 重复生成逐字节一致；`vitro check` 仅约束已 superseded 的旧设计
 
 #### Scenario: 六态与档位
 
-- **WHEN** 复核 `renders/` 与 `screens/`
-- **THEN** default / dark / clear-light / clear-dark / tinted-light / tinted-dark 六态 1024 渲染齐全并记录评审；`renders/icon-1024.png` 为 1024×1024 RGBA、四角 alpha=0（与 chat master 同形制）；16/32/64/128/256/512/1024 七档尺寸精确、RGBA、非空
+- **WHEN** 复核 `icons/index.json`、live `https://center.fde2e.com/icons/account/*.png` 与主仓 `apps-catalog/icons/generated/aa4ee029…/`
+- **THEN** `icons/index.json` account `sha256=aa4ee0292a9fa5f50339a7a429e942974fc844822fabe470ba603eee5e29aca5`、`masterSha256=d6e8106a…`；16/32/64/128/256/512/1024 七档与 live 逐字节一致（7/7）、四角 alpha=0
 
 #### Scenario: 品牌继承与区分度
 
 - **WHEN** 将 account 与 center（四菱形）、hive（六边形簇）、chat（F）并排
-- **THEN** account 独占「五节点树 + 金色根身份」结构可一眼区分；五节点色取自 `assets/brand/logo-mark.png`（金/青/紫/绿/红）；金色根节点含原创身份 glyph（非 SF Symbol）
+- **THEN** account 为 FDE2E 企业 LOGO v2 方括号标超椭圆瓦片，与家族其它图标可一眼区分；不再使用旧液态玻璃五节点树（已 superseded）
 
 ### Requirement: account 登录页与用户端首页使用 account 图标
 

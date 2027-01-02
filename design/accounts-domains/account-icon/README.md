@@ -1,5 +1,14 @@
 # FDE2E 账号 — 应用图标（account.fde2e.com）
 
+> ⚠️ **SUPERSEDED（2027-01-02）** — 本目录的液态玻璃五节点树设计已作废，**不得再作为 account 图标源**。
+> 新真源：主仓 `assets/brand/app-icons/account/`（`account-logo.svg` sha256 `200699a9…` + `master.png`
+> sha256 `d6e8106a676f42bdf9c1b8fdfcae682da00b7a958b687864720ff40f4a013af2`，FDE2E 企业 LOGO v2 超椭圆瓦片）
+> 与 hive `apps/web/public/account-icon/`（#81 已上线 account.fde2e.com）；主仓 PR #142（rebase merge `449f436c`）
+> 已发布中心图标库：live `https://center.fde2e.com/icons/account/{16..1024}.png` 与主仓
+> `apps-catalog/icons/generated/aa4ee029…/` 逐字节一致，`icons/index.json` account
+> `sha256=aa4ee0292a9fa5f50339a7a429e942974fc844822fabe470ba603eee5e29aca5`。
+> 以下全部内容仅作历史资产保留（不删），不再作为规格或构建依据。
+
 > 产物目录：`design/accounts-domains/account-icon/`。分层 Liquid Glass 应用图标（Icon Composer `.icon`）＋ 1024 主图与尺寸阶梯 ＋ 网页就绪文件 ＋ 视觉评审证据。
 > 源：官方 FDE2E 品牌标记 `assets/brand/logo-mark.png`（主仓，只读参考）；制作工具 `app-icons` skill 与 Vitro `0.2.6`。
 
@@ -104,14 +113,14 @@ ictool not found                                                  # 本机无 Xc
 - `vitro verify` sink：本机未装 Xcode，`actool`/`ictool` 不存在，无法做「actool 编译 + Vitro/ictool 双渲染对比」（app-icons skill 允许；`vitro doctor` 全部必需项通过，渲染走私人 IconRendering 框架 + Metal GPU）。若日后在 Xcode 机器上，可直接 `vitro verify account.icon -o verify` 对照。
 - 未使用 `vitro fit-groups`（本就 2 组）、未用 `vitro fix strokes`（无 stroke/隐形形状）。
 
-## 7. center.fde2e.com/icons 图标库约定（供主仓收编）
+## 7. center.fde2e.com/icons 图标库约定（仅历史；已 superseded，现行约定见主仓 `assets/brand/app-icons/account/README.md`）
 
 - 目录：`apps-catalog/icons/account/master.png`（母图），内容字节 = `renders/1024.png`（1024×1024 RGBA 满幅 squircle，四角 alpha=0）。
 - 索引：`apps-catalog/icons/library.json` 增一条：`{ "id": "account", "name": "FDE2E 账号", "master": "master.png" }`（catalog-only：不进 `app-icons` 版本化包，不进 `catalog.json` 的 apps，不参与 `/api/v1`）。→ 名称路由 `https://center.fde2e.com/icons/account/{16,32,64,128,256,512,1024}.png`。
 - 生成：`node apps-catalog/scripts/gen-api.mjs --refresh-icon-assets --no-icons-bundle` 产出内容寻址 `icons/generated/<hash>/<size>.png` 与 `icons/index.json`；`library.json` 由 `sync-icons.mjs` 登记（catalog-only）。
 - 7 档尺寸：16 / 32 / 64 / 128 / 256 / 512 / 1024（本目录 `renders/` 即为这 7 档源；`render/1024.png` 与 `icon-1024.png` 逐字节相同）。
 
-## 8. 网页使用（UX 线，`apps/web/public/account-icon/`）
+## 8. 网页使用（仅历史；UX 线现行资产为 FDE2E 企业 LOGO 超椭圆，见 `apps/web/public/account-icon/README.md`）
 
 UX 线**不**直接改本分支；复制 `web/` 四个文件 → `apps/web/public/account-icon/`：
 
