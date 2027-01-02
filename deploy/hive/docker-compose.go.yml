@@ -180,6 +180,13 @@ services:
       TEST_FIXTURES_ENABLED: ${TEST_FIXTURES_ENABLED:-false}
       TEST_FIXTURES_ALLOW_PRODUCTION: ${TEST_FIXTURES_ALLOW_PRODUCTION:-false}
       TEST_FIXTURES_TTL_MINUTES: ${TEST_FIXTURES_TTL_MINUTES:-60}
+      # 云资源（UCloud V1；change feat-cloud-resource-ucloud）：凭据成对（缺省未配置，API 返回 503
+      # 配置指引；只配一半启动报错）。可选项目/地域覆盖。密钥只从 env 注入，不入库/日志。
+      UCLOUD_ACCESS_KEY_ID: ${UCLOUD_ACCESS_KEY_ID:-}
+      UCLOUD_ACCESS_KEY_SECRET: ${UCLOUD_ACCESS_KEY_SECRET:-}
+      UCLOUD_PROJECT_ID: ${UCLOUD_PROJECT_ID:-}
+      UCLOUD_REGIONS: ${UCLOUD_REGIONS:-}
+      UCLOUD_API_BASE_URL: ${UCLOUD_API_BASE_URL:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - /opt/fde2e/hive/oidc:/etc/hive/oidc:ro
