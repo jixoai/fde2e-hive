@@ -302,8 +302,12 @@ describe("CloudPage · 动作与能力门", () => {
     expect(screen.getAllByText("仅可查看").length).toBe(2);
   });
 
-  it("cloud:operate 蕴含 cloud:read（/me 下发 implied read）：操作与查看同时可用", async () => {
-    mountCloudApi({ me: makeMeWithCaps(["cloud:read", "cloud:operate"], "admin") });
+  it("仅授予 cloud:operate，/me 附带后端派生的 cloud:read：操作与查看同时可用", async () => {
+    // 存储授予只有 cloud:operate；后端 /me 通过 appendImpliedCloudCapabilities 附带 cloud:read，
+    // 前端 can("cloud:read") 精确匹配依赖这份派生项，不自行从 operate 推导。
+    const me = makeMeWithCaps(["cloud:operate"], "admin");
+    me.capabilities.push({ capability: "cloud:read", source: "manual", expiresAt: null });
+    mountCloudApi({ me });
     renderPage(<CloudPage />);
     await screen.findByText("轻量应用主机 A");
     expect(screen.queryByText("仅查看权限")).toBeNull();
