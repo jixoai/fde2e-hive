@@ -55,9 +55,12 @@ export function AppSidebar({
     hasAgentAttachments,
     can,
   });
-  const { state } = useSidebar();
+  const { state, isMobile } = useSidebar();
   const brand = entry === "accounts" ? "FDE2E" : "Hive 管理端";
+  /* 仅桌面收起态（data-collapsible=icon 隐藏了可见品牌文字）需要 aria-label 兜底可访问名；
+     移动抽屉（isMobile=true）虽然沿用 collapsed state，但可见文字仍显示，不得叠 aria-label。 */
   const collapsed = state === "collapsed";
+  const iconOnlyBrand = collapsed && !isMobile;
 
   return (
     <Sidebar collapsible="icon" variant="sidebar" role="complementary" aria-label="侧栏">
@@ -71,7 +74,7 @@ export function AppSidebar({
             <SidebarMenuButton
               size="lg"
               className={entry === "accounts" ? "overflow-visible" : undefined}
-              aria-label={entry === "accounts" && collapsed ? "FDE2E 账号" : undefined}
+              aria-label={entry === "accounts" && iconOnlyBrand ? "FDE2E 账号" : undefined}
               render={<Link to="/" />}
             >
               {entry === "accounts" ? <AccountBrandMark /> : <BrandMark />}

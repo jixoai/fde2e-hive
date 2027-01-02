@@ -5,14 +5,14 @@
 // 该条目隐藏且不崩溃；accounts 入口不请求该端点、不受影响。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 
 import { AppSidebar } from "@/components/blocks/app-sidebar";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import type { Account } from "@/lib/api";
 import { EntryProvider } from "@/lib/entry-context";
-import { json, makeMe, mountApi } from "@/test/list-harness";
+import { json, makeMe, mountApi, mountMobileViewport, resetViewport } from "@/test/list-harness";
 
 function renderSidebar(
   entry: "hive" | "accounts",
@@ -56,6 +56,7 @@ const QUICK_ITEM = {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  resetViewport();
   window.localStorage.clear();
 });
 
@@ -161,8 +162,11 @@ describe("AppSidebar AI 员工直达关系门", () => {
     await screen.findByRole("complementary", { name: "侧栏" });
     /* 收起态品牌文字被 group-data-[collapsible=icon]:hidden 隐藏后，链接不得变成无名链接。 */
     const brandLink = screen.getByRole("link", { name: "FDE2E 账号" });
+    expect(brandLink).toHaveAttribute("aria-label", "FDE2E 账号");
     expect(brandLink).toHaveAccessibleName("FDE2E 账号");
     expect(brandLink).toHaveAttribute("href", "/");
+    /* role name 唯一（不出现第二个同名 link）。 */
+    expect(screen.getAllByRole("link", { name: "FDE2E 账号" })).toHaveLength(1);
   });
 
   it("accounts 入口展开态：品牌链接可访问名仍由品牌文案承担（不叠 aria-label）", async () => {
@@ -174,6 +178,25 @@ describe("AppSidebar AI 员工直达关系门", () => {
     expect(brandLink).not.toHaveAttribute("aria-label");
     expect(brandLink).toHaveAccessibleName(/FDE2E/);
     expect(brandLink).toHaveAccessibleName(/account\.fde2e\.com/);
+  });
+
+  it("accounts 入口移动抽屉打开（state=collapsed + isMobile=true，如 1280 收起后缩到 390）：不叠 aria-label，名称含账号文案", async () => {
+    const account = makeMe({ realm: "external", role: "user" }).account;
+    mountMobileViewport();
+    const { container } = renderSidebar("accounts", account, false, undefined, { collapsed: true });
+    /* 抽屉初始关闭：用侧栏快捷键（Ctrl+B）打开移动抽屉；state 仍为 collapsed（defaultOpen=false）。 */
+    fireEvent.keyDown(document, { key: "b", ctrlKey: true });
+    const brandLink = await screen.findByRole("link", { name: /account\.fde2e\.com/ });
+    /* 移动抽屉内可见品牌文字，不得叠桌面收起态专用的 aria-label。 */
+    expect(brandLink).not.toHaveAttribute("aria-label");
+    expect(brandLink).toHaveAccessibleName(/FDE2E/);
+    expect(brandLink).toHaveAccessibleName(/account\.fde2e\.com/);
+    expect(brandLink).toHaveAttribute("href", "/");
+    expect(brandLink.closest('[data-slot="sidebar"]')?.getAttribute("data-mobile")).toBe("true");
+    /* 移动抽屉不产生「仅桌面收起态」的可访问名：FDE2E 账号 的 role name 不存在。 */
+    expect(screen.queryByRole("link", { name: "FDE2E 账号" })).toBeNull();
+    /* 可见文字仍显示（不是仅图标态）。 */
+    expect(container.ownerDocument.body.textContent).toContain("account.fde2e.com");
   });
 
   it("hive 入口收起态：品牌位保持 SidebarMenuButton 原语 overflow-hidden（仅 accounts 覆盖）", async () => {
