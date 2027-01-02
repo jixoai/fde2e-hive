@@ -58,6 +58,9 @@ const CAPABILITY_LABELS: Record<string, string> = {
   "pay:reconcile": "人工对账",
   "pay:secrets": "查看交易密钥",
   "pay:admin": "管理交易",
+  // 云资源（change feat-cloud-resource-ucloud，migration 0065）
+  "cloud:read": "查看云资源",
+  "cloud:operate": "操作云资源",
   // 功能能力（当前控制台与演示数据在用的 slug）
   "chat.basic": "基础对话",
   "files.read": "读取文件",

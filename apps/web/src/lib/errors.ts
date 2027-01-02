@@ -184,6 +184,15 @@ function byCode(code: string, retryAfterSec: number | null): ErrorInfo | null {
         code,
         message: "应用拒绝了本次访问",
       };
+    /* 云资源（feat-cloud-resource-ucloud）：502/503 固定文案，不透出上游 Message。 */
+    case "E_CLOUD_PROVIDER":
+      return {
+        title: "云服务暂时不可用",
+        hint: "云资源上游暂时无法响应；请稍后重试，持续出现请联系管理员核对 UCloud 凭据与权限。",
+        action: "retry",
+        code,
+        message: "云服务暂时不可用，请稍后重试。",
+      };
     default:
       return null;
   }

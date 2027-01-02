@@ -22,7 +22,8 @@ export type StatusKind =
   | "mailbox"
   | "email-identity"
   | "points-transaction"
-  | "order";
+  | "order"
+  | "cloud-instance";
 
 export type StatusMeta = {
   tone: StatusTone;
@@ -106,6 +107,14 @@ const STATUS: Record<StatusKind, Record<string, StatusMeta>> = {
     credited: { tone: "success", label: "已支付", description: "已付款并到账。" },
     cancelled: { tone: "neutral", label: "已取消", description: "订单已取消，锁定金额已释放。" },
     expired: { tone: "neutral", label: "已过期", description: "超过有效期，订单不再可支付。" },
+  },
+  // 云主机状态（云资源 V1；UCloud ULightHost / UHost 归一化状态）。
+  "cloud-instance": {
+    running: { tone: "success", label: "运行中", description: "实例正在运行并可对外服务。" },
+    stopped: { tone: "neutral", label: "已停止", description: "实例已关机，业务不可用。" },
+    starting: { tone: "info", label: "启动中", description: "实例正在启动，稍后恢复服务。" },
+    stopping: { tone: "warning", label: "停止中", description: "实例正在停止，业务将中断。" },
+    unknown: { tone: "neutral", label: "未知状态", description: "尚未识别该实例的状态。" },
   },
 };
 

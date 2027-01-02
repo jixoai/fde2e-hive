@@ -69,6 +69,13 @@ const EXPECTED: Record<StatusKind, ExpectedEntry[]> = {
     { value: "cancelled", tone: "neutral", label: "已取消" },
     { value: "expired", tone: "neutral", label: "已过期" },
   ],
+  "cloud-instance": [
+    { value: "running", tone: "success", label: "运行中" },
+    { value: "stopped", tone: "neutral", label: "已停止" },
+    { value: "starting", tone: "info", label: "启动中" },
+    { value: "stopping", tone: "warning", label: "停止中" },
+    { value: "unknown", tone: "neutral", label: "未知状态" },
+  ],
 };
 
 const KINDS = Object.keys(EXPECTED) as StatusKind[];

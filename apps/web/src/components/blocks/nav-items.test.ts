@@ -86,14 +86,26 @@ describe("hive 管理端导航分组", () => {
     expect(itemTitles(payAppWildcard, "应用")).toEqual(["交易"]);
   });
 
-  it("应用组里 短信服务 → 阿里云 RAM → 域名管理 相邻成组（管理端）", () => {
+  it("应用组里 短信服务 → 阿里云 RAM → 云资源 → 域名管理 相邻成组（管理端）", () => {
     const apps = HIVE_NAV_GROUPS.find((group) => group.label === "应用")?.items.map((item) => item.url) ?? [];
     const sms = apps.indexOf("/sms");
     const ram = apps.indexOf("/aliyun-ram");
+    const cloud = apps.indexOf("/cloud");
     const domains = apps.indexOf("/domains");
     expect(sms).toBeGreaterThanOrEqual(0);
     expect(ram).toBe(sms + 1);
-    expect(domains).toBe(ram + 1);
+    expect(cloud).toBe(ram + 1);
+    expect(domains).toBe(cloud + 1);
+  });
+
+  it("云资源条目标记 adminOnly 与 cloud:read 能力门，ROUTE_META 归「应用」组", () => {
+    const apps = HIVE_NAV_GROUPS.find((group) => group.label === "应用")?.items ?? [];
+    const cloud = apps.find((item) => item.url === "/cloud");
+    expect(cloud?.title).toBe("云资源");
+    expect(cloud?.adminOnly).toBe(true);
+    expect(cloud?.capability).toBe("cloud:read");
+    expect(ROUTE_META["/cloud"]).toEqual({ title: "云资源", group: "应用" });
+    expect(routeMetaFor("/cloud", "hive")).toEqual({ title: "云资源", group: "应用" });
   });
 
   it("非 admin 在 hive 入口看不到任何管理组与管理性条目，只按能力显示应用自助条目", () => {
@@ -124,6 +136,7 @@ describe("hive 管理端导航分组", () => {
       "Token API",
       "短信服务",
       "阿里云 RAM",
+      "云资源",
       "Chat 应用",
       "Magpie 服务",
       "积分管理",

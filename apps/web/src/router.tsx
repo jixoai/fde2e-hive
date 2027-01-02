@@ -186,6 +186,9 @@ const PayApp = lazy(() =>
 const AliyunRamPage = lazy(() =>
   import("@/routes/aliyun-ram-page").then((module) => ({ default: module.AliyunRamPage })),
 );
+const CloudPage = lazy(() =>
+  import("@/routes/cloud-page").then((module) => ({ default: module.CloudPage })),
+);
 const PointsManagePage = lazy(() =>
   import("@/routes/apps/points-manage-page").then((module) => ({
     default: module.PointsManagePage,
@@ -397,6 +400,15 @@ function hiveRoutes() {
             <RamAdminOnly>
               <AliyunRamPage />
             </RamAdminOnly>
+          ),
+        },
+        {
+          /* 云资源（UCloud V1）：仅 admin；页面内再按 cloud:read / cloud:operate 能力门判定。 */
+          path: "cloud",
+          element: (
+            <AdminOnly>
+              <CloudPage />
+            </AdminOnly>
           ),
         },
         { path: "apps/chat/*", element: <AdminOnly><ChatApp /></AdminOnly> },
