@@ -342,16 +342,19 @@ describe("AdminAppsManagePage 应用图标（原 12 卡管理页）", () => {
 });
 
 describe("AdminAppsManagePage 触控面（390）", () => {
-  it("页头刷新/管理按钮带 44px 触控类；分类页签使用官方 h-8 标准（PageTabs 由 lane1 合并后统一）", async () => {
+  it("页头刷新/管理按钮带 44px 触控类；分类筛选使用 PageTabs（<md h-12、触发 h-full、外层滚动）", async () => {
     mockApi();
     renderPage();
     expect(await screen.findByText("Chat")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /刷新/ }).className).toContain("max-md:h-11");
     expect(screen.getByRole("button", { name: /刷新/ }).className).toContain("pointer-coarse:h-11");
     const tab = screen.getByRole("tab", { name: "全部" });
-    /* 官方 Tabs 默认几何（不写 h-auto/flex-wrap 覆盖）；合并 lane1 后由 PageTabs 提供 44px 触控。 */
-    expect(tab.className).not.toContain("h-auto");
-    expect(tab.closest('[data-slot="tabs-list"]')?.className ?? "").toContain("group-data-horizontal/tabs:h-8");
+    /* PageTabs 标准几何：<md h-12、触发 h-full（47px≥44）；列表自身无 overflow（line 下划线不被裁）。 */
+    expect(tab.className).toContain("h-full");
+    const list = tab.closest('[data-slot="tabs-list"]');
+    expect(list?.className ?? "").toContain("max-md:h-12");
+    expect(list?.className ?? "").not.toContain("h-auto");
+    expect(tab.closest('[data-slot="page-tabs-scroll"]')).not.toBeNull();
     const manage = screen.getByRole("button", { name: "管理应用" });
     expect(manage.className).toContain("max-md:h-11");
     expect(manage.className).toContain("pointer-coarse:h-11");

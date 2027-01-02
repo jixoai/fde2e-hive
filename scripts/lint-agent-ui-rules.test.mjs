@@ -39,6 +39,8 @@ function withFixture(files, callback) {
             "agent-ui/no-app-icon-crop": "error",
             "agent-ui/no-tabs-geometry-override": "error",
             "agent-ui/require-app-nav-icon": "error",
+            "agent-ui/require-external-app-links": "error",
+            "agent-ui/external-link-rel": "error",
           },
         },
         null,
@@ -294,6 +296,110 @@ export const GROUPS = [
       const { status, output } = runOxlint(dir, paths);
       assert.equal(status, 0, output);
       assert.equal(ruleCount(output, "require-app-nav-icon"), 0, output);
+    },
+  );
+});
+
+
+test("require-external-app-links：/apps 目录引用 adminApps / AppManageDialog / 管理应用 → 报 error；外部注册表合法 → 0 error", () => {
+  withFixture(
+    {
+      "src/routes/admin/apps-catalog-page.tsx": `export function AdminAppsPage() {
+  const q = api.adminApps();
+  return <div>管理应用</div>;
+}
+`,
+    },
+    (dir, paths) => {
+      const { status, output } = runOxlint(dir, paths);
+      assert.ok(status !== 0, output);
+      assert.ok(ruleCount(output, "require-external-app-links") >= 1, output);
+    },
+  );
+  withFixture(
+    {
+      "src/lib/app-directory.ts": `export const EXTERNAL_APP_DIRECTORY = [
+  { key: "chat", origin: () => "https://chat.fde2e.com" },
+  { key: "tokenapi", origin: () => envOrigin("VITE_TOKENAPI_ORIGIN", "https://token-api.fde2e.com") },
+];
+`,
+      "src/routes/admin/apps-catalog-page.tsx": `export function AdminAppsPage() {
+  const items = EXTERNAL_APP_DIRECTORY.map((entry) => ({ entry, href: externalUrl(entry) }));
+  return <AppDirectoryCard href={items[0]?.href ?? null} />;
+}
+`,
+    },
+    (dir, paths) => {
+      const { status, output } = runOxlint(dir, paths);
+      assert.equal(status, 0, output);
+      assert.equal(ruleCount(output, "require-external-app-links"), 0, output);
+    },
+  );
+  withFixture(
+    {
+      "src/lib/app-directory.ts": `export const EXTERNAL_APP_DIRECTORY = [
+  { key: "bad", origin: () => "https://hive.fde2e.com/apps" },
+];
+`,
+    },
+    (dir, paths) => {
+      const { status, output } = runOxlint(dir, paths);
+      assert.ok(status !== 0, output);
+      assert.equal(ruleCount(output, "require-external-app-links"), 1, output);
+    },
+  );
+  withFixture(
+    {
+      "src/lib/app-directory.ts": `export const EXTERNAL_APP_DIRECTORY = [
+  { key: "bad", origin: () => envOrigin("VITE_X", "http://chat.fde2e.com") },
+];
+`,
+    },
+    (dir, paths) => {
+      const { status, output } = runOxlint(dir, paths);
+      assert.ok(status !== 0, output);
+      assert.equal(ruleCount(output, "require-external-app-links"), 1, output);
+    },
+  );
+});
+
+test("external-link-rel：target=_blank 缺 rel / rel 不含 noopener|noreferrer → error；rel 合法 / 经 ExternalAppLink → 0 error", () => {
+  withFixture(
+    {
+      "src/routes/x.tsx": `export function X() {
+  return (
+    <div>
+      <a href="https://chat.fde2e.com" target="_blank">bad</a>
+      <a href="https://chat.fde2e.com" target="_blank" rel="external">bad</a>
+    </div>
+  );
+}
+`,
+    },
+    (dir, paths) => {
+      const { status, output } = runOxlint(dir, paths);
+      assert.ok(status !== 0, output);
+      assert.equal(ruleCount(output, "external-link-rel"), 2, output);
+    },
+  );
+  withFixture(
+    {
+      "src/routes/x.tsx": `const REL = "noopener noreferrer";
+export function X() {
+  return (
+    <div>
+      <a href="https://chat.fde2e.com" target="_blank" rel="noopener noreferrer">ok</a>
+      <a href="https://chat.fde2e.com" target="_blank" rel={REL}>ok</a>
+      <a href="/pay">internal</a>
+    </div>
+  );
+}
+`,
+    },
+    (dir, paths) => {
+      const { status, output } = runOxlint(dir, paths);
+      assert.equal(status, 0, output);
+      assert.equal(ruleCount(output, "external-link-rel"), 0, output);
     },
   );
 });

@@ -386,7 +386,7 @@ const servedRef = process.env.SHOT_REF
 for (const entry of entries) entry.gitHead = servedRef;
 const sets = { ...previous.sets, [shotSet]: entries };
 const setBinding = {
-  ...(previous.setBinding ?? {}),
+  ...previous.setBinding,
   [shotSet]: {
     head: servedRef,
     base: baseShort,

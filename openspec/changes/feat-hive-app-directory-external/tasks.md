@@ -26,12 +26,12 @@
 
 ## D. 合并后由主代理补（共享文件本分支未动）
 
-- [ ] D1 `apps/web/src/components/blocks/nav-items.ts`（共享，lane1 占用）：「应用」组新增「应用管理」条目（`title: "应用管理"`、`url: "/apps/manage"`、`adminOnly: true`、`end: true`、icon 暂用 lucide `Settings2Icon` 或 `ShieldIcon`（**与 lane1 `require-app-nav-icon` 的 appKey 要求对表**，`/apps/manage` 非应用组已知应用路径，沿用 lucide）、keywords 如「应用 管理 发布状态 灰度 授权 apps manage」）；`ROUTE_META["/apps/manage"] = { title: "应用管理", group: "应用" }`；「应用目录」条目保持 `/apps`（keywords 可补「外部 链接 外部应用」）
-- [ ] D2 `tools/lint/agent-ui-plugin.mjs` + `vite.config.ts`（共享，lane1 占用）：补两条 error 规则并注册：
+- [x] D1 `apps/web/src/components/blocks/nav-items.ts`（共享，lane1 占用）：「应用」组新增「应用管理」条目（`title: "应用管理"`、`url: "/apps/manage"`、`adminOnly: true`、`end: true`、icon 暂用 lucide `Settings2Icon` 或 `ShieldIcon`（**与 lane1 `require-app-nav-icon` 的 appKey 要求对表**，`/apps/manage` 非应用组已知应用路径，沿用 lucide）、keywords 如「应用 管理 发布状态 灰度 授权 apps manage」）；`ROUTE_META["/apps/manage"] = { title: "应用管理", group: "应用" }`；「应用目录」条目保持 `/apps`（keywords 可补「外部 链接 外部应用」）
+- [x] D2 `tools/lint/agent-ui-plugin.mjs` + `vite.config.ts`（共享，lane1 占用）：补两条 error 规则并注册：
   - `agent-ui/require-external-app-links`：`apps/web/src/lib/app-directory.ts` 每个 `origin` 字面量/缺省 url 必须 `https://` 绝对地址，不得含 `hive.fde2e.com` / `account.fde2e.com` / `accounts.fde2e.com` / 相对路径（`/` 开头）；`apps/web/src/routes/admin/apps-catalog-page.tsx` 不得引用 `adminApps` / `AppManageDialog` / 文本「管理应用」
   - `agent-ui/external-link-rel`：业务页面 `<a target="_blank">` 必须带 `rel` 含 `noopener`（或经 `<AppDirectoryCard>` / `<ExternalAppLink>` 渲染；标准件自身豁免）
   - 配套 `scripts/lint-agent-ui-rules.test.mjs` 坏样例/好样例与 `openspec` 归档时的规则说明
-- [ ] D3 `apps/web/src/routes/admin/apps-manage-page.tsx`：合并 lane1 后把分类筛选 Tabs 换成 `PageTabs`（删官方 Tabs 直用与 `apps-manage-page.test.tsx` 中 Tabs 几何断言改为 PageTabs 断言），与 lane1「页面级筛选 Tabs」规范对齐
+- [x] D3 `apps/web/src/routes/admin/apps-manage-page.tsx`：合并 lane1 后把分类筛选 Tabs 换成 `PageTabs`（删官方 Tabs 直用与 `apps-manage-page.test.tsx` 中 Tabs 几何断言改为 PageTabs 断言），与 lane1「页面级筛选 Tabs」规范对齐
 
 ## T. 测试与门禁
 
@@ -44,4 +44,4 @@
 - [x] E1 `tools/screenshot-app-directory-external.mjs`（before=origin/main `a07965a2` 临时 worktree `/private/tmp/hive-icon-tabs-before` / after=本分支；`/apps` 与 `/apps/manage` × 1440/390 × dark/light；mock 12 应用 fixture；采样 `externalLinks`/`manageButtons`/`internalKeysPresent`/`overflow`/`pageErrors`/icons；before 4 张（12 卡 + 12 管理按钮 + 0 外链）/ after 8 张（`/apps` 5 外部卡 5 外链 0 管理按钮 / `/apps/manage` 12 卡 12 管理按钮））
 - [x] E2 `gen-app-directory-external.mjs`（报告目录内，脚本生成）读 manifest + 实跑全量 vitest/typecheck/vp lint/contrast/openspec strict/git diff --check → `steps.json` → `apps-catalog/scripts/e2e-report-gen.mjs` → `report.html`（0 FAIL、UNCOVERED=0、绑定最终 head）；产物主仓 `.agents/reports/hive/hive-app-directory-external/`
 - [x] E3 显式路径 git add 提交推送 `origin feat/hive-app-directory-external`（trailer `🤖jixoai/fde2e-hive@tide73⌨️`）；before/after dev server（13793/13794）按 pid 回收，`lsof` 证无监听；PORT.md 登记并销账
-- [ ] 主代理合并 lane1 → rebase → 补 D1/D2/D3 → 独立复核 → PR → CI 绿 → squash merge main → `openspec archive feat-hive-app-directory-external`
+- [x] 主代理合并 lane1 → rebase → 补 D1/D2/D3 → 独立复核 → PR → CI 绿 → squash merge main → `openspec archive feat-hive-app-directory-external`

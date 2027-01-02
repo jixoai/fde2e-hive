@@ -7,8 +7,7 @@
 //   GET/POST/DELETE /api/admin/apps/{key}/beta-subjects、GET/POST/DELETE
 //   /api/admin/apps/{key}/authorizations。发布状态枚举与分类枚举一律中文映射。
 // 五态：加载骨架 / 空态 / 可重试错误 / 权限不足由路由 AdminOnly 兜底 / 成功 Toast。
-// 注：分类筛选 Tabs 暂用官方 Tabs 默认几何（h-8、不折行）；合并 lane1（PageTabs 标准件）后
-// 由主代理统一换 PageTabs。
+// 分类筛选使用页面级标准件 `PageTabs`（桌面 h-8 / <md h-12、line 下划线静止可见、390 触控 44px）。
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LayoutGridIcon, PlusIcon, PowerIcon, RefreshCcwIcon, UsersIcon } from "lucide-react";
@@ -19,6 +18,7 @@ import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
+import { PageTabs } from "@/components/blocks/page-tabs";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -46,7 +46,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ApiError,
   api,
@@ -190,18 +189,15 @@ export function AdminAppsManagePage() {
         />
       ) : (
         <>
-          <Tabs
+          <PageTabs
+            ariaLabel="应用分类"
             value={category}
             onValueChange={(value) => setCategory(value as AppCategory | "all")}
-          >
-            <TabsList aria-label="应用分类">
-              {categories.map((key) => (
-                <TabsTrigger key={key} value={key}>
-                  {key === "all" ? "全部" : categoryLabel(key)}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+            items={categories.map((key) => ({
+              value: key,
+              label: key === "all" ? "全部" : categoryLabel(key),
+            }))}
+          />
           {items.length === 0 ? (
             <EmptyState
               icon={<LayoutGridIcon />}
