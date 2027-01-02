@@ -45,3 +45,15 @@
   `apps-catalog/scripts/e2e-report-gen.mjs` 生成 `report.html`/`index.html`；PASS 0 FAIL；证据绑定最终 head
 - [x] E3 显式路径 `git add` 提交并推送 `origin feat/hive-pagination-footer`（commit trailer
   `🤖jixoai/fde2e-hive@tide73⌨️`）；不 amend 已推提交；回收 before/after dev server 与临时 before worktree
+
+
+## R. 审查门禁（由主代理另派独立子代理执行，实现方不兼任、不勾选）
+
+- [ ] **R-A 安全红队**：无新增接口/输入注入面（纯前端页脚迁移）；`PaginationFooter` 仅渲染既有 `hrefFor` 链接，无新请求路径；未改 `apps-catalog-page.tsx`、`ui/dialog.tsx`、`blocks/steps.tsx`、`routes/tokens-page.tsx`、`server/**`。
+- [ ] **R-B 功能链路**：翻页请求参数/URL 同步/筛选重置在 9+8 页面保持；`/pay/orders` 无总数契约按 `pageCount`/`hasNext`/`rangeLabel` 映射；`/domains` 同页双列表单层页脚活动切换；`/agent-attachments` 1 页显示范围计数、0 行不显示。
+- [ ] **R-C 视觉与设备**：1440/390 × dark/light 6 代表页面截图矩阵（48 张）；footer sticky/贴底/高度、页脚按钮 44px、无横向溢出、单层 footer、页码真实链接。
+
+## D. 提交
+
+- [x] D1 显式路径 `git add` 提交并推送 `origin feat/hive-pagination-footer`（trailer `🤖jixoai/fde2e-hive@tide73⌨️`）：`015b60c8`（实现+测试+OpenSpec+截图工具）→ `eb37708f`（截图工具 before/after 绑定修正）
+- [x] D2 rebase 到最新 origin/main `5aa6d068`（工作区 stash → rebase → pop，无冲突）；证据重采绑定最终 HEAD `eb37708f`；dev server 按 pid 回收（13660/13662 无监听）；临时 before worktree 已 `git worktree remove`
