@@ -67,8 +67,13 @@ hive 入口（hive.fde2e.com）MUST 继续使用 `BrandMark` 且 MUST NOT 渲染
 
 #### Scenario: 预成型超椭圆不二次裁剪
 
-- **WHEN** 在 accounts 首页、`/login` 或授权页把 `AccountBrandMark` 放大到 36px 以上并检查计算样式
-- **THEN** `img` 的 `border-radius` 为 `0px`、自身或其祖先不存在带 `overflow-hidden` 的裁剪容器，四角透明区保持可见
+- **WHEN** 在 accounts 首页（含侧栏展开与收起两态）、`/login` 或授权页把 `AccountBrandMark` 放大到 36px 以上并检查计算样式
+- **THEN** `img` 的 `border-radius` 为 `0px`；从 `img` 到其直接图标壳层（侧栏品牌按钮/链接）之间不存在带 `overflow-hidden` 的裁剪容器，四角透明区保持可见（Card 等页面布局容器不计）
+
+#### Scenario: 侧栏收起态不裁剪品牌图
+
+- **WHEN** accounts 入口侧栏处于收起态（`data-collapsible=icon`、按钮 `size-8` 与 32px 品牌图同盒）
+- **THEN** 侧栏品牌按钮的 `overflow` 计算值为 `visible`（仅 accounts 调用点覆盖 `overflow-visible`，不改 `ui/sidebar.tsx` 原语全局行为），`img` 与按钮之间无 `overflow-hidden`；品牌文字在收起态隐藏不溢出；hive 入口品牌按钮保持原语 `overflow-hidden`
 
 ### Requirement: 第三方授权同意页企业级版式
 
@@ -108,4 +113,4 @@ hive 入口（hive.fde2e.com）MUST 继续使用 `BrandMark` 且 MUST NOT 渲染
 #### Scenario: 授权页应用图标与账号品牌无圆角裁剪
 
 - **WHEN** 打开 chat-web 授权同意页并检查应用图标与账号品牌位的计算样式
-- **THEN** 应用图标 `img` 的 `border-radius` 为 `0px`、`img.closest(".overflow-hidden")` 为 `null`，外层 tile 不带 `rounded-*`；`AccountBrandMark` 的 `img` 同样无圆角裁剪
+- **THEN** 应用图标 `img` 的 `border-radius` 为 `0px`、从 `img` 到直接图标壳层 `[data-slot=app-icon]` 之间无 `overflow-hidden` 容器（`Card` 等页面布局容器不计），外层 tile 不带 `rounded-*`；`AccountBrandMark` 的 `img` 同样无圆角裁剪

@@ -34,8 +34,12 @@ describe("AccountBrandMark", () => {
     expect(img?.className).toContain("size-9");
     expect(img?.getAttribute("width")).toBe("256");
     expect(img?.getAttribute("height")).toBe("256");
-    /* 无祖先 overflow-hidden 裁剪容器（品牌位不得包 overflow-hidden 壳）。 */
-    expect(img?.closest(".overflow-hidden")).toBeNull();
+    /* 语义：从 img 到直接品牌壳层（header/链接/tile 祖先）之间无 overflow-hidden 裁剪容器
+       （Card 等页面布局容器不计；侧栏品牌按钮另行在 app-sidebar.test 断言）。 */
+    for (let node = img?.parentElement ?? null; node; node = node.parentElement) {
+      expect(node.className).not.toContain("overflow-hidden");
+      if (node.tagName === "HEADER" || node.tagName === "A") break;
+    }
     /* 类名不含任何裁剪 token，computed border-radius 为 0（jsdom 不解析 Tailwind，直接查类）。 */
     expect(img?.getAttribute("class")).not.toContain("overflow-hidden");
   });

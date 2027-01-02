@@ -20,7 +20,10 @@ describe("AppIcon", () => {
     expect(img?.className).not.toMatch(/\brounded(-[a-z0-9]+)?\b/);
     expect(img?.className).toContain("object-contain");
     expect(img?.className).not.toContain("object-cover");
-    expect(img?.closest(".overflow-hidden")).toBeNull();
+    /* 语义：img 到直接图标壳层 [data-slot=app-icon] 之间无 overflow-hidden（Card 等布局容器不计）。 */
+    for (let node = img?.parentElement ?? null; node && node !== tile; node = node.parentElement) {
+      expect(node.className).not.toContain("overflow-hidden");
+    }
     expect(img?.getAttribute("src")).toBe("https://center.fde2e.com/icons/chat/128.png");
   });
 

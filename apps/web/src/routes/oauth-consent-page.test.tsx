@@ -135,12 +135,18 @@ describe("OAuthConsentPage 第三方授权", () => {
     expect(tile?.getAttribute("data-image")).toBe("true");
     expect(appIconImg?.className).not.toMatch(/\brounded(-[a-z0-9]+)?\b/);
     expect(appIconImg?.className).toContain("object-contain");
-    expect(tile?.querySelector(".overflow-hidden")).toBeNull();
-    /* 账号品牌位（header 内 AccountBrandMark）同样无圆角裁剪。 */
+    /* 语义：img 到直接图标壳层 [data-slot=app-icon] 之间无 overflow-hidden（Card 等页面布局容器不计）。 */
+    for (let node = appIconImg?.parentElement ?? null; node && node !== tile; node = node.parentElement) {
+      expect(node.className).not.toContain("overflow-hidden");
+    }
+    /* 账号品牌位（header 内 AccountBrandMark）同样无圆角裁剪：到 header 之间无 overflow-hidden。 */
     const brandImg = document.querySelector('img[data-slot="account-brand-mark"]');
     expect(brandImg).not.toBeNull();
     expect(brandImg?.className).not.toMatch(/\brounded(-[a-z0-9]+)?\b/);
-    expect(brandImg?.closest(".overflow-hidden")).toBeNull();
+    for (let node = brandImg?.parentElement ?? null; node; node = node.parentElement) {
+      expect(node.className).not.toContain("overflow-hidden");
+      if (node.tagName === "HEADER") break;
+    }
   });
 
   it("未知 client（echo-web）：图标回退 lucide 字形 tile（无 img），应用名仍显示", async () => {

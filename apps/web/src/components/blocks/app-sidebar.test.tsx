@@ -19,6 +19,7 @@ function renderSidebar(
   account: Account,
   isAdmin = false,
   handler?: Parameters<typeof mountApi>[0],
+  options: { collapsed?: boolean } = {},
 ) {
   mountApi(handler ?? ((url) => {
     if (url.startsWith("/api/auth/me")) return json({ ...makeMe(account), capabilities: [] });
@@ -32,7 +33,7 @@ function renderSidebar(
     <QueryClientProvider client={queryClient}>
       <EntryProvider entry={entry}>
         <MemoryRouter initialEntries={["/agent-quick-access"]}>
-          <SidebarProvider>
+          <SidebarProvider defaultOpen={options.collapsed !== true}>
             <AppSidebar account={account} isAdmin={isAdmin} />
           </SidebarProvider>
         </MemoryRouter>
@@ -128,5 +129,40 @@ describe("AppSidebar AI 员工直达关系门", () => {
     await screen.findByRole("complementary", { name: "侧栏" });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(calls.some((url) => url.startsWith("/api/agent-quick-access"))).toBe(false);
+  });
+
+  it("accounts 入口收起态：品牌图不再被 SidebarMenuButton 的 overflow-hidden 二次裁剪（含直接壳层与折叠）", async () => {
+    const account = makeMe({ realm: "external", role: "user" }).account;
+    const { container } = renderSidebar("accounts", account, false, undefined, { collapsed: true });
+    await screen.findByRole("complementary", { name: "侧栏" });
+    const root = container.querySelector('[data-slot="sidebar"]');
+    expect(root?.getAttribute("data-collapsible")).toBe("icon");
+    const img = container.querySelector('img[data-slot="account-brand-mark"]');
+    expect(img).not.toBeNull();
+    /* 直接壳层＝侧栏品牌按钮：旧代码 class 有 overflow-hidden（收起态 size-8 与图标同盒 → 裁掉超椭圆四角）。 */
+    const button = img?.closest('[data-slot="sidebar-menu-button"]');
+    expect(button).not.toBeNull();
+    expect(button?.className).not.toContain("overflow-hidden");
+    expect(button?.className).toContain("overflow-visible");
+    /* img 到直接壳层之间不存在任何 overflow-hidden 容器。 */
+    const chain: Element[] = [];
+    for (let node = img?.parentElement ?? null; node && node !== button; node = node.parentElement) {
+      chain.push(node);
+    }
+    expect(chain.every((node) => !node.className.includes("overflow-hidden"))).toBe(true);
+    /* 收起态文字显式隐藏（避免 visible 溢出），展开态仍显示。 */
+    const text = button?.querySelector("span.group-data-\\[collapsible\\=icon\\]\\:hidden");
+    expect(text).not.toBeNull();
+  });
+
+  it("hive 入口收起态：品牌位保持 SidebarMenuButton 原语 overflow-hidden（仅 accounts 覆盖）", async () => {
+    const account = makeMe({ realm: "internal", role: "admin" }).account;
+    const { container } = renderSidebar("hive", account, true, undefined, { collapsed: true });
+    await screen.findByRole("complementary", { name: "侧栏" });
+    const brand = container.querySelector('[data-slot="brand-mark"]');
+    const button = brand?.closest('[data-slot="sidebar-menu-button"]');
+    expect(brand).not.toBeNull();
+    expect(button?.className).toContain("overflow-hidden");
+    expect(button?.className).not.toContain("overflow-visible");
   });
 });

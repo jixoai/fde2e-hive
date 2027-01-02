@@ -33,7 +33,12 @@ tile（不出现破图占位、不阻塞卡片渲染）。图标为装饰（`ari
 #### Scenario: 有母图路径不二次圆角裁剪
 
 - **WHEN** 渲染有母图的 `AppIcon`（如 `appKey="chat"`）并检查 DOM
-- **THEN** `[data-slot="app-icon"]` 的 class 不含 `rounded-*` 与 `overflow-hidden`，内部 `img` 的 class 不含 `rounded-*` 且 `border-radius` 计算值为 `0px`
+- **THEN** 从 `img` 到直接图标壳层 `[data-slot="app-icon"]` 之间无 `overflow-hidden` 容器（`Card` 等页面布局容器不计）；`[data-slot="app-icon"]` 的 class 不含 `rounded-*` 与 `overflow-hidden`，内部 `img` 的 class 不含 `rounded-*` 且 `border-radius` 计算值为 `0px`
+
+#### Scenario: 全出血方形上传母图按原图呈现
+
+- **WHEN** 图标库某 key 的上传母图为全出血方形（四角 alpha=255，如 `tokenapi` 的 `center.fde2e.com/icons/tokenapi/*.png`）
+- **THEN** `AppIcon` 仍按原图完整渲染（`object-contain`、不叠 `rounded-*`/`overflow-hidden`），不为其新增圆角或超椭圆遮罩；上传契约「正方形 8-bit PNG、512..1536」不变——是否自带超椭圆轮廓由上传者决定，UI 不再二次造型
 
 ### Requirement: account 登录页与用户端首页使用 account 图标
 

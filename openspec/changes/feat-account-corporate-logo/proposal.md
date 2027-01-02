@@ -33,6 +33,12 @@ Owner 2026-01-02 原话：
 - 仅 `apps/web`：4 个公开 PNG 资产、`account-brand-mark.tsx`、`app-icon.tsx`、`oauth-consent-page.tsx`、
   `admin/center-page.tsx`、对应单测与 `public/account-icon/README.md`。
 - 不改后端/数据库/OpenAPI/CLI；不改 `design/`、`assets/brand/` 母版与 `public/favicon.svg`（hive 入口不变）。
-- 已知后续（不在本仓/本分支）：主仓 `apps-catalog/icons/account/master.png` 与
-  `design/accounts-domains/account-icon/` 仍为旧五节点设计；待主仓收编 change 用新超椭圆企业 LOGO 母图替换并重生七档后，
-  `app-catalog` 的「account 图标库条目」「account 图标视觉规范」再随主仓对齐（本分支不改这两条，避免声称未交付之物）。
+- 明确 out of scope（不在本分支，待主仓收编 change）：主仓 `apps-catalog/icons/account/master.png`
+  （live `https://center.fde2e.com/icons/account/*.png` 仍为旧液态玻璃五节点，2027-01-02 实测）、`design/accounts-domains/account-icon/`
+  （旧 `.icon`/renders/web）、`design/` 与 `assets/brand/` 母版、`apps-catalog` 生成物与 `icons/index.json`。
+  本分支只改 `apps/web` 的入口资产与渲染；`app-catalog` 的「account 图标库条目」「account 图标视觉规范」两条未改
+  （它们描述的是主仓图标库物，仍与现状一致），换母图后再由主仓 change 对齐。
+- P2 边界（Owner 措辞「绝对不能出现圆角裁剪…因为我们已经是超椭圆了」）：全局口径为**有图路径不叠圆角裁剪**
+  （`rounded-*`/`overflow-hidden` 均不加）。对上传的全出血方形母图（如 live `center.fde2e.com/icons/tokenapi/*`，
+  四角 alpha=255），UI 按原图呈现、不新增圆角造型；上传契约仍只要求正方形 PNG，是否自带超椭圆轮廓由上传者决定。
+  spec `app-catalog` 已新增场景「全出血方形上传母图按原图呈现」，report 用 tokenapi 实图截图佐证。
