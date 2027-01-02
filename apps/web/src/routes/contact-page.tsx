@@ -6,9 +6,8 @@
 // - <md：列表单栏，点选后阅读区全屏（带返回），左栏收进 Sheet。
 // 权限只认能力：进入 contact:read；状态流转 contact:write；订阅写 contact:manage。
 // 实时主通道是 `/api/admin/contact/events`（SSE），不支持时 queries 15s 轮询兜底。
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
-import { useIsMobile } from "@/hooks/use-mobile";
 import {
   ArchiveIcon,
   Building2Icon,
@@ -1411,6 +1410,35 @@ function ContactSubscriptionsSheet({
   );
 }
 
+/** 工作区容器宽度（ResizeObserver）：与 CSS 容器查询 `@min-[640px]` 同一判据，
+    用于决定窄容器阅读态是否整件卸载分页页脚（不依赖视口断点）。 */
+function useWorkspaceWidth<T extends HTMLElement>(dep: unknown) {
+  const ref = useRef<T | null>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const apply = (next: number) => {
+      const normalized = Number.isFinite(next) && next > 0 ? next : 0;
+      setWidth((prev) => (prev === normalized ? prev : normalized));
+    };
+    const measure = () => {
+      const rectWidth = node.getBoundingClientRect().width;
+      apply(rectWidth || node.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const next = entry?.contentRect?.width ?? node.getBoundingClientRect().width;
+      apply(next);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [dep]);
+  return { ref, width };
+}
+
 // —— 页面 ——
 
 function ContactPageSkeleton() {
@@ -1445,8 +1473,6 @@ function ContactPageSkeleton() {
 }
 
 export function ContactPage() {
-  /* 窄屏阅读态（<640 且已选中线索）：列表容器隐藏，分页页脚必须卸载（不渲染/不注册）。 */
-  const isNarrowViewport = useIsMobile(640);
   const [searchParams, setSearchParams] = useSearchParams();
   const page = parsePage(searchParams.get("page"));
   const pageSize = parsePageSize(searchParams.get("pageSize"));
@@ -1460,6 +1486,9 @@ export function ContactPage() {
   const lastWrittenSearch = useRef(qParam);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /* 列表栏显隐与页脚卸载共用同一判据：已选中 + 工作区容器 <640（与 CSS `@min-[640px]` 同源）。 */
+  const workspace = useWorkspaceWidth<HTMLDivElement>(selectedId);
+  const listPaneHidden = selectedId !== null && workspace.width < 640;
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -1677,7 +1706,7 @@ export function ContactPage() {
   }
 
   return (
-    <div className={WORKSPACE_FRAME}>
+    <div ref={workspace.ref} data-slot="contact-workspace" className={WORKSPACE_FRAME}>
       <aside className="hidden w-56 shrink-0 border-r bg-muted/35 p-3 @min-[900px]:block">
         <ContactSidebar
           stats={stats.data}
@@ -1733,10 +1762,12 @@ export function ContactPage() {
       </Sheet>
 
       <div
+        data-slot="contact-list-pane"
+        data-list-pane-hidden={listPaneHidden ? "true" : undefined}
         className={cn(
           "h-full min-w-0 flex-col bg-card",
-          selectedId
-            ? "hidden @min-[640px]:flex @min-[640px]:w-72 @min-[640px]:shrink-0 @min-[1100px]:w-96"
+          listPaneHidden
+            ? "hidden"
             : "flex w-full @min-[640px]:w-72 @min-[640px]:shrink-0 @min-[1100px]:w-96",
         )}
       >
@@ -1791,7 +1822,7 @@ export function ContactPage() {
             const query = next.toString();
             return query ? `/contact?${query}` : "/contact";
           }}
-          hidePagination={isNarrowViewport && selectedId !== null}
+          hidePagination={listPaneHidden}
           onOpenNav={() => setMobileNavOpen(true)}
         />
       </div>

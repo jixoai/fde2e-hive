@@ -620,6 +620,94 @@ describe("ContactPage workspace", () => {
     );
   });
 
+  it("容器宽度判据：容器 <640 且已选中 → 列表栏隐藏且无 app-footer；容器 ≥640（视口 640–959）→ 列表栏与页脚保留", async () => {
+    const originalObserver = globalThis.ResizeObserver;
+    const observers: Array<{
+      callback: ResizeObserverCallback;
+      observe: ReturnType<typeof vi.fn>;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+    class FakeResizeObserver {
+      callback: ResizeObserverCallback;
+      observe = vi.fn();
+      disconnect = vi.fn();
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+        observers.push(this);
+      }
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    const emitWidth = (width: number) => {
+      const observer = observers.at(-1);
+      if (!observer) throw new Error("ResizeObserver 未挂载");
+      const workspace = document.querySelector<HTMLElement>('[data-slot="contact-workspace"]');
+      if (!workspace) throw new Error("workspace 未挂载");
+      workspace.getBoundingClientRect = () =>
+        ({ width, height: 700, top: 0, left: 0, right: width, bottom: 700, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+      observer.callback(
+        [{ target: workspace, contentRect: { width, height: 700 } } as unknown as ResizeObserverEntry],
+        observer as unknown as ResizeObserver,
+      );
+    };
+    try {
+      mountContactApi({
+        capabilities: ["contact:read"],
+        page: { total: 25, items: [PERSONAL, ENTERPRISE] },
+        stats: {
+          total: 25,
+          personal: 13,
+          company: 12,
+          byStatus: { new: 5, reached: 6, won: 7, archived: 7 },
+        },
+      });
+      renderPage(<ContactPage />, { route: "/contact" });
+      expect(await screen.findByRole("button", { name: "查看线索：小王" })).toBeInTheDocument();
+      /* 容器 ≥640（视口 640–959 侧栏占 288px 后容器仍 ≥640）：选中后列表与页脚保留。 */
+      emitWidth(240);
+      fireEvent.click(screen.getByRole("button", { name: "查看线索：小王" }));
+      expect(await screen.findByRole("heading", { name: "小王" })).toBeInTheDocument();
+      await waitFor(() =>
+        expect(document.querySelector('[data-slot="contact-list-pane"]')).toHaveAttribute(
+          "data-list-pane-hidden",
+          "true",
+        ),
+      );
+      expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+      emitWidth(640);
+      expect(await screen.findByRole("heading", { name: "小王" })).toBeInTheDocument();
+      await waitFor(() =>
+        expect(document.querySelector('[data-slot="contact-list-pane"]')).not.toHaveAttribute(
+          "data-list-pane-hidden",
+        ),
+      );
+      expect(document.querySelector('[data-slot="app-footer"] [data-slot="pagination-footer"]')).not.toBeNull();
+
+      /* 容器 <640（视口 640–671 或 768–959 侧栏占位后容器更窄）：列表栏隐藏 → 页脚同步卸载。 */
+      emitWidth(639);
+      await waitFor(() =>
+        expect(document.querySelector('[data-slot="contact-list-pane"]')).toHaveAttribute(
+          "data-list-pane-hidden",
+          "true",
+        ),
+      );
+      expect(document.querySelector('[data-slot="app-footer"]')).toBeNull();
+      expect(document.querySelector('[data-slot="pagination-footer"]')).toBeNull();
+
+      /* 容器回到 ≥640：列表栏与页脚恢复。 */
+      emitWidth(641);
+      await waitFor(() =>
+        expect(document.querySelector('[data-slot="contact-list-pane"]')).not.toHaveAttribute(
+          "data-list-pane-hidden",
+        ),
+      );
+      await waitFor(() =>
+        expect(document.querySelector('[data-slot="app-footer"] [data-slot="pagination-footer"]')).not.toBeNull(),
+      );
+    } finally {
+      vi.stubGlobal("ResizeObserver", originalObserver);
+    }
+  });
+
   it("URL 直达：?page=2&pageSize=10 首屏请求同页参数，页脚显示第 11–20 条并保留链接语义", async () => {
     const api = mountContactApi({
       capabilities: ["contact:read"],

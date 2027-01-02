@@ -8,6 +8,7 @@
 // 令牌明文只出现一次（OneTimeSecretDialog），列表只显示前缀/作用域/到期/最近使用。
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
+import { parsePage } from "@/lib/list-params";
 import { useQuery } from "@tanstack/react-query";
 import { PlusIcon, RefreshCwIcon, SearchIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -115,7 +116,7 @@ function useAccountOptions(need: "agent" | "mentor", search: string) {
 export function AdminAgentAttachmentsPage() {
   /* 分页以 URL 为单一真相（page；每页固定 20 不写 pageSize）：PaginationFooter 真实链接可分享/直开。 */
   const [searchParams, setSearchParams] = useSearchParams();
-  const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
+  const page = parsePage(searchParams.get("page"));
   const setPage = (next: number) => {
     setSearchParams(
       (prev) => {

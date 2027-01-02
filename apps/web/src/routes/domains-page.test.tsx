@@ -897,6 +897,10 @@ describe("DomainsPage", () => {
       "href",
       expect.stringContaining("page=2"),
     );
+    /* P1-B：真实链接与左键翻页同语义——href 同样清 recordsPage/recordsPageSize/domain，不激活记录页脚。 */
+    const domainPage2Href = within(footer()).getByLabelText("第 2 页").getAttribute("href") ?? "";
+    expect(domainPage2Href).not.toContain("recordsPage");
+    expect(domainPage2Href).not.toContain("domain=");
     fireEvent.click(within(footer()).getByRole("button", { name: "下一页" }));
     await waitFor(() =>
       expect(calls.some((url) => /\/api\/domains\?.*page=2/.test(url))).toBe(true),

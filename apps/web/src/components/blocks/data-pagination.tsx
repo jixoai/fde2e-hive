@@ -202,10 +202,7 @@ function PaginationNav({
                 <Button
                   variant={entry === current ? "outline" : "ghost"}
                   size="icon-sm"
-                  className={cn(
-                    "max-md:size-11 pointer-coarse:size-11",
-                    busy && "pointer-events-none opacity-50",
-                  )}
+                  className="max-md:size-11 pointer-coarse:size-11"
                   aria-label={`第 ${entry} 页`}
                   aria-current={entry === current ? "page" : undefined}
                   onClick={() => go(entry)}

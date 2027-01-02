@@ -51,9 +51,10 @@
 
 - [x] F1 URL 分页契约：`lib/list-params.ts` 新增 `useUrlPagination`（page/pageSize/clearKeys/extraParams，默认值不写 URL，`hrefFor` 与 URL 同语义）；`audit`/`/users`/`pay/system`/`agent-attachments`（admin+自助）/`sms`/`oauth-clients`/`points`/`domains` 的 `page`/`pageSize` 改读 URL 并回写；`points` 的 `tab`、`sms` 的 `groupId`/`tab`、`domains` 的 `channelId`/`domain`/`keyword` 也 URL 化，真实链接直开落到同页签/同频道/同域名/同页；`fillters/search` 变化清 `page` 回第 1 页；`PaginationFooter` 缺 `hrefFor` 时按钮形态（不渲染假链接）
 - [x] F2 窄屏阅读态页脚卸载：`contact` <640 已选中时 `hidePagination` 整件不渲染/不注册 `PaginationFooter`；390 用例断言阅读态无 `app-footer`、返回列表恢复
-- [x] F3 真实断言补齐：每个迁移页测试（9+8）断言 `app-footer > pagination-footer`、无 `list-page-footer`、范围/Select/链接/URL/错误态；`contact` 补新页脚用例；`/contact`/`/audit`/`/pay/system`/`/users`/`/oauth-clients`/`/org-requests`/`/invite-registrations` 补错误态卸载页脚断言；`pagination-footer` 单测补 Select 回调、busy 页码禁用、无 `hrefFor` 按钮形态、from>to 防倒挂
+- [x] F3 真实断言补齐：每个迁移页测试（9+8）断言 `app-footer > pagination-footer`、无 `list-page-footer`（含 pay-orders / agent-attachments）、范围/Select/链接/URL/错误态；`contact` 补新页脚用例；`/contact`/`/audit`/`/pay/system`/`/users`/`/oauth-clients`/`/org-requests`/`/invite-registrations` 补错误态卸载页脚断言；`pagination-footer` 单测补 Select 回调、busy 页码禁用、无 `hrefFor` 按钮形态、from>to 防倒挂
 - [x] F4 P2 修复：错误态页脚卸载（audit/pay/system/contact/accounts/oidc/org/mailboxes/invite/tunnels/points/sms/agent-attachments/domains）；`busy` 时数字页码降级禁用按钮无 href；`paginationModel` `from≤total` 防倒挂；测试标题与导入清理；`list-page-layout`/`data-pagination` 过时注释更新；`points` 翻页保留上页数据（`keepPreviousData`）
 - [x] F5 文档/报告：proposal 基点回填 `5aa6d068`；本 tasks 补 D1/F 记录；`gen-pagination-footer.mjs` 覆盖映射改为「测试文件 + 实际断言描述」，报告重新生成绑定最终 head
+- [x] F6 Delta 复审修复：`/contact` 列表栏与页脚统一由工作区容器宽度（ResizeObserver，<640）判据驱动（不再用窗口断点；补容器 <640 无 app-footer / ≥640 保留用例）；`useUrlPagination.hrefFor` 同用 `clearKeys`（域名翻页链接不含 `recordsPage`/`domain`）；手写页码解析改用 `parsePage`（拒小数/0/负数）；`skills` 翻页 `replace` 回退为 push 保留浏览历史；清理 `busy &&` 死代码、报告用例数（14）与注释（5 页 / 6 实例）、`pay-orders`/`agent-attachments` 无 `list-page-footer` 断言
 
 ## R. 审查门禁（由主代理另派独立子代理执行，实现方不兼任、不勾选）
 
@@ -63,5 +64,5 @@
 
 ## D. 提交
 
-- [x] D1 显式路径 `git add` 提交并推送 `origin feat/hive-pagination-footer`（trailer `🤖jixoai/fde2e-hive@tide73⌨️`）：`015b60c8`（实现+测试+OpenSpec+截图工具）→ `eb37708f`（截图工具 before/after 绑定修正）→ `b6867fea`（OpenSpec tasks 审查门禁与提交记录回填）→ 审查修复轮提交（URL 分页/窄屏阅读态/真实断言/文档回填，见最终 head 记录）
-- [x] D2 rebase 到最新 origin/main `5aa6d068`（工作区 stash → rebase → pop，无冲突）；证据重采绑定最终 HEAD（before 保持 `5aa6d068`，after 在新 head 干净工作区重采）；dev server 按 pid 回收（13660/13662 无监听）；临时 before worktree 已 `git worktree remove`
+- [x] D1 显式路径 `git add` 提交并推送 `origin feat/hive-pagination-footer`（trailer `🤖jixoai/fde2e-hive@tide73⌨️`）：`015b60c8`（实现+测试+OpenSpec+截图工具）→ `eb37708f`（截图工具 before/after 绑定修正）→ `b6867fea`（OpenSpec tasks 审查门禁与提交记录回填）→ 审查修复轮提交 `a83418fb`（URL 分页/窄屏阅读态/真实断言/文档回填；rebase 到最新 origin/main 后重写为 `f5ec7667`）→ Delta 复审修复轮提交（见最终 head 记录）
+- [x] D2 首次 rebase 到 `5aa6d068`；Delta 复审前按最新 origin/main 再次 rebase 到 `ab7aa2a8`（无冲突）；证据重采绑定最终 HEAD（before 保持 `5aa6d068` 未重采，after 在新 head 干净工作区重采）；dev server 按 pid 回收（13660/13662 无监听）；临时 before worktree 已 `git worktree remove`

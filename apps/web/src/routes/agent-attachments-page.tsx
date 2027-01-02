@@ -7,6 +7,7 @@
 // 五态：加载骨架 / 空态 / 可重试错误 / 权限不足（403）/ 成功。
 import { useState } from "react";
 import { useSearchParams } from "react-router";
+import { parsePage } from "@/lib/list-params";
 import { RefreshCwIcon, UserRoundCheckIcon } from "lucide-react";
 import { toast } from "sonner";
 
@@ -63,7 +64,7 @@ const PAGE_SIZE = 20;
 export function AgentAttachmentsPage() {
   /* 分页以 URL 为单一真相（page；每页固定 20 不写 pageSize）：PaginationFooter 真实链接可分享/直开。 */
   const [searchParams, setSearchParams] = useSearchParams();
-  const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
+  const page = parsePage(searchParams.get("page"));
   const setPage = (next: number) => {
     setSearchParams(
       (prev) => {

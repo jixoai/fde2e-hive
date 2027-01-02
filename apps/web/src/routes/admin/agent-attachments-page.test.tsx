@@ -315,6 +315,7 @@ describe("AgentAttachments 标准分页页脚（feat-hive-pagination-footer）",
     expect(footer).not.toBeNull();
     const pagination = footer?.querySelector<HTMLElement>('[data-slot="pagination-footer"]');
     expect(pagination).not.toBeNull();
+    expect(document.querySelector('[data-slot="list-page-footer"]')).toBeNull();
     expect(within(pagination!).getByText("第 1–11 条，共 11 条")).toBeInTheDocument();
     expect(within(pagination!).getByRole("button", { name: "上一页" })).toBeDisabled();
     expect(within(pagination!).getByRole("button", { name: "下一页" })).toBeDisabled();

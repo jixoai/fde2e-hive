@@ -7,6 +7,7 @@
 // 五态：骨架 / 空（无渠道时手动查账区给引导）/ 错 / 权限不足（pay:admin 区域）/ 成功。
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { parsePage } from "@/lib/list-params";
 import { ActivityIcon, ScrollTextIcon, ServerCogIcon, RefreshCcwIcon } from "lucide-react";
 import { toast } from "sonner";
 
@@ -90,7 +91,7 @@ export function SystemPage() {
   const jobQuery = usePayJob(job?.id ?? null, Boolean(job));
   /* 交易审计分页以 URL 为单一真相（page；每页固定 10 不写 pageSize）：PaginationFooter 真实链接可分享/直开。 */
   const [searchParams, setSearchParams] = useSearchParams();
-  const auditPage = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
+  const auditPage = parsePage(searchParams.get("page"));
   const setAuditPage = (next: number) => {
     setSearchParams(
       (prev) => {

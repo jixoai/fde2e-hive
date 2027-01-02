@@ -101,7 +101,7 @@ import {
   useDebouncedValue,
 } from "@/lib/hooks";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { DEFAULT_PAGE_SIZE } from "@/lib/list-params";
+import { DEFAULT_PAGE_SIZE, parsePage } from "@/lib/list-params";
 import { toneFor } from "@/lib/status";
 
 const STATUS_OPTIONS = [
@@ -121,7 +121,7 @@ export function AdminMailboxesPage() {
   const isMobile = useIsMobile(1024);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
+  const page = parsePage(searchParams.get("page"));
   const pageSize = Math.max(1, Number(searchParams.get("pageSize") ?? "20") || 20);
   const statusFilter = searchParams.get("status") ?? "all";
   const qParam = searchParams.get("q") ?? "";

@@ -105,7 +105,7 @@ import { hiveOrigin } from "@/lib/entry";
 import { useEntry } from "@/lib/entry-context";
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
-import { PAGE_SIZE_OPTIONS } from "@/lib/list-params";
+import { PAGE_SIZE_OPTIONS, parsePage } from "@/lib/list-params";
 import { useDebouncedValue, useMe } from "@/lib/hooks";
 import { isAdminAccount } from "@/lib/scope";
 import {
@@ -2560,7 +2560,7 @@ export function SmsPage() {
       : null;
 
   /* 记录页签分页以 URL 为单一真相（page/pageSize；默认值不写 URL）：PaginationFooter 真实链接可分享/直开。 */
-  const messagesPage = Math.max(1, Number(messageParams.get("page") ?? "1") || 1);
+  const messagesPage = parsePage(messageParams.get("page"));
   const messagesPageSize = (() => {
     const value = Number(messageParams.get("pageSize") ?? "20");
     return PAGE_SIZE_OPTIONS.includes(value as 10 | 20 | 50) ? value : 20;

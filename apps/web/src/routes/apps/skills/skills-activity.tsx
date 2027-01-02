@@ -117,14 +117,14 @@ function useActivityState() {
       const search = new URLSearchParams(params);
       if (next <= 1) search.delete("page");
       else search.set("page", String(next));
-      setParams(search, { replace: true });
+      setParams(search);
     },
     setPageSize: (next: number) => {
       const search = new URLSearchParams(params);
       if (next === DEFAULT_PAGE_SIZE) search.delete("pageSize");
       else search.set("pageSize", String(next));
       search.delete("page");
-      setParams(search, { replace: true });
+      setParams(search);
     },
     resetFilters: () => {
       setSkillInput("");

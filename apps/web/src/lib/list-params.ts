@@ -145,6 +145,7 @@ export function useResetPageOnChange(key: unknown, setPage: (page: number) => vo
  * `hrefFor` 生成与当前 URL 同语义的绝对路径（中键/复制/直开落到同一页）。
  * `basePath` 可传函数以按当前路由生成（如域名工作台同一路由两张列表）。
  * 注意：调用方若同时有本地筛选 state，筛选变化时应调用 `resetPage()` 并在同一 patch 清 page。
+ * 当前接入：`audit`、`/users`、`oauth-clients`、`apps/points`（两面板）、`domains`（域名列表与解析记录）共 5 处页面 / 6 个实例。
  */
 export function useUrlPagination({
   basePath,
@@ -202,6 +203,7 @@ export function useUrlPagination({
       else next.set(pageKey, String(nextPage));
       if (nextPageSize === DEFAULT_PAGE_SIZE) next.delete(pageSizeKey);
       else next.set(pageSizeKey, String(nextPageSize));
+      for (const key of clearKeySignature ? clearKeySignature.split("|") : []) next.delete(key);
       const extras = extraParams?.() ?? {};
       for (const [key, value] of Object.entries(extras)) {
         if (value === undefined || value === null || value === "") next.delete(key);
@@ -211,7 +213,7 @@ export function useUrlPagination({
       const query = next.toString();
       return query ? `${path}?${query}` : path;
     },
-    [params, basePath, extraParams, pageKey, pageSizeKey],
+    [params, basePath, extraParams, pageKey, pageSizeKey, clearKeySignature],
   );
 
   const resetPage = useCallback(() => {
